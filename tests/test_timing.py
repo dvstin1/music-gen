@@ -17,6 +17,9 @@ import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
+from tracks.chill_groove import config as chill_cfg  # noqa: E402
+from tracks.chill_groove import patterns as chill_patterns  # noqa: E402
+from tracks.chill_groove import song as chill_song  # noqa: E402
 from tracks.motifs import upbeat_chiptune_lead  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
@@ -25,15 +28,20 @@ import visualizer_bird_bath as vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "bird_bath"}
+    assert set(available_tracks()) == {"sunset", "bird_bath", "chill_groove"}
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
     assert get_track("bird_bath").name == "bird_bath"
+    assert get_track("chill_groove").name == "chill_groove"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
+    args_chill = cli_main.parse_args(["--track", "chill_groove", "--render", "--stems"])
+    assert args_chill.track == "chill_groove"
+    assert args_chill.render is True
+    assert args_chill.stems is True
     args_sunset = cli_main.parse_args(["--track", "sunset", "--render"])
     assert args_sunset.track == "sunset"
     assert args_sunset.render is True
@@ -183,3 +191,47 @@ def test_visualizer_mosaic_and_scene_mesh():
 
     bv, bf, bc = vis.build_bird_geometry(np.array([1.0, 1.8, 0.0], dtype=np.float32), 0.5, 0.1, 0.4, 0.2)
     assert bv.shape[1] == 3 and bf.shape[0] == bc.shape[0] == 20
+
+
+def test_chill_groove_dsp_patterns_and_map():
+    sr = config.SAMPLE_RATE
+    t = np.arange(int(0.5 * sr), dtype=np.float32) / float(sr)
+    sub = synth.to_stereo(0.8 * np.sin(2.0 * np.pi * 55.0 * t))
+    mids = synth.to_stereo(0.4 * np.sin(2.0 * np.pi * 330.0 * t))
+
+    clipped = synth.bus_soft_clip(sub, mids, sub_gain=1.2, mid_gain=0.4, drive=1.5)
+    assert clipped.shape == sub.shape and np.isfinite(clipped).all()
+    assert float(np.max(np.abs(clipped))) <= 1.05
+
+    chor = synth.effect_stereo_chorus(mids, rate=0.6, depth_ms=3.5, mix=0.45)
+    wob = synth.effect_tape_wobble(mids, wow_rate=0.45, wow_depth=0.002, flutter_rate=5.5, flutter_depth=0.0006)
+    dly = synth.effect_dotted_delay(mids, bpm=96, mix=0.3, feedback=0.42, cutoff_hz=2200)
+    s12 = synth.effect_12bit_sampler(mids, bits=12, downsample=2)
+    for arr in (chor, wob, dly, s12):
+        assert arr.shape == mids.shape and arr.dtype == np.float32 and np.isfinite(arr).all()
+
+    # Exact 4:00 runtime (96 bars @ 96 BPM == 110250 samples/bar -> 240.000s)
+    assert chill_cfg.SAMPLES_PER_BAR == 110250
+    assert chill_cfg.TOTAL_DURATION_SECONDS == 240.0
+    # 58% swing delays odd 16th steps past straight 50% midpoint
+    assert chill_cfg.step_to_sample(1, 16, swing=0.58) > chill_cfg.step_to_sample(1, 16, swing=0.0)
+
+    for clip, bars in (
+        (chill_patterns.drums_intro_hats(2), 2),
+        (chill_patterns.drums_pocket_groove(4), 4),
+        (chill_patterns.sub_bass_groove(4), 4),
+        (chill_patterns.mid_bass_groove(4), 4),
+        (chill_patterns.chords_epiano_main(4), 4),
+        (chill_patterns.lead_chill_main(4), 4),
+        (chill_patterns.bell_arp_texture(4), 4),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (chill_cfg.SAMPLES_PER_BAR * bars, 2)
+        assert np.isfinite(clip).all()
+
+    amap = chill_song.build_arrangement_map()
+    assert amap["track_name"] == "chill_groove"
+    assert amap["duration_formatted"] == "04:00"
+    assert len(amap["bars"]) == 96
+    assert len(amap["sections"]) == 6
+    assert set(chill_song.ARRANGEMENT_GRID) == set(chill_cfg.TRACK_NAMES)

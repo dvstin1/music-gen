@@ -34,13 +34,19 @@ TRACK_COLORS = {
     "bass_808": (120, 90, 255),
     "cowbell_lead": (80, 220, 160),
     "atmosphere_arp": (80, 170, 255),
-    # Risset Glitch (perpetual accelerando chiptune / synth)
+    # Bird Bath (decelerating Risset chiptune / synth)
     "risset_drums": (255, 185, 65),
     "bass_drum": (255, 75, 95),
     "synth_bass": (155, 90, 255),
     "lead_synth": (60, 235, 175),
     "pluck_counter": (75, 195, 255),
     "harmony_pad": (255, 115, 210),
+    # Chill Groove (96 BPM nocturnal electronic)
+    "drums_12bit": (255, 170, 75),
+    "sub_bass": (130, 85, 255),
+    "mid_bass": (210, 110, 255),
+    "epiano_chords": (95, 185, 255),
+    "bell_arp": (255, 220, 110),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

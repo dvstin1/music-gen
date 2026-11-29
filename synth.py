@@ -1735,3 +1735,424 @@ def drive_ramp(
     comp_curve = np.interp(np.arange(n, dtype=np.float64), centers, comp_blocks).astype(np.float32)
     comp_col = comp_curve[:, np.newaxis] if arr.ndim == 2 else comp_curve
     return (driven * comp_col).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Chill Electronic DSP: Sub-Driven Soft Clip, Chorus, Tape Wobble, Dotted Delay, 12-Bit
+# ---------------------------------------------------------------------------
+
+
+def bus_soft_clip(
+    sub_bass: np.ndarray,
+    mids_and_highs: np.ndarray,
+    sub_gain: float = 1.2,
+    mid_gain: float = 0.4,
+    drive: float | np.ndarray = 1.5,
+) -> np.ndarray:
+    """Sum sub-bass with mid/high layers and push into tanh soft-clipping saturation."""
+    sub = to_stereo(sub_bass) if sub_bass.ndim == 1 else np.asarray(sub_bass, dtype=np.float32)
+    mids = (
+        to_stereo(mids_and_highs)
+        if mids_and_highs.ndim == 1
+        else np.asarray(mids_and_highs, dtype=np.float32)
+    )
+    n = min(sub.shape[0], mids.shape[0])
+    combined = (
+        sub[:n] * np.float32(sub_gain) + mids[:n] * np.float32(mid_gain)
+    ).astype(np.float32)
+
+    if isinstance(drive, np.ndarray):
+        d_arr = np.clip(np.asarray(drive, dtype=np.float32), 0.1, 6.0)
+        if d_arr.shape[0] != n:
+            d_arr = np.interp(
+                np.linspace(0.0, 1.0, n),
+                np.linspace(0.0, 1.0, d_arr.shape[0]),
+                d_arr,
+            ).astype(np.float32)
+        d_col = d_arr[:, np.newaxis]
+        return (np.tanh(combined * d_col) / np.tanh(d_col)).astype(np.float32)
+
+    safe_drive = max(0.1, float(drive))
+    return (np.tanh(combined * np.float32(safe_drive)) / np.float32(math.tanh(safe_drive))).astype(
+        np.float32
+    )
+
+
+def effect_stereo_chorus(
+    audio: np.ndarray,
+    rate: float = 0.6,
+    depth_ms: float = 3.5,
+    mix: float = 0.45,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Modulated dual-tap stereo delay chorus for lush, wide pads and electric piano."""
+    stereo = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+    n = stereo.shape[0]
+    if n == 0 or mix <= 0.0:
+        return stereo.copy()
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    idx_base = np.arange(n, dtype=np.float64)
+    depth_s = float(depth_ms) * 0.001 * sample_rate
+
+    # Dual taps per channel with quadrature LFO phases for rich width without comb resonance
+    tap1_base = 0.0075 * sample_rate
+    tap2_base = 0.0135 * sample_rate
+
+    lfo_l1 = np.sin(2.0 * np.pi * rate * t)
+    lfo_l2 = np.sin(2.0 * np.pi * (rate * 1.17) * t + 1.57)
+    lfo_r1 = np.cos(2.0 * np.pi * rate * t)
+    lfo_r2 = np.cos(2.0 * np.pi * (rate * 1.17) * t + 1.57)
+
+    wet = make_stereo_buffer(n)
+    for ch, (m1, m2) in enumerate(((lfo_l1, lfo_l2), (lfo_r1, lfo_r2))):
+        src = stereo[:, ch].astype(np.float64)
+        d1 = np.clip(idx_base - (tap1_base + depth_s * m1), 0.0, float(n - 1))
+        d2 = np.clip(idx_base - (tap2_base + depth_s * 0.78 * m2), 0.0, float(n - 1))
+        wet[:, ch] = (0.55 * np.interp(d1, idx_base, src) + 0.45 * np.interp(d2, idx_base, src)).astype(
+            np.float32
+        )
+
+    m = float(np.clip(mix, 0.0, 1.0))
+    dry_g = math.sqrt(max(0.15, 1.0 - 0.45 * m))
+    return (stereo * np.float32(dry_g) + wet * np.float32(m)).astype(np.float32)
+
+
+def effect_tape_wobble(
+    audio: np.ndarray,
+    wow_rate: float = 0.45,
+    wow_depth: float = 0.002,
+    flutter_rate: float = 5.5,
+    flutter_depth: float = 0.0006,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Continuous fractional-delay pitch drift simulating warm analog tape wow & flutter."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.copy()
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    idx_base = np.arange(n, dtype=np.float64)
+
+    # Integral of instantaneous pitch deviation yields exact fractional delay modulation
+    wow_amp_s = float(wow_depth) / max(1e-4, 2.0 * math.pi * float(wow_rate))
+    flut_amp_s = float(flutter_depth) / max(1e-4, 2.0 * math.pi * float(flutter_rate))
+    delay_s = (
+        0.003
+        + wow_amp_s * (1.0 - np.cos(2.0 * np.pi * wow_rate * t))
+        + flut_amp_s * (1.0 - np.cos(2.0 * np.pi * flutter_rate * t + 0.6))
+    )
+    read_pos = np.clip(idx_base - delay_s * float(sample_rate), 0.0, float(n - 1))
+
+    if arr.ndim == 1:
+        return np.interp(read_pos, idx_base, arr.astype(np.float64)).astype(np.float32)
+
+    out = make_stereo_buffer(n)
+    for ch in range(arr.shape[1]):
+        # Subtle stereo azimuth offset (~0.25 ms) adds natural analog tape width
+        ch_read = np.clip(read_pos - (ch * 0.00025 * sample_rate), 0.0, float(n - 1))
+        out[:, ch] = np.interp(ch_read, idx_base, arr[:, ch].astype(np.float64)).astype(np.float32)
+    return out
+
+
+def effect_dotted_delay(
+    audio: np.ndarray,
+    bpm: float,
+    mix: float = 0.3,
+    feedback: float = 0.42,
+    cutoff_hz: float = 2200.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Stereo dotted-eighth (3/16 note) echo with progressive low-pass filtered tails."""
+    stereo = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+    n = stereo.shape[0]
+    if n == 0 or mix <= 0.0:
+        return stereo.copy()
+
+    delay_samples = max(1, int(round((sample_rate * 60.0 / float(bpm)) * 0.75)))
+    wet = make_stereo_buffer(n)
+    fb = float(np.clip(feedback, 0.0, 0.85))
+    cur_sig = lowpass_filter(stereo, cutoff_hz=cutoff_hz, order=2, sample_rate=sample_rate)
+    cur_gain = fb
+
+    for tap_idx in range(1, 9):
+        offset = tap_idx * delay_samples
+        if offset >= n or cur_gain < 0.01:
+            break
+        # Ping-pong swap L/R on alternating dotted-eighth taps
+        if tap_idx % 2 == 1:
+            wet[offset:, 0] += cur_sig[: n - offset, 1] * np.float32(cur_gain)
+            wet[offset:, 1] += cur_sig[: n - offset, 0] * np.float32(cur_gain * 0.65)
+        else:
+            wet[offset:, 0] += cur_sig[: n - offset, 0] * np.float32(cur_gain * 0.65)
+            wet[offset:, 1] += cur_sig[: n - offset, 1] * np.float32(cur_gain)
+        # Progressively darken subsequent feedback echoes like analog BBD/tape delay
+        cur_sig = lowpass_filter(
+            cur_sig, cutoff_hz=max(700.0, cutoff_hz * 0.86), order=1, sample_rate=sample_rate
+        )
+        cur_gain *= fb
+
+    m = float(np.clip(mix, 0.0, 1.0))
+    return (stereo * np.float32(1.0 - 0.25 * m) + wet * np.float32(m)).astype(np.float32)
+
+
+def effect_12bit_sampler(
+    audio: np.ndarray,
+    bits: int = 12,
+    downsample: int = 2,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Vintage 12-bit hardware sampler warmth (anti-aliased decimation + quantization)."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return arr.copy()
+
+    dec = max(1, int(downsample))
+    nyq_eff = (sample_rate / float(2 * dec)) * 0.88
+    # Gentle pre-decimation anti-aliasing filter keeps warmth without harsh metallic fizz
+    pre = lowpass_filter(arr, cutoff_hz=nyq_eff, order=3, sample_rate=sample_rate)
+    crushed = bitcrush(pre, bits=bits, decimate=dec)
+    # Subtle analog output DAC reconstruction filter
+    post = lowpass_filter(crushed, cutoff_hz=min(14500.0, nyq_eff * 1.15), order=2, sample_rate=sample_rate)
+    return soft_clip(post, drive=1.15)
+
+
+# ---------------------------------------------------------------------------
+# Chill Melodic Electronic Instruments (Dusty Drums, Dual Bass, Epiano, Lead)
+# ---------------------------------------------------------------------------
+
+
+def synth_dusty_kick(
+    duration: float = 0.30,
+    start_freq: float = 122.0,
+    end_freq: float = 44.0,
+    sweep_ms: float = 52.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Warm, punchy boom-bap / downtempo electronic kick."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    sweep_s = max(0.008, sweep_ms / 1000.0)
+    prog = np.clip(t / sweep_s, 0.0, 1.0)
+    f_env = end_freq + (start_freq - end_freq) * np.exp(-4.6 * prog)
+    phase = 2.0 * np.pi * np.cumsum(f_env) / float(sample_rate)
+
+    body = np.sin(phase) + 0.14 * np.sin(2.0 * phase)
+    thump_click = np.sin(2.0 * np.pi * 1150.0 * t) * np.exp(-t / 0.0045) * 0.22
+    env = np.exp(-t / 0.105) * np.minimum(1.0, t / 0.002)
+    fade = min(n, int(0.015 * sample_rate))
+    if fade > 0:
+        env[-fade:] *= np.linspace(1.0, 0.0, fade)
+
+    raw = ((body * 0.94 + thump_click) * env).astype(np.float32)
+    return (soft_clip(lowpass_filter(raw, 4200.0, order=2, sample_rate=sample_rate), drive=1.65) * np.float32(0.95)).astype(
+        np.float32
+    )
+
+
+def synth_room_snare_rim(
+    duration: float = 0.24,
+    seed: int = 808,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Crisp downtempo snare/rimshot with subtle gated stereo room ambience."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Warm snare body + crisp wooden rim knock
+    f_body = 195.0 * (1.0 + 0.45 * np.exp(-t / 0.014))
+    body = np.sin(2.0 * np.pi * np.cumsum(f_body) / float(sample_rate)) * np.exp(-t / 0.045)
+    rim = (
+        np.sin(2.0 * np.pi * 780.0 * t) + 0.55 * np.sin(2.0 * np.pi * 1340.0 * t)
+    ) * np.exp(-t / 0.012)
+
+    noise = rng.standard_normal(n).astype(np.float32)
+    snare_snap = bandpass_filter(noise, 1200.0, 7800.0, order=2, sample_rate=sample_rate)
+    snap_env = np.exp(-t / 0.055).astype(np.float32)
+
+    # Subtle gated stereo room ambience (decorrelated L/R filtered bursts gated cleanly)
+    room_l = bandpass_filter(rng.standard_normal(n).astype(np.float32), 450.0, 4200.0, order=2, sample_rate=sample_rate)
+    room_r = bandpass_filter(rng.standard_normal(n).astype(np.float32), 450.0, 4200.0, order=2, sample_rate=sample_rate)
+    gate_end = min(n, int(0.145 * sample_rate))
+    room_env = np.zeros(n, dtype=np.float32)
+    room_env[:gate_end] = np.exp(-t[:gate_end] / 0.075).astype(np.float32)
+    g_fade = min(gate_end, int(0.020 * sample_rate))
+    if g_fade > 0:
+        room_env[gate_end - g_fade : gate_end] *= np.linspace(1.0, 0.0, g_fade, dtype=np.float32)
+
+    dry = body.astype(np.float32) * 0.52 + rim.astype(np.float32) * 0.44 + snare_snap * snap_env * 0.78
+    attack = np.minimum(1.0, t / 0.001).astype(np.float32)
+    stereo = make_stereo_buffer(n)
+    stereo[:, 0] = (dry * attack) + room_l * room_env * np.float32(0.24)
+    stereo[:, 1] = (dry * attack) + room_r * room_env * np.float32(0.24)
+    return (soft_clip(stereo, drive=1.55) * np.float32(0.84)).astype(np.float32)
+
+
+def synth_shaker(
+    duration: float = 0.065,
+    velocity: float = 1.0,
+    seed: int = 909,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Soft downtempo shaker hit with gentle attack envelope."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal(n).astype(np.float32)
+    filtered = bandpass_filter(noise, 4800.0, 12500.0, order=2, sample_rate=sample_rate)
+    # Soft swishing envelope (12 ms rise + smooth decay)
+    rise = np.minimum(1.0, t / 0.012)
+    env = (rise * np.exp(-t / max(0.016, duration * 0.35))).astype(np.float32)
+    return (filtered * env * np.float32(0.32 * velocity)).astype(np.float32)
+
+
+def synth_sub_bass(
+    freq: float,
+    duration: float,
+    slide_to_freq: Optional[float] = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Deep sine/triangle sub-bass fundamental (D1-A1) with smooth portamento glide."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if slide_to_freq is not None and abs(slide_to_freq - freq) > 0.1:
+        prog = np.clip((t - duration * 0.40) / max(0.03, duration * 0.48), 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        f_curve = freq * ((slide_to_freq / freq) ** smooth_p)
+    else:
+        f_curve = np.full(n, float(freq), dtype=np.float64)
+
+    phase = np.cumsum(f_curve) / float(sample_rate)
+    sine = np.sin(2.0 * np.pi * phase)
+    tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
+    wave_sig = (0.82 * sine + 0.18 * tri).astype(np.float32)
+    clean_sub = lowpass_filter(wave_sig, 135.0, order=3, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=0.010,
+        decay_s=min(0.14, duration * 0.25),
+        sustain=0.84,
+        release_s=min(0.055, duration * 0.22),
+        sample_rate=sample_rate,
+    )
+    return (clean_sub * env * np.float32(0.95)).astype(np.float32)
+
+
+def synth_groovy_mid_bass(
+    freq: float,
+    duration: float,
+    slide_to_freq: Optional[float] = None,
+    cutoff_hz: float = 680.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Punchy filtered saw/PWM mid-range groovy bass (110-700 Hz) for fills & octave pops."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if slide_to_freq is not None and abs(slide_to_freq - freq) > 0.1:
+        prog = np.clip((t - duration * 0.28) / max(0.025, duration * 0.52), 0.0, 1.0)
+        f_curve = freq * ((slide_to_freq / freq) ** prog)
+    else:
+        f_curve = np.full(n, float(freq), dtype=np.float64)
+
+    phase = np.cumsum(f_curve) / float(sample_rate)
+    frac = phase % 1.0
+    saw = 2.0 * frac - 1.0
+    pwm = np.where(frac < 0.34, 1.0, -1.0)
+    raw = (0.55 * saw + 0.45 * pwm).astype(np.float32)
+
+    # Focus cleanly into 110 Hz - 700 Hz mid-bass pocket so sub_bass stays unclogged
+    band = highpass_filter(raw, 110.0, order=3, sample_rate=sample_rate)
+    band = resonant_lowpass(band, cutoff_hz=cutoff_hz, resonance=0.38, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=0.006,
+        decay_s=min(0.12, duration * 0.35),
+        sustain=0.66,
+        release_s=min(0.045, duration * 0.22),
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(band * env, drive=1.45) * np.float32(0.86)).astype(np.float32)
+
+
+def synth_epiano_chord(
+    chord_freqs: tuple[float, ...] | list[float],
+    duration: float,
+    cutoff_hz: float = 2400.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Warm Rhodes-style electric piano / chord pad (bell tine attack + mellow FM body)."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    stereo = make_stereo_buffer(n)
+
+    if not chord_freqs:
+        return stereo
+
+    norm = 0.55 / math.sqrt(float(len(chord_freqs)))
+    for idx, freq in enumerate(chord_freqs):
+        f = float(freq)
+        # Warm electric-piano FM fundamental + gentle Rhodes bell tine transient
+        tine = 0.45 * np.exp(-t / 0.045) * np.sin(2.0 * np.pi * (f * 3.0) * t)
+        body = np.sin(2.0 * np.pi * f * t + tine) + 0.16 * np.sin(4.0 * np.pi * f * t) * np.exp(-t / 0.35)
+        # Subtle warm pad triangle sustain underneath
+        tri = (4.0 * np.abs(((f * 1.002 * t) % 1.0) - 0.5) - 1.0) * 0.22
+        note_env = (
+            np.minimum(1.0, t / 0.016)
+            * (0.35 * np.exp(-t / 0.45) + 0.65 * np.exp(-t / max(0.8, duration * 0.85)))
+        )
+        fade = min(n, int(0.18 * sample_rate))
+        if fade > 0:
+            note_env[-fade:] *= np.linspace(1.0, 0.0, fade)
+        voice = ((body + tri) * note_env).astype(np.float32)
+        pan = -0.36 + 0.72 * (idx / max(1.0, float(len(chord_freqs) - 1)))
+        mix_into(stereo, voice, 0, gain=norm, pan=pan)
+
+    warm = lowpass_filter(stereo, cutoff_hz=cutoff_hz, order=2, sample_rate=sample_rate)
+    return (soft_clip(warm, drive=1.15) * np.float32(0.82)).astype(np.float32)
+
+
+def synth_chill_lead(
+    freq: float,
+    duration: float,
+    slide_from_freq: Optional[float] = None,
+    vibrato_hz: float = 4.6,
+    vibrato_depth: float = 0.005,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Smooth, expressive sine-triangle lead with gentle portamento glide & soft vibrato."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if slide_from_freq is not None and abs(slide_from_freq - freq) > 0.1:
+        glide_s = min(0.085, duration * 0.28)
+        prog = np.clip(t / max(0.012, glide_s), 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        base_f = slide_from_freq * ((freq / slide_from_freq) ** smooth_p)
+    else:
+        base_f = np.full(n, float(freq), dtype=np.float64)
+
+    vib_onset = np.clip((t - 0.12) / 0.22, 0.0, 1.0)
+    f_inst = base_f * (1.0 + vibrato_depth * vib_onset * np.sin(2.0 * np.pi * vibrato_hz * t))
+
+    phase = np.cumsum(f_inst) / float(sample_rate)
+    sine = np.sin(2.0 * np.pi * phase)
+    tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
+    # Warm 2nd-harmonic shimmer blended subtly
+    raw = (0.54 * sine + 0.38 * tri + 0.08 * np.sin(4.0 * np.pi * phase)).astype(np.float32)
+    smooth = lowpass_filter(raw, cutoff_hz=2600.0, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.032, duration * 0.18),
+        decay_s=min(0.18, duration * 0.28),
+        sustain=0.72,
+        release_s=min(0.16, duration * 0.28),
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(smooth * env, drive=1.18) * np.float32(0.76)).astype(np.float32)

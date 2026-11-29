@@ -12,7 +12,11 @@ with `ffmpeg` MP4 export.
    dry bit-crushed 8-bit drums & LFSR glitch stutters, warm `F1 -> Db1 -> Bb0 -> C1` sub bass,
    call-and-response wistful lead & muted bell secondary melody, warm `Fm7/Dbmaj7/Bbm7/Csus4` pad,
    and live-looper knob-turn automations (HPF sweep, stereo reverb swell, warm drive ramp, LPF sweeps).
-2. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
+2. **`chill_groove`** *(4:00 / 96 bars @ 96 BPM, D Minor / Dorian)* — Laid-back nocturnal chill
+   electronic groove with `58%` swung 12-bit hardware-sampler drums (`effect_12bit_sampler`),
+   dual-band `sub_bass` + `mid_bass` driving `bus_soft_clip()`, chorus + tape-wobble electric
+   piano (`Dm9/G13/Bbmaj7/Am7`), dotted-eighth delayed lead, and floating bell arpeggio.
+3. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
    Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
    TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.
 
@@ -37,6 +41,9 @@ optional `stem_*.wav`, and `<track_name>.mp4`).
 | `python3 main.py --track bird_bath --render` | Render `output/bird_bath/master.wav` + map and print section & knob table |
 | `python3 main.py --track bird_bath --visualize` | Open `960x720` retro 3D Bird Bath live preview synced to audio |
 | `python3 main.py --track bird_bath --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/bird_bath/bird_bath.mp4` |
+| `python3 main.py --track chill_groove --render` | Render `output/chill_groove/master.wav` + map and print bar table |
+| `python3 main.py --track chill_groove --stems` | Render master + individual `output/chill_groove/stem_*.wav` files |
+| `python3 main.py --track chill_groove --play` | Launch the Pygame live-looper deck for `chill_groove` |
 | `python3 main.py --track sunset --render` | Render `output/sunset/master.wav` + map and print bar table |
 | `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.wav` files |
 | `python3 main.py --track bird_bath --play` | Launch the Pygame live-looper deck directly |
@@ -66,8 +73,9 @@ Combine flags freely (e.g., `--render --export-video` or `--render --visualize`)
 - `player.py` – reusable `1000x500` Pygame live-looper deck.
 - `visualizer_bird_bath.py` – early-2000s `320x240` 3D software renderer, bird simulation, live preview, and `ffmpeg` MP4 exporter.
 - `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`, `--visualize`, `--export-video`).
-- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`).
+- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`, `chill_groove`).
 - `tracks/bird_bath/` – `config.py` (exact decelerating Risset phase calculus), `song.py` (6-section 3:30 composition).
+- `tracks/chill_groove/` – `config.py` (96 BPM, 58% swing), `patterns.py`, `song.py` (96-bar 4:00 chill groove).
 - `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
 - `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
 

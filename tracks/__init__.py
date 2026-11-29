@@ -59,6 +59,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "bird_bath" / "song.py",
         ),
     ),
+    "chill_groove": TrackSpec(
+        name="chill_groove",
+        title="Chill Groove (96 BPM Nocturnal)",
+        module_path="tracks.chill_groove.song",
+        source_files=(
+            _TRACKS_DIR / "chill_groove" / "config.py",
+            _TRACKS_DIR / "chill_groove" / "patterns.py",
+            _TRACKS_DIR / "chill_groove" / "song.py",
+        ),
+    ),
 }
 
 
