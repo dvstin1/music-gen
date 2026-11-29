@@ -52,7 +52,7 @@ TRACKS: dict[str, TrackSpec] = {
     ),
     "risset_glitch": TrackSpec(
         name="risset_glitch",
-        title="Risset Glitch (Perpetual Accelerando)",
+        title="Risset Glitch (Perpetual Deceleration)",
         module_path="tracks.risset_glitch.song",
         source_files=(
             _TRACKS_DIR / "risset_glitch" / "config.py",

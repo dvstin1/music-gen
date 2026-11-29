@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Risset Glitch track config & exact analytical Risset accelerando rhythm engine."""
+"""Risset Glitch config & exact analytical decelerating Risset rhythm engine."""
 
 from __future__ import annotations
 
@@ -17,30 +17,32 @@ from config import (
 )
 
 TRACK_ID: str = "risset_glitch"
-TRACK_TITLE: str = "Risset Glitch (Perpetual Accelerando)"
+TRACK_TITLE: str = "Risset Glitch (Perpetual Deceleration)"
 
 # 3 min 30 sec (210 s) continuous composition
 TOTAL_DURATION_SECONDS: float = 210.0
 TOTAL_SAMPLES: int = int(round(TOTAL_DURATION_SECONDS * SAMPLE_RATE))
 
-# Risset accelerando curve: BPM(t) = 75 * 2^((t % T_CYCLE) / T_CYCLE)
-# Choosing CYCLE_BEATS = 16 gives T_CYCLE = 16 * 60 * ln(2) / 75 ~= 8.8723 s,
+# Decelerating Risset curve: BPM(t) = BPM_HIGH * 2^(-((t % T_CYCLE) / T_CYCLE))
+# Ramps smoothly downward from 150 BPM -> 75 BPM per cycle, then wraps seamlessly.
+# Choosing CYCLE_BEATS = 16 gives T_CYCLE = 16 * 120 * ln(2) / 150 ~= 8.8723 s,
 # so all 4 octave layers (0.5x, 1x, 2x, 4x) complete exact integer bar counts
 # (2, 4, 8, 16 bars) at every cycle wrap for 100% seamless phase handoff.
-BASE_BPM: float = 75.0
-MAX_BPM: float = 150.0
+BPM_HIGH: float = 150.0
+BPM_LOW: float = 75.0
 CYCLE_BEATS: float = 16.0
-T_CYCLE: float = (CYCLE_BEATS * 60.0 * math.log(2.0)) / BASE_BPM
+T_CYCLE: float = (CYCLE_BEATS * 120.0 * math.log(2.0)) / BPM_HIGH
 TOTAL_CYCLES: int = int(math.ceil(TOTAL_DURATION_SECONDS / T_CYCLE))
 
 # 4 octave-spaced Risset layers: 0.5x (m=-1), 1x (m=0), 2x (m=1), 4x (m=2)
 RISSET_OCTAVE_INDICES: tuple[int, ...] = (-1, 0, 1, 2)
 RISSET_LAYER_RATES: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)
 
-ROOT_NOTE: str = "D"
-SCALE: str = "dorian"
-D_DORIAN_SCALE: dict[str, float] = build_scale_table(
-    ROOT_NOTE, SCALE, min_octave=1, max_octave=6, prefer_flats=False
+# Dark, tense F Phrygian / Locrian pitch set (F, Gb, Ab, Bb, B, C, Db, Eb)
+ROOT_NOTE: str = "F"
+SCALE: str = "phrygian_locrian"
+F_DARK_SCALE: dict[str, float] = build_scale_table(
+    ROOT_NOTE, SCALE, min_octave=1, max_octave=6, prefer_flats=True
 )
 
 TRACK_NAMES: tuple[str, ...] = (
@@ -66,15 +68,19 @@ def cycle_progress(t_sec: float) -> tuple[int, float]:
 
 
 def bpm_at(t_sec: float) -> float:
-    """Return instantaneous Risset base tempo BPM(t) = 75 * 2^((t % T_CYCLE) / T_CYCLE)."""
+    """Return instantaneous decelerating tempo BPM(t) = 150 * 2^(-((t % T_CYCLE) / T_CYCLE))."""
     _, u = cycle_progress(t_sec)
-    return BASE_BPM * (2.0 ** u)
+    return BPM_HIGH * (2.0 ** (-u))
 
 
 def phase_at(t_sec: float) -> float:
-    """Exact analytical musical phase integral phi(t) = integral_0^t (BPM(tau)/60) dtau."""
+    """Exact analytical musical phase integral phi(t) = integral_0^t (BPM(tau)/60) dtau.
+
+    For BPM(tau) = BPM_HIGH * 2^(-u) with CYCLE_BEATS = 16:
+        phi(t) = CYCLE_BEATS * (k + 2 * (1 - 2^(-u)))
+    """
     cycle_idx, u = cycle_progress(t_sec)
-    return CYCLE_BEATS * (cycle_idx + (2.0 ** u) - 1.0)
+    return CYCLE_BEATS * (cycle_idx + 2.0 * (1.0 - (2.0 ** (-u))))
 
 
 def time_for_phase(phi_beats: float) -> float:
@@ -82,39 +88,39 @@ def time_for_phase(phi_beats: float) -> float:
     phi = max(0.0, float(phi_beats))
     cycle_idx = int(math.floor(phi / CYCLE_BEATS))
     rem = (phi - cycle_idx * CYCLE_BEATS) / CYCLE_BEATS
-    u = math.log2(1.0 + rem)
+    u = -math.log2(max(1e-12, 1.0 - 0.5 * rem))
     return (cycle_idx + u) * T_CYCLE
 
 
 def risset_octave_weight(octave_index: int, u: float) -> float:
-    """Raised-cosine spectral/amplitude window across the 4 octave layers (m in {-1,0,1,2}).
+    """Inverted raised-cosine spectral/amplitude window for decelerating Risset layers.
 
-    Properties:
-    - m=-1 at u=0 -> 0.0 (fades in smoothly from silence)
-    - m=2  at u=1 -> 0.0 (fades out cleanly before wrapping)
-    - Continuous handoff: W(m, 1) == W(m + 1, 0)
+    As u progresses 0 -> 1, each layer m slows down by one octave:
+    - m=2  (4x) at u=0 (600 BPM)  -> 0.0 (fades IN transparently at top)
+    - m=-1 (0.5x) at u=1 (37.5 BPM) -> 0.0 (fades OUT smoothly at bottom)
+    - Continuous downward handoff: W(m, 1) == W(m - 1, 0)
     - Constant total energy: sum_{m=-1..2} W(m, u) == 2.0 for all u in [0, 1)
     """
-    pos = (float(octave_index) + 1.0 + float(u)) / 4.0
+    pos = (float(octave_index) + 2.0 - float(u)) / 4.0
     if pos <= 0.0 or pos >= 1.0:
         return 0.0
     return 0.5 * (1.0 - math.cos(2.0 * math.pi * pos))
 
 
 def freq_of(note_name: str) -> float:
-    """Resolve note frequency from D Dorian lookup table or general pitch helper."""
-    if note_name in D_DORIAN_SCALE:
-        return D_DORIAN_SCALE[note_name]
+    """Resolve note frequency from F Phrygian/Locrian table or general pitch helper."""
+    if note_name in F_DARK_SCALE:
+        return F_DARK_SCALE[note_name]
     return note_to_freq(note_name)
 
 
 __all__ = [
     "ARRANGEMENT_MAP_PATH",
-    "BASE_BPM",
+    "BPM_HIGH",
+    "BPM_LOW",
     "CYCLE_BEATS",
-    "D_DORIAN_SCALE",
+    "F_DARK_SCALE",
     "MASTER_WAV_PATH",
-    "MAX_BPM",
     "OUTPUT_DIR",
     "RISSET_LAYER_RATES",
     "RISSET_OCTAVE_INDICES",

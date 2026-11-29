@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Tests for multi-track registry, sunset timing, Risset phase engine, and DSP synths."""
+"""Tests for multi-track registry, sunset, decelerating Risset engine, motifs & synths."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import config  # noqa: E402
 import main as cli_main  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
+from tracks.motifs import upbeat_chiptune_lead  # noqa: E402
 from tracks.risset_glitch import config as risset_cfg  # noqa: E402
 from tracks.risset_glitch import song as risset_song  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
@@ -32,6 +33,24 @@ def test_registry_and_cli_defaults():
     args_sunset = cli_main.parse_args(["--track", "sunset", "--render"])
     assert args_sunset.track == "sunset"
     assert args_sunset.render is True
+
+
+def test_archived_upbeat_motif_integrity():
+    assert upbeat_chiptune_lead.ROOT_NOTE == "D"
+    assert upbeat_chiptune_lead.SCALE == "dorian"
+    assert len(upbeat_chiptune_lead.LEAD_MELODY_A) >= 10
+    assert len(upbeat_chiptune_lead.LEAD_MELODY_B) >= 10
+    assert len(upbeat_chiptune_lead.COUNTER_PLUCK_PATTERN) == 6
+    # Verify all archived note names resolve cleanly to valid frequencies
+    for phrase in (
+        upbeat_chiptune_lead.LEAD_MELODY_A,
+        upbeat_chiptune_lead.LEAD_MELODY_B,
+        upbeat_chiptune_lead.LEAD_MELODY_SPARSE,
+    ):
+        for _, note_name, _, slide_from in phrase:
+            assert config.note_to_freq(note_name) > 20.0
+            if slide_from is not None:
+                assert config.note_to_freq(slide_from) > 20.0
 
 
 def test_sunset_sample_constants_and_patterns():
@@ -61,7 +80,12 @@ def test_sunset_sample_constants_and_patterns():
     assert set(sunset_song.ARRANGEMENT_GRID) == set(sunset_cfg.TRACK_NAMES)
 
 
-def test_risset_phase_integral_and_inverse():
+def test_decelerating_risset_phase_integral_and_inverse():
+    # Tempo must strictly decelerate from 150 -> 75 BPM within each cycle
+    assert math.isclose(risset_cfg.bpm_at(0.0), 150.0, rel_tol=1e-9)
+    assert math.isclose(risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.5), 150.0 / math.sqrt(2.0), rel_tol=1e-6)
+    assert risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.999) < 75.5
+
     # Analytical phase integral must match numerical integration of BPM(tau)/60
     t_grid = np.linspace(0.0, risset_cfg.T_CYCLE * 2.5, 25000)
     rates = np.array([risset_cfg.bpm_at(float(t)) / 60.0 for t in t_grid])
@@ -75,15 +99,16 @@ def test_risset_phase_integral_and_inverse():
         assert math.isclose(risset_cfg.time_for_phase(phi), t_val, abs_tol=1e-6)
 
 
-def test_risset_octave_window_continuity_and_constant_sum():
-    # Raised-cosine window must fade in from 0 at m=-1,u=0, fade to 0 at m=2,u=1,
-    # hand off continuously between octaves, and sum to 2.0 everywhere.
-    assert math.isclose(risset_cfg.risset_octave_weight(-1, 0.0), 0.0, abs_tol=1e-9)
-    assert math.isclose(risset_cfg.risset_octave_weight(2, 1.0), 0.0, abs_tol=1e-9)
-    for m in (-1, 0, 1):
+def test_decelerating_risset_octave_window_continuity_and_constant_sum():
+    # Inverted raised-cosine window: 4x (m=2) enters at 0.0 when u=0,
+    # 0.5x (m=-1) exits at 0.0 when u=1, downward handoff W(m, 1) == W(m-1, 0),
+    # and sum across all 4 layers is identically 2.0.
+    assert math.isclose(risset_cfg.risset_octave_weight(2, 0.0), 0.0, abs_tol=1e-9)
+    assert math.isclose(risset_cfg.risset_octave_weight(-1, 1.0), 0.0, abs_tol=1e-9)
+    for m in (2, 1, 0):
         assert math.isclose(
             risset_cfg.risset_octave_weight(m, 1.0 - 1e-9),
-            risset_cfg.risset_octave_weight(m + 1, 0.0),
+            risset_cfg.risset_octave_weight(m - 1, 0.0),
             abs_tol=1e-6,
         )
     for u in np.linspace(0.0, 0.999, 25):
@@ -94,16 +119,18 @@ def test_risset_octave_window_continuity_and_constant_sum():
         assert math.isclose(total_w, 2.0, abs_tol=1e-6)
 
 
-def test_risset_instruments_and_map():
+def test_dark_risset_instruments_and_map():
     kick = synth.synth_8bit_kick()
     snare = synth.synth_glitch_snare_hat(style="snare", stutter_rate_hz=48.0)
     hat = synth.synth_glitch_snare_hat(style="hat")
-    bass = synth.synth_pwm_bass(config.note_to_freq("D1"), 0.25)
-    lead = synth.synth_chip_lead(config.note_to_freq("D5"), 0.30, slide_from_freq=config.note_to_freq("C5"))
-    pluck = synth.synth_pluck_counter(config.note_to_freq("A4"), 0.20)
-    pad = synth.synth_harmony_pad([config.note_to_freq("D3"), config.note_to_freq("F3")], 0.40)
+    bass = synth.synth_pwm_bass(config.note_to_freq("F1"), 0.35, slide_to_freq=config.note_to_freq("Gb1"))
+    lead = synth.synth_dark_warble_lead(config.note_to_freq("Gb4"), 0.80, bend_semitones=-1.2)
+    stab = synth.synth_eerie_stab([config.note_to_freq("F4"), config.note_to_freq("B4")], 0.38)
+    drone = synth.synth_dark_drone_pad(
+        [config.note_to_freq("F2"), config.note_to_freq("Gb2"), config.note_to_freq("C3")], 0.90
+    )
 
-    for arr in (kick, snare, hat, bass, lead, pluck, pad):
+    for arr in (kick, snare, hat, bass, lead, stab, drone):
         assert arr.dtype == np.float32
         assert arr.size > 0
         assert np.isfinite(arr).all()
@@ -111,6 +138,8 @@ def test_risset_instruments_and_map():
 
     amap = risset_song.build_arrangement_map()
     assert amap["track_name"] == "risset_glitch"
+    assert amap["root_note"] == "F"
+    assert amap["scale"] == "phrygian_locrian"
     assert amap["duration_formatted"] == "03:30"
     assert len(amap["sections"]) == 6
     assert len(amap["bars"]) == 210
