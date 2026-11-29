@@ -5,12 +5,12 @@ and reusable Pygame live-looper playback deck.
 
 ## Tracks
 
-1. **`risset_glitch`** *(default, 3:30 / 210 s, F Phrygian / Locrian)* — Perpetual-deceleration
+1. **`risset_glitch`** *(default, 3:30 / 210 s, F Natural Minor)* — Perpetual-deceleration
    **Risset rhythm** (`150 -> 75 BPM` downward exponential curve across 4 octave-spaced layers
    `0.5x`, `1x`, `2x`, `4x` with an inverted constant-energy raised-cosine spectral window),
-   dry bit-crushed 8-bit drums & LFSR glitch stutters, heavy drawn-out `F1 -> Gb1` synth bass,
-   and 3 dark, sparse synth layers (`lead_synth` tape-warble downward bends, `pluck_counter`
-   metallic FM minor-2nd/tritone stabs, and `harmony_pad` brooding low-passed drone).
+   dry bit-crushed 8-bit drums & LFSR glitch stutters, warm `F1 -> Db1 -> Bb0 -> C1` sub bass,
+   and 3 wistful synth layers (`lead_synth` warm triangle/pulse hook, `pluck_counter` muted
+   bell fifths & thirds, and `harmony_pad` soft `Fm7/Dbmaj7/Bbm7/Csus4` grounding bed).
 2. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
    Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
    TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.

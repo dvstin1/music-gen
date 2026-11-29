@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Risset Glitch: 3:30 decelerating Risset rhythm & dark F Phrygian/Locrian synth renderer."""
+"""Risset Glitch: 3:30 decelerating Risset rhythm with wistful F minor melodic bed."""
 
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ from synth import (
     soft_clip,
     synth_8bit_click,
     synth_8bit_kick,
-    synth_dark_drone_pad,
-    synth_dark_warble_lead,
-    synth_eerie_stab,
     synth_glitch_snare_hat,
-    synth_pwm_bass,
+    synth_soft_bell_pluck,
+    synth_warm_minor_pad,
+    synth_warm_sub_bass,
+    synth_wistful_lead,
 )
 from tracks.risset_glitch.config import (
     ARRANGEMENT_MAP_PATH,
@@ -72,115 +72,118 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Awakening Pulse",
         0.0,
         30.0,
-        "Brooding sub-drone pad fades in beneath dry 4-layer decelerating 8-bit Risset pulse",
+        "Soft Fm7/Dbmaj7 pad fades in beneath dry 4-layer decelerating 8-bit Risset pulse",
     ),
     SectionSpec(
         "Bass & Glitch Lock",
         30.0,
         60.0,
-        "Bit-crushed 8-bit kick & drawn-out F1->Gb1 bass lock to slowing 1x pulse; glitch snares",
+        "8-bit bass drum & warm F1->Db1->Bb0->C1 sub bass lock to slowing 1x pulse; glitch snares",
     ),
     SectionSpec(
-        "Dissonant Convergence - Drop 1",
+        "Melodic Convergence - Drop 1",
         60.0,
         105.0,
-        "Sparse warble lead & eerie m2/tritone metallic stabs enter over prominent Risset drums",
+        "Wistful F minor lead hook & soft bell 5ths/3rds float cleanly over Risset drums & bass",
     ),
     SectionSpec(
         "Half-Time Glitch Breakdown",
         105.0,
         135.0,
-        "Kick & bass drop out; hypnotic decelerating 8-bit percussion + dark echoing bends & drone",
+        "Kick & bass drop out; decelerating 8-bit Risset percussion + delayed wistful lead & pad",
     ),
     SectionSpec(
-        "Climax / Sinking Overdrive",
+        "Climax / Wistful Overdrive",
         135.0,
         185.0,
-        "All 6 layers at peak tension: rapid 8-bit glitch fills, heavy F1/Gb1/B1 bass, dark synths",
+        "All 6 layers: full Risset glitch percussion, warm sub bass, octave-lifted lead & bell echo",
     ),
     SectionSpec(
         "Deconstruction Outro",
         185.0,
         210.0,
-        "Strip bass & stabs; downward-bending lead echoes over slowing Risset pulse into LP fade",
+        "Strip bass & bell counter; wistful lead blooms over slowing Risset pulse into LP fade",
     ),
 )
 
 # Per-section gain envelopes (gain_start, gain_end, lp_sweep) for all 6 tracks
+# Pad stays low (~0.15 effective mix weight) to ground harmony without muddying Risset drums
 SECTION_TRACK_PLAN: dict[str, dict[str, tuple[float, float, Optional[tuple[float, float]]]]] = {
     "Awakening Pulse": {
-        "risset_drums": (0.72, 1.05, (2200.0, 14000.0)),
+        "risset_drums": (0.72, 1.04, (2200.0, 14000.0)),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
         "lead_synth": (0.0, 0.0, None),
         "pluck_counter": (0.0, 0.0, None),
-        "harmony_pad": (0.35, 0.85, (320.0, 760.0)),
+        "harmony_pad": (0.45, 0.90, (480.0, 1200.0)),
     },
     "Bass & Glitch Lock": {
         "risset_drums": (1.02, 1.12, None),
         "bass_drum": (0.94, 1.04, None),
-        "synth_bass": (0.85, 1.02, (420.0, 1250.0)),
+        "synth_bass": (0.86, 1.02, (360.0, 620.0)),
         "lead_synth": (0.0, 0.0, None),
         "pluck_counter": (0.0, 0.0, None),
-        "harmony_pad": (0.62, 0.72, None),
+        "harmony_pad": (0.70, 0.85, None),
     },
-    "Dissonant Convergence - Drop 1": {
-        "risset_drums": (1.08, 1.14, None),
+    "Melodic Convergence - Drop 1": {
+        "risset_drums": (1.06, 1.12, None),
         "bass_drum": (1.02, 1.06, None),
         "synth_bass": (1.00, 1.04, None),
-        "lead_synth": (0.82, 0.92, None),
-        "pluck_counter": (0.78, 0.90, None),
-        "harmony_pad": (0.60, 0.72, None),
+        "lead_synth": (0.92, 1.00, None),
+        "pluck_counter": (0.75, 0.88, None),
+        "harmony_pad": (0.75, 0.88, None),
     },
     "Half-Time Glitch Breakdown": {
-        "risset_drums": (1.04, 1.16, None),
+        "risset_drums": (1.02, 1.12, None),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
-        "lead_synth": (0.88, 0.98, None),
-        "pluck_counter": (0.50, 0.72, (900.0, 3200.0)),
-        "harmony_pad": (0.78, 0.92, (360.0, 950.0)),
-    },
-    "Climax / Sinking Overdrive": {
-        "risset_drums": (1.14, 1.22, None),
-        "bass_drum": (1.08, 1.12, None),
-        "synth_bass": (1.06, 1.10, None),
         "lead_synth": (0.94, 1.02, None),
-        "pluck_counter": (0.90, 1.00, None),
-        "harmony_pad": (0.70, 0.82, (480.0, 1150.0)),
+        "pluck_counter": (0.58, 0.78, (1100.0, 2600.0)),
+        "harmony_pad": (0.95, 1.05, (600.0, 1500.0)),
+    },
+    "Climax / Wistful Overdrive": {
+        "risset_drums": (1.12, 1.20, None),
+        "bass_drum": (1.06, 1.10, None),
+        "synth_bass": (1.04, 1.08, None),
+        "lead_synth": (0.98, 1.06, None),
+        "pluck_counter": (0.85, 0.96, None),
+        "harmony_pad": (0.85, 0.96, (700.0, 1650.0)),
     },
     "Deconstruction Outro": {
-        "risset_drums": (1.10, 0.14, (9000.0, 240.0)),
+        "risset_drums": (1.06, 0.14, (9000.0, 260.0)),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
-        "lead_synth": (0.82, 0.05, (2800.0, 200.0)),
+        "lead_synth": (0.90, 0.06, (2600.0, 240.0)),
         "pluck_counter": (0.0, 0.0, None),
-        "harmony_pad": (0.58, 0.0, (680.0, 180.0)),
+        "harmony_pad": (0.75, 0.0, (1100.0, 240.0)),
     },
 }
 
-# Rhythm-forward mix balance: dry 8-bit Risset drums & kick lead; dark synths create tension
+# Rhythm-forward balance: crisp Risset drums & 8-bit kick lead, wistful lead floats clearly,
+# soft bell counter tucked behind lead, warm pad sits gently around ~0.15-0.18
 TRACK_MIX_GAINS: dict[str, float] = {
-    "risset_drums": 1.32,
-    "bass_drum": 1.06,
-    "synth_bass": 0.90,
-    "lead_synth": 0.50,
-    "pluck_counter": 0.44,
-    "harmony_pad": 0.52,
+    "risset_drums": 1.28,
+    "bass_drum": 1.05,
+    "synth_bass": 0.92,
+    "lead_synth": 0.68,
+    "pluck_counter": 0.42,
+    "harmony_pad": 0.22,
 }
 
-# Slow, brooding F Phrygian / Locrian drone voicings (shifted every ~13.3 s)
-DARK_CHORD_PROGRESSION: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Fm(b2)", ("F2", "Gb2", "C3", "Ab3")),
-    ("Fdim(b6)", ("F2", "B2", "Db3", "Ab3")),
-    ("Gbsus2(#4)", ("Gb2", "Bb2", "C3", "F3")),
-    ("F5(b6,b2)", ("F2", "C3", "Db3", "Gb3")),
+# Clean, lush F Natural Minor 4-bar chord cycle: Fm7 -> Dbmaj7 -> Bbm7 -> Csus4
+CHORD_PROGRESSION: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Fm7", ("F2", "C3", "Eb3", "Ab3")),
+    ("Dbmaj7", ("Db2", "Ab2", "C3", "F3")),
+    ("Bbm7", ("Bb2", "F3", "Ab3", "Db4")),
+    ("Csus4", ("C2", "G2", "C3", "F3")),
 )
-# Heavy drawn-out root & flat-2nd bass anchors per chord region
-DARK_BASS_ROOTS: tuple[tuple[str, str], ...] = (
-    ("F1", "Gb1"),
-    ("F1", "B1"),
-    ("Gb1", "F1"),
-    ("Db1", "F1"),
+
+# Matching bass roots: F1 -> Db1 -> Bb0 -> C1 (plus consonant 5th/octave passing anchor)
+BASS_PROGRESSION: tuple[tuple[str, str], ...] = (
+    ("F1", "C2"),
+    ("Db1", "Ab1"),
+    ("Bb0", "F1"),
+    ("C1", "G1"),
 )
 
 
@@ -190,12 +193,6 @@ def section_at_time(t_sec: float) -> SectionSpec:
         if sec.start_sec <= t_sec < sec.end_sec:
             return sec
     return SECTIONS[-1]
-
-
-def _chord_index_at_time(t_sec: float) -> int:
-    """Slow harmonic shift every 1.5 Risset cycles (~13.31 s) for brooding dread."""
-    chord_dur = T_CYCLE * 1.5
-    return int(math.floor(max(0.0, t_sec) / chord_dur)) % len(DARK_CHORD_PROGRESSION)
 
 
 def _track_gain_at(track_name: str, t_sec: float) -> float:
@@ -236,7 +233,7 @@ def _apply_section_automation(track_buf: np.ndarray, track_name: str) -> np.ndar
 
 
 # ---------------------------------------------------------------------------
-# 1. Dry, Prominent 4-Octave Decelerating Risset Percussion Stack
+# 1. Dry, Prominent 4-Octave Decelerating Risset 8-Bit Percussion Stack
 # ---------------------------------------------------------------------------
 
 
@@ -245,7 +242,6 @@ def _render_risset_drums() -> np.ndarray:
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     rng = np.random.default_rng(7713)
 
-    # Dry, razor-sharp bit-crushed 8-bit percussion kit so the slowing illusion leads
     click_lo = synth_8bit_click(pitch_hz=580.0, duration=0.048, bits=5, decimate=4)
     click_mid = synth_8bit_click(pitch_hz=1160.0, duration=0.036, bits=5, decimate=3)
     click_hi = synth_8bit_click(pitch_hz=2050.0, duration=0.026, bits=4, decimate=2)
@@ -276,7 +272,6 @@ def _render_risset_drums() -> np.ndarray:
 
     max_base_phi = phase_at(TOTAL_DURATION_SECONDS)
 
-    # Self-similar 2-beat cell locking identically across all 4 octave streams
     cell = (
         (0.00, "pulse", 1.00, 0.00),
         (0.50, "hat", 0.64, -0.24),
@@ -287,7 +282,7 @@ def _render_risset_drums() -> np.ndarray:
     )
 
     for oct_idx in RISSET_OCTAVE_INDICES:
-        rate_mult = 2.0 ** oct_idx  # 0.5, 1.0, 2.0, 4.0
+        rate_mult = 2.0 ** oct_idx
         max_layer_beats = max_base_phi * rate_mult
         num_cells = int(math.ceil(max_layer_beats / 2.0)) + 1
         layer_pan = oct_idx * 0.13
@@ -311,7 +306,7 @@ def _render_risset_drums() -> np.ndarray:
                 in_glitch = sec_name in (
                     "Bass & Glitch Lock",
                     "Half-Time Glitch Breakdown",
-                    "Climax / Sinking Overdrive",
+                    "Climax / Wistful Overdrive",
                 )
 
                 if kind == "pulse":
@@ -327,15 +322,15 @@ def _render_risset_drums() -> np.ndarray:
                 elif kind == "click":
                     sample = click_hi if oct_idx >= 1 else click_mid
                     gain = 0.60
-                else:  # snare
+                else:
                     if in_intro:
                         sample = click_mid
                         gain = 0.56
                     elif in_glitch and rng.random() < (
-                        0.44 if sec_name == "Climax / Sinking Overdrive" else 0.30
+                        0.42 if sec_name == "Climax / Wistful Overdrive" else 0.28
                     ):
-                        sample = snare_stut64 if rng.random() < 0.48 else snare_stut32
-                        gain = 0.90
+                        sample = snare_stut64 if rng.random() < 0.45 else snare_stut32
+                        gain = 0.88
                     else:
                         sample = snare_dry
                         gain = 0.84
@@ -344,7 +339,7 @@ def _render_risset_drums() -> np.ndarray:
                 pan = float(np.clip(layer_pan + pan_bias, -0.78, 0.78))
                 mix_into(buf, sample, start_samp, gain=vel * gain * w * 0.66, pan=pan)
 
-    # Crisp bit-crushed micro-stutter transition fills (slowing slightly across each fill!)
+    # Bit-crushed micro-stutter transition fills
     fill_times = (28.4, 58.4, 103.4, 133.4, 152.0, 169.0, 183.4)
     for ft in fill_times:
         n_hits = 8
@@ -355,10 +350,9 @@ def _render_risset_drums() -> np.ndarray:
             if t_cur >= TOTAL_DURATION_SECONDS:
                 break
             stut = snare_stut64 if i < 4 else snare_stut32
-            pan = -0.62 + 1.24 * (i / float(max(1, n_hits - 1)))
-            ramp = 0.52 + 0.48 * (i / float(n_hits))
-            mix_into(buf, stut, int(round(t_cur * SAMPLE_RATE)), gain=0.68 * ramp, pan=pan)
-            # Slightly drag each micro-stutter hit to echo the deceleration feel
+            pan = -0.60 + 1.20 * (i / float(max(1, n_hits - 1)))
+            ramp = 0.50 + 0.50 * (i / float(n_hits))
+            mix_into(buf, stut, int(round(t_cur * SAMPLE_RATE)), gain=0.66 * ramp, pan=pan)
             t_cur += base_step_s * (1.0 + 0.08 * i)
 
     return _apply_section_automation(buf, "risset_drums")
@@ -392,21 +386,20 @@ def _render_bass_drum() -> np.ndarray:
         sec_name = section_at_time(t_hit).name
         if sec_name not in (
             "Bass & Glitch Lock",
-            "Dissonant Convergence - Drop 1",
-            "Climax / Sinking Overdrive",
+            "Melodic Convergence - Drop 1",
+            "Climax / Wistful Overdrive",
         ):
             continue
 
-        kick = kick_overdrive if sec_name == "Climax / Sinking Overdrive" else kick_main
+        kick = kick_overdrive if sec_name == "Climax / Wistful Overdrive" else kick_main
         vel = 1.0 if beat_idx % 4 == 0 else 0.90
         mix_into(buf, kick, int(round(t_hit * SAMPLE_RATE)), gain=vel, pan=0.0)
 
-        # Heavy offbeat syncopation in Drop & Climax
-        if sec_name in ("Dissonant Convergence - Drop 1", "Climax / Sinking Overdrive") and beat_idx % 4 == 2:
+        if sec_name in ("Melodic Convergence - Drop 1", "Climax / Wistful Overdrive") and beat_idx % 4 == 2:
             t_sync = time_for_phase(float(beat_idx) + 0.5)
             if t_sync < TOTAL_DURATION_SECONDS:
                 mix_into(buf, kick_ghost, int(round(t_sync * SAMPLE_RATE)), gain=0.70, pan=0.0)
-        if sec_name == "Climax / Sinking Overdrive" and beat_idx % 4 == 3:
+        if sec_name == "Climax / Wistful Overdrive" and beat_idx % 4 == 3:
             t_push = time_for_phase(float(beat_idx) + 0.75)
             if t_push < TOTAL_DURATION_SECONDS:
                 mix_into(buf, kick_ghost, int(round(t_push * SAMPLE_RATE)), gain=0.62, pan=0.0)
@@ -415,26 +408,25 @@ def _render_bass_drum() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 3. Heavy Drawn-Out Root & Flat-2nd Synth Bass (F1 -> Gb1)
+# 3. Warm F Minor Sub/Mid Synth Bass (F1 -> Db1 -> Bb0 -> C1)
 # ---------------------------------------------------------------------------
 
 
 def _render_synth_bass() -> np.ndarray:
-    """Render simplified heavy, drawn-out F1 -> Gb1 sub/mid bass locked to 1x deceleration."""
+    """Render warm, gently saturated F1 -> Db1 -> Bb0 -> C1 bass locked to 1x pulse."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
     num_bars = int(math.ceil(max_phi / 4.0))
 
-    # Sparse, heavy, ominous bass notes: (offset_beats, slot 0=root/1=tension, len_beats, slide_slot)
-    # Leaves wide space for the decelerating Risset drums to breathe
+    # Clean, warm musical pulse: (offset_beats, slot 0=root/1=fifth, len_beats)
     pattern_main = (
-        (0.0, 0, 2.75, None),  # Long, heavy root (F1)
-        (3.0, 1, 0.95, 0),     # Tense Phrygian flat-2nd (Gb1) sliding back into F1
+        (0.0, 0, 2.5),
+        (2.5, 0, 1.3),
     )
     pattern_climax = (
-        (0.0, 0, 1.85, None),
-        (2.0, 0, 0.85, 1),     # Heavy push into flat-2nd / tritone
-        (3.0, 1, 0.95, 0),
+        (0.0, 0, 1.8),
+        (2.0, 0, 1.0),
+        (3.0, 1, 0.9),
     )
 
     for bar_idx in range(num_bars):
@@ -445,65 +437,85 @@ def _render_synth_bass() -> np.ndarray:
         sec_name = section_at_time(t_bar).name
         if sec_name not in (
             "Bass & Glitch Lock",
-            "Dissonant Convergence - Drop 1",
-            "Climax / Sinking Overdrive",
+            "Melodic Convergence - Drop 1",
+            "Climax / Wistful Overdrive",
         ):
             continue
 
-        pattern = pattern_climax if sec_name == "Climax / Sinking Overdrive" else pattern_main
-        cutoff = 820.0 if sec_name == "Climax / Sinking Overdrive" else 620.0
+        pattern = pattern_climax if sec_name == "Climax / Wistful Overdrive" else pattern_main
+        cutoff = 540.0 if sec_name == "Climax / Wistful Overdrive" else 440.0
+        chord_roots = BASS_PROGRESSION[bar_idx % len(BASS_PROGRESSION)]
 
-        for off, slot, beat_len, slide_slot in pattern:
+        for off, slot, beat_len in pattern:
             t0 = time_for_phase(bar_phi0 + off)
             t1 = time_for_phase(bar_phi0 + off + beat_len)
             if t0 >= TOTAL_DURATION_SECONDS:
                 continue
 
-            chord_idx = _chord_index_at_time(t0)
-            roots = DARK_BASS_ROOTS[chord_idx]
-            dur = max(0.18, min(2.2, t1 - t0))
-            freq = freq_of(roots[slot])
-            slide_f = freq_of(roots[slide_slot]) if slide_slot is not None else None
-            tone = synth_pwm_bass(
-                freq=freq,
+            dur = max(0.18, min(2.4, t1 - t0))
+            tone = synth_warm_sub_bass(
+                freq=freq_of(chord_roots[slot]),
                 duration=dur,
                 cutoff_hz=cutoff,
-                resonance=0.36,
-                pulse_width=0.26,
-                slide_to_freq=slide_f,
             )
-            vel = 1.0 if slot == 0 else 0.92
+            vel = 1.0 if off == 0.0 else 0.86
             mix_into(buf, tone, int(round(t0 * SAMPLE_RATE)), gain=vel, pan=0.0)
 
     return _apply_section_automation(buf, "synth_bass")
 
 
 # ---------------------------------------------------------------------------
-# 4. Synth Layer 1: Sparse, Unsettling Tape-Warble Lead (F Phrygian / Locrian)
+# 4. Synth Layer 1: Gentle, Catchy, Wistful F Minor Lead Hook
 # ---------------------------------------------------------------------------
 
 
 def _render_lead_synth() -> np.ndarray:
-    """Render sparse (~60% lower density) dark warble lead with downward phrase-end bends."""
+    """Render unhurried 4-bar wistful F minor lead hook (quarter/dotted-quarter/half notes)."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
     num_phrases = int(math.ceil(max_phi / 16.0))
 
-    # Only 4-5 long sustained notes per 16-beat phrase with long rests between them.
-    # Tuple: (beat_offset, note_name, beat_len, downward_bend_semitones)
-    phrase_a = (
-        (0.0, "F4", 3.5, 0.0),
-        (5.5, "Gb4", 3.2, -1.0),   # Phrygian minor 2nd sagging back to F4
-        (11.0, "Db5", 3.8, -1.5),  # Haunting minor 6th bending downward into rest
+    # Memorable, unhurried 4-bar F minor motif aligned to Fm7 -> Dbmaj7 -> Bbm7 -> Csus4.
+    # Purely consonant melodic intervals (minor 3rds, 4ths, 5ths, octave steps) with rests.
+    # Tuple: (beat_offset, note_name, beat_len, slide_from_note)
+    motif_a = (
+        # Bar 1 (Fm7): wistful descent & gentle rise
+        (0.0, "C5", 1.5, None),
+        (1.5, "Ab4", 1.0, None),
+        (2.5, "Bb4", 1.2, None),
+        # Bar 2 (Dbmaj7): soft resolve + breathing rest
+        (4.0, "Ab4", 1.5, "Bb4"),
+        (5.5, "F4", 1.6, None),
+        # Bar 3 (Bbm7): gentle climb into minor 7th
+        (8.0, "Bb4", 1.0, None),
+        (9.0, "C5", 1.5, None),
+        (10.5, "Eb5", 1.2, None),
+        # Bar 4 (Csus4): lingering half-note sigh + rest
+        (12.0, "C5", 2.0, "Eb5"),
+        (14.0, "G4", 1.4, None),
     )
-    phrase_b = (
-        (0.5, "B4", 3.2, -1.0),    # Unsettling Locrian tritone (F-B) sagging toward Bb4
-        (6.0, "Ab4", 2.8, 0.0),
-        (10.5, "Gb4", 4.2, -1.2),  # Drawn-out minor 2nd downward sag
+
+    motif_b = (
+        # Bar 1 (Fm7): wistful upward reach to octave F5
+        (0.0, "C5", 1.5, None),
+        (1.5, "Eb5", 1.0, None),
+        (2.5, "F5", 1.3, "Eb5"),
+        # Bar 2 (Dbmaj7): warm descent + breath
+        (4.0, "Eb5", 1.5, None),
+        (5.5, "C5", 1.6, None),
+        # Bar 3 (Bbm7): tender stepwise turn
+        (8.0, "Bb4", 1.5, None),
+        (9.5, "Ab4", 1.0, None),
+        (10.5, "G4", 1.2, None),
+        # Bar 4 (Csus4): peaceful resting tonic F4
+        (12.0, "F4", 2.5, "G4"),
     )
-    phrase_sparse = (
-        (1.0, "Db5", 4.5, -1.0),
-        (9.5, "Gb4", 5.0, -1.5),
+
+    motif_sparse = (
+        (0.0, "C5", 2.4, None),
+        (4.0, "Ab4", 2.4, "Bb4"),
+        (8.0, "Eb5", 2.4, "C5"),
+        (12.0, "C5", 2.8, None),
     )
 
     for phrase_idx in range(num_phrases):
@@ -516,154 +528,143 @@ def _render_lead_synth() -> np.ndarray:
             continue
 
         if sec_name in ("Half-Time Glitch Breakdown", "Deconstruction Outro"):
-            phrase = phrase_sparse
+            motif = motif_sparse
         else:
-            phrase = phrase_a if phrase_idx % 2 == 0 else phrase_b
+            motif = motif_a if phrase_idx % 2 == 0 else motif_b
 
-        for off, note_name, beat_len, bend_st in phrase:
+        for off, note_name, beat_len, slide_from in motif:
             t0 = time_for_phase(p_phi0 + off)
             t1 = time_for_phase(p_phi0 + off + beat_len)
             if t0 >= TOTAL_DURATION_SECONDS:
                 continue
 
-            dur = max(0.65, min(3.4, t1 - t0))
+            dur = max(0.28, min(2.2, t1 - t0))
             f0 = freq_of(note_name)
-            voice = synth_dark_warble_lead(
+            sf = freq_of(slide_from) if slide_from is not None else None
+            voice = synth_wistful_lead(
                 f0,
                 duration=dur,
-                bend_semitones=bend_st,
-                warble_hz=1.30,
-                warble_depth=0.011,
-                cutoff_hz=1550.0,
+                slide_from_freq=sf,
+                vibrato_hz=4.8,
+                vibrato_depth=0.0055,
+                cutoff_hz=1800.0,
             )
-            mix_into(buf, voice, int(round(t0 * SAMPLE_RATE)), gain=0.88, pan=-0.10)
+            mix_into(buf, voice, int(round(t0 * SAMPLE_RATE)), gain=0.90, pan=-0.05)
 
-            # Eerie high-octave ghost shadow during second half of Climax
-            if sec_name == "Climax / Sinking Overdrive" and t0 >= 158.0:
-                shadow = synth_dark_warble_lead(
+            # Warm gentle octave shimmer in second half of Climax
+            if sec_name == "Climax / Wistful Overdrive" and t0 >= 158.0:
+                hi_voice = synth_wistful_lead(
                     f0 * 2.0,
                     duration=dur * 0.92,
-                    bend_semitones=bend_st - 0.5,
-                    warble_hz=1.65,
-                    warble_depth=0.014,
-                    cutoff_hz=1900.0,
+                    slide_from_freq=(sf * 2.0 if sf is not None else None),
+                    vibrato_hz=4.8,
+                    vibrato_depth=0.0045,
+                    cutoff_hz=2200.0,
                 )
-                mix_into(buf, shadow, int(round(t0 * SAMPLE_RATE)), gain=0.28, pan=0.26)
+                mix_into(buf, hi_voice, int(round(t0 * SAMPLE_RATE)), gain=0.28, pan=0.16)
 
-    # Dark, heavily damped ping-pong delay so echoes fade into shadow
+    # Light, blooming stereo ping-pong delay so notes float softly over the slowing beat
     delayed = ping_pong_delay(
         buf,
-        delay_samples=int(0.46 * SAMPLE_RATE),
-        feedback=0.46,
-        mix=0.38,
-        damp_hz=1650.0,
+        delay_samples=int(0.36 * SAMPLE_RATE),
+        feedback=0.36,
+        mix=0.28,
+        damp_hz=2400.0,
     )
     return _apply_section_automation(delayed, "lead_synth")
 
 
 # ---------------------------------------------------------------------------
-# 5. Synth Layer 2: Eerie Metallic FM / Bandpass Dissonant Stabs
+# 5. Synth Layer 2: Soft Bell / Sine-Pluck Echo (Consonant 5ths & 3rds)
 # ---------------------------------------------------------------------------
 
 
 def _render_pluck_counter() -> np.ndarray:
-    """Render sparse off-kilter metallic FM stabs (minor 2nd & tritone dyads) in drum gaps."""
+    """Render muted bell/sine pluck playing sparse consonant 5ths & 3rds in lead gaps."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
-    num_8beat_blocks = int(math.ceil(max_phi / 8.0))
+    num_phrases = int(math.ceil(max_phi / 16.0))
 
-    # Sparse dissonant dyads in F Phrygian / Locrian:
-    # (beat_offset_in_8, note_pair, pan, duration_s)
-    dyad_sets = (
-        (
-            (2.75, ("F4", "Gb4"), -0.52, 0.36),   # Minor 2nd stab
-            (6.50, ("F4", "B4"), 0.54, 0.44),     # Tritone stab
-        ),
-        (
-            (1.75, ("C5", "Db5"), 0.48, 0.34),    # Minor 2nd high
-            (5.25, ("Gb4", "C5"), -0.50, 0.42),   # Tritone (Gb-C)
-            (7.50, ("F4", "Db5"), 0.40, 0.36),    # Minor 6th
-        ),
+    # Sparse consonant 5ths & 3rds answering in the empty spaces of the 4-bar lead hook:
+    # (beat_offset_in_16, note_name, pan)
+    bell_echoes = (
+        # Gap end of Bar 1 (Fm7: F-Ab-C)
+        (3.5, "F5", 0.42),
+        # Gap end of Bar 2 (Dbmaj7: Db-F-Ab-C)
+        (7.0, "C5", -0.44),
+        (7.5, "Ab4", 0.36),
+        # Gap end of Bar 3 (Bbm7: Bb-Db-F-Ab)
+        (11.5, "F5", -0.40),
+        # Gap end of Bar 4 (Csus4: C-F-G)
+        (15.0, "G4", 0.44),
+        (15.5, "C5", -0.36),
     )
 
-    stab_cache: dict[tuple[tuple[str, ...], float, float], np.ndarray] = {}
-    for blk_idx in range(num_8beat_blocks):
-        blk_phi0 = blk_idx * 8.0
-        t_blk = time_for_phase(blk_phi0)
-        if t_blk >= TOTAL_DURATION_SECONDS:
+    bell_cache: dict[str, np.ndarray] = {}
+    for phrase_idx in range(num_phrases):
+        p_phi0 = phrase_idx * 16.0
+        t_phrase = time_for_phase(p_phi0)
+        if t_phrase >= TOTAL_DURATION_SECONDS:
             break
-        sec_name = section_at_time(t_blk).name
+        sec_name = section_at_time(t_phrase).name
         if sec_name not in (
-            "Dissonant Convergence - Drop 1",
+            "Melodic Convergence - Drop 1",
             "Half-Time Glitch Breakdown",
-            "Climax / Sinking Overdrive",
+            "Climax / Wistful Overdrive",
         ):
             continue
 
-        # In Breakdown, only trigger every second block to preserve eerie spaciousness
-        if sec_name == "Half-Time Glitch Breakdown" and blk_idx % 2 == 1:
-            continue
-
-        stabs = dyad_sets[blk_idx % len(dyad_sets)]
-        fm_idx = 4.8 if sec_name == "Climax / Sinking Overdrive" else 3.8
-        for off, notes, pan, dur_s in stabs:
-            t0 = time_for_phase(blk_phi0 + off)
+        for off, note_name, pan in bell_echoes:
+            t0 = time_for_phase(p_phi0 + off)
             if t0 >= TOTAL_DURATION_SECONDS:
                 continue
-            key = (notes, dur_s, fm_idx)
-            if key not in stab_cache:
-                stab_cache[key] = synth_eerie_stab(
-                    [freq_of(n) for n in notes],
-                    duration=dur_s,
-                    fm_ratio=2.73,
-                    fm_index=fm_idx,
-                )
-            mix_into(buf, stab_cache[key], int(round(t0 * SAMPLE_RATE)), gain=0.82, pan=pan)
+            if note_name not in bell_cache:
+                bell_cache[note_name] = synth_soft_bell_pluck(freq_of(note_name), duration=0.42)
+            mix_into(buf, bell_cache[note_name], int(round(t0 * SAMPLE_RATE)), gain=0.80, pan=pan)
 
     delayed = ping_pong_delay(
         buf,
-        delay_samples=int(0.39 * SAMPLE_RATE),
-        feedback=0.38,
-        mix=0.32,
-        damp_hz=2100.0,
+        delay_samples=int(0.32 * SAMPLE_RATE),
+        feedback=0.34,
+        mix=0.26,
+        damp_hz=2600.0,
     )
     return _apply_section_automation(delayed, "pluck_counter")
 
 
 # ---------------------------------------------------------------------------
-# 6. Synth Layer 3: Brooding Low-Passed Sub-Atmospheric Drone Pad
+# 6. Synth Layer 3: Warm Grounding Minor 7th / Sus4 Pad
 # ---------------------------------------------------------------------------
 
 
 def _render_harmony_pad() -> np.ndarray:
-    """Render brooding dark drone pad shifting tense voicings every ~13.3 seconds."""
+    """Render warm Fm7 -> Dbmaj7 -> Bbm7 -> Csus4 pad locked cleanly to each 4-beat bar."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
-    chord_dur = T_CYCLE * 1.5  # ~13.31 s per chord (within 8-16 s slow harmonic drift)
-    overlap = 2.4              # long dark crossfade between suspended/diminished voicings
-    num_chords = int(math.ceil(TOTAL_DURATION_SECONDS / chord_dur))
+    max_phi = phase_at(TOTAL_DURATION_SECONDS)
+    num_bars = int(math.ceil(max_phi / 4.0))
 
-    pad_cache: dict[tuple[str, float, float], np.ndarray] = {}
-    for idx in range(num_chords):
-        t0 = idx * chord_dur
+    pad_cache: dict[tuple[str, int, bool], np.ndarray] = {}
+    for bar_idx in range(num_bars):
+        t0 = time_for_phase(bar_idx * 4.0)
+        t1 = time_for_phase((bar_idx + 1) * 4.0)
         if t0 >= TOTAL_DURATION_SECONDS:
             break
-        chord_name, note_names = DARK_CHORD_PROGRESSION[idx % len(DARK_CHORD_PROGRESSION)]
-        # Alternate slow opening & closing low-pass filter modulation per chord
-        if idx % 2 == 0:
-            f_start, f_end = 340.0, 780.0
-        else:
-            f_start, f_end = 740.0, 310.0
 
-        cache_key = (chord_name, f_start, f_end)
-        if cache_key not in pad_cache:
-            freqs = [freq_of(n) for n in note_names]
-            pad_cache[cache_key] = synth_dark_drone_pad(
-                freqs,
-                duration=chord_dur + overlap,
+        chord_name, note_names = CHORD_PROGRESSION[bar_idx % len(CHORD_PROGRESSION)]
+        dur = max(0.8, (t1 - t0) + 0.55)  # gentle overlap crossfade between chords
+        dur_bucket = int(round(dur * 20))  # 50 ms quantization for fast cache reuse
+        rising = (bar_idx % 2) == 0
+        key = (chord_name, dur_bucket, rising)
+
+        if key not in pad_cache:
+            f_start, f_end = (520.0, 1280.0) if rising else (1220.0, 500.0)
+            pad_cache[key] = synth_warm_minor_pad(
+                [freq_of(n) for n in note_names],
+                duration=dur_bucket / 20.0,
                 start_cutoff_hz=f_start,
                 end_cutoff_hz=f_end,
             )
-        mix_into(buf, pad_cache[cache_key], int(round(t0 * SAMPLE_RATE)), gain=0.90)
+        mix_into(buf, pad_cache[key], int(round(t0 * SAMPLE_RATE)), gain=0.90)
 
     return _apply_section_automation(buf, "harmony_pad")
 
@@ -675,8 +676,8 @@ def _render_harmony_pad() -> np.ndarray:
 
 def compute_sidechain_envelope(
     kick_track: np.ndarray,
-    duck_depth: float = 0.56,
-    release_ms: float = 135.0,
+    duck_depth: float = 0.52,
+    release_ms: float = 130.0,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
     """Generate a gain envelope from kick transients on bass_drum."""
@@ -753,7 +754,7 @@ def apply_master_bus(
         pad = headroom.shape[0] - gain_curve.shape[0]
         gain_curve = np.concatenate((gain_curve, np.full(pad, comp_gain[-1], dtype=np.float32)))
 
-    glued = soft_clip(headroom * gain_curve[:, np.newaxis], drive=1.32)
+    glued = soft_clip(headroom * gain_curve[:, np.newaxis], drive=1.28)
     target_peak = 10.0 ** (target_dbfs / 20.0)
     peak = float(np.max(np.abs(glued)))
     norm_scale = target_peak / peak if peak > 1e-9 else 1.0
@@ -867,7 +868,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print(
         f"  RISSET GLITCH RENDER COMPLETE  |  "
         f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM Decelerating Risset ({T_CYCLE:.2f}s / {int(CYCLE_BEATS)}-beat cycle)  |  "
-        f"{ROOT_NOTE} Phrygian/Locrian  |  {arrangement_map['duration_formatted']}"
+        f"{ROOT_NOTE} Natural Minor  |  {arrangement_map['duration_formatted']}"
     )
     print("=" * 98)
     print(f"  {'Time':<13} {'Cycles':<9} {'Section':<32} {'Active Tracks'}")
@@ -889,7 +890,7 @@ def render_track(
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 3:30 decelerating Risset Glitch track + arrangement_map.json."""
+    """Render the full 3:30 decelerating wistful Risset Glitch track + map."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not quiet:
@@ -905,25 +906,25 @@ def render_track(
     bass_drum = _render_bass_drum()
 
     if not quiet:
-        print("  [3/6] Drawn-out F1->Gb1 saturated synth bass (synth_bass)...")
+        print("  [3/6] Warm F1->Db1->Bb0->C1 minor synth bass (synth_bass)...")
     synth_bass = _render_synth_bass()
 
     if not quiet:
-        print("  [4/6] Layer 1: Sparse dark warble lead with downward bends (lead_synth)...")
+        print("  [4/6] Layer 1: Gentle wistful F minor lead hook (lead_synth)...")
     lead_synth = _render_lead_synth()
 
     if not quiet:
-        print("  [5/6] Layer 2: Eerie metallic FM m2/tritone stabs (pluck_counter)...")
+        print("  [5/6] Layer 2: Soft muted bell/sine 5ths & 3rds echo (pluck_counter)...")
     pluck_counter = _render_pluck_counter()
 
     if not quiet:
-        print("  [6/6] Layer 3: Brooding low-passed sub-atmospheric drone (harmony_pad)...")
+        print("  [6/6] Layer 3: Warm Fm7/Dbmaj7/Bbm7/Csus4 grounding pad (harmony_pad)...")
     harmony_pad = _render_harmony_pad()
 
     if not quiet:
         print("Applying 8-bit kick sidechain ducking to synth_bass & harmony_pad...")
-    sc_bass = compute_sidechain_envelope(bass_drum, duck_depth=0.56, release_ms=135.0)
-    sc_pad = compute_sidechain_envelope(bass_drum, duck_depth=0.28, release_ms=160.0)
+    sc_bass = compute_sidechain_envelope(bass_drum, duck_depth=0.52, release_ms=130.0)
+    sc_pad = compute_sidechain_envelope(bass_drum, duck_depth=0.22, release_ms=150.0)
     synth_bass *= sc_bass[:, np.newaxis]
     harmony_pad *= sc_pad[:, np.newaxis]
 
@@ -971,7 +972,7 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 3:30 decelerating Risset Glitch procedural track."
+        description="Render the 3:30 decelerating wistful Risset Glitch track."
     )
     parser.add_argument(
         "--stems",

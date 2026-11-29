@@ -119,18 +119,19 @@ def test_decelerating_risset_octave_window_continuity_and_constant_sum():
         assert math.isclose(total_w, 2.0, abs_tol=1e-6)
 
 
-def test_dark_risset_instruments_and_map():
+def test_wistful_risset_instruments_and_map():
     kick = synth.synth_8bit_kick()
     snare = synth.synth_glitch_snare_hat(style="snare", stutter_rate_hz=48.0)
     hat = synth.synth_glitch_snare_hat(style="hat")
-    bass = synth.synth_pwm_bass(config.note_to_freq("F1"), 0.35, slide_to_freq=config.note_to_freq("Gb1"))
-    lead = synth.synth_dark_warble_lead(config.note_to_freq("Gb4"), 0.80, bend_semitones=-1.2)
-    stab = synth.synth_eerie_stab([config.note_to_freq("F4"), config.note_to_freq("B4")], 0.38)
-    drone = synth.synth_dark_drone_pad(
-        [config.note_to_freq("F2"), config.note_to_freq("Gb2"), config.note_to_freq("C3")], 0.90
+    bass = synth.synth_warm_sub_bass(config.note_to_freq("Bb0"), 0.40)
+    lead = synth.synth_wistful_lead(config.note_to_freq("C5"), 0.65, slide_from_freq=config.note_to_freq("Bb4"))
+    bell = synth.synth_soft_bell_pluck(config.note_to_freq("F5"), 0.42)
+    pad = synth.synth_warm_minor_pad(
+        [config.note_to_freq("F2"), config.note_to_freq("C3"), config.note_to_freq("Eb3"), config.note_to_freq("Ab3")],
+        0.90,
     )
 
-    for arr in (kick, snare, hat, bass, lead, stab, drone):
+    for arr in (kick, snare, hat, bass, lead, bell, pad):
         assert arr.dtype == np.float32
         assert arr.size > 0
         assert np.isfinite(arr).all()
@@ -139,7 +140,7 @@ def test_dark_risset_instruments_and_map():
     amap = risset_song.build_arrangement_map()
     assert amap["track_name"] == "risset_glitch"
     assert amap["root_note"] == "F"
-    assert amap["scale"] == "phrygian_locrian"
+    assert amap["scale"] == "natural_minor"
     assert amap["duration_formatted"] == "03:30"
     assert len(amap["sections"]) == 6
     assert len(amap["bars"]) == 210
