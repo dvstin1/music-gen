@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Risset Glitch config & exact analytical decelerating Risset rhythm engine."""
+"""Bird Bath config & exact analytical decelerating Risset rhythm engine."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from config import (
     track_output_dir,
 )
 
-TRACK_ID: str = "risset_glitch"
-TRACK_TITLE: str = "Risset Glitch (Decelerating Wistful Minor)"
+TRACK_ID: str = "bird_bath"
+TRACK_TITLE: str = "Bird Bath (Decelerating Risset)"
 
 # 3 min 30 sec (210 s) continuous composition
 TOTAL_DURATION_SECONDS: float = 210.0

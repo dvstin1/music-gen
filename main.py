@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # copyright 2026 Dustin Massop, License: GPLv2
-"""CLI entrypoint: render and/or launch the Pygame deck for any registered track."""
+"""CLI entrypoint: render, play deck, visualize in retro 3D, or export MP4 video."""
 
 from __future__ import annotations
 
@@ -29,13 +29,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments."""
     track_choices = available_tracks()
     parser = argparse.ArgumentParser(
-        description="Procedural multi-track music generator & Pygame live-looper deck"
+        description="Procedural multi-track music generator, live-looper deck & retro 3D visualizer"
     )
     parser.add_argument(
         "--track",
         choices=track_choices,
         default=DEFAULT_TRACK,
-        help=f"Track to render or play (default: {DEFAULT_TRACK})",
+        help=f"Track to render, play, or visualize (default: {DEFAULT_TRACK})",
     )
     parser.add_argument(
         "--render",
@@ -50,7 +50,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--play",
         action="store_true",
-        help="Launch the Pygame deck without rendering",
+        help="Launch the Pygame live-looper deck without rendering",
+    )
+    parser.add_argument(
+        "--visualize",
+        action="store_true",
+        help="Launch the 960x720 retro 3D Bird Bath live visualizer synced to audio",
+    )
+    parser.add_argument(
+        "--export-video",
+        action="store_true",
+        help="Export a 1280x960 30 FPS retro 3D MP4 video via ffmpeg to output/<track>/<track>.mp4",
     )
     return parser.parse_args(argv)
 
@@ -60,13 +70,26 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     spec = get_track(args.track)
     do_render = args.render or args.stems
+    do_visual = args.visualize or args.export_video
 
     if do_render:
         spec.render_track(export_stems=args.stems)
-        if not args.play:
+        if not (args.play or do_visual):
             return 0
-    elif not args.play and output_is_stale(args.track):
+    elif (not args.play or do_visual) and output_is_stale(args.track):
         spec.render_track()
+
+    if args.export_video:
+        from visualizer_bird_bath import export_video
+
+        ret = export_video(track_name=args.track)
+        if ret != 0 or not (args.visualize or args.play):
+            return ret
+
+    if args.visualize:
+        from visualizer_bird_bath import run_visualizer
+
+        return run_visualizer(track_name=args.track)
 
     from player import run_player
 

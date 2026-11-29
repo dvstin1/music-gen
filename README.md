@@ -1,11 +1,12 @@
 # music-gen
 
-Modular multi-track Python procedural music generator with a shared DSP synthesizer
-and reusable Pygame live-looper playback deck.
+Modular multi-track Python procedural music generator with a shared DSP synthesizer,
+reusable Pygame live-looper playback deck, and retro early-2000s 3D software visualizer
+with `ffmpeg` MP4 export.
 
 ## Tracks
 
-1. **`risset_glitch`** *(default, 3:30 / 210 s, F Natural Minor)* — Deep perpetual-deceleration
+1. **`bird_bath`** *(default, 3:30 / 210 s, F Natural Minor)* — Deep perpetual-deceleration
    **Risset rhythm** (`116 -> 58 BPM` downward exponential curve across 4 octave-spaced layers
    `0.5x`, `1x`, `2x`, `4x` with an inverted constant-energy raised-cosine spectral window),
    dry bit-crushed 8-bit drums & LFSR glitch stutters, warm `F1 -> Db1 -> Bb0 -> C1` sub bass,
@@ -21,49 +22,57 @@ and reusable Pygame live-looper playback deck.
 pip install -r requirements.txt   # numpy, scipy, pygame
 ```
 
+Video export (`--export-video`) requires `ffmpeg` on `PATH`.
 `synth.py` uses `scipy.signal` for Butterworth/biquad filters and automatically falls
 back to an exact vectorized NumPy frequency-domain implementation if SciPy is not installed.
 
 ## CLI
 
 Outputs are routed cleanly to `output/<track_name>/` (`master.wav`, `arrangement_map.json`,
-and optional `stem_*.wav`).
+optional `stem_*.wav`, and `<track_name>.mp4`).
 
 | Command | Effect |
 |---|---|
-| `python3 main.py` | Render `risset_glitch` if missing/stale, then open the Pygame deck |
-| `python3 main.py --track risset_glitch --render` | Render `output/risset_glitch/master.wav` + map and print section table |
+| `python3 main.py` | Render `bird_bath` if missing/stale, then open the live-looper deck |
+| `python3 main.py --track bird_bath --render` | Render `output/bird_bath/master.wav` + map and print section & knob table |
+| `python3 main.py --track bird_bath --visualize` | Open `960x720` retro 3D Bird Bath live preview synced to audio |
+| `python3 main.py --track bird_bath --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/bird_bath/bird_bath.mp4` |
 | `python3 main.py --track sunset --render` | Render `output/sunset/master.wav` + map and print bar table |
 | `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.wav` files |
-| `python3 main.py --track risset_glitch --play` | Launch the Pygame deck directly for `risset_glitch` |
+| `python3 main.py --track bird_bath --play` | Launch the Pygame live-looper deck directly |
 
-Combine `--render --play` (or `--stems --play`) to render and immediately launch the deck.
+Combine flags freely (e.g., `--render --export-video` or `--render --visualize`).
 
-## Deck Keyboard & Mouse Controls
+## Controls
 
+### Live-Looper Deck (`--play` / default)
 | Control | Action |
 |---|---|
 | `Space` | Play / pause |
-| `Left` / `Right` | Jump -4 / +4 timeline units (bars on `sunset`, seconds on `risset_glitch`) |
+| `Left` / `Right` | Jump -4 / +4 timeline units |
 | `Down` / `Up` | Jump -16 / +16 timeline units |
 | Click / drag timeline | Scrub playback directly to any section/timestamp |
 | `R` | Re-render and hot-reload the active track |
 | `Esc` / `Q` | Quit |
 
+### Retro 3D Visualizer (`--visualize`)
+- Native `320x240` flat-shaded 3D software renderer (vertex snapping, directional sun, distance fog, swaying trees/grass, water ripples, 6 independent songbirds with group scatter events, 90-frame reverse-time glitch rewinds with RGB split & scanlines, and 8s `4x3` pixelation intro/outro).
+- Controls: `Space` (play/pause), `Left` / `Right` (seek ±5 s), `Esc` / `Q` (quit).
+
 ## Project Layout
 
 - `config.py` – shared sample rate (`44100`), note/scale helpers, and per-track output paths.
-- `synth.py` – shared DSP utilities (buffers, ADSR, filters, sweeps, bit-crusher, stereo ping-pong delay, stereo chorus/phaser, soft-clip) and instruments for all tracks.
-- `player.py` – reusable `1000x500` Pygame live-looper deck (supports 5- or 6-track matrices, live BPM/cycle/bar readouts, real-time stereo meters, and clickable timelines).
-- `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`).
-- `tracks/__init__.py` – track registry (`sunset`, `risset_glitch`).
+- `synth.py` – shared DSP utilities (filters, sweeps, bit-crusher, ping-pong delay, chorus/phaser, Schroeder stereo reverb swell, drive ramp) and procedural instruments.
+- `player.py` – reusable `1000x500` Pygame live-looper deck.
+- `visualizer_bird_bath.py` – early-2000s `320x240` 3D software renderer, bird simulation, live preview, and `ffmpeg` MP4 exporter.
+- `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`, `--visualize`, `--export-video`).
+- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`).
+- `tracks/bird_bath/` – `config.py` (exact decelerating Risset phase calculus), `song.py` (6-section 3:30 composition).
 - `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
-- `tracks/risset_glitch/` – `config.py` (exact decelerating Risset phase calculus), `song.py` (6-section 3:30 composition).
-- `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py` from the original D Dorian chiptune melody).
+- `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
 
-## Customizing or Adding a Track
+## Tests
 
-- **Edit `risset_glitch`:** tweak `SECTIONS`, `SECTION_TRACK_PLAN`, `CHORD_PROGRESSION`, or melodic phrases in `tracks/risset_glitch/song.py`, or Risset parameters (`BASE_BPM`, `CYCLE_BEATS`) in `tracks/risset_glitch/config.py`.
-- **Edit `sunset`:** tweak loops in `tracks/sunset/patterns.py` or `SECTIONS`/`ARRANGEMENT_GRID` in `tracks/sunset/song.py`.
-- **Add a new track:** create `tracks/<name>/song.py` exposing `render_track(output_dir, export_stems, quiet)` and register it in `tracks/__init__.py`.
-- **Tests:** `pytest tests`
+```bash
+pytest tests
+```

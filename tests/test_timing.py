@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Tests for multi-track registry, sunset, decelerating Risset engine, motifs & synths."""
+"""Tests for multi-track registry, sunset, bird_bath Risset engine, motifs, synths & 3D visualizer."""
 
 from __future__ import annotations
 
@@ -15,21 +15,25 @@ import config  # noqa: E402
 import main as cli_main  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
+from tracks.bird_bath import config as bath_cfg  # noqa: E402
+from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.motifs import upbeat_chiptune_lead  # noqa: E402
-from tracks.risset_glitch import config as risset_cfg  # noqa: E402
-from tracks.risset_glitch import song as risset_song  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
+import visualizer_bird_bath as vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "risset_glitch"}
-    assert DEFAULT_TRACK == "risset_glitch"
+    assert set(available_tracks()) == {"sunset", "bird_bath"}
+    assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
-    assert get_track("risset_glitch").name == "risset_glitch"
+    assert get_track("bird_bath").name == "bird_bath"
     args = cli_main.parse_args([])
-    assert args.track == "risset_glitch"
+    assert args.track == "bird_bath"
+    args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
+    assert args_vis.visualize is True
+    assert args_vis.export_video is True
     args_sunset = cli_main.parse_args(["--track", "sunset", "--render"])
     assert args_sunset.track == "sunset"
     assert args_sunset.render is True
@@ -41,7 +45,6 @@ def test_archived_upbeat_motif_integrity():
     assert len(upbeat_chiptune_lead.LEAD_MELODY_A) >= 10
     assert len(upbeat_chiptune_lead.LEAD_MELODY_B) >= 10
     assert len(upbeat_chiptune_lead.COUNTER_PLUCK_PATTERN) == 6
-    # Verify all archived note names resolve cleanly to valid frequencies
     for phrase in (
         upbeat_chiptune_lead.LEAD_MELODY_A,
         upbeat_chiptune_lead.LEAD_MELODY_B,
@@ -81,47 +84,41 @@ def test_sunset_sample_constants_and_patterns():
 
 
 def test_decelerating_risset_phase_integral_and_inverse():
-    # Tempo must strictly decelerate from 116 -> 58 BPM (exact 2:1 octave span) per cycle
-    assert math.isclose(risset_cfg.bpm_at(0.0), 116.0, rel_tol=1e-9)
+    assert math.isclose(bath_cfg.bpm_at(0.0), 116.0, rel_tol=1e-9)
     assert math.isclose(
-        risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.5), 116.0 / math.sqrt(2.0), rel_tol=1e-6
+        bath_cfg.bpm_at(bath_cfg.T_CYCLE * 0.5), 116.0 / math.sqrt(2.0), rel_tol=1e-6
     )
-    assert math.isclose(risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.9999), 58.0, rel_tol=1e-3)
+    assert math.isclose(bath_cfg.bpm_at(bath_cfg.T_CYCLE * 0.9999), 58.0, rel_tol=1e-3)
 
-    # Analytical phase integral must match numerical integration of BPM(tau)/60
-    t_grid = np.linspace(0.0, risset_cfg.T_CYCLE * 2.5, 25000)
-    rates = np.array([risset_cfg.bpm_at(float(t)) / 60.0 for t in t_grid])
+    t_grid = np.linspace(0.0, bath_cfg.T_CYCLE * 2.5, 25000)
+    rates = np.array([bath_cfg.bpm_at(float(t)) / 60.0 for t in t_grid])
     num_phi = float(np.trapezoid(rates, t_grid))
-    ana_phi = risset_cfg.phase_at(float(t_grid[-1]))
+    ana_phi = bath_cfg.phase_at(float(t_grid[-1]))
     assert math.isclose(ana_phi, num_phi, rel_tol=1e-4)
 
-    # Exact inverse t(phi(t)) == t across cycle wraps
-    for t_val in (0.0, 1.5, risset_cfg.T_CYCLE * 0.5, risset_cfg.T_CYCLE, 42.3, 180.7):
-        phi = risset_cfg.phase_at(t_val)
-        assert math.isclose(risset_cfg.time_for_phase(phi), t_val, abs_tol=1e-6)
+    for t_val in (0.0, 1.5, bath_cfg.T_CYCLE * 0.5, bath_cfg.T_CYCLE, 42.3, 180.7):
+        phi = bath_cfg.phase_at(t_val)
+        assert math.isclose(bath_cfg.time_for_phase(phi), t_val, abs_tol=1e-6)
 
 
 def test_decelerating_risset_octave_window_continuity_and_constant_sum():
-    # Inverted raised-cosine window: 4x (m=2) enters at 0.0 when u=0,
-    # 0.5x (m=-1) exits at 0.0 when u=1, downward handoff W(m, 1) == W(m-1, 0),
-    # and sum across all 4 layers is identically 2.0.
-    assert math.isclose(risset_cfg.risset_octave_weight(2, 0.0), 0.0, abs_tol=1e-9)
-    assert math.isclose(risset_cfg.risset_octave_weight(-1, 1.0), 0.0, abs_tol=1e-9)
+    assert math.isclose(bath_cfg.risset_octave_weight(2, 0.0), 0.0, abs_tol=1e-9)
+    assert math.isclose(bath_cfg.risset_octave_weight(-1, 1.0), 0.0, abs_tol=1e-9)
     for m in (2, 1, 0):
         assert math.isclose(
-            risset_cfg.risset_octave_weight(m, 1.0 - 1e-9),
-            risset_cfg.risset_octave_weight(m - 1, 0.0),
+            bath_cfg.risset_octave_weight(m, 1.0 - 1e-9),
+            bath_cfg.risset_octave_weight(m - 1, 0.0),
             abs_tol=1e-6,
         )
     for u in np.linspace(0.0, 0.999, 25):
         total_w = sum(
-            risset_cfg.risset_octave_weight(m, float(u))
-            for m in risset_cfg.RISSET_OCTAVE_INDICES
+            bath_cfg.risset_octave_weight(m, float(u))
+            for m in bath_cfg.RISSET_OCTAVE_INDICES
         )
         assert math.isclose(total_w, 2.0, abs_tol=1e-6)
 
 
-def test_wistful_risset_instruments_and_map():
+def test_bird_bath_instruments_and_map():
     kick = synth.synth_8bit_kick()
     snare = synth.synth_glitch_snare_hat(style="snare", stutter_rate_hz=48.0)
     hat = synth.synth_glitch_snare_hat(style="hat")
@@ -139,14 +136,14 @@ def test_wistful_risset_instruments_and_map():
         assert np.isfinite(arr).all()
         assert float(np.max(np.abs(arr))) > 0.01
 
-    amap = risset_song.build_arrangement_map()
-    assert amap["track_name"] == "risset_glitch"
+    amap = bath_song.build_arrangement_map()
+    assert amap["track_name"] == "bird_bath"
     assert amap["root_note"] == "F"
     assert amap["scale"] == "natural_minor"
     assert amap["duration_formatted"] == "03:30"
     assert len(amap["sections"]) == 6
     assert len(amap["bars"]) == 210
-    assert amap["tracks"] == list(risset_cfg.TRACK_NAMES)
+    assert amap["tracks"] == list(bath_cfg.TRACK_NAMES)
     assert len(amap["knob_automations"]) == 5
 
 
@@ -167,3 +164,22 @@ def test_knob_automation_processors():
     dr_out = synth.drive_ramp(tone, dr_curve, sample_rate=sr)
     assert dr_out.shape == tone.shape and np.isfinite(dr_out).all()
     assert float(np.max(np.abs(dr_out))) < 1.0
+
+
+def test_visualizer_mosaic_and_scene_mesh():
+    # Intro ramps 4x3 -> 160x120 over 0..8s, native 320x240 in middle, reverses to 4x3 at end
+    assert vis.mosaic_resolution_at(0.1, 210.0) == (4, 3)
+    assert vis.mosaic_resolution_at(7.8, 210.0) == (160, 120)
+    assert vis.mosaic_resolution_at(30.0, 210.0) is None
+    assert vis.mosaic_resolution_at(202.2, 210.0) == (160, 120)
+    assert vis.mosaic_resolution_at(209.9, 210.0) == (4, 3)
+
+    mesh = vis.build_nature_scene()
+    assert mesh.verts.ndim == 2 and mesh.verts.shape[1] == 3
+    assert mesh.faces.shape[0] > 150
+    assert np.any(mesh.is_water)
+    assert np.any(mesh.is_ground)
+    assert np.any(mesh.sway_w > 0.0)
+
+    bv, bf, bc = vis.build_bird_geometry(np.array([1.0, 1.8, 0.0], dtype=np.float32), 0.5, 0.1, 0.4, 0.2)
+    assert bv.shape[1] == 3 and bf.shape[0] == bc.shape[0] == 20

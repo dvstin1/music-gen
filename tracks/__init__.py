@@ -9,7 +9,7 @@ from pathlib import Path
 
 from config import PROJECT_ROOT, track_output_dir
 
-DEFAULT_TRACK: str = "risset_glitch"
+DEFAULT_TRACK: str = "bird_bath"
 
 
 @dataclass(frozen=True)
@@ -50,13 +50,13 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "sunset" / "song.py",
         ),
     ),
-    "risset_glitch": TrackSpec(
-        name="risset_glitch",
-        title="Risset Glitch (Perpetual Deceleration)",
-        module_path="tracks.risset_glitch.song",
+    "bird_bath": TrackSpec(
+        name="bird_bath",
+        title="Bird Bath (Decelerating Risset)",
+        module_path="tracks.bird_bath.song",
         source_files=(
-            _TRACKS_DIR / "risset_glitch" / "config.py",
-            _TRACKS_DIR / "risset_glitch" / "song.py",
+            _TRACKS_DIR / "bird_bath" / "config.py",
+            _TRACKS_DIR / "bird_bath" / "song.py",
         ),
     ),
 }

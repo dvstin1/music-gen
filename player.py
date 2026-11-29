@@ -165,7 +165,7 @@ def _load_track_assets(track_name: str) -> tuple[dict, np.ndarray, list[int]]:
     return amap, audio, starts
 
 
-def run_player(track_name: str = "risset_glitch") -> int:
+def run_player(track_name: str = "bird_bath") -> int:
     """Launch the Pygame deck for the specified track. Returns a process exit code."""
     import pygame  # imported lazily so rendering works without a display
 
@@ -381,5 +381,5 @@ def run_player(track_name: str = "risset_glitch") -> int:
 
 
 if __name__ == "__main__":
-    arg_track = sys.argv[1] if len(sys.argv) > 1 else "risset_glitch"
+    arg_track = sys.argv[1] if len(sys.argv) > 1 else "bird_bath"
     sys.exit(run_player(arg_track))

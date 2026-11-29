@@ -31,7 +31,7 @@ from synth import (
     synth_warm_sub_bass,
     synth_wistful_lead,
 )
-from tracks.risset_glitch.config import (
+from tracks.bird_bath.config import (
     ARRANGEMENT_MAP_PATH,
     BPM_HIGH,
     BPM_LOW,
@@ -1045,7 +1045,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 108)
     print(
-        f"  RISSET GLITCH RENDER COMPLETE  |  "
+        f"  BIRD BATH RENDER COMPLETE  |  "
         f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM Deep Decelerating Risset ({T_CYCLE:.2f}s / {int(CYCLE_BEATS)}-beat cycle)  |  "
         f"{ROOT_NOTE} Natural Minor  |  {arrangement_map['duration_formatted']}"
     )
@@ -1158,18 +1158,18 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 3:30 deep decelerating Risset Glitch track."
+        description="Render the 3:30 Bird Bath decelerating Risset track."
     )
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export individual stem WAVs (output/risset_glitch/stem_*.wav).",
+        help="Also export individual stem WAVs (output/bird_bath/stem_*.wav).",
     )
     return parser.parse_args()
 
 
 def main() -> None:
-    """CLI entrypoint when running tracks/risset_glitch/song.py directly."""
+    """CLI entrypoint when running tracks/bird_bath/song.py directly."""
     args = _parse_args()
     render_track(output_dir=OUTPUT_DIR, export_stems=args.stems, quiet=False)
 
