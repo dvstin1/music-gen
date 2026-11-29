@@ -1496,3 +1496,242 @@ def synth_warm_sub_bass(
         sample_rate=sample_rate,
     )
     return (soft_clip(filtered * env, drive=1.35) * np.float32(0.92)).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Live-Looper Knob-Turn Automation FX (HPF Sweep, Stereo Reverb Swell, Drive Ramp)
+# ---------------------------------------------------------------------------
+
+
+def highpass_sweep(
+    audio: np.ndarray,
+    cutoff_curve: np.ndarray,
+    order: int = 3,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply a time-varying Butterworth high-pass filter following cutoff_curve (Hz per sample)."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.copy()
+
+    nyquist = 0.5 * sample_rate
+    cutoffs = np.clip(np.asarray(cutoff_curve, dtype=np.float64), 25.0, nyquist * 0.92)
+    if cutoffs.shape[0] != n:
+        cutoffs = np.interp(
+            np.linspace(0.0, 1.0, n),
+            np.linspace(0.0, 1.0, cutoffs.shape[0]),
+            cutoffs,
+        )
+
+    if scipy_signal is not None:
+        chunk_size = 512
+        out = np.empty_like(arr, dtype=np.float32)
+        num_chunks = max(1, (n + chunk_size - 1) // chunk_size)
+        zi = None
+        for idx in range(num_chunks):
+            s0 = idx * chunk_size
+            s1 = min(n, s0 + chunk_size)
+            fc = float(cutoffs[(s0 + s1) // 2])
+            sos = scipy_signal.butter(order, fc / nyquist, btype="high", output="sos")
+            if zi is None:
+                if arr.ndim == 2:
+                    zi = np.zeros((sos.shape[0], 2, arr.shape[1]), dtype=np.float64)
+                else:
+                    zi = np.zeros((sos.shape[0], 2), dtype=np.float64)
+            filtered, zi = scipy_signal.sosfilt(sos, arr[s0:s1], axis=0, zi=zi)
+            out[s0:s1] = filtered.astype(np.float32)
+        return out
+
+    # Vectorized 50% overlap-add Hann-windowed FFT high-pass sweep (click-free)
+    frame_size = 2048 if n >= 4096 else 512
+    hop = frame_size // 2
+    n_fft = frame_size * 2
+    window = (
+        0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(frame_size) / float(frame_size)))
+    ).astype(np.float64)
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+
+    pad_left = hop
+    pad_right = frame_size
+    if arr.ndim == 1:
+        padded = np.pad(arr.astype(np.float64), (pad_left, pad_right))
+        out_acc = np.zeros(padded.shape[0] + frame_size, dtype=np.float64)
+    else:
+        padded = np.pad(arr.astype(np.float64), ((pad_left, pad_right), (0, 0)))
+        out_acc = np.zeros((padded.shape[0] + frame_size, arr.shape[1]), dtype=np.float64)
+
+    num_frames = (padded.shape[0] - frame_size) // hop + 1
+    for frame_idx in range(num_frames):
+        pos = frame_idx * hop
+        center = int(np.clip(pos + hop - pad_left, 0, n - 1))
+        fc = float(cutoffs[center])
+        h_resp = _butter_freq_response(freqs, fc, order, "high", sample_rate)
+
+        if arr.ndim == 1:
+            chunk = padded[pos : pos + frame_size] * window
+            filt = np.fft.irfft(np.fft.rfft(chunk, n=n_fft) * h_resp, n=n_fft)
+            out_acc[pos : pos + n_fft] += filt
+        else:
+            chunk = padded[pos : pos + frame_size] * window[:, np.newaxis]
+            filt = np.fft.irfft(
+                np.fft.rfft(chunk, n=n_fft, axis=0) * h_resp[:, np.newaxis],
+                n=n_fft,
+                axis=0,
+            )
+            out_acc[pos : pos + n_fft] += filt
+
+    return out_acc[pad_left : pad_left + n].astype(np.float32)
+
+
+def _schroeder_reverb_channel(
+    mono: np.ndarray,
+    comb_delays_ms: tuple[float, ...],
+    allpass_delays_ms: tuple[float, ...],
+    feedback: float,
+    damp: float,
+    sample_rate: int,
+) -> np.ndarray:
+    """Apply parallel low-pass-damped comb bank + series allpass diffusers via exact FFT."""
+    n = mono.shape[0]
+    if n == 0:
+        return mono.astype(np.float32)
+
+    # Zero-pad enough for ~3.5 s natural reverb tail without circular wrap-around
+    tail_pad = int(3.5 * sample_rate)
+    n_fft = 1 << int(math.ceil(math.log2(n + tail_pad)))
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+    omega = 2.0 * np.pi * freqs / float(sample_rate)
+    z_inv = np.exp(-1j * omega)
+
+    # 1-pole low-pass damping inside comb feedback loops
+    d = float(np.clip(damp, 0.05, 0.85))
+    h_damp = (1.0 - d) / (1.0 - d * z_inv)
+
+    # 4 parallel damped comb filters
+    h_comb_sum = np.zeros_like(z_inv, dtype=np.complex128)
+    g_comb = float(np.clip(feedback, 0.2, 0.88))
+    for delay_ms in comb_delays_ms:
+        d_samp = max(16, int(round(delay_ms * 0.001 * sample_rate)))
+        z_d = np.exp(-1j * omega * d_samp)
+        h_comb_sum += 1.0 / (1.0 - g_comb * h_damp * z_d)
+    h_total = h_comb_sum / float(len(comb_delays_ms))
+
+    # 2 series Schroeder allpass diffusers (unity magnitude, lush phase dispersion)
+    g_ap = 0.62
+    for ap_ms in allpass_delays_ms:
+        d_ap = max(8, int(round(ap_ms * 0.001 * sample_rate)))
+        z_ap = np.exp(-1j * omega * d_ap)
+        h_total *= (-g_ap + z_ap) / (1.0 - g_ap * z_ap)
+
+    spec = np.fft.rfft(mono.astype(np.float64), n=n_fft)
+    wet = np.fft.irfft(spec * h_total, n=n_fft)[:n]
+    return wet.astype(np.float32)
+
+
+def stereo_reverb_swell(
+    audio: np.ndarray,
+    wet_curve: np.ndarray | float = 0.25,
+    feedback: float = 0.80,
+    damp: float = 0.42,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Lush stereo parallel-comb + allpass reverb with continuous wet/dry knob automation."""
+    stereo = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+    n = stereo.shape[0]
+    if n == 0:
+        return stereo.copy()
+
+    # Cross-fed stereo input with slightly offset mutually prime L/R comb & allpass times
+    feed_l = 0.72 * stereo[:, 0] + 0.28 * stereo[:, 1]
+    feed_r = 0.72 * stereo[:, 1] + 0.28 * stereo[:, 0]
+
+    wet_l = _schroeder_reverb_channel(
+        feed_l,
+        comb_delays_ms=(29.7, 37.1, 41.1, 43.7),
+        allpass_delays_ms=(5.0, 1.7),
+        feedback=feedback,
+        damp=damp,
+        sample_rate=sample_rate,
+    )
+    wet_r = _schroeder_reverb_channel(
+        feed_r,
+        comb_delays_ms=(31.3, 38.9, 42.7, 45.7),
+        allpass_delays_ms=(5.4, 1.9),
+        feedback=feedback,
+        damp=damp,
+        sample_rate=sample_rate,
+    )
+
+    wet = np.stack((wet_l, wet_r), axis=1)
+    # Remove sub-rumble below 140 Hz from reverb tail so low-end stays tight
+    wet = highpass_filter(wet, 140.0, order=2, sample_rate=sample_rate)
+    # Normalize wet bus energy gently to prevent build-up clipping on high wet swells
+    dry_rms = float(np.sqrt(np.mean(stereo * stereo) + 1e-9))
+    wet_rms = float(np.sqrt(np.mean(wet * wet) + 1e-9))
+    if wet_rms > 1e-5 and dry_rms > 1e-5:
+        wet *= np.float32(min(1.0, (dry_rms / wet_rms) * 0.92))
+
+    if isinstance(wet_curve, (int, float)):
+        w = np.full(n, float(np.clip(wet_curve, 0.0, 1.0)), dtype=np.float32)
+    else:
+        w_arr = np.clip(np.asarray(wet_curve, dtype=np.float32), 0.0, 1.0)
+        if w_arr.shape[0] != n:
+            w = np.interp(
+                np.linspace(0.0, 1.0, n),
+                np.linspace(0.0, 1.0, w_arr.shape[0]),
+                w_arr,
+            ).astype(np.float32)
+        else:
+            w = w_arr
+
+    # Equal-power-like dry/wet blend for smooth headroom during large ambient swells
+    dry_gain = np.sqrt(np.clip(1.0 - 0.55 * w, 0.15, 1.0)).astype(np.float32)
+    wet_gain = w
+    out = stereo * dry_gain[:, np.newaxis] + wet * wet_gain[:, np.newaxis]
+    return out.astype(np.float32)
+
+
+def drive_ramp(
+    audio: np.ndarray,
+    drive_curve: np.ndarray,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Continuously ramp tanh saturation drive with automatic RMS gain compensation."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.copy()
+
+    drives = np.clip(np.asarray(drive_curve, dtype=np.float32), 0.5, 6.0)
+    if drives.shape[0] != n:
+        drives = np.interp(
+            np.linspace(0.0, 1.0, n),
+            np.linspace(0.0, 1.0, drives.shape[0]),
+            drives,
+        ).astype(np.float32)
+
+    d_col = drives[:, np.newaxis] if arr.ndim == 2 else drives
+    driven = np.tanh(arr * d_col) / np.tanh(d_col)
+
+    # Smooth block-wise RMS auto-gain compensation so perceived loudness stays controlled
+    # while warm harmonic grit rises smoothly across the drive ramp
+    block = max(128, int(0.025 * sample_rate))
+    num_blocks = max(1, (n + block - 1) // block)
+    comp_blocks = np.ones(num_blocks, dtype=np.float32)
+    for b_idx in range(num_blocks):
+        s0 = b_idx * block
+        s1 = min(n, s0 + block)
+        rms_in = float(np.sqrt(np.mean(arr[s0:s1] * arr[s0:s1]) + 1e-10))
+        rms_out = float(np.sqrt(np.mean(driven[s0:s1] * driven[s0:s1]) + 1e-10))
+        if rms_in > 1e-4 and rms_out > 1e-4:
+            # Allow a gentle +1.2 dB warmth lift at peak drive while keeping headroom clean
+            d_mid = float(drives[(s0 + s1) // 2])
+            presence_lift = 1.0 + 0.06 * max(0.0, d_mid - 1.0)
+            comp_blocks[b_idx] = min(1.15, (rms_in / rms_out) * presence_lift)
+
+    # Smooth the compensation curve across sample indices to prevent zipper noise
+    centers = np.linspace(0.0, float(n - 1), num_blocks)
+    comp_curve = np.interp(np.arange(n, dtype=np.float64), centers, comp_blocks).astype(np.float32)
+    comp_col = comp_curve[:, np.newaxis] if arr.ndim == 2 else comp_curve
+    return (driven * comp_col).astype(np.float32)

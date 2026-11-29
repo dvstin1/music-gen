@@ -24,11 +24,12 @@ TOTAL_DURATION_SECONDS: float = 210.0
 TOTAL_SAMPLES: int = int(round(TOTAL_DURATION_SECONDS * SAMPLE_RATE))
 
 # Decelerating Risset curve: BPM(t) = BPM_HIGH * 2^(-((t % T_CYCLE) / T_CYCLE))
-# Ramps smoothly downward from 150 BPM -> 75 BPM per cycle, then wraps seamlessly.
-# CYCLE_BEATS = 16 gives T_CYCLE = 16 * 120 * ln(2) / 150 ~= 8.8723 s, so all
-# 4 octave layers (0.5x, 1x, 2x, 4x) complete exact integer bar counts (2, 4, 8, 16).
-BPM_HIGH: float = 150.0
-BPM_LOW: float = 75.0
+# Dips deeply down to a heavy, syrupy 58 BPM floor per cycle while preserving
+# an exact 2:1 octave ratio (116 -> 58 BPM on 1x; 232 -> 116 BPM on 2x passing
+# right through 145 BPM; 464 -> 232 on 4x; 58 -> 29 on 0.5x) so all 4 octave
+# streams hand off with zero tempo jump and exact integer bar counts (2, 4, 8, 16).
+BPM_HIGH: float = 116.0
+BPM_LOW: float = 58.0
 CYCLE_BEATS: float = 16.0
 T_CYCLE: float = (CYCLE_BEATS * 120.0 * math.log(2.0)) / BPM_HIGH
 TOTAL_CYCLES: int = int(math.ceil(TOTAL_DURATION_SECONDS / T_CYCLE))
@@ -68,7 +69,7 @@ def cycle_progress(t_sec: float) -> tuple[int, float]:
 
 
 def bpm_at(t_sec: float) -> float:
-    """Return instantaneous decelerating tempo BPM(t) = 150 * 2^(-((t % T_CYCLE) / T_CYCLE))."""
+    """Return instantaneous decelerating tempo BPM(t) = BPM_HIGH * 2^(-((t % T_CYCLE) / T_CYCLE))."""
     _, u = cycle_progress(t_sec)
     return BPM_HIGH * (2.0 ** (-u))
 

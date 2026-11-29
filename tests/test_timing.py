@@ -81,10 +81,12 @@ def test_sunset_sample_constants_and_patterns():
 
 
 def test_decelerating_risset_phase_integral_and_inverse():
-    # Tempo must strictly decelerate from 150 -> 75 BPM within each cycle
-    assert math.isclose(risset_cfg.bpm_at(0.0), 150.0, rel_tol=1e-9)
-    assert math.isclose(risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.5), 150.0 / math.sqrt(2.0), rel_tol=1e-6)
-    assert risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.999) < 75.5
+    # Tempo must strictly decelerate from 116 -> 58 BPM (exact 2:1 octave span) per cycle
+    assert math.isclose(risset_cfg.bpm_at(0.0), 116.0, rel_tol=1e-9)
+    assert math.isclose(
+        risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.5), 116.0 / math.sqrt(2.0), rel_tol=1e-6
+    )
+    assert math.isclose(risset_cfg.bpm_at(risset_cfg.T_CYCLE * 0.9999), 58.0, rel_tol=1e-3)
 
     # Analytical phase integral must match numerical integration of BPM(tau)/60
     t_grid = np.linspace(0.0, risset_cfg.T_CYCLE * 2.5, 25000)
@@ -145,3 +147,23 @@ def test_wistful_risset_instruments_and_map():
     assert len(amap["sections"]) == 6
     assert len(amap["bars"]) == 210
     assert amap["tracks"] == list(risset_cfg.TRACK_NAMES)
+    assert len(amap["knob_automations"]) == 5
+
+
+def test_knob_automation_processors():
+    sr = config.SAMPLE_RATE
+    t = np.arange(int(0.6 * sr), dtype=np.float32) / float(sr)
+    tone = synth.to_stereo(0.35 * np.sin(2.0 * np.pi * 220.0 * t) + 0.15 * np.sin(2.0 * np.pi * 1200.0 * t))
+
+    hp_curve = np.geomspace(120.0, 1500.0, tone.shape[0])
+    hp_out = synth.highpass_sweep(tone, hp_curve, order=3, sample_rate=sr)
+    assert hp_out.shape == tone.shape and np.isfinite(hp_out).all()
+
+    wet_curve = np.linspace(0.15, 0.65, tone.shape[0], dtype=np.float32)
+    rv_out = synth.stereo_reverb_swell(tone, wet_curve=wet_curve, sample_rate=sr)
+    assert rv_out.shape == tone.shape and np.isfinite(rv_out).all()
+
+    dr_curve = np.linspace(1.0, 3.2, tone.shape[0], dtype=np.float32)
+    dr_out = synth.drive_ramp(tone, dr_curve, sample_rate=sr)
+    assert dr_out.shape == tone.shape and np.isfinite(dr_out).all()
+    assert float(np.max(np.abs(dr_out))) < 1.0
