@@ -2156,3 +2156,164 @@ def synth_chill_lead(
         sample_rate=sample_rate,
     )
     return (soft_clip(smooth * env, drive=1.18) * np.float32(0.76)).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Swappable Polyphonic Chord Textures (Analog Strings, Marimba/Xylo, 80s Poly)
+# ---------------------------------------------------------------------------
+
+
+def synth_analog_strings(
+    freqs: tuple[float, ...] | list[float],
+    duration: float,
+    cutoff_hz: float = 2000.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """4-voice detuned sawtooth string ensemble with 110ms attack, 250ms release & chorus."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    stereo = make_stereo_buffer(n)
+
+    if not freqs:
+        return stereo
+
+    detune_ratios = (0.994, 0.9982, 1.0018, 1.006)
+    voice_pans = (-0.62, -0.22, 0.22, 0.62)
+    norm = 0.44 / math.sqrt(float(len(freqs)))
+
+    for note_idx, freq in enumerate(freqs):
+        f_base = float(freq)
+        for v_idx, (ratio, pan) in enumerate(zip(detune_ratios, voice_pans)):
+            # Distinct initial phase per oscillator avoids transient DC/phase spikes
+            phase_off = (note_idx * 0.29 + v_idx * 0.23) % 1.0
+            frac = (f_base * ratio * t + phase_off) % 1.0
+            saw = (2.0 * frac - 1.0).astype(np.float32)
+            mix_into(stereo, saw, 0, gain=norm * 0.30, pan=pan)
+
+    warm = lowpass_filter(stereo, cutoff_hz=cutoff_hz, order=3, sample_rate=sample_rate)
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.110, duration * 0.25),
+        decay_s=min(0.22, duration * 0.20),
+        sustain=0.82,
+        release_s=min(0.250, duration * 0.30),
+        sample_rate=sample_rate,
+    )
+    shaped = warm * env[:, np.newaxis]
+    chorused = effect_stereo_chorus(shaped, rate=0.55, depth_ms=3.8, mix=0.48, sample_rate=sample_rate)
+    return (soft_clip(chorused, drive=1.15) * np.float32(0.84)).astype(np.float32)
+
+
+def synth_marimba_xylophone(
+    freq: float,
+    duration: float = 0.45,
+    brightness: float = 0.35,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Percussive wooden mallet pluck: sine fundamental, 4:1/3:1 overtones & 4ms mallet knock."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    br = float(np.clip(brightness, 0.0, 1.0))
+
+    # Warm sine fundamental with 280 ms exponential decay
+    fund = np.sin(2.0 * np.pi * freq * t) * np.exp(-t / 0.280)
+    # Tuned 4:1 marimba overtone + 3:1 xylophone harmonic blended by brightness
+    overtone_4 = np.sin(2.0 * np.pi * (freq * 4.0) * t) * np.exp(-t / 0.055) * (0.28 + 0.22 * (1.0 - br))
+    overtone_3 = np.sin(2.0 * np.pi * (freq * 3.0) * t) * np.exp(-t / 0.042) * (0.12 + 0.34 * br)
+
+    # Crisp 4 ms wooden mallet transient knock
+    rng = np.random.default_rng(int(round(freq * 10)) & 0xFFFF)
+    mallet_noise = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32),
+        max(600.0, min(2200.0, freq * 2.0)),
+        min(7500.0, max(2800.0, freq * 6.0)),
+        order=2,
+        sample_rate=sample_rate,
+    )
+    mallet_env = np.exp(-t / 0.004).astype(np.float32)
+    wood_tap = (np.sin(2.0 * np.pi * (freq * 2.55) * t) * np.exp(-t / 0.0045)).astype(np.float32)
+
+    combined = (
+        (fund + overtone_4 + overtone_3).astype(np.float32)
+        + mallet_noise * mallet_env * np.float32(0.32 + 0.25 * br)
+        + wood_tap * np.float32(0.18)
+    )
+    attack = np.minimum(1.0, t / 0.0012).astype(np.float32)
+    fade = min(n, int(0.015 * sample_rate))
+    if fade > 0:
+        attack[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+
+    return (soft_clip(combined * attack, drive=1.18) * np.float32(0.78)).astype(np.float32)
+
+
+def synth_80s_polysynth(
+    freqs: tuple[float, ...] | list[float],
+    duration: float,
+    velocity: float = 0.88,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Classic Juno/Oberheim PWM + sub-osc polysynth with velocity LP filter bloom & chorus."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    stereo = make_stereo_buffer(n)
+
+    if not freqs:
+        return stereo
+
+    vel = float(np.clip(velocity, 0.2, 1.0))
+    norm = 0.46 / math.sqrt(float(len(freqs)))
+    sorted_freqs = sorted(float(f) for f in freqs)
+
+    for idx, f in enumerate(sorted_freqs):
+        pan = -0.34 + 0.68 * (idx / max(1.0, float(len(sorted_freqs) - 1)))
+        # Animated Juno-style PWM LFO + subtle Oberheim detuned companion
+        pw = 0.36 + 0.14 * np.sin(2.0 * np.pi * (0.48 + 0.04 * idx) * t + idx * 1.1)
+        frac_a = (f * t + idx * 0.17) % 1.0
+        frac_b = (f * 1.0038 * t + idx * 0.41) % 1.0
+        pwm_a = np.where(frac_a < pw, 1.0, -1.0)
+        saw_b = 2.0 * frac_b - 1.0
+        voice = 0.56 * pwm_a + 0.34 * saw_b
+        # Add classic octave-down sub-oscillator on bottom two chord tones for lush weight
+        if idx < 2:
+            sub_sq = np.where(((0.5 * f * t) % 1.0) < 0.5, 1.0, -1.0)
+            voice = voice + 0.26 * sub_sq
+        mix_into(stereo, voice.astype(np.float32), 0, gain=norm * 0.55, pan=pan)
+
+    # Velocity-sensitive brassy low-pass filter bloom settling into warm pad sustain
+    bloom_len = min(n, int(0.32 * sample_rate))
+    peak_hz = 1350.0 + 2650.0 * vel
+    sustain_hz = 780.0 + 480.0 * vel
+
+    # Smooth filter envelope: fast warm bloom across onset, settling gently to sustain_hz
+    bloom_seg = lowpass_sweep(
+        stereo[:bloom_len], start_hz=peak_hz, end_hz=sustain_hz, order=3, sample_rate=sample_rate
+    )
+    if n > bloom_len:
+        tail_seg = lowpass_filter(
+            stereo[bloom_len:], cutoff_hz=sustain_hz, order=3, sample_rate=sample_rate
+        )
+        # 12 ms seamless crossfade at bloom->sustain boundary
+        xf = min(bloom_len // 4, n - bloom_len, int(0.012 * sample_rate))
+        filtered = np.concatenate((bloom_seg, tail_seg), axis=0)
+        if xf > 1:
+            overlap_ref = lowpass_filter(
+                stereo[bloom_len - xf : bloom_len], cutoff_hz=sustain_hz, order=3, sample_rate=sample_rate
+            )
+            w = np.linspace(0.0, 1.0, xf, dtype=np.float32)[:, np.newaxis]
+            filtered[bloom_len - xf : bloom_len] = (
+                filtered[bloom_len - xf : bloom_len] * (1.0 - w) + overlap_ref * w
+            )
+    else:
+        filtered = bloom_seg
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.022, duration * 0.12),
+        decay_s=min(0.30, duration * 0.28),
+        sustain=0.76,
+        release_s=min(0.22, duration * 0.24),
+        sample_rate=sample_rate,
+    )
+    shaped = filtered * env[:, np.newaxis] * np.float32(0.75 + 0.25 * vel)
+    chorused = effect_stereo_chorus(shaped, rate=0.62, depth_ms=3.5, mix=0.45, sample_rate=sample_rate)
+    return (soft_clip(chorused, drive=1.22) * np.float32(0.84)).astype(np.float32)

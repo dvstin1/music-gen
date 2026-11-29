@@ -25,6 +25,7 @@ from tracks.chill_groove.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
+    CHORD_STYLE,
     MASTER_WAV_PATH,
     OUTPUT_DIR,
     ROOT_NOTE,
@@ -38,13 +39,16 @@ from tracks.chill_groove.config import (
     TRACK_ID,
     TRACK_NAMES,
     TRACK_TITLE,
+    VALID_CHORD_STYLES,
     bar_to_sample,
     bar_to_seconds,
     format_timestamp,
 )
 from tracks.chill_groove.patterns import (
     bell_arp_texture,
-    chords_epiano_main,
+    chords_80s_polysynth,
+    chords_analog_strings,
+    chords_marimba_broken,
     drums_intro_hats,
     drums_pocket_groove,
     lead_chill_main,
@@ -122,6 +126,40 @@ SECTIONS: tuple[SectionSpec, ...] = (
     ),
 )
 
+def _chord_blocks_for_style(style: str) -> tuple[TrackBlock, ...]:
+    """Build declarative chord TrackBlocks for CHORD_STYLE ('hybrid', '80s_synth', 'strings', 'marimba')."""
+    if style not in VALID_CHORD_STYLES:
+        raise ValueError(f"Unknown CHORD_STYLE {style!r}; expected one of {VALID_CHORD_STYLES}")
+
+    if style == "hybrid":
+        main_clip = "chords_80s_polysynth"
+        breakdown_clip = "chords_analog_strings"
+        outro_clip = "chords_analog_strings"
+    elif style == "80s_synth":
+        main_clip = breakdown_clip = outro_clip = "chords_80s_polysynth"
+    elif style == "strings":
+        main_clip = breakdown_clip = outro_clip = "chords_analog_strings"
+    else:  # "marimba"
+        main_clip = breakdown_clip = outro_clip = "chords_marimba_full"
+
+    return (
+        # Bars 1-12: Warm Tape Intro
+        TrackBlock(1, 12, main_clip, gain_start=0.55, gain_end=0.88, lp_sweep=(900.0, 2600.0)),
+        # Bars 13-28: The Pocket Lock
+        TrackBlock(13, 28, main_clip, gain_start=0.84, gain_end=0.90),
+        # Bars 29-48: Main Melodic Theme
+        TrackBlock(29, 48, main_clip, gain_start=0.86, gain_end=0.92),
+        # Bars 49-64: Lush Breakdown (analog strings in hybrid mode + warm LP sweep)
+        TrackBlock(49, 60, breakdown_clip, gain_start=0.96, gain_end=0.92, lp_sweep=(2400.0, 600.0)),
+        TrackBlock(61, 64, breakdown_clip, gain_start=0.92, gain_end=1.00, lp_sweep=(600.0, 2400.0)),
+        # Bars 65-84: Deep Groove Climax (80s polysynth + marimba accents layered separately)
+        TrackBlock(65, 84, main_clip, gain_start=0.92, gain_end=0.98),
+        # Bars 85-96: Late-Night Outro (analog strings in hybrid mode + tape wobble fade)
+        TrackBlock(85, 92, outro_clip, gain_start=0.90, gain_end=0.82),
+        TrackBlock(93, 96, outro_clip, gain_start=0.80, gain_end=0.04, lp_sweep=(1900.0, 340.0)),
+    )
+
+
 # Declarative 96-bar arrangement grid across all 6 tracks
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_12bit": (
@@ -161,22 +199,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Bars 85-88: strips out at bar 89 alongside drums
         TrackBlock(85, 88, "mid_bass_groove", gain_start=0.88, gain_end=0.58),
     ),
-    "epiano_chords": (
-        # Bars 1-12: lush chorus + tape-wobble intro
-        TrackBlock(1, 12, "chords_epiano_main", gain_start=0.58, gain_end=0.92, lp_sweep=(950.0, 2800.0)),
-        # Bars 13-28: pocket groove bed
-        TrackBlock(13, 28, "chords_epiano_main", gain_start=0.88, gain_end=0.92),
-        # Bars 29-48: warm harmonic bed under lead
-        TrackBlock(29, 48, "chords_epiano_main", gain_start=0.90, gain_end=0.96),
-        # Bars 49-64: warm LP filter sweeps down (49-60) then opens back into climax (61-64)
-        TrackBlock(49, 60, "chords_epiano_main", gain_start=0.98, gain_end=0.92, lp_sweep=(2500.0, 580.0)),
-        TrackBlock(61, 64, "chords_epiano_main", gain_start=0.92, gain_end=1.02, lp_sweep=(580.0, 2600.0)),
-        # Bars 65-84: full lush chords in climax
-        TrackBlock(65, 84, "chords_epiano_main", gain_start=0.96, gain_end=1.00),
-        # Bars 85-96: tape-warbled chords linger through outro & fade smoothly out
-        TrackBlock(85, 92, "chords_epiano_main", gain_start=0.92, gain_end=0.84),
-        TrackBlock(93, 96, "chords_epiano_main", gain_start=0.82, gain_end=0.04, lp_sweep=(1900.0, 340.0)),
-    ),
+    "epiano_chords": _chord_blocks_for_style(CHORD_STYLE),
     "lead_synth": (
         # Bars 29-48: main D Dorian hook enters with dotted-8th delay
         TrackBlock(29, 48, "lead_chill_main", gain_start=0.90, gain_end=1.00),
@@ -193,18 +216,18 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Bars 49-64: floating centerpiece in breakdown
         TrackBlock(49, 64, "bell_arp_texture", gain_start=0.78, gain_end=0.95),
         # Bars 65-84: octave bell harmony during climax
-        TrackBlock(65, 84, "bell_arp_octave", gain_start=0.80, gain_end=0.92),
+        TrackBlock(65, 84, "bell_arp_octave", gain_start=0.78, gain_end=0.90),
     ),
 }
 
-# Mix balance weights
+# Mix balance weights tuned so richer 80s polysynth/strings bloom warmly without overpowering lead/bass
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_12bit": 0.92,
-    "sub_bass": 0.95,
-    "mid_bass": 0.78,
-    "epiano_chords": 0.70,
-    "lead_synth": 0.68,
-    "bell_arp": 0.44,
+    "drums_12bit": 0.94,
+    "sub_bass": 0.96,
+    "mid_bass": 0.82,
+    "epiano_chords": 0.92,
+    "lead_synth": 0.74,
+    "bell_arp": 0.46,
 }
 
 
@@ -217,7 +240,10 @@ def _build_clip_library() -> dict[str, np.ndarray]:
         "sub_bass_groove": lambda: sub_bass_groove(bars=4),
         "mid_bass_groove": lambda: mid_bass_groove(bars=4, climax=False),
         "mid_bass_climax": lambda: mid_bass_groove(bars=4, climax=True),
-        "chords_epiano_main": lambda: chords_epiano_main(bars=4),
+        "chords_80s_polysynth": lambda: chords_80s_polysynth(bars=4),
+        "chords_analog_strings": lambda: chords_analog_strings(bars=4),
+        "chords_marimba_full": lambda: chords_marimba_broken(bars=4, accent_only=False),
+        "chords_marimba_accents": lambda: chords_marimba_broken(bars=4, accent_only=True),
         "lead_chill_main": lambda: lead_chill_main(bars=4, climax=False),
         "lead_chill_climax": lambda: lead_chill_main(bars=4, climax=True),
         "bell_arp_texture": lambda: bell_arp_texture(bars=4, octave_harmony=False),
@@ -289,26 +315,27 @@ def apply_master_bus(
     drive_curve: np.ndarray,
     target_dbfs: float = -1.0,
 ) -> tuple[np.ndarray, float]:
-    """Route sub_bass + mid_bass + chord send into bus_soft_clip, then mix & normalize."""
-    # Sub-driven analog glue bus: heavy sub drives mid_bass + subtle chord harmonics into tanh
+    """Route sub_bass + mid_bass + tuned chord send into bus_soft_clip, then mix & normalize."""
+    # Tuned sub-driven analog glue bus: richer 80s polysynth/string harmonics saturate cleanly
+    # alongside mid_bass without overpowering lead_synth or the bassline
     sub_feed = tracks["sub_bass"] * np.float32(TRACK_MIX_GAINS["sub_bass"])
     mid_feed = (
         tracks["mid_bass"] * np.float32(TRACK_MIX_GAINS["mid_bass"])
-        + tracks["epiano_chords"] * np.float32(TRACK_MIX_GAINS["epiano_chords"] * 0.35)
+        + tracks["epiano_chords"] * np.float32(TRACK_MIX_GAINS["epiano_chords"] * 0.18)
     )
     saturated_low_mid = bus_soft_clip(
         sub_feed,
         mid_feed,
         sub_gain=1.2,
-        mid_gain=0.4,
+        mid_gain=0.34,
         drive=drive_curve,
     )
 
-    # Combine saturated sub/mid glue bus with crisp 12-bit drums, stereo chords, lead & bells
+    # Combine saturated sub/mid glue bus with 12-bit drums, stereo chords, lead & bells
     mix = (
         saturated_low_mid * np.float32(0.86)
         + tracks["drums_12bit"] * np.float32(TRACK_MIX_GAINS["drums_12bit"])
-        + tracks["epiano_chords"] * np.float32(TRACK_MIX_GAINS["epiano_chords"] * 0.72)
+        + tracks["epiano_chords"] * np.float32(TRACK_MIX_GAINS["epiano_chords"] * 0.82)
         + tracks["lead_synth"] * np.float32(TRACK_MIX_GAINS["lead_synth"])
         + tracks["bell_arp"] * np.float32(TRACK_MIX_GAINS["bell_arp"])
     )
@@ -430,6 +457,7 @@ def build_arrangement_map() -> dict:
     return {
         "track_name": TRACK_ID,
         "title": TRACK_TITLE,
+        "chord_style": CHORD_STYLE,
         "unit_label": "BAR",
         "bpm_display": f"{BPM} BPM (58% Swing)",
         "sample_rate": SAMPLE_RATE,
@@ -456,6 +484,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print(
         f"  CHILL GROOVE RENDER COMPLETE  |  "
         f"{BPM} BPM (58% Swing)  |  {ROOT_NOTE} Minor/Dorian  |  "
+        f"Chords: {arrangement_map.get('chord_style', CHORD_STYLE)}  |  "
         f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']})"
     )
     print("=" * 102)
@@ -483,13 +512,19 @@ def render_track(
     output_dir: Path = OUTPUT_DIR,
     export_stems: bool = False,
     quiet: bool = False,
+    chord_style: str = CHORD_STYLE,
 ) -> dict:
     """Render the full 96-bar (4:00) Chill Groove track + arrangement_map.json."""
     output_dir.mkdir(parents=True, exist_ok=True)
+    if chord_style not in VALID_CHORD_STYLES:
+        raise ValueError(f"Unknown chord_style {chord_style!r}; expected one of {VALID_CHORD_STYLES}")
 
     if not quiet:
-        print(f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, 58% swing)...")
-        print("  Synthesizing reusable chill loops (12-bit drums, dual bass, epiano, lead, bells)...")
+        print(
+            f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, "
+            f"58% swing, CHORD_STYLE={chord_style!r})..."
+        )
+        print("  Synthesizing reusable chill loops (12-bit drums, dual bass, 80s poly/strings/marimba, lead, bells)...")
     clip_lib = _build_clip_library()
 
     if not quiet:
@@ -498,9 +533,12 @@ def render_track(
         name: make_stereo_buffer(TOTAL_SAMPLES) for name in TRACK_NAMES
     }
 
+    grid = dict(ARRANGEMENT_GRID)
+    grid["epiano_chords"] = _chord_blocks_for_style(chord_style)
+
     for t_name in TRACK_NAMES:
         t_buf = tracks[t_name]
-        for blk in ARRANGEMENT_GRID[t_name]:
+        for blk in grid[t_name]:
             s0 = bar_to_sample(blk.start_bar - 1)
             seg = _render_block(blk, clip_lib)
             s1 = min(TOTAL_SAMPLES, s0 + seg.shape[0])
@@ -508,10 +546,11 @@ def render_track(
 
     # Apply signature chill-electronic FX chains across full continuous tracks
     if not quiet:
-        print("  Applying stereo chorus + tape wobble (epiano_chords) & dotted-8th delay (lead/bells)...")
-    tracks["epiano_chords"] = effect_stereo_chorus(
-        tracks["epiano_chords"], rate=0.6, depth_ms=3.5, mix=0.45, sample_rate=SAMPLE_RATE
-    )
+        print("  Applying tape wobble (chords), dotted-8th delay (lead/bells/marimba accents)...")
+    if chord_style == "marimba":
+        tracks["epiano_chords"] = effect_stereo_chorus(
+            tracks["epiano_chords"], rate=0.6, depth_ms=3.0, mix=0.32, sample_rate=SAMPLE_RATE
+        )
     tracks["epiano_chords"] = effect_tape_wobble(
         tracks["epiano_chords"],
         wow_rate=0.45,
@@ -520,6 +559,21 @@ def render_track(
         flutter_depth=0.0006,
         sample_rate=SAMPLE_RATE,
     )
+
+    # In hybrid mode, layer syncopated Marimba/Xylophone broken-chord accents in Climax (Bars 65-84)
+    # fed into dotted-eighth delay for sparkling wooden rhythmic bounce
+    if chord_style == "hybrid":
+        marimba_bus = make_stereo_buffer(TOTAL_SAMPLES)
+        m_blk = TrackBlock(65, 84, "chords_marimba_accents", gain_start=0.55, gain_end=0.72)
+        m_s0 = bar_to_sample(m_blk.start_bar - 1)
+        m_seg = _render_block(m_blk, clip_lib)
+        m_s1 = min(TOTAL_SAMPLES, m_s0 + m_seg.shape[0])
+        marimba_bus[m_s0:m_s1] += m_seg[: m_s1 - m_s0]
+        marimba_delayed = effect_dotted_delay(
+            marimba_bus, bpm=BPM, mix=0.32, feedback=0.40, cutoff_hz=2400.0, sample_rate=SAMPLE_RATE
+        )
+        tracks["epiano_chords"] += marimba_delayed * np.float32(0.42)
+
     tracks["lead_synth"] = effect_dotted_delay(
         tracks["lead_synth"], bpm=BPM, mix=0.30, feedback=0.42, cutoff_hz=2200.0, sample_rate=SAMPLE_RATE
     )

@@ -221,7 +221,10 @@ def test_chill_groove_dsp_patterns_and_map():
         (chill_patterns.drums_pocket_groove(4), 4),
         (chill_patterns.sub_bass_groove(4), 4),
         (chill_patterns.mid_bass_groove(4), 4),
-        (chill_patterns.chords_epiano_main(4), 4),
+        (chill_patterns.chords_80s_polysynth(4), 4),
+        (chill_patterns.chords_analog_strings(4), 4),
+        (chill_patterns.chords_marimba_broken(4, accent_only=False), 4),
+        (chill_patterns.chords_marimba_broken(4, accent_only=True), 4),
         (chill_patterns.lead_chill_main(4), 4),
         (chill_patterns.bell_arp_texture(4), 4),
     ):
@@ -229,8 +232,18 @@ def test_chill_groove_dsp_patterns_and_map():
         assert clip.shape == (chill_cfg.SAMPLES_PER_BAR * bars, 2)
         assert np.isfinite(clip).all()
 
+    # Verify all 3 new polyphonic chord voices directly
+    dm9 = [config.note_to_freq(n) for n in ("D3", "F3", "A3", "C4", "E4")]
+    v_str = synth.synth_analog_strings(dm9, 0.8)
+    v_mar = synth.synth_marimba_xylophone(config.note_to_freq("A4"), 0.45, brightness=0.35)
+    v_80s = synth.synth_80s_polysynth(dm9, 0.8)
+    for arr in (v_str, v_mar, v_80s):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.01
+
+    assert chill_cfg.CHORD_STYLE in chill_cfg.VALID_CHORD_STYLES
     amap = chill_song.build_arrangement_map()
     assert amap["track_name"] == "chill_groove"
+    assert amap["chord_style"] == chill_cfg.CHORD_STYLE
     assert amap["duration_formatted"] == "04:00"
     assert len(amap["bars"]) == 96
     assert len(amap["sections"]) == 6

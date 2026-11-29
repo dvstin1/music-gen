@@ -14,8 +14,10 @@ with `ffmpeg` MP4 export.
    and live-looper knob-turn automations (HPF sweep, stereo reverb swell, warm drive ramp, LPF sweeps).
 2. **`chill_groove`** *(4:00 / 96 bars @ 96 BPM, D Minor / Dorian)* — Laid-back nocturnal chill
    electronic groove with `58%` swung 12-bit hardware-sampler drums (`effect_12bit_sampler`),
-   dual-band `sub_bass` + `mid_bass` driving `bus_soft_clip()`, chorus + tape-wobble electric
-   piano (`Dm9/G13/Bbmaj7/Am7`), dotted-eighth delayed lead, and floating bell arpeggio.
+   dual-band `sub_bass` + `mid_bass` driving `bus_soft_clip()`, swappable `CHORD_STYLE` textures
+   (`"hybrid"` default: 80s Juno/Oberheim polysynth on groove, 4-voice analog strings on breakdown/outro,
+   dotted-delay marimba/xylophone accents in climax; also `"80s_synth"`, `"strings"`, `"marimba"`),
+   tape wobble, dotted-eighth delayed lead, and floating bell arpeggio.
 3. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
    Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
    TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.

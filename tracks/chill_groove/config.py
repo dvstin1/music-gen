@@ -25,6 +25,10 @@ SWING_RATIO: float = 0.58  # 58% laid-back 16th-note shuffle swing
 ROOT_NOTE: str = "D"
 SCALE: str = "dorian"
 
+# Swappable chord layer texture: "strings", "marimba", "80s_synth", or "hybrid"
+VALID_CHORD_STYLES: tuple[str, ...] = ("strings", "marimba", "80s_synth", "hybrid")
+CHORD_STYLE: str = "hybrid"
+
 # Exact integer sample timing: 44100 * 60 * 4 / 96 == 110250 samples/bar -> exact 240.000s (4:00)
 SAMPLES_PER_BAR: int = int(round(SAMPLE_RATE * 60.0 * BEATS_PER_BAR / BPM))
 SAMPLES_PER_BEAT: int = SAMPLES_PER_BAR // BEATS_PER_BAR
@@ -81,6 +85,7 @@ __all__ = [
     "ARRANGEMENT_MAP_PATH",
     "BEATS_PER_BAR",
     "BPM",
+    "CHORD_STYLE",
     "D_CHILL_SCALE",
     "MASTER_WAV_PATH",
     "OUTPUT_DIR",
@@ -96,6 +101,7 @@ __all__ = [
     "TRACK_ID",
     "TRACK_NAMES",
     "TRACK_TITLE",
+    "VALID_CHORD_STYLES",
     "bar_to_sample",
     "bar_to_seconds",
     "format_timestamp",

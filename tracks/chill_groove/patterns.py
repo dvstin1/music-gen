@@ -11,11 +11,14 @@ from synth import (
     effect_12bit_sampler,
     make_stereo_buffer,
     mix_into,
+    synth_80s_polysynth,
+    synth_analog_strings,
     synth_chill_lead,
     synth_dusty_kick,
     synth_epiano_chord,
     synth_groovy_mid_bass,
     synth_hihat,
+    synth_marimba_xylophone,
     synth_room_snare_rim,
     synth_shaker,
     synth_soft_bell_pluck,
@@ -215,22 +218,21 @@ def mid_bass_groove(bars: int = 4, climax: bool = False) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+CHORD_VOICINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Dm9", ("D3", "F3", "A3", "C4", "E4")),
+    ("G13", ("G2", "F3", "A3", "B3", "E4")),
+    ("Bbmaj7", ("Bb2", "F3", "A3", "D4", "F4")),
+    ("Am7", ("A2", "E3", "G3", "C4", "E4")),
+)
+
+
 def chords_epiano_main(bars: int = 4) -> np.ndarray:
     """Lush Dm9 -> G13 -> Bbmaj7 -> Am7 electric piano / warm chord pad loop."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
-
-    voicings: tuple[tuple[str, tuple[str, ...]], ...] = (
-        ("Dm9", ("D3", "F3", "A3", "C4", "E4")),
-        ("G13", ("G2", "F3", "A3", "B3", "E4")),
-        ("Bbmaj7", ("Bb2", "F3", "A3", "D4", "F4")),
-        ("Am7", ("A2", "E3", "G3", "C4", "E4")),
-    )
-
     chord_cache: dict[tuple[str, float], np.ndarray] = {}
     for b_idx in range(bars):
-        c_name, notes = voicings[b_idx % len(voicings)]
+        c_name, notes = CHORD_VOICINGS[b_idx % len(CHORD_VOICINGS)]
         off = b_idx * SAMPLES_PER_BAR
-        # Main warm downbeat chord + subtle neo-soul swung anticipation on step 14
         main_dur = _step_dur(13.8, 16)
         push_dur = _step_dur(3.2, 16)
         for st, dur, vel in ((0, main_dur, 0.92), (14, push_dur, 0.52)):
@@ -241,6 +243,88 @@ def chords_epiano_main(bars: int = 4) -> np.ndarray:
                 )
             pos = off + step_to_sample(st, 16, swing=SWING_RATIO)
             mix_into(buf, chord_cache[key], pos, gain=vel)
+    return buf
+
+
+def chords_80s_polysynth(bars: int = 4) -> np.ndarray:
+    """Juno/Oberheim PWM polysynth chords with velocity-sensitive filter-envelope bloom."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    chord_cache: dict[tuple[str, float, float], np.ndarray] = {}
+    for b_idx in range(bars):
+        c_name, notes = CHORD_VOICINGS[b_idx % len(CHORD_VOICINGS)]
+        off = b_idx * SAMPLES_PER_BAR
+        # Warm brassy downbeat bloom + softer swung neo-soul stab on step 14
+        main_dur = _step_dur(13.8, 16)
+        push_dur = _step_dur(3.2, 16)
+        for st, dur, vel, gain in ((0, main_dur, 0.92, 0.92), (14, push_dur, 0.58, 0.56)):
+            key = (c_name, round(dur, 3), vel)
+            if key not in chord_cache:
+                chord_cache[key] = synth_80s_polysynth(
+                    [freq_of(n) for n in notes], duration=dur, velocity=vel
+                )
+            pos = off + step_to_sample(st, 16, swing=SWING_RATIO)
+            mix_into(buf, chord_cache[key], pos, gain=gain)
+    return buf
+
+
+def chords_analog_strings(bars: int = 4) -> np.ndarray:
+    """Wide, cinematic 4-voice detuned sawtooth string ensemble for breakdown & outro."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    chord_cache: dict[str, np.ndarray] = {}
+    hold_dur = _step_dur(16.6, 16)  # gentle overlap across bar lines for lush legato bloom
+    for b_idx in range(bars):
+        c_name, notes = CHORD_VOICINGS[b_idx % len(CHORD_VOICINGS)]
+        off = b_idx * SAMPLES_PER_BAR
+        if c_name not in chord_cache:
+            chord_cache[c_name] = synth_analog_strings(
+                [freq_of(n) for n in notes], duration=hold_dur, cutoff_hz=2000.0
+            )
+        mix_into(buf, chord_cache[c_name], off, gain=0.90)
+    return buf
+
+
+def chords_marimba_broken(bars: int = 4, accent_only: bool = False) -> np.ndarray:
+    """Wooden marimba/xylophone broken-chord groove or syncopated climax accents."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    note_cache: dict[tuple[str, float], np.ndarray] = {}
+
+    # Broken chord note subsets (shifted up an octave where helpful for wooden sparkle)
+    broken_sets: tuple[tuple[str, ...], ...] = (
+        ("D4", "F4", "A4", "C5", "E5"),
+        ("G4", "B4", "D5", "F4", "E5"),
+        ("Bb4", "D5", "F4", "A4", "D5"),
+        ("A4", "C5", "E5", "G4", "C5"),
+    )
+
+    if accent_only:
+        # Subtle syncopated swung accents for Bars 65-84 feeding into effect_dotted_delay
+        hits = ((2, 0, 0.72, -0.35), (6, 2, 0.80, 0.38), (11, 3, 0.76, -0.28), (14, 4, 0.84, 0.42))
+    else:
+        # Full broken-chord marimba groove when CHORD_STYLE == "marimba"
+        hits = (
+            (0, 0, 0.90, -0.30),
+            (2, 1, 0.72, 0.25),
+            (4, 2, 0.82, -0.22),
+            (6, 3, 0.78, 0.34),
+            (8, 1, 0.84, -0.36),
+            (11, 4, 0.76, 0.30),
+            (13, 2, 0.70, -0.26),
+            (15, 3, 0.74, 0.28),
+        )
+
+    br = 0.42 if accent_only else 0.32
+    for b_idx in range(bars):
+        notes = broken_sets[b_idx % len(broken_sets)]
+        off = b_idx * SAMPLES_PER_BAR
+        for st, n_idx, vel, pan in hits:
+            n_name = notes[n_idx % len(notes)]
+            key = (n_name, br)
+            if key not in note_cache:
+                note_cache[key] = synth_marimba_xylophone(
+                    freq_of(n_name), duration=0.45, brightness=br
+                )
+            pos = off + step_to_sample(st, 16, swing=SWING_RATIO)
+            mix_into(buf, note_cache[key], pos, gain=vel, pan=pan)
 
     return buf
 
