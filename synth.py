@@ -749,3 +749,426 @@ def synth_pad_arp(
         sample_rate=sample_rate,
     )
     return (swept * env[:, np.newaxis] * np.float32(0.75)).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Extended DSP FX: Bit-Crusher, Resonant Low-Pass, Stereo Chorus/Phaser
+# ---------------------------------------------------------------------------
+
+
+def bitcrush(
+    audio: np.ndarray,
+    bits: int = 5,
+    decimate: int = 1,
+) -> np.ndarray:
+    """Apply bit-depth quantization (e.g. 4-6 bits) and sample-rate decimation."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return arr.copy()
+
+    dec = max(1, int(decimate))
+    if dec > 1:
+        idx = (np.arange(arr.shape[0]) // dec) * dec
+        idx = np.minimum(idx, arr.shape[0] - 1)
+        crushed = arr[idx].copy()
+    else:
+        crushed = arr.copy()
+
+    levels = float(max(2, (1 << max(2, int(bits))) - 1))
+    half = levels / 2.0
+    quantized = np.round(np.clip(crushed, -1.0, 1.0) * half) / half
+    return quantized.astype(np.float32)
+
+
+def resonant_lowpass(
+    audio: np.ndarray,
+    cutoff_hz: float,
+    resonance: float = 0.4,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply an RBJ biquad resonant low-pass filter (resonance in [0, 0.92])."""
+    nyquist = 0.5 * sample_rate
+    fc = float(np.clip(cutoff_hz, 35.0, nyquist * 0.92))
+    res = float(np.clip(resonance, 0.0, 0.92))
+    q = 0.707 + res * 6.5
+    w0 = 2.0 * math.pi * fc / float(sample_rate)
+    cos_w0 = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+
+    b0 = (1.0 - cos_w0) * 0.5
+    b1 = 1.0 - cos_w0
+    b2 = (1.0 - cos_w0) * 0.5
+    a0 = 1.0 + alpha
+    a1 = -2.0 * cos_w0
+    a2 = 1.0 - alpha
+
+    b = np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float64)
+    a = np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64)
+
+    if scipy_signal is not None:
+        return scipy_signal.lfilter(b, a, audio, axis=0).astype(np.float32)
+
+    def _lpf_resp(freqs: np.ndarray) -> np.ndarray:
+        z_inv = np.exp(-1j * 2.0 * np.pi * freqs / float(sample_rate))
+        z_inv2 = z_inv * z_inv
+        return (b[0] + b[1] * z_inv + b[2] * z_inv2) / (
+            a[0] + a[1] * z_inv + a[2] * z_inv2
+        )
+
+    return _fft_apply_response(audio, _lpf_resp, sample_rate)
+
+
+def stereo_chorus_phaser(
+    audio: np.ndarray,
+    rate_hz: float = 0.28,
+    depth_ms: float = 3.8,
+    base_delay_ms: float = 8.0,
+    mix: float = 0.45,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply slow stereo LFO chorus + subtle phase-shifted comb shimmer."""
+    stereo = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+    n = stereo.shape[0]
+    if n == 0 or mix <= 0.0:
+        return stereo.copy()
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    idx_base = np.arange(n, dtype=np.float64)
+    base_samp = base_delay_ms * 0.001 * sample_rate
+    depth_samp = depth_ms * 0.001 * sample_rate
+
+    # Quadrature stereo LFOs for wide, lush movement
+    lfo_l = np.sin(2.0 * np.pi * rate_hz * t)
+    lfo_r = np.cos(2.0 * np.pi * rate_hz * t)
+    # Secondary faster phaser notch sweep
+    phase_l = np.sin(2.0 * np.pi * (rate_hz * 1.73) * t + 0.7)
+    phase_r = np.sin(2.0 * np.pi * (rate_hz * 1.73) * t + 2.3)
+
+    wet = make_stereo_buffer(n)
+    for ch, (lfo, ph) in enumerate(((lfo_l, phase_l), (lfo_r, phase_r))):
+        src = stereo[:, ch].astype(np.float64)
+        # Chorus tap (interpolated fractional delay)
+        delay_c = np.clip(idx_base - (base_samp + depth_samp * lfo), 0.0, float(n - 1))
+        chorus_sig = np.interp(delay_c, idx_base, src)
+        # Short phaser/comb tap (0.6 ms - 2.4 ms sweep)
+        phaser_d = (1.5 + 0.9 * ph) * 0.001 * sample_rate
+        delay_p = np.clip(idx_base - phaser_d, 0.0, float(n - 1))
+        phaser_sig = 0.5 * (src - np.interp(delay_p, idx_base, src))
+        wet[:, ch] = (0.72 * chorus_sig + 0.28 * phaser_sig).astype(np.float32)
+
+    m = float(np.clip(mix, 0.0, 1.0))
+    return (stereo * np.float32(1.0 - 0.35 * m) + wet * np.float32(m)).astype(np.float32)
+
+
+def _lfsr_noise(num_samples: int, step_samples: int = 1, seed: int = 0x5A3D) -> np.ndarray:
+    """Generate authentic 15-bit NES/chiptune LFSR pseudo-random noise in [-1, 1]."""
+    n = max(1, int(num_samples))
+    hold = max(1, int(step_samples))
+    num_steps = (n + hold - 1) // hold
+    reg = max(1, int(seed) & 0x7FFF)
+    bits = np.empty(num_steps, dtype=np.float32)
+    for i in range(num_steps):
+        feedback = (reg ^ (reg >> 1)) & 1
+        reg = (reg >> 1) | (feedback << 14)
+        bits[i] = 1.0 if (reg & 1) else -1.0
+    if hold > 1:
+        bits = np.repeat(bits, hold)[:n]
+    return bits[:n]
+
+
+# ---------------------------------------------------------------------------
+# Glitchy 8-Bit Drums, Heavy Synth Bass, & 3 Melodic/Harmonic Synth Layers
+# ---------------------------------------------------------------------------
+
+
+def synth_8bit_kick(
+    duration: float = 0.27,
+    start_freq: float = 175.0,
+    end_freq: float = 42.0,
+    sweep_ms: float = 42.0,
+    bits: int = 5,
+    decimate: int = 4,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a crunchy bit-crushed 8-bit chiptune kick with deep sub weight."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    sweep_s = max(0.005, sweep_ms / 1000.0)
+
+    sweep_prog = np.clip(t / sweep_s, 0.0, 1.0)
+    freq_env = end_freq + (start_freq - end_freq) * np.exp(-5.4 * sweep_prog)
+    freq_env = np.where(t >= sweep_s, end_freq, freq_env)
+
+    phase = np.cumsum(freq_env) / float(sample_rate)
+    frac = phase % 1.0
+    tri = 4.0 * np.abs(frac - 0.5) - 1.0
+    sine = np.sin(2.0 * np.pi * phase)
+
+    # Crunchy triangle/sine core passed through 4-6 bit crusher + sample-rate decimation
+    amp_env = np.exp(-t / 0.095) * np.minimum(1.0, t / 0.0012)
+    fade_len = min(n, int(0.014 * sample_rate))
+    if fade_len > 0:
+        amp_env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+
+    crunch_core = ((0.65 * tri + 0.35 * sine) * amp_env).astype(np.float32)
+    crushed = bitcrush(crunch_core, bits=bits, decimate=decimate)
+    # Keep tight clean sub-anchor below 90 Hz so bass drum hits hard on speakers
+    sub_anchor = lowpass_filter(
+        (sine * amp_env).astype(np.float32), 95.0, order=3, sample_rate=sample_rate
+    )
+    mixed = crushed * np.float32(0.72) + sub_anchor * np.float32(0.55)
+    return (soft_clip(mixed, drive=1.9) * np.float32(0.95)).astype(np.float32)
+
+
+def synth_glitch_snare_hat(
+    duration: float = 0.14,
+    style: str = "snare",
+    stutter_rate_hz: float = 0.0,
+    bits: int = 5,
+    decimate: int = 3,
+    sweep_hz: Optional[tuple[float, float]] = None,
+    seed: int = 0x4E21,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize LFSR 8-bit glitch snare or metallic hat with optional micro-stutters."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if style == "hat":
+        noise = _lfsr_noise(n, step_samples=2, seed=seed)
+        metal = (
+            np.sign(np.sin(2.0 * np.pi * 620.0 * t))
+            + np.sign(np.sin(2.0 * np.pi * 917.0 * t))
+            + np.sign(np.sin(2.0 * np.pi * 1381.0 * t))
+        ).astype(np.float32) / 3.0
+        raw = 0.72 * noise + 0.28 * metal
+        shaped = highpass_filter(raw, 4800.0, order=3, sample_rate=sample_rate)
+        env = np.exp(-t / max(0.015, duration * 0.36)).astype(np.float32)
+    else:
+        noise = _lfsr_noise(n, step_samples=3, seed=seed)
+        body_f = 225.0 * (1.0 + 0.9 * np.exp(-t / 0.010))
+        body_phase = 2.0 * np.pi * np.cumsum(body_f) / float(sample_rate)
+        body = (np.sign(np.sin(body_phase)) * np.exp(-t / 0.032)).astype(np.float32)
+        if sweep_hz is not None:
+            noise_filt = lowpass_sweep(
+                noise, sweep_hz[0], sweep_hz[1], order=3, sample_rate=sample_rate
+            )
+            noise_filt = highpass_filter(noise_filt, 900.0, order=2, sample_rate=sample_rate)
+        else:
+            noise_filt = bandpass_filter(
+                noise, 1100.0, 8200.0, order=2, sample_rate=sample_rate
+            )
+        shaped = 0.75 * noise_filt + 0.45 * body
+        env = np.exp(-t / max(0.028, duration * 0.44)).astype(np.float32)
+
+    # Optional 1/32nd or 1/64th bit-crushed micro-stutter re-triggering
+    if stutter_rate_hz > 0.0:
+        period = max(1, int(sample_rate / stutter_rate_hz))
+        sub_pos = (np.arange(n) % period) / float(period)
+        stutter_gate = np.exp(-sub_pos * 3.2).astype(np.float32)
+        env = env * (0.20 + 0.80 * stutter_gate)
+
+    attack = np.minimum(1.0, t / 0.0007).astype(np.float32)
+    fade_len = min(n, int(0.006 * sample_rate))
+    if fade_len > 0:
+        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+
+    crushed = bitcrush(shaped * env * attack, bits=bits, decimate=decimate)
+    gain = 0.55 if style == "hat" else 0.80
+    return (soft_clip(crushed, drive=1.6) * np.float32(gain)).astype(np.float32)
+
+
+def synth_8bit_click(
+    pitch_hz: float = 1100.0,
+    duration: float = 0.045,
+    bits: int = 5,
+    decimate: int = 3,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a crisp bit-crushed chiptune wood/pulse tick for Risset layers."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f_env = pitch_hz * (1.0 + 0.85 * np.exp(-t / 0.004))
+    phase = np.cumsum(f_env) / float(sample_rate)
+    pulse = np.where((phase % 1.0) < 0.25, 1.0, -1.0)
+    env = np.exp(-t / max(0.008, duration * 0.30)) * np.minimum(1.0, t / 0.0005)
+    raw = (pulse * env).astype(np.float32)
+    crushed = bitcrush(raw, bits=bits, decimate=decimate)
+    return (crushed * np.float32(0.65)).astype(np.float32)
+
+
+def synth_pwm_bass(
+    freq: float,
+    duration: float,
+    cutoff_hz: float = 950.0,
+    resonance: float = 0.42,
+    pulse_width: float = 0.32,
+    slide_to_freq: Optional[float] = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a heavy PWM square/saw + sub bass through a resonant low-pass filter."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if slide_to_freq is not None and abs(slide_to_freq - freq) > 0.1:
+        prog = np.clip((t - duration * 0.30) / max(0.025, duration * 0.50), 0.0, 1.0)
+        f_curve = freq * ((slide_to_freq / freq) ** prog)
+    else:
+        f_curve = np.full(n, float(freq), dtype=np.float64)
+
+    phase = np.cumsum(f_curve) / float(sample_rate)
+    frac = phase % 1.0
+
+    # Animated PWM square + gritty saw + clean sub sine
+    pw = float(np.clip(pulse_width, 0.12, 0.5)) + 0.06 * np.sin(2.0 * np.pi * 2.2 * t)
+    pwm_sq = np.where(frac < pw, 1.0, -1.0)
+    saw = 2.0 * frac - 1.0
+    sub = np.sin(2.0 * np.pi * phase)
+
+    upper = (0.55 * pwm_sq + 0.45 * saw).astype(np.float32)
+    filt_upper = resonant_lowpass(
+        upper, cutoff_hz=cutoff_hz, resonance=resonance, sample_rate=sample_rate
+    )
+    # Bright transient pluck on note onset
+    bright = bandpass_filter(upper, 400.0, 2600.0, order=2, sample_rate=sample_rate)
+    pluck_env = np.exp(-t / 0.038).astype(np.float32)
+
+    amp = adsr_envelope(
+        n,
+        attack_s=0.004,
+        decay_s=min(0.11, duration * 0.35),
+        sustain=0.72,
+        release_s=min(0.035, duration * 0.20),
+        sample_rate=sample_rate,
+    )
+    combined = (
+        sub.astype(np.float32) * 0.62
+        + filt_upper * 0.58
+        + bright * pluck_env * 0.24
+    ) * amp
+    return (soft_clip(combined, drive=1.85) * np.float32(0.88)).astype(np.float32)
+
+
+def synth_chip_lead(
+    freq: float,
+    duration: float,
+    slide_from_freq: Optional[float] = None,
+    vibrato_hz: float = 5.6,
+    vibrato_depth: float = 0.0085,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 1 Lead Synth: 25% pulse + triangle sub-oscillator with vibrato & portamento."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    if slide_from_freq is not None and abs(slide_from_freq - freq) > 0.1:
+        glide_s = min(0.075, duration * 0.32)
+        prog = np.clip(t / max(0.008, glide_s), 0.0, 1.0)
+        base_f = slide_from_freq * ((freq / slide_from_freq) ** prog)
+    else:
+        base_f = np.full(n, float(freq), dtype=np.float64)
+
+    # Delayed expressive vibrato
+    vib_onset = np.clip((t - 0.07) / 0.14, 0.0, 1.0)
+    vib = 1.0 + vibrato_depth * vib_onset * np.sin(2.0 * np.pi * vibrato_hz * t)
+    f_inst = base_f * vib
+
+    phase = np.cumsum(f_inst) / float(sample_rate)
+    pulse25 = np.where((phase % 1.0) < 0.25, 1.0, -1.0)
+    # Slightly detuned companion pulse for analog/chip warmth
+    phase2 = np.cumsum(f_inst * 1.0035) / float(sample_rate)
+    pulse25_b = np.where((phase2 % 1.0) < 0.25, 1.0, -1.0)
+    # Octave-down triangle sub-oscillator
+    sub_frac = (0.5 * phase) % 1.0
+    tri_sub = 4.0 * np.abs(sub_frac - 0.5) - 1.0
+
+    raw = (0.52 * pulse25 + 0.28 * pulse25_b + 0.34 * tri_sub).astype(np.float32)
+    warmed = lowpass_filter(raw, min(6800.0, max(2400.0, freq * 7.5)), order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=0.008,
+        decay_s=min(0.10, duration * 0.30),
+        sustain=0.70,
+        release_s=min(0.055, duration * 0.25),
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(warmed * env, drive=1.45) * np.float32(0.70)).astype(np.float32)
+
+
+def synth_pluck_counter(
+    freq: float,
+    duration: float = 0.22,
+    fm_ratio: float = 2.0,
+    fm_index: float = 3.2,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 2 Counter-Melody Pluck: bell-like FM + bandpass square pluck."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # 2-operator bell FM with snappy modulation index decay
+    mod_env = fm_index * np.exp(-t / 0.042)
+    modulator = np.sin(2.0 * np.pi * (freq * fm_ratio) * t)
+    fm_bell = np.sin(2.0 * np.pi * freq * t + mod_env * modulator)
+
+    # Bandpass-filtered square transient for chiptune sparkle
+    sq = np.sign(np.sin(2.0 * np.pi * freq * t)).astype(np.float32)
+    sq_bp = biquad_bandpass(
+        sq, center_hz=min(4800.0, max(600.0, freq * 2.2)), q_factor=2.2, sample_rate=sample_rate
+    )
+
+    amp = (0.55 * np.exp(-t / 0.032) + 0.45 * np.exp(-t / max(0.065, duration * 0.45)))
+    amp *= np.minimum(1.0, t / 0.001)
+    fade_len = min(n, int(0.010 * sample_rate))
+    if fade_len > 0:
+        amp[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+
+    combined = (0.68 * fm_bell.astype(np.float32) + 0.38 * sq_bp) * amp.astype(np.float32)
+    return (soft_clip(combined, drive=1.3) * np.float32(0.72)).astype(np.float32)
+
+
+def synth_harmony_pad(
+    chord_freqs: tuple[float, ...] | list[float],
+    duration: float,
+    cutoff_hz: float = 1900.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 3 Harmonic Pad: warm detuned saw/PWM chord bed with stereo chorus/phaser."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    stereo = make_stereo_buffer(n)
+
+    if not chord_freqs:
+        return stereo
+
+    num_notes = len(chord_freqs)
+    per_voice_gain = 0.42 / math.sqrt(float(num_notes))
+
+    for idx, freq in enumerate(chord_freqs):
+        base_pan = -0.45 + 0.90 * (idx / max(1.0, float(num_notes - 1)))
+        for detune, pan_off in ((0.996, -0.18), (1.004, 0.18)):
+            f = float(freq) * detune
+            frac = (f * t) % 1.0
+            saw = 2.0 * frac - 1.0
+            pw = 0.5 + 0.22 * np.sin(2.0 * np.pi * (0.22 + 0.05 * idx) * t + idx)
+            pwm = np.where(frac < pw, 1.0, -1.0)
+            voice = (0.55 * saw + 0.45 * pwm).astype(np.float32)
+            mix_into(stereo, voice, 0, gain=per_voice_gain * 0.55, pan=base_pan + pan_off)
+
+    filtered = resonant_lowpass(
+        stereo, cutoff_hz=cutoff_hz, resonance=0.22, sample_rate=sample_rate
+    )
+    chorused = stereo_chorus_phaser(
+        filtered, rate_hz=0.26, depth_ms=3.8, mix=0.52, sample_rate=sample_rate
+    )
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.45, duration * 0.22),
+        decay_s=min(0.55, duration * 0.22),
+        sustain=0.80,
+        release_s=min(0.65, duration * 0.25),
+        sample_rate=sample_rate,
+    )
+    return (chorused * env[:, np.newaxis] * np.float32(0.72)).astype(np.float32)

@@ -7,7 +7,7 @@ from typing import Optional
 
 import numpy as np
 
-from config import (
+from tracks.sunset.config import (
     F_MINOR_SCALE,
     SAMPLE_RATE,
     SAMPLES_PER_BAR,

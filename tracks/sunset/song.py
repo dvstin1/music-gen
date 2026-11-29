@@ -12,7 +12,7 @@ import wave
 
 import numpy as np
 
-from config import (
+from tracks.sunset.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
@@ -26,12 +26,14 @@ from config import (
     TOTAL_BARS,
     TOTAL_DURATION_SECONDS,
     TOTAL_SAMPLES,
+    TRACK_ID,
     TRACK_NAMES,
+    TRACK_TITLE,
     bar_to_sample,
     bar_to_seconds,
     format_timestamp,
 )
-from patterns import (
+from tracks.sunset.patterns import (
     bass_grungy_drop,
     bass_sub_pulse,
     drums_brazilian_groove,
@@ -560,6 +562,10 @@ def build_arrangement_map() -> dict:
         )
 
     return {
+        "track_name": TRACK_ID,
+        "title": TRACK_TITLE,
+        "unit_label": "BAR",
+        "bpm_display": f"{BPM} BPM",
         "sample_rate": SAMPLE_RATE,
         "bpm": BPM,
         "beats_per_bar": BEATS_PER_BAR,

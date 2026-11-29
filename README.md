@@ -1,7 +1,18 @@
 # music-gen
 
-Procedural 160-bar (~4:55 @ 130 BPM, F natural minor) melodic drift / Brazilian phonk generator
-with a Pygame live-looper playback deck.
+Modular multi-track Python procedural music generator with a shared DSP synthesizer
+and reusable Pygame live-looper playback deck.
+
+## Tracks
+
+1. **`risset_glitch`** *(default, 3:30 / 210 s, D Dorian)* — Perpetual-acceleration
+   **Risset rhythm** (`75 -> 150 BPM` exponential curve across 4 octave-spaced layers
+   `0.5x`, `1x`, `2x`, `4x` with a constant-energy raised-cosine spectral window),
+   bit-crushed 8-bit drums & LFSR glitch stutters, resonant PWM synth bass, and 3
+   distinct synth layers (`lead_synth`, `pluck_counter`, `harmony_pad`).
+2. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
+   Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
+   TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.
 
 ## Install
 
@@ -9,43 +20,48 @@ with a Pygame live-looper playback deck.
 pip install -r requirements.txt   # numpy, scipy, pygame
 ```
 
-`synth.py` uses `scipy.signal` for filters and falls back to a pure-NumPy implementation if SciPy is missing.
+`synth.py` uses `scipy.signal` for Butterworth/biquad filters and automatically falls
+back to an exact vectorized NumPy frequency-domain implementation if SciPy is not installed.
 
 ## CLI
 
+Outputs are routed cleanly to `output/<track_name>/` (`master.wav`, `arrangement_map.json`,
+and optional `stem_*.wav`).
+
 | Command | Effect |
 |---|---|
-| `python main.py` | Render if `output/master.wav` is missing/stale, then open the deck |
-| `python main.py --render` | Render `output/master.wav` + `output/arrangement_map.json`, print bar/timestamp table |
-| `python main.py --stems` | Same as `--render`, plus `output/stem_<track>.wav` for each of the 5 tracks |
-| `python main.py --play` | Open the deck without rendering |
-| `python arrange.py [--stems]` | Render directly |
+| `python3 main.py` | Render `risset_glitch` if missing/stale, then open the Pygame deck |
+| `python3 main.py --track risset_glitch --render` | Render `output/risset_glitch/master.wav` + map and print section table |
+| `python3 main.py --track sunset --render` | Render `output/sunset/master.wav` + map and print bar table |
+| `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.wav` files |
+| `python3 main.py --track risset_glitch --play` | Launch the Pygame deck directly for `risset_glitch` |
 
-Add `--render --play` to render and then play.
+Combine `--render --play` (or `--stems --play`) to render and immediately launch the deck.
 
-## Deck keyboard / mouse
+## Deck Keyboard & Mouse Controls
 
-| Key | Action |
+| Control | Action |
 |---|---|
 | `Space` | Play / pause |
-| `Left` / `Right` | Jump -4 / +4 bars |
-| `Down` / `Up` | Jump -16 / +16 bars |
-| `R` | Re-render and reload audio |
+| `Left` / `Right` | Jump -4 / +4 timeline units (bars on `sunset`, seconds on `risset_glitch`) |
+| `Down` / `Up` | Jump -16 / +16 timeline units |
+| Click / drag timeline | Scrub playback directly to any section/timestamp |
+| `R` | Re-render and hot-reload the active track |
 | `Esc` / `Q` | Quit |
-| Click timeline | Jump to that bar/timestamp |
 
-## Layout
+## Project Layout
 
-- `config.py` – constants, exact integer sample grid (`SAMPLES_PER_BEAT`, `SAMPLES_PER_BAR`), note/scale helpers.
-- `synth.py` – buffers, ADSR, filters, ping-pong delay, soft clip, instruments.
-- `patterns.py` – 1–4 bar stereo loop generators (exact `SAMPLES_PER_BAR * bars` length, 16th-note grid).
-- `arrange.py` – `SECTIONS`, `ARRANGEMENT_GRID`, automation, sidechain, master bus, WAV/JSON export.
-- `player.py` – Pygame deck. `main.py` – CLI.
+- `config.py` – shared sample rate (`44100`), note/scale helpers, and per-track output paths.
+- `synth.py` – shared DSP utilities (buffers, ADSR, filters, sweeps, bit-crusher, stereo ping-pong delay, stereo chorus/phaser, soft-clip) and instruments for all tracks.
+- `player.py` – reusable `1000x500` Pygame live-looper deck (supports 5- or 6-track matrices, live BPM/cycle/bar readouts, real-time stereo meters, and clickable timelines).
+- `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`).
+- `tracks/__init__.py` – track registry (`sunset`, `risset_glitch`).
+- `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
+- `tracks/risset_glitch/` – `config.py` (exact Risset phase calculus), `song.py` (6-section 3:30 composition).
 
-## Customizing
+## Customizing or Adding a Track
 
-- **Patterns:** edit the event lists in `patterns.py` (tuples of bar, 16th step, note, length, velocity). Steps use `step_to_sample`, so placement stays integer-exact.
-- **Arrangement:** edit `ARRANGEMENT_GRID` in `arrange.py`. Each `TrackBlock(start_bar, end_bar, clip, gain_start, gain_end, lp_sweep, delay_mix)` uses 1-based inclusive bars; gaps are silent (muted). Register new clips in `_build_clip_library`.
-- **Sections:** edit `SECTIONS` (names/bar ranges shown in the deck and map).
-- **Sidechain / master:** `compute_sidechain_envelope` (50% duck, 130 ms) and `apply_master_bus` (-1 dBFS peak).
-- Tests: `pytest tests`.
+- **Edit `risset_glitch`:** tweak `SECTIONS`, `SECTION_TRACK_PLAN`, `CHORD_PROGRESSION`, or melodic phrases in `tracks/risset_glitch/song.py`, or Risset parameters (`BASE_BPM`, `CYCLE_BEATS`) in `tracks/risset_glitch/config.py`.
+- **Edit `sunset`:** tweak loops in `tracks/sunset/patterns.py` or `SECTIONS`/`ARRANGEMENT_GRID` in `tracks/sunset/song.py`.
+- **Add a new track:** create `tracks/<name>/song.py` exposing `render_track(output_dir, export_stems, quiet)` and register it in `tracks/__init__.py`.
+- **Tests:** `pytest tests`

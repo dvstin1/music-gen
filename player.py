@@ -1,8 +1,9 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Pygame live-looper deck: playback, track matrix, meters, and clickable timeline."""
+"""Reusable Pygame live-looper deck: playback, track matrix, meters, and timeline."""
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import json
 from pathlib import Path
 import sys
@@ -12,29 +13,44 @@ import wave
 import numpy as np
 
 from config import (
-    ARRANGEMENT_MAP_PATH,
-    MASTER_WAV_PATH,
     SAMPLE_RATE,
-    SAMPLES_PER_BAR,
-    TOTAL_BARS,
-    TRACK_NAMES,
     format_timestamp,
+    track_map_path,
+    track_master_wav,
 )
 
 WIDTH, HEIGHT = 1000, 500
 BG = (14, 14, 20)
 PANEL = (26, 26, 38)
 FG = (230, 230, 240)
-DIM = (110, 110, 130)
+DIM = (115, 115, 138)
 ACCENT = (255, 70, 120)
+CYAN = (70, 210, 255)
+
 TRACK_COLORS = {
+    # Sunset (drift / Brazilian phonk)
     "kick_snare": (255, 90, 90),
     "perc_hats": (255, 190, 70),
     "bass_808": (120, 90, 255),
     "cowbell_lead": (80, 220, 160),
     "atmosphere_arp": (80, 170, 255),
+    # Risset Glitch (perpetual accelerando chiptune / synth)
+    "risset_drums": (255, 185, 65),
+    "bass_drum": (255, 75, 95),
+    "synth_bass": (155, 90, 255),
+    "lead_synth": (60, 235, 175),
+    "pluck_counter": (75, 195, 255),
+    "harmony_pad": (255, 115, 210),
 }
-SECTION_SHADES = ((38, 38, 56), (30, 30, 46))
+FALLBACK_PALETTE = (
+    (255, 90, 90),
+    (255, 190, 70),
+    (130, 100, 255),
+    (70, 230, 165),
+    (80, 185, 255),
+    (255, 120, 205),
+)
+SECTION_SHADES = ((38, 38, 56), (29, 29, 44))
 
 
 def load_wav(path: Path) -> np.ndarray:
@@ -53,11 +69,19 @@ def load_wav(path: Path) -> np.ndarray:
 class Deck:
     """Playback engine with sample-position tracking built on pygame.mixer.Sound."""
 
-    def __init__(self, pygame_mod, audio: np.ndarray) -> None:
+    def __init__(
+        self,
+        pygame_mod,
+        audio: np.ndarray,
+        sample_rate: int = SAMPLE_RATE,
+        frame_starts: list[int] | None = None,
+    ) -> None:
         self.pg = pygame_mod
         self.audio = audio
+        self.sample_rate = sample_rate
         self.total = audio.shape[0]
-        self.pos = 0  # sample position when paused / at last start
+        self.frame_starts = frame_starts or [0]
+        self.pos = 0
         self.playing = False
         self._t0 = 0.0
         self._sound = None
@@ -65,9 +89,14 @@ class Deck:
     def current_sample(self) -> int:
         """Return current playback position in samples."""
         if self.playing:
-            elapsed = int((time.monotonic() - self._t0) * SAMPLE_RATE)
+            elapsed = int((time.monotonic() - self._t0) * self.sample_rate)
             return min(self.total, self.pos + elapsed)
         return self.pos
+
+    def current_frame_index(self) -> int:
+        """Return 0-based index into arrangement_map['bars'] for the current playhead."""
+        idx = bisect_right(self.frame_starts, self.current_sample()) - 1
+        return max(0, min(len(self.frame_starts) - 1, idx))
 
     def play(self) -> None:
         """Start (or resume) playback from the stored position."""
@@ -93,23 +122,31 @@ class Deck:
             self.play()
 
     def seek_sample(self, sample: int) -> None:
-        """Jump to a sample position (bar-aligned callers pass exact multiples)."""
+        """Jump to an exact sample position."""
         was_playing = self.playing
         self.pg.mixer.stop()
         self.playing = False
-        self.pos = int(max(0, min(self.total - 1, sample)))
+        self.pos = int(max(0, min(max(0, self.total - 1), sample)))
         if was_playing:
             self.play()
 
+    def seek_frame(self, frame_index: int) -> None:
+        """Jump to a 0-based frame/bar entry in the loaded arrangement map."""
+        clamped = max(0, min(len(self.frame_starts) - 1, frame_index))
+        self.seek_sample(self.frame_starts[clamped])
+
     def seek_bar(self, bar_number: int) -> None:
-        """Jump to the start of a 1-based bar."""
-        bar = max(1, min(TOTAL_BARS, bar_number))
-        self.seek_sample((bar - 1) * SAMPLES_PER_BAR)
+        """Jump to a 1-based bar/frame index (backwards-compatible helper)."""
+        self.seek_frame(bar_number - 1)
+
+    def seek_seconds(self, seconds: float) -> None:
+        """Jump to an arbitrary timestamp in seconds."""
+        self.seek_sample(int(round(seconds * self.sample_rate)))
 
     def levels(self) -> tuple[float, float]:
         """Return (left, right) RMS levels (0..1) for the last ~40 ms of audio."""
         pos = self.current_sample()
-        win = int(0.04 * SAMPLE_RATE)
+        win = int(0.04 * self.sample_rate)
         seg = self.audio[max(0, pos - win) : pos].astype(np.float32) / 32768.0
         if seg.shape[0] == 0:
             return 0.0, 0.0
@@ -117,44 +154,64 @@ class Deck:
         return float(min(1.0, rms[0] * 2.2)), float(min(1.0, rms[1] * 2.2))
 
 
-def _bar_at(sample: int) -> int:
-    return max(1, min(TOTAL_BARS, sample // SAMPLES_PER_BAR + 1))
+def _load_track_assets(track_name: str) -> tuple[dict, np.ndarray, list[int]]:
+    """Load arrangement_map.json, master.wav, and frame start offsets for track_name."""
+    map_path = track_map_path(track_name)
+    wav_path = track_master_wav(track_name)
+    with map_path.open(encoding="utf-8") as fh:
+        amap = json.load(fh)
+    audio = load_wav(wav_path)
+    starts = [int(entry["start_sample"]) for entry in amap["bars"]]
+    return amap, audio, starts
 
 
-def run_player() -> int:
-    """Launch the Pygame deck. Returns a process exit code."""
+def run_player(track_name: str = "risset_glitch") -> int:
+    """Launch the Pygame deck for the specified track. Returns a process exit code."""
     import pygame  # imported lazily so rendering works without a display
 
-    if not MASTER_WAV_PATH.exists() or not ARRANGEMENT_MAP_PATH.exists():
-        print("Missing output/master.wav or arrangement_map.json; run with --render first.")
+    wav_path = track_master_wav(track_name)
+    map_path = track_map_path(track_name)
+    if not wav_path.exists() or not map_path.exists():
+        print(
+            f"Missing {wav_path} or {map_path}; "
+            f"run with: python3 main.py --track {track_name} --render"
+        )
         return 1
 
-    def load_all():
-        with ARRANGEMENT_MAP_PATH.open(encoding="utf-8") as fh:
-            amap = json.load(fh)
-        return amap, load_wav(MASTER_WAV_PATH)
+    amap, audio, starts = _load_track_assets(track_name)
+    sr = int(amap.get("sample_rate", SAMPLE_RATE))
 
-    amap, audio = load_all()
-
-    pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 1024)
+    pygame.mixer.pre_init(sr, -16, 2, 1024)
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("Phonk Live-Looper Deck")
+    title = amap.get("title", track_name)
+    pygame.display.set_caption(f"Live-Looper Deck — {title}")
     clock = pygame.time.Clock()
-    big = pygame.font.SysFont("monospace", 54, bold=True)
-    mid = pygame.font.SysFont("monospace", 26, bold=True)
-    small = pygame.font.SysFont("monospace", 15)
+    big = pygame.font.SysFont("monospace", 44, bold=True)
+    mid = pygame.font.SysFont("monospace", 22, bold=True)
+    small = pygame.font.SysFont("monospace", 14)
 
-    deck = Deck(pygame, audio)
+    deck = Deck(pygame, audio, sample_rate=sr, frame_starts=starts)
     status = "Press SPACE to play"
-    timeline = pygame.Rect(30, 440, WIDTH - 60, 26)
-    total_bars = amap["total_bars"]
+    timeline = pygame.Rect(30, 442, WIDTH - 60, 26)
+    scrubbing = False
 
-    def draw_meter(x, y, w, h, level):
+    def draw_meter(x: int, y: int, w: int, h: int, level: float) -> None:
         pygame.draw.rect(screen, PANEL, (x, y, w, h))
         fill = int(w * level)
-        color = (80, 220, 120) if level < 0.7 else (255, 200, 60) if level < 0.9 else (255, 70, 70)
+        color = (
+            (80, 220, 120)
+            if level < 0.7
+            else (255, 200, 60)
+            if level < 0.9
+            else (255, 70, 70)
+        )
         pygame.draw.rect(screen, color, (x, y, fill, h))
+
+    def scrub_to_mouse(mouse_x: int) -> None:
+        frac = (mouse_x - timeline.x) / float(timeline.width)
+        frac = min(max(frac, 0.0), 1.0)
+        deck.seek_sample(int(frac * (deck.total - 1)))
 
     running = True
     while running:
@@ -162,98 +219,158 @@ def run_player() -> int:
             if event.type == pygame.QUIT:
                 running = False
             elif event.type == pygame.KEYDOWN:
-                cur_bar = _bar_at(deck.current_sample())
+                cur_idx = deck.current_frame_index()
+                step_small = 4
+                step_large = 16
                 if event.key in (pygame.K_ESCAPE, pygame.K_q):
                     running = False
                 elif event.key == pygame.K_SPACE:
                     deck.toggle()
                     status = "Playing" if deck.playing else "Paused"
                 elif event.key == pygame.K_LEFT:
-                    deck.seek_bar(cur_bar - 4)
+                    deck.seek_frame(cur_idx - step_small)
                 elif event.key == pygame.K_RIGHT:
-                    deck.seek_bar(cur_bar + 4)
+                    deck.seek_frame(cur_idx + step_small)
                 elif event.key == pygame.K_DOWN:
-                    deck.seek_bar(cur_bar - 16)
+                    deck.seek_frame(cur_idx - step_large)
                 elif event.key == pygame.K_UP:
-                    deck.seek_bar(cur_bar + 16)
+                    deck.seek_frame(cur_idx + step_large)
                 elif event.key == pygame.K_r:
-                    import arrange
+                    from tracks import get_track
 
-                    was_playing, resume_bar = deck.playing, cur_bar
+                    was_playing = deck.playing
+                    resume_sample = deck.current_sample()
                     deck.pause()
-                    status = "Rendering..."
+                    status = f"Rendering {track_name}..."
                     screen.fill(BG)
                     screen.blit(mid.render(status, True, ACCENT), (30, 30))
                     pygame.display.flip()
-                    arrange.render_track(quiet=True)
-                    amap, audio = load_all()
-                    deck = Deck(pygame, audio)
-                    deck.seek_bar(resume_bar)
+                    get_track(track_name).render_track(quiet=True)
+                    amap, audio, starts = _load_track_assets(track_name)
+                    deck = Deck(pygame, audio, sample_rate=sr, frame_starts=starts)
+                    deck.seek_sample(resume_sample)
                     if was_playing:
                         deck.play()
-                    status = "Reloaded audio"
+                    status = f"Reloaded {track_name}"
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if timeline.inflate(0, 16).collidepoint(event.pos):
-                    frac = (event.pos[0] - timeline.x) / timeline.width
-                    frac = min(max(frac, 0.0), 1.0)
-                    deck.seek_bar(int(frac * total_bars) + 1)
+                if timeline.inflate(0, 18).collidepoint(event.pos):
+                    scrubbing = True
+                    scrub_to_mouse(event.pos[0])
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                scrubbing = False
+            elif event.type == pygame.MOUSEMOTION and scrubbing:
+                scrub_to_mouse(event.pos[0])
 
         sample = deck.current_sample()
         if deck.playing and sample >= deck.total:
             deck.pause()
             deck.pos = 0
             status = "Finished"
-        bar = _bar_at(sample)
-        bar_info = amap["bars"][bar - 1]
-        secs = sample / SAMPLE_RATE
+
+        frame_idx = deck.current_frame_index()
+        frame_info = amap["bars"][frame_idx]
+        secs = sample / float(sr)
 
         screen.fill(BG)
-        screen.blit(big.render(f"BAR {bar:03d} / {total_bars}", True, FG), (30, 18))
-        screen.blit(mid.render(bar_info["section"].upper(), True, ACCENT), (30, 82))
+
+        # Header readout (supports BAR mode for sunset and CYCLE + live BPM for risset_glitch)
+        unit_label = amap.get("unit_label", "BAR")
+        if unit_label == "CYCLE":
+            cur_cycle = frame_info.get("cycle", 1)
+            total_cycles = amap.get("total_cycles", 1)
+            headline = f"CYCLE {cur_cycle:02d} / {total_cycles:02d}"
+        else:
+            cur_bar = frame_info.get("bar", frame_idx + 1)
+            headline = f"{unit_label} {cur_bar:03d} / {amap['total_bars']}"
+
+        screen.blit(big.render(headline, True, FG), (30, 14))
+        screen.blit(mid.render(frame_info["section"].upper(), True, ACCENT), (30, 68))
+
         stamp = f"{format_timestamp(secs)} / {amap['duration_formatted']}"
-        screen.blit(mid.render(stamp, True, FG), (WIDTH - 30 - mid.size(stamp)[0], 30))
-        screen.blit(small.render(status, True, DIM), (WIDTH - 30 - small.size(status)[0], 70))
+        screen.blit(mid.render(stamp, True, FG), (WIDTH - 30 - mid.size(stamp)[0], 18))
 
-        # Track matrix
-        top = 130
-        for i, name in enumerate(TRACK_NAMES):
-            y = top + i * 40
-            st = bar_info["tracks"][name]
-            color = TRACK_COLORS.get(name, FG)
-            pygame.draw.rect(screen, PANEL, (30, y, 640, 34), border_radius=4)
-            led = color if st["active"] else (50, 50, 60)
-            pygame.draw.circle(screen, led, (50, y + 17), 9)
-            screen.blit(small.render(name, True, FG if st["active"] else DIM), (70, y + 9))
-            bx, bw = 230, 300
-            pygame.draw.rect(screen, (40, 40, 56), (bx, y + 11, bw, 12))
-            lvl = min(1.0, st["gain"] / 1.1) if st["active"] else 0.0
-            pygame.draw.rect(screen, color, (bx, y + 11, int(bw * lvl), 12))
+        live_bpm = frame_info.get("bpm")
+        if live_bpm is not None:
+            meta_str = f"{live_bpm:5.1f} BPM  |  {amap.get('root_note', '')} {amap.get('scale', '')}"
+        else:
+            meta_str = f"{amap.get('bpm_display', '')}  |  {amap.get('root_note', '')} {amap.get('scale', '')}"
+        screen.blit(small.render(meta_str, True, CYAN), (WIDTH - 30 - small.size(meta_str)[0], 50))
+        screen.blit(small.render(status, True, DIM), (WIDTH - 30 - small.size(status)[0], 72))
+
+        # Dynamic live-looper track matrix (fits 5 or 6+ tracks cleanly)
+        track_list: list[str] = amap["tracks"]
+        top = 112
+        row_step = 39 if len(track_list) <= 5 else 36
+        row_h = row_step - 5
+
+        for i, name in enumerate(track_list):
+            y = top + i * row_step
+            st = frame_info["tracks"][name]
+            color = TRACK_COLORS.get(name, FALLBACK_PALETTE[i % len(FALLBACK_PALETTE)])
+            pygame.draw.rect(screen, PANEL, (30, y, 645, row_h), border_radius=4)
+            led = color if st["active"] else (50, 50, 62)
+            pygame.draw.circle(screen, led, (48, y + row_h // 2), 8)
+            screen.blit(
+                small.render(name, True, FG if st["active"] else DIM),
+                (66, y + (row_h - 15) // 2),
+            )
+            bx, bw = 220, 305
+            bar_y = y + (row_h - 12) // 2
+            pygame.draw.rect(screen, (40, 40, 56), (bx, bar_y, bw, 12))
+            lvl = min(1.0, float(st["gain"]) / 1.15) if st["active"] else 0.0
+            pygame.draw.rect(screen, color, (bx, bar_y, int(bw * lvl), 12))
             txt = f"{st['gain']:.2f}" if st["active"] else "MUTE"
-            screen.blit(small.render(txt, True, FG if st["active"] else DIM), (545, y + 9))
+            screen.blit(
+                small.render(txt, True, FG if st["active"] else DIM),
+                (538, y + (row_h - 15) // 2),
+            )
             if st["active"] and st.get("lp_cutoff_hz"):
-                screen.blit(small.render(f"LP {int(st['lp_cutoff_hz'])}", True, DIM), (595, y + 9))
+                screen.blit(
+                    small.render(f"LP {int(st['lp_cutoff_hz'])}", True, DIM),
+                    (592, y + (row_h - 15) // 2),
+                )
 
-        # Stereo output meters
+        # Stereo output meters + shortcuts
         left, right = deck.levels() if deck.playing else (0.0, 0.0)
-        screen.blit(small.render("OUTPUT", True, DIM), (700, top))
-        screen.blit(small.render("L", True, FG), (700, top + 28))
-        draw_meter(720, top + 28, 250, 18, left)
-        screen.blit(small.render("R", True, FG), (700, top + 56))
-        draw_meter(720, top + 56, 250, 18, right)
-        help_lines = ("SPACE play/pause", "</> -/+ 4 bars", "^/v +/- 16 bars", "click timeline: seek", "R re-render  Q quit")
-        for i, line in enumerate(help_lines):
-            screen.blit(small.render(line, True, DIM), (700, top + 100 + i * 22))
+        screen.blit(small.render(f"TRACK: {track_name}", True, CYAN), (700, top))
+        screen.blit(small.render("OUTPUT", True, DIM), (700, top + 24))
+        screen.blit(small.render("L", True, FG), (700, top + 48))
+        draw_meter(720, top + 48, 250, 16, left)
+        screen.blit(small.render("R", True, FG), (700, top + 72))
+        draw_meter(720, top + 72, 250, 16, right)
 
-        # Timeline with section markers
+        help_lines = (
+            "SPACE   play / pause",
+            "</>     jump -/+ 4",
+            "^/v     jump +/- 16",
+            "click   scrub timeline",
+            "R       re-render track",
+            "Q / ESC quit",
+        )
+        for i, line in enumerate(help_lines):
+            screen.blit(small.render(line, True, DIM), (700, top + 108 + i * 20))
+
+        # Timeline with section markers (positioned accurately by duration_seconds)
+        total_dur = max(0.001, float(amap["duration_seconds"]))
         for idx, sec in enumerate(amap["sections"]):
-            x0 = timeline.x + int(timeline.width * (sec["start_bar"] - 1) / total_bars)
-            x1 = timeline.x + int(timeline.width * sec["end_bar"] / total_bars)
-            pygame.draw.rect(screen, SECTION_SHADES[idx % 2], (x0, timeline.y, x1 - x0, timeline.height))
+            x0 = timeline.x + int(timeline.width * (float(sec["start_sec"]) / total_dur))
+            x1 = timeline.x + int(timeline.width * (float(sec["end_sec"]) / total_dur))
+            pygame.draw.rect(
+                screen,
+                SECTION_SHADES[idx % 2],
+                (x0, timeline.y, max(1, x1 - x0), timeline.height),
+            )
             pygame.draw.line(screen, DIM, (x0, timeline.y - 6), (x0, timeline.bottom), 1)
-            label = sec["name"] if x1 - x0 > 90 else sec["name"].split()[0]
+            sec_w = x1 - x0
+            raw_label = sec["name"]
+            max_chars = max(4, (sec_w - 6) // 8)
+            label = raw_label if len(raw_label) <= max_chars else raw_label[: max_chars - 1] + "."
             screen.blit(small.render(label, True, DIM), (x0 + 3, timeline.y - 22))
-        px = timeline.x + int(timeline.width * min(1.0, sample / deck.total))
-        pygame.draw.rect(screen, ACCENT, (timeline.x, timeline.y + 20, max(0, px - timeline.x), 6))
+
+        px = timeline.x + int(timeline.width * min(1.0, sample / max(1, deck.total)))
+        pygame.draw.rect(
+            screen, ACCENT, (timeline.x, timeline.y + 20, max(0, px - timeline.x), 6)
+        )
         pygame.draw.line(screen, FG, (px, timeline.y - 4), (px, timeline.bottom + 4), 2)
 
         pygame.display.flip()
@@ -264,4 +381,5 @@ def run_player() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run_player())
+    arg_track = sys.argv[1] if len(sys.argv) > 1 else "risset_glitch"
+    sys.exit(run_player(arg_track))
