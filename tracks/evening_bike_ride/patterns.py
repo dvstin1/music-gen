@@ -24,7 +24,7 @@ from synth import (
     synth_soft_bell_pluck,
     synth_sub_bass,
 )
-from tracks.chill_groove.config import (
+from tracks.evening_bike_ride.config import (
     SAMPLE_RATE,
     SAMPLES_PER_BAR,
     SWING_RATIO,

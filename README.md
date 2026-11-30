@@ -12,12 +12,13 @@ with `ffmpeg` MP4 export.
    dry bit-crushed 8-bit drums & LFSR glitch stutters, warm `F1 -> Db1 -> Bb0 -> C1` sub bass,
    call-and-response wistful lead & muted bell secondary melody, warm `Fm7/Dbmaj7/Bbm7/Csus4` pad,
    and live-looper knob-turn automations (HPF sweep, stereo reverb swell, warm drive ramp, LPF sweeps).
-2. **`chill_groove`** *(4:00 / 96 bars @ 96 BPM, D Minor / Dorian)* — Laid-back nocturnal chill
+2. **`evening_bike_ride`** *(4:00 / 96 bars @ 96 BPM, D Minor / Dorian)* — Laid-back nocturnal chill
    electronic groove with `58%` swung 12-bit hardware-sampler drums (`effect_12bit_sampler`),
    dual-band `sub_bass` + `mid_bass` driving `bus_soft_clip()`, swappable `CHORD_STYLE` textures
    (`"hybrid"` default: 80s Juno/Oberheim polysynth on groove, 4-voice analog strings on breakdown/outro,
    dotted-delay marimba/xylophone accents in climax; also `"80s_synth"`, `"strings"`, `"marimba"`),
-   tape wobble, dotted-eighth delayed lead, and floating bell arpeggio.
+   tape wobble, dotted-eighth delayed lead, floating bell arpeggio, and a custom low-poly 3D
+   dusk cycling narrative visualizer (`visualizer_evening_bike_ride.py`).
 3. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
    Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
    TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.
@@ -43,9 +44,10 @@ optional `stem_*.wav`, and `<track_name>.mp4`).
 | `python3 main.py --track bird_bath --render` | Render `output/bird_bath/master.wav` + map and print section & knob table |
 | `python3 main.py --track bird_bath --visualize` | Open `960x720` retro 3D Bird Bath live preview synced to audio |
 | `python3 main.py --track bird_bath --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/bird_bath/bird_bath.mp4` |
-| `python3 main.py --track chill_groove --render` | Render `output/chill_groove/master.wav` + map and print bar table |
-| `python3 main.py --track chill_groove --stems` | Render master + individual `output/chill_groove/stem_*.wav` files |
-| `python3 main.py --track chill_groove --play` | Launch the Pygame live-looper deck for `chill_groove` |
+| `python3 main.py --track evening_bike_ride --stems` | Render master + stems (including `stem_bass.wav`) to `output/evening_bike_ride/` |
+| `python3 main.py --track evening_bike_ride --visualize` | Open `960x720` low-poly 3D Evening Bike Ride live visualizer synced to audio |
+| `python3 main.py --track evening_bike_ride --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/evening_bike_ride/evening_bike_ride.mp4` |
+| `python3 main.py --track evening_bike_ride --play` | Launch the Pygame live-looper deck for `evening_bike_ride` |
 | `python3 main.py --track sunset --render` | Render `output/sunset/master.wav` + map and print bar table |
 | `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.wav` files |
 | `python3 main.py --track bird_bath --play` | Launch the Pygame live-looper deck directly |
@@ -73,11 +75,12 @@ Combine flags freely (e.g., `--render --export-video` or `--render --visualize`)
 - `config.py` – shared sample rate (`44100`), note/scale helpers, and per-track output paths.
 - `synth.py` – shared DSP utilities (filters, sweeps, bit-crusher, ping-pong delay, chorus/phaser, Schroeder stereo reverb swell, drive ramp) and procedural instruments.
 - `player.py` – reusable `1000x500` Pygame live-looper deck.
-- `visualizer_bird_bath.py` – early-2000s `320x240` 3D software renderer, bird simulation, live preview, and `ffmpeg` MP4 exporter.
+- `visualizer_bird_bath.py` – early-2000s `320x240` 3D Bird Bath renderer, bird AI, live preview, and `ffmpeg` MP4 exporter.
+- `visualizer_evening_bike_ride.py` – `480x360` low-poly 3D twilight cycling narrative renderer (articulated cyclist, bass-driven pedaling, passing car, glowing corner store water break, additive lights, `ffmpeg` MP4 exporter).
 - `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`, `--visualize`, `--export-video`).
-- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`, `chill_groove`).
+- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`, `evening_bike_ride`).
 - `tracks/bird_bath/` – `config.py` (exact decelerating Risset phase calculus), `song.py` (6-section 3:30 composition).
-- `tracks/chill_groove/` – `config.py` (96 BPM, 58% swing), `patterns.py`, `song.py` (96-bar 4:00 chill groove).
+- `tracks/evening_bike_ride/` – `config.py` (96 BPM, 58% swing, `CHORD_STYLE`), `patterns.py`, `song.py` (96-bar 4:00 track + `stem_bass.wav`).
 - `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
 - `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
 

@@ -1,5 +1,5 @@
 # copyright 2026 Dustin Massop, License: GPLv2
-"""Chill Groove config: 96 BPM, 96 bars (exact 4:00), 58% swing grid & D Minor/Dorian."""
+"""Evening Bike Ride config: 96 BPM, 96 bars (4:00), 58% swing grid & D Minor/Dorian."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from config import (
     track_output_dir,
 )
 
-TRACK_ID: str = "chill_groove"
-TRACK_TITLE: str = "Chill Groove (96 BPM Nocturnal)"
+TRACK_ID: str = "evening_bike_ride"
+TRACK_TITLE: str = "Evening Bike Ride (96 BPM Nocturnal)"
 
 BPM: int = 96
 BEATS_PER_BAR: int = 4

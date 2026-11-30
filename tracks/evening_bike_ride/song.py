@@ -21,7 +21,7 @@ from synth import (
     make_stereo_buffer,
     soft_clip,
 )
-from tracks.chill_groove.config import (
+from tracks.evening_bike_ride.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
@@ -44,7 +44,7 @@ from tracks.chill_groove.config import (
     bar_to_seconds,
     format_timestamp,
 )
-from tracks.chill_groove.patterns import (
+from tracks.evening_bike_ride.patterns import (
     bell_arp_texture,
     chords_80s_polysynth,
     chords_analog_strings,
@@ -482,7 +482,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 102)
     print(
-        f"  CHILL GROOVE RENDER COMPLETE  |  "
+        f"  EVENING BIKE RIDE RENDER COMPLETE  |  "
         f"{BPM} BPM (58% Swing)  |  {ROOT_NOTE} Minor/Dorian  |  "
         f"Chords: {arrangement_map.get('chord_style', CHORD_STYLE)}  |  "
         f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']})"
@@ -603,6 +603,21 @@ def render_track(
             if not quiet:
                 print(f"Wrote stem WAV:   {stem_path}")
 
+        # Export combined dual-band bass stem (stem_bass.wav) for bass-reactive visualizer
+        bass_stem_path = output_dir / "stem_bass.wav"
+        bass_combined = bus_soft_clip(
+            tracks["sub_bass"] * np.float32(TRACK_MIX_GAINS["sub_bass"]),
+            tracks["mid_bass"] * np.float32(TRACK_MIX_GAINS["mid_bass"]),
+            sub_gain=1.2,
+            mid_gain=0.34,
+            drive=drive_curve,
+        ) * stem_scale
+        if float(np.max(np.abs(bass_combined))) > 0.98:
+            bass_combined = soft_clip(bass_combined, drive=1.1) * np.float32(0.95)
+        write_wav_16bit(bass_stem_path, bass_combined, sample_rate=SAMPLE_RATE)
+        if not quiet:
+            print(f"Wrote stem WAV:   {bass_stem_path}")
+
     arrangement_map = build_arrangement_map()
     with map_path.open("w", encoding="utf-8") as fh:
         json.dump(arrangement_map, fh, indent=2)
@@ -615,18 +630,18 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 96-bar (4:00) Chill Groove procedural track."
+        description="Render the 96-bar (4:00) Evening Bike Ride procedural track."
     )
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export individual stem WAVs (output/chill_groove/stem_*.wav).",
+        help="Also export stem WAVs including output/evening_bike_ride/stem_bass.wav.",
     )
     return parser.parse_args()
 
 
 def main() -> None:
-    """CLI entrypoint when running tracks/chill_groove/song.py directly."""
+    """CLI entrypoint when running tracks/evening_bike_ride/song.py directly."""
     args = _parse_args()
     render_track(output_dir=OUTPUT_DIR, export_stems=args.stems, quiet=False)
 

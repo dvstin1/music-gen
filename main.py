@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 # copyright 2026 Dustin Massop, License: GPLv2
-"""CLI entrypoint: render, play deck, visualize in retro 3D, or export MP4 video."""
+"""CLI entrypoint: render, play deck, visualize in 3D, or export MP4 video."""
 
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 
 from config import PROJECT_ROOT, track_map_path, track_master_wav
 from tracks import DEFAULT_TRACK, available_tracks, get_track
 
 SHARED_SOURCES = ("config.py", "synth.py")
+
+VISUALIZER_MODULES: dict[str, str] = {
+    "bird_bath": "visualizer_bird_bath",
+    "evening_bike_ride": "visualizer_evening_bike_ride",
+}
 
 
 def output_is_stale(track_name: str) -> bool:
@@ -29,7 +35,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments."""
     track_choices = available_tracks()
     parser = argparse.ArgumentParser(
-        description="Procedural multi-track music generator, live-looper deck & retro 3D visualizer"
+        description="Procedural multi-track music generator, live-looper deck & 3D visualizers"
     )
     parser.add_argument(
         "--track",
@@ -55,14 +61,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--visualize",
         action="store_true",
-        help="Launch the 960x720 retro 3D Bird Bath live visualizer synced to audio",
+        help="Launch the track's 960x720 3D live visualizer synced to audio",
     )
     parser.add_argument(
         "--export-video",
         action="store_true",
-        help="Export a 1280x960 30 FPS retro 3D MP4 video via ffmpeg to output/<track>/<track>.mp4",
+        help="Export a 1280x960 30 FPS 3D MP4 video via ffmpeg to output/<track>/<track>.mp4",
     )
     return parser.parse_args(argv)
+
+
+def _load_visualizer(track_name: str):
+    """Import the dedicated visualizer module for track_name."""
+    mod_name = VISUALIZER_MODULES.get(track_name)
+    if mod_name is None:
+        supported = ", ".join(sorted(VISUALIZER_MODULES))
+        raise ValueError(
+            f"No 3D visualizer available for track {track_name!r}. Supported: {supported}"
+        )
+    return importlib.import_module(mod_name)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,19 +94,22 @@ def main(argv: list[str] | None = None) -> int:
         if not (args.play or do_visual):
             return 0
     elif (not args.play or do_visual) and output_is_stale(args.track):
-        spec.render_track()
+        spec.render_track(export_stems=(args.track == "evening_bike_ride" and do_visual))
 
-    if args.export_video:
-        from visualizer_bird_bath import export_video
+    if do_visual:
+        try:
+            vis_mod = _load_visualizer(args.track)
+        except ValueError as exc:
+            print(exc)
+            return 1
 
-        ret = export_video(track_name=args.track)
-        if ret != 0 or not (args.visualize or args.play):
-            return ret
+        if args.export_video:
+            ret = vis_mod.export_video(track_name=args.track)
+            if ret != 0 or not (args.visualize or args.play):
+                return ret
 
-    if args.visualize:
-        from visualizer_bird_bath import run_visualizer
-
-        return run_visualizer(track_name=args.track)
+        if args.visualize:
+            return vis_mod.run_visualizer(track_name=args.track)
 
     from player import run_player
 

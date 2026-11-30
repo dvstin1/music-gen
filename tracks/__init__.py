@@ -59,14 +59,14 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "bird_bath" / "song.py",
         ),
     ),
-    "chill_groove": TrackSpec(
-        name="chill_groove",
-        title="Chill Groove (96 BPM Nocturnal)",
-        module_path="tracks.chill_groove.song",
+    "evening_bike_ride": TrackSpec(
+        name="evening_bike_ride",
+        title="Evening Bike Ride (96 BPM Nocturnal)",
+        module_path="tracks.evening_bike_ride.song",
         source_files=(
-            _TRACKS_DIR / "chill_groove" / "config.py",
-            _TRACKS_DIR / "chill_groove" / "patterns.py",
-            _TRACKS_DIR / "chill_groove" / "song.py",
+            _TRACKS_DIR / "evening_bike_ride" / "config.py",
+            _TRACKS_DIR / "evening_bike_ride" / "patterns.py",
+            _TRACKS_DIR / "evening_bike_ride" / "song.py",
         ),
     ),
 }

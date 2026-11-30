@@ -17,31 +17,33 @@ import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
-from tracks.chill_groove import config as chill_cfg  # noqa: E402
-from tracks.chill_groove import patterns as chill_patterns  # noqa: E402
-from tracks.chill_groove import song as chill_song  # noqa: E402
+from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
+from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
+from tracks.evening_bike_ride import song as ride_song  # noqa: E402
 from tracks.motifs import upbeat_chiptune_lead  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
+import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "bird_bath", "chill_groove"}
+    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride"}
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
     assert get_track("bird_bath").name == "bird_bath"
-    assert get_track("chill_groove").name == "chill_groove"
+    assert get_track("evening_bike_ride").name == "evening_bike_ride"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
-    args_chill = cli_main.parse_args(["--track", "chill_groove", "--render", "--stems"])
-    assert args_chill.track == "chill_groove"
-    assert args_chill.render is True
-    assert args_chill.stems is True
+    args_ride = cli_main.parse_args(["--track", "evening_bike_ride", "--render", "--stems", "--export-video"])
+    assert args_ride.track == "evening_bike_ride"
+    assert args_ride.render is True
+    assert args_ride.stems is True
+    assert args_ride.export_video is True
     args_sunset = cli_main.parse_args(["--track", "sunset", "--render"])
     assert args_sunset.track == "sunset"
     assert args_sunset.render is True
@@ -193,7 +195,7 @@ def test_visualizer_mosaic_and_scene_mesh():
     assert bv.shape[1] == 3 and bf.shape[0] == bc.shape[0] == 20
 
 
-def test_chill_groove_dsp_patterns_and_map():
+def test_evening_bike_ride_dsp_patterns_map_and_visualizer():
     sr = config.SAMPLE_RATE
     t = np.arange(int(0.5 * sr), dtype=np.float32) / float(sr)
     sub = synth.to_stereo(0.8 * np.sin(2.0 * np.pi * 55.0 * t))
@@ -210,29 +212,26 @@ def test_chill_groove_dsp_patterns_and_map():
     for arr in (chor, wob, dly, s12):
         assert arr.shape == mids.shape and arr.dtype == np.float32 and np.isfinite(arr).all()
 
-    # Exact 4:00 runtime (96 bars @ 96 BPM == 110250 samples/bar -> 240.000s)
-    assert chill_cfg.SAMPLES_PER_BAR == 110250
-    assert chill_cfg.TOTAL_DURATION_SECONDS == 240.0
-    # 58% swing delays odd 16th steps past straight 50% midpoint
-    assert chill_cfg.step_to_sample(1, 16, swing=0.58) > chill_cfg.step_to_sample(1, 16, swing=0.0)
+    assert ride_cfg.SAMPLES_PER_BAR == 110250
+    assert ride_cfg.TOTAL_DURATION_SECONDS == 240.0
+    assert ride_cfg.step_to_sample(1, 16, swing=0.58) > ride_cfg.step_to_sample(1, 16, swing=0.0)
 
     for clip, bars in (
-        (chill_patterns.drums_intro_hats(2), 2),
-        (chill_patterns.drums_pocket_groove(4), 4),
-        (chill_patterns.sub_bass_groove(4), 4),
-        (chill_patterns.mid_bass_groove(4), 4),
-        (chill_patterns.chords_80s_polysynth(4), 4),
-        (chill_patterns.chords_analog_strings(4), 4),
-        (chill_patterns.chords_marimba_broken(4, accent_only=False), 4),
-        (chill_patterns.chords_marimba_broken(4, accent_only=True), 4),
-        (chill_patterns.lead_chill_main(4), 4),
-        (chill_patterns.bell_arp_texture(4), 4),
+        (ride_patterns.drums_intro_hats(2), 2),
+        (ride_patterns.drums_pocket_groove(4), 4),
+        (ride_patterns.sub_bass_groove(4), 4),
+        (ride_patterns.mid_bass_groove(4), 4),
+        (ride_patterns.chords_80s_polysynth(4), 4),
+        (ride_patterns.chords_analog_strings(4), 4),
+        (ride_patterns.chords_marimba_broken(4, accent_only=False), 4),
+        (ride_patterns.chords_marimba_broken(4, accent_only=True), 4),
+        (ride_patterns.lead_chill_main(4), 4),
+        (ride_patterns.bell_arp_texture(4), 4),
     ):
         assert clip.dtype == np.float32
-        assert clip.shape == (chill_cfg.SAMPLES_PER_BAR * bars, 2)
+        assert clip.shape == (ride_cfg.SAMPLES_PER_BAR * bars, 2)
         assert np.isfinite(clip).all()
 
-    # Verify all 3 new polyphonic chord voices directly
     dm9 = [config.note_to_freq(n) for n in ("D3", "F3", "A3", "C4", "E4")]
     v_str = synth.synth_analog_strings(dm9, 0.8)
     v_mar = synth.synth_marimba_xylophone(config.note_to_freq("A4"), 0.45, brightness=0.35)
@@ -240,11 +239,24 @@ def test_chill_groove_dsp_patterns_and_map():
     for arr in (v_str, v_mar, v_80s):
         assert arr.dtype == np.float32 and np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.01
 
-    assert chill_cfg.CHORD_STYLE in chill_cfg.VALID_CHORD_STYLES
-    amap = chill_song.build_arrangement_map()
-    assert amap["track_name"] == "chill_groove"
-    assert amap["chord_style"] == chill_cfg.CHORD_STYLE
+    assert ride_cfg.CHORD_STYLE in ride_cfg.VALID_CHORD_STYLES
+    amap = ride_song.build_arrangement_map()
+    assert amap["track_name"] == "evening_bike_ride"
+    assert amap["chord_style"] == ride_cfg.CHORD_STYLE
     assert amap["duration_formatted"] == "04:00"
     assert len(amap["bars"]) == 96
     assert len(amap["sections"]) == 6
-    assert set(chill_song.ARRANGEMENT_GRID) == set(chill_cfg.TRACK_NAMES)
+    assert set(ride_song.ARRANGEMENT_GRID) == set(ride_cfg.TRACK_NAMES)
+
+    # Verify Evening Bike Ride choreography timeline (passing car + corner store water break)
+    dummy_mono = np.zeros(int(240 * 1000), dtype=np.float32)
+    adata = bike_vis.extract_ride_audio_data(dummy_mono, 1000, amap)
+    tl = bike_vis.simulate_ride(adata)
+    assert tl.dist_z.shape[0] == adata.total_frames
+    # Car must appear during Bars 24-36 and be absent at start/end
+    assert math.isnan(float(tl.car_z[100]))
+    assert not math.isnan(float(tl.car_z[int(72 * 30)]))
+    # Rider must come to a full stop and hold water bottle during Lush Breakdown (2:00-2:40)
+    assert float(tl.speed[int(137 * 30)]) < 0.05
+    assert bool(tl.bottle_in_hand[int(137 * 30)]) is True
+    assert float(tl.speed[int(175 * 30)]) > 2.0
