@@ -248,15 +248,40 @@ def test_evening_bike_ride_dsp_patterns_map_and_visualizer():
     assert len(amap["sections"]) == 6
     assert set(ride_song.ARRANGEMENT_GRID) == set(ride_cfg.TRACK_NAMES)
 
-    # Verify Evening Bike Ride choreography timeline (passing car + corner store water break)
+    # Verify Evening Bike Ride choreography timeline (pedaling, 90-deg T-turn, passing car, store break)
     dummy_mono = np.zeros(int(240 * 1000), dtype=np.float32)
     adata = bike_vis.extract_ride_audio_data(dummy_mono, 1000, amap)
     tl = bike_vis.simulate_ride(adata)
-    assert tl.dist_z.shape[0] == adata.total_frames
-    # Car must appear during Bars 24-36 and be absent at start/end
+    assert tl.arc_s.shape[0] == adata.total_frames
+    assert tl.bike_x.shape[0] == adata.total_frames
+    assert tl.bike_z.shape[0] == adata.total_frames
+
+    # 1) Forward crank & wheel rotation: angular velocity must be negative in YZ circle
+    # so top of pedal/wheel moves forward (+Z) and bottom moves backward (-Z)
+    f_ride = int(15 * 30)
+    assert float(tl.crank_ang[f_ride + 1] - tl.crank_ang[f_ride]) < -0.05
+    assert float(tl.wheel_ang[f_ride + 1] - tl.wheel_ang[f_ride]) < -0.1
+
+    # 2) T-intersection 90-degree right turn from +Z park path onto continuous +X road
+    assert abs(float(tl.bike_yaw[int(10 * 30)])) < 0.25
+    assert abs(float(tl.bike_yaw[int(42 * 30)]) - (math.pi * 0.5)) < 0.05
+    assert float(np.max(np.abs(tl.bike_roll[int(22 * 30) : int(36 * 30)]))) > 0.12
+
+    # 3) Realistic passing car: right lane behind -> left passing lane -> merge back into right lane ahead
+    assert math.isnan(float(tl.car_x[100]))
     assert math.isnan(float(tl.car_z[100]))
-    assert not math.isnan(float(tl.car_z[int(72 * 30)]))
-    # Rider must come to a full stop and hold water bottle during Lush Breakdown (2:00-2:40)
+    f_approach = int(61 * 30)
+    f_overtake = int(70 * 30)
+    f_merged = int(75 * 30)
+    right_lane_z = tl.z_inter - bike_vis.LANE_OFFSET
+    left_lane_z = tl.z_inter + bike_vis.LANE_OFFSET
+    assert float(tl.car_x[f_approach]) < float(tl.bike_x[f_approach]) - 5.0
+    assert abs(float(tl.car_z[f_approach]) - right_lane_z) < 0.2
+    assert abs(float(tl.car_z[f_overtake]) - left_lane_z) < 0.2
+    assert float(tl.car_x[f_merged]) > float(tl.bike_x[f_merged]) + 10.0
+    assert abs(float(tl.car_z[f_merged]) - right_lane_z) < 0.2
+
+    # 4) Rider must come to a full stop and hold water bottle during Lush Breakdown (2:00-2:40)
     assert float(tl.speed[int(137 * 30)]) < 0.05
     assert bool(tl.bottle_in_hand[int(137 * 30)]) is True
     assert float(tl.speed[int(175 * 30)]) > 2.0
