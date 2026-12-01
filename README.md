@@ -94,6 +94,13 @@ Combine flags freely (e.g., `--render --export-video` or `--render --visualize`)
 - `tracks/evening_bike_ride/` – `config.py` (96 BPM, 58% swing, `CHORD_STYLE`), `patterns.py`, `song.py` (96-bar 4:00 track + `stem_bass.ogg`).
 - `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
 - `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
+- `AGENTS.md` – mandatory agent guardrails and anti-drift skill synchronization rules.
+- `skills/music-gen-studio/` & `skills/music-gen-studio.zip` – portable Custom Skill package (`SKILL.md` + `references/*.md`) kept permanently synchronized with `synth.py`, `main.py`, `tracks/`, and visualizers.
+
+## Agent Governance & Custom Skill
+
+- Read [`AGENTS.md`](AGENTS.md) before making architectural changes; it enforces `.ogg` storage, integer sample alignment, multi-track isolation, and mandatory skill updates.
+- [`skills/music-gen-studio/`](skills/music-gen-studio/SKILL.md) documents every live DSP voice/effect, CLI flag, track, motif, and visualizer. Upload [`skills/music-gen-studio.zip`](skills/music-gen-studio.zip) directly to Gemini Chat (`More -> Customize -> Skills`) to keep chat-side track/prompt design synchronized with the repo.
 
 ## Tests
 

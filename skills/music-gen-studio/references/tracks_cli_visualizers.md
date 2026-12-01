@@ -1,0 +1,81 @@
+# Tracks, CLI, Motifs & 3D Visualizers Reference
+
+Exact inventory of `main.py`, `tracks/`, `tracks/motifs/`, `player.py`, and the 3D visualizers.
+
+---
+
+## 1. CLI Flags (`main.py`)
+
+Entrypoint: `python3 main.py [flags]`
+
+| Flag | Values / Default | Behavior |
+|---|---|---|
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `agro_phonk` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
+| `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
+| `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
+| `--visualize` | boolean | Launches the track's `960x720` live 3D visualizer synced to `master.ogg`. |
+| `--export-video` | boolean | Deterministically renders `1280x960` @ `30 FPS` H.264/AAC MP4 to `output/<track>/<track>.mp4` via `ffmpeg`. |
+| `--convert-wavs` | boolean | Runs `audio_io.convert_wavs_to_ogg()` to convert any legacy `.wav` files under `output/*/` to `.ogg` and remove redundant `.wav`s. |
+
+- **Auto-render staleness check (`output_is_stale`):** Watches `config.py`, `audio_io.py`, `synth.py`, plus the track's `source_files`; re-renders automatically when `master.ogg` or `arrangement_map.json` is missing or older than sources (unless `--play` alone is passed).
+- **Registered visualizers (`VISUALIZER_MODULES`):** `bird_bath` → `visualizer_bird_bath`, `evening_bike_ride` → `visualizer_evening_bike_ride`.
+
+---
+
+## 2. Registered Tracks (`tracks/__init__.py`)
+
+### `sunset` — Sunset (Drift / Brazilian Phonk)
+- **Timing & Key:** `130 BPM` | `160 bars` | `295.37s` (`04:55`) | `F natural_minor`
+- **Layers (5):** `kick_snare`, `perc_hats`, `bass_808`, `cowbell_lead`, `atmosphere_arp`
+- **Sections (7):** Intro (1–16), Groove Lock (17–32), Drop 1 (33–64), Melodic Breakdown (65–80), Brazilian Switch-Up (81–112), Climax (113–144), Outro (145–160).
+- **Signature Sound:** Split-band grungy 808s, TR-808 cowbell hooks, Afro-Brazilian tamborzão percussion switch-up, lush breakdown arp, and kick-driven sidechain ducking.
+- **Visualizer:** None (use `--play` deck).
+
+### `bird_bath` *(Default)* — Bird Bath (Decelerating Risset)
+- **Timing & Key:** `116 → 58 BPM` continuous exponential deceleration (`CYCLE_BEATS = 16`, `T_CYCLE ≈ 11.473s`, exact analytical `phase_at`/`time_for_phase`) | `210.0s` (`03:30`) | `F natural_minor / dorian`
+- **Layers (6):** `risset_drums`, `bass_drum`, `synth_bass`, `lead_synth`, `pluck_counter`, `harmony_pad`
+- **Sections (6):** Awakening Pulse (`00:00–00:30`), Bass & Glitch Lock (`00:30–01:00`), Melodic Convergence - Drop 1 (`01:00–01:45`), Half-Time Glitch Breakdown (`01:45–02:15`), Climax / Wistful Overdrive (`02:15–03:05`), Deconstruction Outro (`03:05–03:30`).
+- **Signature Sound:** 4 octave-spaced Risset drum layers (`0.5x`, `1x`, `2x`, `4x`) with constant-energy inverted raised-cosine window, call-and-response wistful lead & soft bell pluck, warm `Fm7/Dbmaj7/Bbm7/Csus4` pad, and live-looper knob automations (HPF sweep, stereo reverb swell, drive ramp, LPF sweeps).
+- **Visualizer:** `visualizer_bird_bath.py`.
+
+### `evening_bike_ride` — Evening Bike Ride (96 BPM Nocturnal)
+- **Timing & Key:** `96 BPM` (`58%` 16th-note swing) | `96 bars` | `240.0s` (`04:00`) | `D minor / dorian`
+- **Config Switch:** `CHORD_STYLE = "hybrid"` (swappable: `"strings"`, `"marimba"`, `"80s_synth"`, `"hybrid"`).
+- **Layers (6 + combined bass stem):** `drums_12bit`, `sub_bass`, `mid_bass`, `epiano_chords`, `lead_synth`, `bell_arp` (plus combined `stem_bass.ogg` exported by `--stems` for the visualizer).
+- **Sections (6):** Warm Tape Intro (1–12), The Pocket Lock (13–28), Main Melodic Theme (29–48), Lush Breakdown (49–64), Deep Groove Climax (65–84), Late-Night Outro (85–96).
+- **Signature Sound:** 12-bit hardware-sampler drums, sub-driven `bus_soft_clip()` master saturation, Juno/Oberheim 80s polysynth + analog strings + dotted-delay marimba hybrid chords, tape wobble, and dotted-eighth delayed lead & bell arp.
+- **Visualizer:** `visualizer_evening_bike_ride.py` (reads `master.ogg` + optional `stem_bass.ogg`).
+
+### `agro_phonk` — Agro Phonk (140 BPM Aggressive Phonk)
+- **Timing & Key:** `140 BPM` (`SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`) | `48 bars` | `82.29s` (`01:22`) | `C# phrygian`
+- **Layers (6):** `drums_phonk`, `reese_bass`, `grunge_cowbell`, `beepy_glitch`, `buzzy_porta`, `chorus_hook`
+- **Sections (3 × 16-bar blocks):**
+  1. **Block 1: Heavy Assault** (Bars 1–16, `00:00–00:27`) — Sustained Reese bass active with 8 sharp `165–240 ms` pre-impact micro-cutouts + Chorus I (Bars 13–16).
+  2. **Block 2: 16-Bar Bass Dropout** (Bars 17–32, `00:27–00:54`) — Complete 16-bar bass silence (`0.0`), 32nd trap hi-hat rolls, snare riser (Bars 31–32) + Chorus II (Bars 29–32).
+  3. **Block 3: Max Drive Return** (Bars 33–48, `00:54–01:22`) — Max-drive Reese bass slams back in with 8 `175–245 ms` micro-cutouts + all 4 melodic/hook layers + Chorus III (Bars 45–48).
+- **Signature Sound:** Continuous heavily saturated 808/Reese bass, grungy bandpass cowbell/saw riff, high-octave beepy lead with `+7/+10/+12st` upward mid-note glitch chirps, buzzy unison portamento synth, `+4 st` / `1.260x` resampled chorus hook repeating every 16 bars, and aggressive kick/snare sidechain pumping.
+- **Visualizer:** None yet (use `--play` deck).
+
+---
+
+## 3. Archived Motifs (`tracks/motifs/`)
+
+- `tracks/motifs/upbeat_chiptune_lead.py`: D Dorian (`110–150 BPM`) 4-chord progression (`Dm9`, `G9`, `Fmaj7`, `Am9`), `LEAD_MELODY_A`, `LEAD_MELODY_B`, `LEAD_MELODY_SPARSE`, `COUNTER_PLUCK_PATTERN`, and recommended `synth_chip_lead` / `synth_pluck_counter` presets.
+
+---
+
+## 4. Pygame Live-Looper Deck (`player.py`)
+
+- Window: `1000x500` displaying track matrix, L/R RMS meters, section timeline, and bar/cycle readout.
+- Loads `master.ogg` via `audio_io.load_audio_stereo_int16()` into `Deck` (`pygame.mixer.Sound` PCM buffer) for exact sample-position tracking and scrubbing.
+- Controls: `Space` (play/pause), `Left`/`Right` (±4 units), `Down`/`Up` (±16 units), mouse drag timeline scrub, `R` (re-render & hot-reload), `Esc`/`Q` (quit).
+
+---
+
+## 5. 3D Visualizers & MP4 Exporter Conventions
+
+Both visualizers use pure Pygame + NumPy flat-shaded 3D software rendering, expose `run_visualizer(track_name)` (`960x720` live preview) and `export_video(track_name, output_path=None, max_duration=None)` (`1280x960` @ `30 FPS`, `libx264 -crf 16 -pix_fmt yuv420p` + `aac 320k` muxed directly with `master.ogg`), and work headlessly via `SDL_VIDEODRIVER=dummy` / `SDL_AUDIODRIVER=dummy`.
+
+- **`visualizer_bird_bath.py`:** Native `320x240` early-2000s retro 3D renderer (vertex snapping, distance fog, swaying trees/grass, water ripples, 6 autonomous songbirds with scatter bursts, 90-frame reverse-time glitch rewinds with RGB split & scanlines, and 8s `4x3` pixelation mosaic intro/outro). Reads `master.ogg`.
+- **`visualizer_evening_bike_ride.py`:** Native `480x360` low-poly 3D dusk cycling narrative (articulated cyclist with forward crank/wheel pedaling driven by `stem_bass.ogg` RMS, smooth 90° banking right turn from park path onto an infinite perpendicular two-lane road at Bars 11–14, overtaking car executing a right → left → right lane pass with amber turn signals at Bars 24–36, glowing corner-store water break at Bars 49–64, additive light cones). Reads `master.ogg` + `stem_bass.ogg`.

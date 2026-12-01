@@ -1,0 +1,128 @@
+# DSP Voices, Effects & Audio I/O Reference
+
+Exact public signatures and behavior for `synth.py` and `audio_io.py` (`SAMPLE_RATE = 44100`).
+All audio arrays use `np.float32` (`(N,)` mono or `(N, 2)` stereo).
+
+---
+
+## 1. Buffers, Panning & Envelopes (`synth.py`)
+
+- `make_mono_buffer(num_samples: int) -> np.ndarray` — Zero-initialized float32 mono buffer `(N,)`.
+- `make_stereo_buffer(num_samples: int) -> np.ndarray` — Zero-initialized float32 stereo buffer `(N, 2)`.
+- `to_stereo(audio: np.ndarray, pan: float = 0.0) -> np.ndarray` — Convert mono/stereo to stereo with constant-power panning in `[-1, 1]`.
+- `mix_into(dest: np.ndarray, src: np.ndarray, start_sample: int, gain: float = 1.0, pan: float = 0.0) -> None` — Bounds-checked additive mix at exact integer `start_sample`.
+- `adsr_envelope(num_samples: int, attack_s: float = 0.005, decay_s: float = 0.08, sustain: float = 0.6, release_s: float = 0.05, sample_rate: int = 44100) -> np.ndarray` — Smooth float32 ADSR curve of exact length `num_samples`.
+- `exp_decay(num_samples: int, tau_s: float, sample_rate: int = 44100) -> np.ndarray` — Exponential decay curve with time constant `tau_s`.
+
+---
+
+## 2. Filters, Sweeps, Saturation & Sidechain (`synth.py`)
+
+*(All Butterworth/biquad filters use `scipy.signal` when installed and automatically fall back to exact vectorized NumPy FFT/recurrence implementations otherwise.)*
+
+- `lowpass_filter(audio: np.ndarray, cutoff_hz: float, order: int = 4, sample_rate: int = 44100) -> np.ndarray` — Butterworth low-pass filter (mono/stereo).
+- `highpass_filter(audio: np.ndarray, cutoff_hz: float, order: int = 4, sample_rate: int = 44100) -> np.ndarray` — Butterworth high-pass filter (mono/stereo).
+- `bandpass_filter(audio: np.ndarray, low_hz: float, high_hz: float, order: int = 2, sample_rate: int = 44100) -> np.ndarray` — Butterworth band-pass filter.
+- `biquad_bandpass(audio: np.ndarray, center_hz: float, q_factor: float = 3.5, sample_rate: int = 44100) -> np.ndarray` — Constant-0 dB-peak RBJ biquad band-pass.
+- `resonant_lowpass(audio: np.ndarray, cutoff_hz: float, resonance: float = 0.4, sample_rate: int = 44100) -> np.ndarray` — RBJ biquad resonant low-pass (`resonance` in `[0, 0.92]`).
+- `lowpass_sweep(audio: np.ndarray, start_hz: float, end_hz: float, order: int = 4, sample_rate: int = 44100) -> np.ndarray` — Smooth exponential LP cutoff sweep from `start_hz` to `end_hz`.
+- `highpass_sweep(audio: np.ndarray, cutoff_curve: np.ndarray, order: int = 3, sample_rate: int = 44100) -> np.ndarray` — Time-varying Butterworth HPF following per-sample `cutoff_curve` (Hz).
+- `soft_clip(audio: np.ndarray, drive: float = 1.5) -> np.ndarray` — Smooth `tanh` soft-clipping normalized to preserve unity small-signal gain.
+- `drive_ramp(audio: np.ndarray, drive_curve: np.ndarray, sample_rate: int = 44100) -> np.ndarray` — Continuously ramps `tanh` drive with automatic RMS gain compensation.
+- `bus_soft_clip(sub_bass: np.ndarray, mids_and_highs: np.ndarray, sub_gain: float = 1.2, mid_gain: float = 0.4, drive: float | np.ndarray = 1.5) -> np.ndarray` — Sums sub-bass and mid/high layers so sub peaks naturally drive mids/highs into `tanh` soft-clipping saturation.
+- `compute_sidechain_envelope(trigger_track: np.ndarray, duck_depth: float = 0.55, release_ms: float = 110.0, lowpass_hz: float | None = None, sample_rate: int = 44100) -> np.ndarray` — Kick/snare-triggered smooth ducking gain envelope in `[1 - duck_depth, 1]`.
+
+---
+
+## 3. Time, Modulation, Lo-Fi & Resampling Effects (`synth.py`)
+
+- `ping_pong_delay(audio: np.ndarray, delay_samples: int, feedback: float = 0.42, mix: float = 0.35, damp_hz: float = 3600.0, num_taps: int = 6, sample_rate: int = 44100) -> np.ndarray` — Sample-accurate stereo ping-pong delay with damped feedback taps.
+- `effect_dotted_delay(audio: np.ndarray, bpm: float, mix: float = 0.3, feedback: float = 0.42, cutoff_hz: float = 2200.0, sample_rate: int = 44100) -> np.ndarray` — Stereo dotted-eighth (`3/16` note) echo with progressive LP-filtered feedback tails.
+- `stereo_chorus_phaser(audio: np.ndarray, rate_hz: float = 0.28, depth_ms: float = 3.8, base_delay_ms: float = 8.0, mix: float = 0.45, sample_rate: int = 44100) -> np.ndarray` — Slow stereo LFO chorus + comb shimmer.
+- `effect_stereo_chorus(audio: np.ndarray, rate: float = 0.6, depth_ms: float = 3.5, mix: float = 0.45, sample_rate: int = 44100) -> np.ndarray` — Modulated dual-tap stereo delay chorus for lush pads, strings, and keys.
+- `effect_tape_wobble(audio: np.ndarray, wow_rate: float = 0.45, wow_depth: float = 0.002, flutter_rate: float = 5.5, flutter_depth: float = 0.0006, sample_rate: int = 44100) -> np.ndarray` — Continuous fractional-delay pitch drift simulating analog tape wow & flutter.
+- `stereo_reverb_swell(audio: np.ndarray, wet_curve: np.ndarray | float = 0.25, feedback: float = 0.8, damp: float = 0.42, sample_rate: int = 44100) -> np.ndarray` — Stereo parallel-comb + allpass Schroeder reverb with continuous wet/dry knob automation.
+- `bitcrush(audio: np.ndarray, bits: int = 5, decimate: int = 1) -> np.ndarray` — Bit-depth quantization and sample-rate decimation.
+- `effect_12bit_sampler(audio: np.ndarray, bits: int = 12, downsample: int = 2, sample_rate: int = 44100) -> np.ndarray` — Vintage 12-bit hardware sampler warmth (anti-aliased decimation + quantization).
+- `resample_pitch_time_compress(audio: np.ndarray, speed_factor: float = 1.2599210498948732, sample_rate: int = 44100) -> np.ndarray` — Anti-aliased resampler where `speed_factor = 2**(semitones/12)` simultaneously pitches higher and time-compresses (`1.2599x` = `+4 st`).
+
+---
+
+## 4. Drums & Percussion Voices (`synth.py`)
+
+### Sunset (Drift / Brazilian Phonk)
+- `synth_kick(duration: float = 0.32, start_freq: float = 150.0, end_freq: float = 45.0, sweep_ms: float = 45.0, drive: float = 2.4, sample_rate: int = 44100) -> np.ndarray`
+- `synth_snare_rim(duration: float = 0.19, tone_freq: float = 210.0, rim_freq: float = 880.0, seed: int = 101, sample_rate: int = 44100) -> np.ndarray`
+- `synth_tamborzao_perc(pitch_hz: float = 220.0, duration: float = 0.14, style: str = 'tom', sample_rate: int = 44100) -> np.ndarray`
+- `synth_hihat(duration: float = 0.055, is_open: bool = False, velocity: float = 1.0, seed: int = 202, sample_rate: int = 44100) -> np.ndarray`
+
+### Bird Bath (8-Bit / Glitch)
+- `synth_8bit_kick(duration: float = 0.27, start_freq: float = 175.0, end_freq: float = 42.0, sweep_ms: float = 42.0, bits: int = 5, decimate: int = 4, sample_rate: int = 44100) -> np.ndarray`
+- `synth_glitch_snare_hat(duration: float = 0.14, style: str = 'snare', stutter_rate_hz: float = 0.0, bits: int = 5, decimate: int = 3, sweep_hz: Optional[tuple[float, float]] = None, seed: int = 20001, sample_rate: int = 44100) -> np.ndarray`
+- `synth_8bit_click(pitch_hz: float = 1100.0, duration: float = 0.045, bits: int = 5, decimate: int = 3, sample_rate: int = 44100) -> np.ndarray`
+
+### Evening Bike Ride (Downtempo / Boom-Bap)
+- `synth_dusty_kick(duration: float = 0.3, start_freq: float = 122.0, end_freq: float = 44.0, sweep_ms: float = 52.0, sample_rate: int = 44100) -> np.ndarray`
+- `synth_room_snare_rim(duration: float = 0.24, seed: int = 808, sample_rate: int = 44100) -> np.ndarray`
+- `synth_shaker(duration: float = 0.065, velocity: float = 1.0, seed: int = 909, sample_rate: int = 44100) -> np.ndarray`
+
+### Agro Phonk (Aggressive Trap / Phonk)
+- `synth_agro_kick(duration: float = 0.28, punch_hz: float = 195.0, tail_hz: float = 46.0, drive: float = 3.8, sample_rate: int = 44100) -> np.ndarray`
+- `synth_agro_snare(duration: float = 0.22, tone_hz: float = 225.0, drive: float = 3.2, sample_rate: int = 44100) -> np.ndarray`
+- `synth_trap_hihat(duration: float = 0.055, pitch_scale: float = 1.0, open_hat: bool = False, seed: int = 1403, sample_rate: int = 44100) -> np.ndarray`
+
+---
+
+## 5. Bass Voices (`synth.py`)
+
+- `synth_grungy_808(freq: float, duration: float, slide_to_freq: Optional[float] = None, grit: float = 5.0, sample_rate: int = 44100) -> np.ndarray` — Split-band drift phonk 808: clean `< 100 Hz` sub + heavily saturated `> 120 Hz`.
+- `synth_pwm_bass(freq: float, duration: float, cutoff_hz: float = 950.0, resonance: float = 0.42, pulse_width: float = 0.32, slide_to_freq: Optional[float] = None, sample_rate: int = 44100) -> np.ndarray` — Heavy PWM square/saw + sub through resonant LPF.
+- `synth_warm_sub_bass(freq: float, duration: float, cutoff_hz: float = 480.0, slide_to_freq: Optional[float] = None, sample_rate: int = 44100) -> np.ndarray` — Clean warm minor sub/mid bass with gentle saturation.
+- `synth_sub_bass(freq: float, duration: float, slide_to_freq: Optional[float] = None, sample_rate: int = 44100) -> np.ndarray` — Deep sine/triangle sub-bass fundamental (`D1–A1`) with smooth portamento glide.
+- `synth_groovy_mid_bass(freq: float, duration: float, slide_to_freq: Optional[float] = None, cutoff_hz: float = 680.0, sample_rate: int = 44100) -> np.ndarray` — Punchy filtered saw/PWM mid-range groovy bass (`110–700 Hz`).
+- `synth_agro_reese_bass(note_events: list[tuple[int, int, float]], total_samples: int, cutouts_samples: list[tuple[int, int]] | None = None, drive: float = 4.6, glide_ms: float = 28.0, sample_rate: int = 44100) -> np.ndarray` — Continuous heavily saturated stereo Reese + mono sub core with smooth note glides and razor-sharp micro-cutout silence windows.
+
+---
+
+## 6. Leads, Plucks, Chords & Pads (`synth.py`)
+
+### Sunset
+- `synth_cowbell(freq: float, duration: float = 0.24, drive: float = 1.8, sample_rate: int = 44100) -> np.ndarray` — Classic TR-808 `1:1.48` detuned square cowbell with `~950 Hz` bandpass.
+- `synth_pad_arp(freq: float, duration: float, sample_rate: int = 44100) -> np.ndarray` — Lush stereo detuned saw/triangle pad-arp with warm LP sweep.
+
+### Bird Bath & Archived Chiptune Voices
+- `synth_chip_lead(freq: float, duration: float, slide_from_freq: Optional[float] = None, vibrato_hz: float = 5.6, vibrato_depth: float = 0.0085, sample_rate: int = 44100) -> np.ndarray` — 25% pulse + triangle sub-oscillator with vibrato & portamento.
+- `synth_pluck_counter(freq: float, duration: float = 0.22, fm_ratio: float = 2.0, fm_index: float = 3.2, sample_rate: int = 44100) -> np.ndarray` — Bell-like FM + bandpass square pluck.
+- `synth_harmony_pad(chord_freqs: tuple[float, ...] | list[float], duration: float, cutoff_hz: float = 1900.0, sample_rate: int = 44100) -> np.ndarray` — Warm detuned saw/PWM chord bed with stereo chorus/phaser.
+- `synth_dark_warble_lead(freq: float, duration: float, bend_semitones: float = 0.0, warble_hz: float = 1.35, warble_depth: float = 0.011, cutoff_hz: float = 1650.0, sample_rate: int = 44100) -> np.ndarray` — Dark pulse/triangle lead with tape-warble LFO & downward bend.
+- `synth_eerie_stab(freqs: float | tuple[float, ...] | list[float], duration: float = 0.42, fm_ratio: float = 2.73, fm_index: float = 4.2, sample_rate: int = 44100) -> np.ndarray` — Hollow metallic FM + bandpass square stab.
+- `synth_dark_drone_pad(chord_freqs: tuple[float, ...] | list[float], duration: float, start_cutoff_hz: float = 360.0, end_cutoff_hz: float = 820.0, sample_rate: int = 44100) -> np.ndarray` — Brooding low-passed sub-atmospheric drone pad.
+- `synth_wistful_lead(freq: float, duration: float, slide_from_freq: Optional[float] = None, vibrato_hz: float = 4.8, vibrato_depth: float = 0.0055, cutoff_hz: float = 1800.0, sample_rate: int = 44100) -> np.ndarray` — Soft triangle + filtered pulse with `40 ms` attack & subtle vibrato.
+- `synth_soft_bell_pluck(freq: float, duration: float = 0.38, sample_rate: int = 44100) -> np.ndarray` — Gentle muted sine/bell answering pluck.
+- `synth_warm_minor_pad(chord_freqs: tuple[float, ...] | list[float], duration: float, start_cutoff_hz: float = 550.0, end_cutoff_hz: float = 1350.0, sample_rate: int = 44100) -> np.ndarray` — Lush minor 7th / sus4 chord pad with slow LP sweep & soft chorus.
+
+### Evening Bike Ride
+- `synth_epiano_chord(chord_freqs: tuple[float, ...] | list[float], duration: float, cutoff_hz: float = 2400.0, sample_rate: int = 44100) -> np.ndarray` — Warm Rhodes-style electric piano chord.
+- `synth_chill_lead(freq: float, duration: float, slide_from_freq: Optional[float] = None, vibrato_hz: float = 4.6, vibrato_depth: float = 0.005, sample_rate: int = 44100) -> np.ndarray` — Smooth sine-triangle lead with portamento & soft vibrato.
+- `synth_analog_strings(freqs: tuple[float, ...] | list[float], duration: float, cutoff_hz: float = 2000.0, sample_rate: int = 44100) -> np.ndarray` — 4-voice detuned sawtooth string ensemble (`110 ms` attack, `250 ms` release) + `effect_stereo_chorus`.
+- `synth_marimba_xylophone(freq: float, duration: float = 0.45, brightness: float = 0.35, sample_rate: int = 44100) -> np.ndarray` — Percussive wooden mallet pluck (4:1/3:1 overtones + `4 ms` mallet knock).
+- `synth_80s_polysynth(freqs: tuple[float, ...] | list[float], duration: float, velocity: float = 0.88, sample_rate: int = 44100) -> np.ndarray` — Juno/Oberheim PWM + sub-osc polysynth with velocity LP bloom & `effect_stereo_chorus`.
+
+### Agro Phonk
+- `synth_grungy_cowbell_saw(freq: float, duration: float = 0.24, drive: float = 5.2, sample_rate: int = 44100) -> np.ndarray` — Heavily distorted bandpass-grit 808 cowbell + octave-down saw riff.
+- `synth_beepy_glitch_lead(freq: float, duration: float = 0.18, glitch_semitones: float = 0.0, glitch_at: float = 0.42, sample_rate: int = 44100) -> np.ndarray` — High-octave narrow pulse/square lead with rapid mid-note upward pitch-shift glitch snaps.
+- `synth_buzzy_portamento(note_events: list[tuple[int, int, float, float]], total_samples: int, glide_ms: float = 88.0, drive: float = 2.7, sample_rate: int = 44100) -> np.ndarray` — Thick unison stack (detuned saws + PWM square + sub) with smooth continuous portamento glides.
+- `synth_chorus_chop_voice(freq: float, duration: float, sample_rate: int = 44100) -> np.ndarray` — Brassy formant synth-chop voice built for pitch-up / time-compressed chorus hooks.
+
+---
+
+## 7. Ogg Vorbis Audio I/O (`audio_io.py`)
+
+Default quality: `OGG_QUALITY = 6.0` (`ffmpeg -c:a libvorbis -q:a 6`, `44100 Hz` stereo).
+
+- `write_ogg(path: Path, audio: np.ndarray, sample_rate: int = 44100, quality: float = 6.0) -> Path` — Pipes float32 stereo PCM directly into `ffmpeg` `libvorbis`.
+- `load_audio_stereo_int16(path: Path, sample_rate: int = 44100) -> tuple[np.ndarray, int]` — Decodes `.ogg` (or `.wav`) to contiguous `(N, 2)` `int16` stereo PCM for Pygame playback.
+- `load_audio_stereo_and_mono(path: Path, sample_rate: int = 44100) -> tuple[np.ndarray, np.ndarray, int]` — Returns `(stereo_int16, mono_float32, sample_rate)` for visualizers & stem RMS readers.
+- `probe_audio_duration(path: Path) -> float` — Reads duration via `ffprobe` (with decode fallback).
+- `convert_wav_to_ogg(wav_path: Path, ogg_path: Path | None = None, sample_rate: int = 44100, quality: float = 6.0, remove_wav: bool = True) -> tuple[Path, int, int]` — Converts a single WAV to OGG, verifies duration, and optionally removes the WAV.
+- `convert_wavs_to_ogg(output_root: Path = OUTPUT_ROOT, quality: float = 6.0, remove_wav: bool = True, verbose: bool = True) -> dict[str, object]` — Batch-converts `output/*/*.wav` to `.ogg` and updates `arrangement_map.json` `"audio_file"` to `"master.ogg"`.

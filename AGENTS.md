@@ -1,0 +1,69 @@
+# AGENTS.md — Repository Rules & Skill Governance
+
+Mandatory operating instructions for every AI agent (`agy`, local coding agents, or subagents)
+working in `~/git/music-gen`.
+
+---
+
+## 1. Read Before Editing
+
+Before modifying architecture, adding DSP voices/effects, creating tracks, or changing CLI/visualizer
+behavior, **always read**:
+1. This file (`AGENTS.md`).
+2. `skills/music-gen-studio/SKILL.md` (and relevant files in `skills/music-gen-studio/references/`).
+
+---
+
+## 2. Architectural Guardrails
+
+1. **Ogg Vorbis Audio Standard (`.ogg` Only):**
+   - Never add new `.wav` writers or hardcode `.wav` paths.
+   - Use `audio_io.write_ogg()` (`libvorbis`, `-q:a 6`, `44100 Hz` stereo) for all masters and stems,
+     and `audio_io.load_audio_stereo_int16()` / `load_audio_stereo_and_mono()` for all audio readers.
+   - Always include `"audio_file": "master.ogg"` in every generated `arrangement_map.json`.
+   - Use `config.track_master_ogg()`, `config.track_stem_ogg()`, and `config.track_map_path()`.
+2. **Sample-Accurate Integer Timing:**
+   - Keep `SAMPLE_RATE = 44100` (`config.py`).
+   - Grid-based tracks must use exact integer `SAMPLES_PER_BEAT` / `SAMPLES_PER_BAR` and integer
+     sample indices (`step_to_sample`, `bar_to_sample`) with zero floating-point drift.
+   - Continuous tempo-curve tracks (such as Risset rhythms) must use an exact analytical phase
+     integral and inverse (`phase_at` / `time_for_phase`).
+3. **Stem Compatibility for Audio-Reactive Visualizers:**
+   - Preserve any stem naming expected by visualizers (e.g., `evening_bike_ride` must continue
+     exporting combined `output/evening_bike_ride/stem_bass.ogg` under `--stems`).
+   - Visualizers must support headless export (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`)
+     and mux directly against `master.ogg` via `ffmpeg`.
+4. **Multi-Track Isolation & Motif Preservation:**
+   - Never overwrite or break existing tracks (`sunset`, `bird_bath`, `evening_bike_ride`,
+     `agro_phonk`) unless the user explicitly asks to edit that specific track.
+   - Put new tracks in their own package `tracks/<new_track>/`, register them in
+     `tracks/__init__.py`, and add layer colors in `player.py` (`TRACK_COLORS`).
+   - Before replacing a distinctive melody in an existing track, archive it under `tracks/motifs/`.
+5. **Python Standards & Verification:**
+   - Every newly created `*.py` file must begin with `# copyright 2026 Dustin Massop, License: GPLv2`
+     (directly below any `#!/usr/bin/env python3` shebang); never change copyright years on existing files.
+   - Keep `synth.py` working both with and without SciPy (preserve NumPy fallbacks).
+   - Run `pytest -v tests` and `pylint` before reporting completion, and commit changes cleanly.
+
+---
+
+## 3. Mandatory Skill Sync Rule (Anti-Drift)
+
+`skills/music-gen-studio/` and its uploadable archive `skills/music-gen-studio.zip` are the single
+source of truth shared between local coding agents and Gemini Chat (`More -> Customize -> Skills`).
+
+Whenever a task **adds, renames, or modifies** any of the following:
+1. Any public function, synthesis voice, or DSP effect in `synth.py` or `audio_io.py`,
+2. Any CLI flag or visualizer mapping in `main.py`,
+3. Any track under `tracks/` or motif under `tracks/motifs/`, or
+4. Any visualizer (`visualizer_*.py`), playback deck (`player.py`), or video export pipeline,
+
+the agent **MUST**, as part of the **same task before reporting completion**:
+1. Update `skills/music-gen-studio/SKILL.md` and/or the relevant files in
+   `skills/music-gen-studio/references/` (`dsp_and_effects.md`, `tracks_cli_visualizers.md`) so
+   signatures, CLI flags, track specs, and invariants match the live codebase 100%.
+2. Rebuild `skills/music-gen-studio.zip` from `skills/music-gen-studio/`:
+   ```bash
+   python3 -c "import pathlib, zipfile; root = pathlib.Path('skills/music-gen-studio'); zf = zipfile.ZipFile('skills/music-gen-studio.zip', 'w', zipfile.ZIP_DEFLATED); [zf.write(p, p.relative_to(root.parent)) for p in sorted(root.rglob('*')) if p.is_file()]; zf.close()"
+   ```
+3. Verify the archive is valid and in sync before committing.

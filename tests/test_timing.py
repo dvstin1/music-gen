@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import ast
 import math
 from pathlib import Path
 import sys
 import wave
+import zipfile
 
 import numpy as np
 
@@ -392,3 +394,53 @@ def test_agro_phonk_structure_bass_dropout_cutouts_and_layers():
     f1 = np.fft.rfftfreq(n_half - 400, d=1.0 / agro_cfg.SAMPLE_RATE)
     f2 = np.fft.rfftfreq(g_note.shape[0] - (n_half + 400), d=1.0 / agro_cfg.SAMPLE_RATE)
     assert float(f2[np.argmax(spec2)]) > float(f1[np.argmax(spec1)]) * 1.6
+
+
+def test_skill_package_in_sync():
+    root = config.PROJECT_ROOT
+    agents_md = root / "AGENTS.md"
+    skill_dir = root / "skills" / "music-gen-studio"
+    skill_md = skill_dir / "SKILL.md"
+    dsp_ref = skill_dir / "references" / "dsp_and_effects.md"
+    tracks_ref = skill_dir / "references" / "tracks_cli_visualizers.md"
+    skill_zip = root / "skills" / "music-gen-studio.zip"
+
+    for p in (agents_md, skill_md, dsp_ref, tracks_ref, skill_zip):
+        assert p.exists(), f"Missing governance/skill artifact: {p}"
+
+    # Verify SKILL.md YAML frontmatter
+    skill_text = skill_md.read_text(encoding="utf-8")
+    assert skill_text.startswith("---\n")
+    assert "name: music-gen-studio" in skill_text
+    assert "description:" in skill_text
+
+    # Every public function in synth.py & audio_io.py must appear in dsp_and_effects.md
+    dsp_text = dsp_ref.read_text(encoding="utf-8")
+    for mod_file in ("synth.py", "audio_io.py"):
+        tree = ast.parse((root / mod_file).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                assert f"`{node.name}(" in dsp_text, (
+                    f"{mod_file}:{node.name} missing from {dsp_ref}"
+                )
+
+    # Every registered track & CLI flag in main.py must appear in tracks_cli_visualizers.md
+    tracks_text = tracks_ref.read_text(encoding="utf-8")
+    for track_name in available_tracks():
+        assert f"`{track_name}`" in tracks_text, f"Track {track_name} missing from {tracks_ref}"
+    for flag in ("--track", "--render", "--stems", "--play", "--visualize", "--export-video", "--convert-wavs"):
+        assert f"`{flag}`" in tracks_text, f"CLI flag {flag} missing from {tracks_ref}"
+
+    # Verify zip archive is valid and matches files on disk byte-for-byte
+    with zipfile.ZipFile(skill_zip, "r") as zf:
+        assert zf.testzip() is None
+        names = sorted(zf.namelist())
+        expected = [
+            "music-gen-studio/SKILL.md",
+            "music-gen-studio/references/dsp_and_effects.md",
+            "music-gen-studio/references/tracks_cli_visualizers.md",
+        ]
+        assert names == expected
+        for arc_name in expected:
+            disk_bytes = (root / "skills" / arc_name).read_bytes()
+            assert zf.read(arc_name) == disk_bytes

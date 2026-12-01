@@ -1,0 +1,99 @@
+---
+name: music-gen-studio
+description: >-
+  Architectural playbook, DSP catalog, track registry, CLI, and visualizer reference for the
+  ~/git/music-gen procedural music generator. Use this skill when designing new procedural tracks,
+  writing implementation prompts for agy, adding or modifying DSP instruments and effects in
+  synth.py, building or refining Pygame 3D visualizers and ffmpeg MP4 exporters, or debugging
+  audio I/O, timing, and playback in ~/git/music-gen.
+---
+
+# Music-Gen Studio Skill
+
+Procedural multi-track Python music studio (`~/git/music-gen`) built on NumPy (with optional
+SciPy acceleration), Pygame, and `ffmpeg`.
+
+## References (Progressive Disclosure)
+
+Load these detailed references as needed before authoring code or prompts:
+- [DSP Voices, Effects & Audio I/O](./references/dsp_and_effects.md) — Exact signatures and
+  behavior for every public function in `synth.py` and `audio_io.py`.
+- [Tracks, CLI, Motifs & 3D Visualizers](./references/tracks_cli_visualizers.md) — Exact CLI
+  flags in `main.py`, every registered track (`sunset`, `bird_bath`, `evening_bike_ride`,
+  `agro_phonk`), archived motifs, `player.py` deck controls, and both 3D visualizers/MP4
+  exporters.
+
+---
+
+## Core Architecture & Invariants
+
+### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
+- Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
+- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `agro_phonk`) compute exact integer
+  `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
+  (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
+  - `sunset` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
+  - `evening_bike_ride` (96 BPM, 58% swing): `SAMPLES_PER_BAR = 110250`, 96 bars (`240.00s`).
+  - `agro_phonk` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 48 bars (`82.29s`).
+- **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
+  $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
+  (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
+  triggers stay sample-accurate across cycle wraps.
+- All note/clip buffers are `np.float32`; stereo buffers have shape `(N, 2)`.
+
+### 2. Audio Storage & Gain-Staging Standard (`.ogg` Only)
+- **Format:** All rendered masters and stems are **Ogg Vorbis** (`libvorbis`, `-q:a 6`,
+  `44100 Hz` stereo) written via `audio_io.write_ogg()` and decoded via
+  `audio_io.load_audio_stereo_int16()` / `load_audio_stereo_and_mono()`.
+- **Output layout:** Every track renders to `output/<track_name>/`:
+  - `master.ogg` (`config.track_master_ogg(track_name)`)
+  - `arrangement_map.json` (`config.track_map_path(track_name)`, includes `"audio_file": "master.ogg"`)
+  - Optional `stem_<track_layer>.ogg` (`config.track_stem_ogg(track_name, layer)`)
+  - Optional `<track_name>.mp4` (`1280x960` @ `30 FPS`, H.264 `yuv420p` + AAC `320k`)
+- **Headroom & Saturation Rules:**
+  - Keep sub-bass `< 120 Hz` strictly mono and clean; apply saturation/stereo width above `115–135 Hz`.
+  - Normalize master mixes to `-1.0 dBFS` (or `-0.6 dBFS` for aggressive phonk) after master
+    `soft_clip()` glue or sub-driven `bus_soft_clip(sub_bass, mids_and_highs, sub_gain=1.2, mid_gain=0.4, drive=...)`.
+  - Prevent clipping on individual stems (`soft_clip(..., drive=1.1) * 0.95` if peak > `0.98`).
+  - `synth.py` runs seamlessly with or without SciPy (falls back to vectorized NumPy FFT filters).
+
+### 3. Multi-Track Isolation & Motif Archiving
+- **Never overwrite or mutate existing tracks** (`sunset`, `bird_bath`, `evening_bike_ride`,
+  `agro_phonk`) unless the user explicitly names that track to edit.
+- Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
+  `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
+- Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
+- Before replacing a notable melody/hook in an existing track, archive it as a reusable module
+  under `tracks/motifs/` (following `tracks/motifs/upbeat_chiptune_lead.py`).
+
+---
+
+## Workflow Protocol: Writing Prompts for `agy` & Scoping Changes
+
+When designing a new track, DSP upgrade, or visualizer—or drafting an implementation prompt for
+`agy`—explicitly scope changes across the repo's exact boundaries:
+
+1. **DSP Layer (`synth.py`):**
+   - Reuse existing voices/effects from [dsp_and_effects.md](./references/dsp_and_effects.md)
+     where they fit; specify exact names, signatures, and parameters for any new voices/effects.
+   - Keep all DSP deterministic (explicit `np.random.default_rng(seed)` seeds) and pure NumPy
+     (with SciPy optional).
+2. **Track Package (`tracks/<track_name>/` + `tracks/__init__.py` + `player.py`):**
+   - Define BPM, total bars/duration, key/scale, exact timing math (`config.py`), pattern
+     generators (`patterns.py`), declarative arrangement grid, sidechain/bus mixing, OGG master
+     + stem export, `arrangement_map.json` with `"audio_file": "master.ogg"`, and CLI summary
+     table (`song.py`).
+   - Register the new `TrackSpec` in `tracks/__init__.py` and add layer colors in `player.py`.
+3. **Visualizer & Video Export (`visualizer_<track_name>.py` + `main.py`):**
+   - Wire into `main.py` `VISUALIZER_MODULES` so `--track <name> --visualize` and
+     `--export-video` work automatically.
+   - Read audio via `audio_io.load_audio_stereo_and_mono()` from `track_master_ogg()` and any
+     required stems (e.g., `track_stem_ogg(track_name, "bass")`).
+   - Support headless export (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`) piping `rgb24`
+     frames to `ffmpeg` muxed with `master.ogg`.
+4. **Tests, Linting & Skill Sync (Mandatory):**
+   - Add unit tests to `tests/test_timing.py`, run `pytest -v tests` and `pylint`, and verify
+     rendered `.ogg` / `.mp4` outputs with `ffprobe`.
+   - Follow `AGENTS.md`: update `skills/music-gen-studio/` and rebuild
+     `skills/music-gen-studio.zip` whenever `synth.py`, `main.py`, `tracks/`, `tracks/motifs/`,
+     or any visualizer changes.
