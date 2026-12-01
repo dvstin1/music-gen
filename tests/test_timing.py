@@ -472,6 +472,10 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
             midi_val = config.note_to_midi(note_name)
             assert d4_midi <= midi_val <= d5_midi, f"Core motif note {note_name} outside D4-D5"
 
+    # Verify Horizon Lift (Bar 37, Dm9) opening bar uses strictly consonant Dm7/9 chord tones
+    bar37_notes = {note_name for ev_bar, _, note_name, _, _, _ in sunlit_patterns.CORE_MOTIF_B if ev_bar == 0}
+    assert bar37_notes <= {"D4", "F4", "A4", "C5", "D5"}
+
     # Verify bell_counter answer mode stays strictly silent during Bar 1 & Bar 3 (only Bar 2 & 4 rests)
     bell_ans = sunlit_patterns.bell_counter_loop(4, prog="a", mode="answer")
     bar_n = sunlit_cfg.SAMPLES_PER_BAR
@@ -493,16 +497,22 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
     sunlit_colors = [player.TRACK_COLORS[name] for name in sunlit_cfg.TRACK_NAMES]
     assert len(set(sunlit_colors)) == 7
 
-    # Verify all reusable 4-bar pattern generators
+    # Verify all reusable 4-bar pattern generators, 3 bass articulations, half-time & ear candy
     for clip in (
         sunlit_patterns.drums_cruise_groove(4),
         sunlit_patterns.drums_chorus_drive(4),
         sunlit_patterns.drums_perc_spotlight(4),
+        sunlit_patterns.drums_bridge_halftime(4),
         sunlit_patterns.drums_bridge_perc(4),
         sunlit_patterns.drums_bridge_build(4),
-        sunlit_patterns.sub_bass_octave(4, prog="a"),
-        sunlit_patterns.mid_bass_octave(4, prog="b", groovy=True),
+        sunlit_patterns.sub_bass_octave(4, prog="a", style="pocket"),
+        sunlit_patterns.sub_bass_octave(4, prog="b", style="rolling16"),
+        sunlit_patterns.sub_bass_octave(4, prog="b", style="staccato"),
+        sunlit_patterns.mid_bass_octave(4, prog="a", style="pocket"),
+        sunlit_patterns.mid_bass_octave(4, prog="b", style="rolling16"),
+        sunlit_patterns.mid_bass_octave(4, prog="b", style="staccato"),
         sunlit_patterns.poly_chords_loop(4, prog="a"),
+        sunlit_patterns.poly_ear_candy_stabs(4, prog="b"),
         sunlit_patterns.arp_runner_loop(4, prog="b", mode="trade"),
         sunlit_patterns.lead_melody_loop(4, variant="chorus_warm"),
         sunlit_patterns.bell_counter_loop(4, prog="a", mode="answer"),
@@ -514,7 +524,15 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
         assert np.isfinite(clip).all()
         assert float(np.max(np.abs(clip))) > 0.02
 
-    # Verify arrangement map, 8 sections, energetic Bar 1 launch & melodic weaving
+    # Verify 2-beat turnaround & 1-bar flourish generators
+    tom_2b = sunlit_patterns.make_80s_tom_turnaround_2beats()
+    riser_2b = sunlit_patterns.make_noise_riser_2beats()
+    fl_1b = sunlit_patterns.lead_tail_flourish(prog="b")
+    assert tom_2b.shape == (sunlit_cfg.SAMPLES_PER_BEAT * 2, 2) and np.isfinite(tom_2b).all()
+    assert riser_2b.shape == (sunlit_cfg.SAMPLES_PER_BEAT * 2, 2) and np.isfinite(riser_2b).all()
+    assert fl_1b.shape == (sunlit_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(fl_1b).all()
+
+    # Verify arrangement map, 8 sections, turnarounds, energetic Bar 1 launch & melodic weaving
     amap = sunlit_song.build_arrangement_map()
     assert amap["track_name"] == "sunlit_cruise"
     assert amap["audio_file"] == "master.ogg"
@@ -522,6 +540,12 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
     assert len(amap["bars"]) == 152
     assert len(amap["sections"]) == 8
     assert len(amap["knob_automations"]) >= 5
+    assert len(amap["turnarounds"]) >= 10
+    assert amap["bars"][76]["tracks"]["drums_synthwave"]["clip"] == "drums_bridge_halftime"
+    assert amap["bars"][88]["tracks"]["drums_synthwave"]["clip"] == "drums_cruise_groove"
+    assert amap["bars"][16]["tracks"]["synth_bass"]["clip"] == "bass_a_pocket"
+    assert amap["bars"][36]["tracks"]["synth_bass"]["clip"] == "bass_b_rolling16"
+    assert amap["bars"][56]["tracks"]["synth_bass"]["clip"] == "bass_b_staccato"
     assert set(sunlit_song.ARRANGEMENT_GRID) == set(sunlit_cfg.TRACK_NAMES)
 
     # Energetic launch on Bar 1 (drums, bass, poly_chords active immediately; arp enters Bar 9)

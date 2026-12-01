@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Reusable 4-bar stereo loops for Sunlit Cruise (112 BPM F Major / D Minor synthwave)."""
+"""Reusable 4-bar stereo loops & synthwave dynamics for Sunlit Cruise (112 BPM)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,13 @@ from typing import Optional
 import numpy as np
 
 from synth import (
+    bandpass_filter,
     effect_stereo_chorus,
+    highpass_sweep,
     lowpass_filter,
     make_stereo_buffer,
     mix_into,
+    stereo_reverb_swell,
     synth_80s_polysynth,
     synth_analog_strings,
     synth_chill_lead,
@@ -29,6 +32,7 @@ from synth import (
 from tracks.sunlit_cruise.config import (
     SAMPLE_RATE,
     SAMPLES_PER_BAR,
+    SAMPLES_PER_BEAT,
     freq_of,
     step_to_sample,
 )
@@ -40,23 +44,24 @@ def _step_dur(steps: float, steps_per_bar: int = 16) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Warm, Grounded F Major / D Minor Relative Chord Progressions
+# Warm, Clash-Free F Major / D Minor Relative Chord Progressions
+# (Voiced cleanly without E4/F4 minor-2nd rubs against arp_runner & lead_melody)
 # ---------------------------------------------------------------------------
 
 # Progression A (Launch, Coastal Cruise, Relay, Outro): Fmaj9 -> Am7 -> Dm9 -> Bbmaj7
 CHORDS_PROG_A: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Fmaj9", ("F3", "A3", "C4", "E4", "G4")),
+    ("Fmaj9", ("F3", "A3", "C4", "G4")),
     ("Am7", ("A2", "E3", "G3", "C4", "E4")),
-    ("Dm9", ("D3", "F3", "A3", "C4", "E4")),
-    ("Bbmaj7", ("Bb2", "F3", "A3", "C4", "D4")),
+    ("Dm9", ("D3", "F3", "A3", "C4", "D4")),
+    ("Bbmaj7", ("Bb2", "F3", "A3", "D4")),
 )
 
 # Progression B (Choruses, Knob Twist, Golden Hour Bridge): Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4
 CHORDS_PROG_B: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Dm9", ("D3", "F3", "A3", "C4", "E4")),
-    ("Bbmaj7", ("Bb2", "F3", "A3", "C4", "D4")),
-    ("Fmaj9", ("F3", "A3", "C4", "E4", "G4")),
-    ("Csus4", ("C3", "F3", "G3", "C4", "D4")),
+    ("Dm9", ("D3", "F3", "A3", "C4", "D4")),
+    ("Bbmaj7", ("Bb2", "F3", "A3", "D4")),
+    ("Fmaj9", ("F3", "A3", "C4", "G4")),
+    ("Csus4", ("C3", "F3", "G3", "C4")),
 )
 
 
@@ -66,7 +71,7 @@ def _chords_for_prog(prog: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
 
 
 # ---------------------------------------------------------------------------
-# Percussion-Forward Synthwave Drum Kit (Kick, Gated Snare, 16th Hats, Shakers, 80s Toms)
+# Percussion-Forward Synthwave Drum Kit & Turnaround FX Generators
 # ---------------------------------------------------------------------------
 
 
@@ -130,6 +135,62 @@ def _add_16th_hats_and_shakers(
             mix_into(buf, shk, pos, gain=s_vel * shk_scale, pan=s_pan)
 
 
+def make_80s_tom_turnaround_2beats() -> np.ndarray:
+    """Crisp 2-beat (beats 3-4) stereo descending 80s tom-tom turnaround fill."""
+    n = SAMPLES_PER_BEAT * 2
+    buf = make_stereo_buffer(n)
+    kit = _build_drum_kit()
+    hits = (
+        (0, "tom_hi", 0.78, -0.52),
+        (1, "tom_hi", 0.72, -0.38),
+        (2, "tom_m1", 0.84, -0.18),
+        (3, "tom_m2", 0.86, 0.06),
+        (4, "tom_m2", 0.88, 0.22),
+        (5, "tom_lo", 0.92, 0.36),
+        (6, "tom_fl", 0.96, 0.48),
+        (7, "tom_fl", 1.00, 0.56),
+    )
+    for sub_st, key, vel, pan in hits:
+        pos = (sub_st * n) // 8
+        mix_into(buf, kit[key], pos, gain=vel, pan=pan)
+    return buf
+
+
+def make_noise_riser_2beats(seed: int = 8080) -> np.ndarray:
+    """Filtered stereo white-noise + shaker swell across 2 beats into a phrase downbeat."""
+    n = SAMPLES_PER_BEAT * 2
+    buf = make_stereo_buffer(n)
+    rng = np.random.default_rng(seed)
+
+    # Decorrelated stereo noise bed swept upward cleanly via highpass_sweep
+    raw_l = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32), 700.0, 9500.0, order=2, sample_rate=SAMPLE_RATE
+    )
+    raw_r = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32), 700.0, 9500.0, order=2, sample_rate=SAMPLE_RATE
+    )
+    noise_st = np.column_stack((raw_l, raw_r))
+    hp_curve = np.geomspace(500.0, 4200.0, n)
+    swept = highpass_sweep(noise_st, hp_curve, order=2, sample_rate=SAMPLE_RATE)
+
+    u = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    env = (np.power(u, 2.2) * 0.48).astype(np.float32)
+    fade = min(n // 8, int(0.012 * SAMPLE_RATE))
+    if fade > 1:
+        env[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    buf += swept * env[:, np.newaxis]
+
+    # Accelerating crisp shaker roll riding the noise swell
+    shk = synth_shaker(duration=0.055, velocity=1.0, seed=seed + 1)
+    for idx in range(8):
+        pos = (idx * n) // 8
+        ramp = 0.30 + 0.65 * (idx / 7.0)
+        pan = -0.40 + 0.80 * (idx / 7.0)
+        mix_into(buf, shk, pos, gain=ramp, pan=pan)
+
+    return buf
+
+
 def drums_cruise_groove(bars: int = 4) -> np.ndarray:
     """Energetic upbeat synthwave beat with punchy kick, gated snare & 4-bar 80s tom fills."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
@@ -157,11 +218,10 @@ def drums_cruise_groove(bars: int = 4) -> np.ndarray:
 
         if b_idx % 4 == 3:
             fill_hits = (
-                (11, "tom_hi", 0.70, -0.45),
-                (12, "tom_m1", 0.76, -0.20),
-                (13, "tom_m2", 0.80, 0.10),
-                (14, "tom_lo", 0.84, 0.35),
-                (15, "tom_fl", 0.88, 0.50),
+                (12, "tom_hi", 0.68, -0.40),
+                (13, "tom_m2", 0.74, 0.05),
+                (14, "tom_lo", 0.78, 0.30),
+                (15, "tom_fl", 0.84, 0.48),
             )
             for st, t_key, vel, pan in fill_hits:
                 mix_into(buf, kit[t_key], off + step_to_sample(st, 16), gain=vel, pan=pan)
@@ -198,11 +258,10 @@ def drums_chorus_drive(bars: int = 4) -> np.ndarray:
 
         if b_idx % 4 == 3:
             fill_hits = (
-                (9, "tom_hi", 0.64, -0.52),
-                (10, "tom_hi", 0.70, -0.40),
-                (11, "tom_m1", 0.76, -0.18),
-                (13, "tom_m2", 0.82, 0.14),
-                (14, "tom_lo", 0.86, 0.36),
+                (10, "tom_hi", 0.68, -0.44),
+                (11, "tom_m1", 0.74, -0.18),
+                (13, "tom_m2", 0.80, 0.14),
+                (14, "tom_lo", 0.84, 0.36),
                 (15, "tom_fl", 0.90, 0.54),
             )
             for st, t_key, vel, pan in fill_hits:
@@ -261,8 +320,45 @@ def drums_perc_spotlight(bars: int = 4) -> np.ndarray:
     return buf
 
 
+def drums_bridge_halftime(bars: int = 4) -> np.ndarray:
+    """Spacious half-time Golden Hour Bridge groove (Bars 77-84): beat-3 reverb snare, no kick."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    snare_bus = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    kit = _build_drum_kit()
+
+    for b_idx in range(bars):
+        off = b_idx * SAMPLES_PER_BAR
+        # Half-time spacious hats & warm stereo shakers (8th-note breathy pulse, zero kick!)
+        for st in range(0, 16, 2):
+            pos = off + step_to_sample(st, 16)
+            vel = 0.42 if st % 4 == 0 else 0.28
+            mix_into(buf, kit["hat_c"], pos, gain=vel, pan=-0.24 if st % 4 == 0 else 0.24)
+        for st in (3, 7, 11, 15):
+            mix_into(
+                buf,
+                kit["shaker_b"],
+                off + step_to_sample(st, 16),
+                gain=0.46,
+                pan=-0.34 if st in (3, 11) else 0.34,
+            )
+
+        # Warm floor-tom downbeat anchor + subtle woodblock texture
+        mix_into(buf, kit["tom_fl"], off + step_to_sample(0, 16), gain=0.52, pan=-0.16)
+        if b_idx % 2 == 1:
+            mix_into(buf, kit["tom_lo"], off + step_to_sample(14, 16), gain=0.44, pan=0.28)
+
+        # Classic half-time snare hit strictly on BEAT 3 ONLY (step 8)
+        mix_into(snare_bus, kit["snare"], off + step_to_sample(8, 16), gain=0.92)
+
+    # Drench the half-time beat-3 snare in a wide stereo reverb tail for cinematic space
+    snare_wet = stereo_reverb_swell(
+        snare_bus, wet_curve=0.54, feedback=0.82, damp=0.38, sample_rate=SAMPLE_RATE
+    )
+    return (buf + snare_wet).astype(np.float32)
+
+
 def drums_bridge_perc(bars: int = 4) -> np.ndarray:
-    """Kick-free Golden Hour Bridge percussion: warm shakers, light hats & melodic tom pulses."""
+    """Kick-free bridge transition percussion (Bars 85-88) lifting toward the Bar 89 full beat."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
     kit = _build_drum_kit()
 
@@ -270,70 +366,53 @@ def drums_bridge_perc(bars: int = 4) -> np.ndarray:
         off = b_idx * SAMPLES_PER_BAR
         _add_16th_hats_and_shakers(buf, kit, off, b_idx, energetic=False, soft=True)
 
-        # Gentle steady tom pulse & light wood accents (strictly zero kick!)
         bridge_hits = (
-            (0, "tom_lo", 0.48, -0.28),
-            (4, "wood_hi", 0.30, 0.36),
-            (8, "tom_m2", 0.46, 0.24),
-            (12, "wood_lo", 0.32, -0.36),
+            (0, "tom_lo", 0.50, -0.28),
+            (4, "wood_hi", 0.32, 0.36),
+            (8, "tom_m2", 0.48, 0.24),
+            (12, "wood_lo", 0.34, -0.36),
         )
         for st, key, vel, pan in bridge_hits:
             mix_into(buf, kit[key], off + step_to_sample(st, 16), gain=vel, pan=pan)
 
         if b_idx % 4 == 3:
-            mix_into(buf, kit["tom_hi"], off + step_to_sample(12, 16), gain=0.50, pan=-0.35)
-            mix_into(buf, kit["tom_m2"], off + step_to_sample(14, 16), gain=0.54, pan=0.05)
-            mix_into(buf, kit["tom_fl"], off + step_to_sample(15, 16), gain=0.58, pan=0.40)
+            mix_into(buf, kit["tom_hi"], off + step_to_sample(12, 16), gain=0.54, pan=-0.35)
+            mix_into(buf, kit["tom_m2"], off + step_to_sample(14, 16), gain=0.58, pan=0.05)
+            mix_into(buf, kit["tom_fl"], off + step_to_sample(15, 16), gain=0.62, pan=0.40)
 
     return buf
 
 
 def drums_bridge_build(bars: int = 4) -> np.ndarray:
-    """Bridge ending build: rising pulse (Bars 93-95) + classic 80s descending tom fill (Bar 96)."""
+    """Bridge build: driving groove (Bars 93-95) + classic 80s descending tom fill (Bar 96)."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
     kit = _build_drum_kit()
 
     for b_idx in range(bars):
         off = b_idx * SAMPLES_PER_BAR
-        # Keep hats/shakers crisp on Bars 93-95, then open space for the pure Bar 96 tom cascade
         if b_idx < 3:
             _add_16th_hats_and_shakers(buf, kit, off, b_idx, energetic=(b_idx == 2), soft=False)
-
-        if b_idx == 0:
-            # Bar 93: warm quarter-note floor tom pulse (zero gated-snare clutter)
             for st in (0, 4, 8, 12):
                 pos = off + step_to_sample(st, 16)
-                mix_into(buf, kit["tom_fl"], pos, gain=0.54 + 0.015 * st, pan=0.0)
-        elif b_idx == 1:
-            # Bar 94: steady pulse with warm mid/low tom accents
-            for st in (0, 4, 8, 12):
-                pos = off + step_to_sample(st, 16)
-                mix_into(buf, kit["tom_fl"], pos, gain=0.64, pan=-0.12)
-                mix_into(buf, kit["kick_soft"], pos, gain=0.56, pan=0.0)
-            mix_into(buf, kit["tom_m2"], off + step_to_sample(14, 16), gain=0.62, pan=0.28)
-        elif b_idx == 2:
-            # Bar 95: driving four-on-the-floor kick build + clean high-tom pickup into Bar 96
-            for st in (0, 4, 8, 12):
-                mix_into(buf, kit["kick"], off + step_to_sample(st, 16), gain=0.82, pan=0.0)
-            mix_into(buf, kit["tom_hi"], off + step_to_sample(14, 16), gain=0.68, pan=-0.46)
-            mix_into(buf, kit["tom_hi"], off + step_to_sample(15, 16), gain=0.74, pan=-0.38)
+                mix_into(buf, kit["kick"], pos, gain=0.78 + 0.06 * b_idx, pan=0.0)
+            mix_into(buf, kit["snare"], off + step_to_sample(4, 16), gain=0.86)
+            mix_into(buf, kit["snare"], off + step_to_sample(12, 16), gain=0.90)
+            if b_idx == 2:
+                mix_into(buf, kit["tom_hi"], off + step_to_sample(14, 16), gain=0.68, pan=-0.46)
+                mix_into(buf, kit["tom_hi"], off + step_to_sample(15, 16), gain=0.74, pan=-0.38)
         else:
-            # Bar 96: classic 80s descending tom fill across beats 1-4 (high -> mid -> low -> floor)
-            mix_into(buf, kit["kick"], off + step_to_sample(0, 16), gain=0.86, pan=0.0)
+            # Bar 96: classic 80s descending tom fill across beats 1-4 (zero gated-snare roll!)
+            mix_into(buf, kit["kick"], off + step_to_sample(0, 16), gain=0.88, pan=0.0)
             descending_toms = (
-                # Beat 1: High tom (left)
                 (0, "tom_hi", 0.84, -0.56),
                 (2, "tom_hi", 0.82, -0.44),
                 (3, "tom_hi", 0.86, -0.34),
-                # Beat 2: Mid-high tom (center-left)
                 (4, "tom_m1", 0.88, -0.22),
                 (6, "tom_m1", 0.86, -0.10),
                 (7, "tom_m1", 0.90, -0.02),
-                # Beat 3: Mid-low tom (center-right)
                 (8, "tom_m2", 0.92, 0.12),
                 (10, "tom_m2", 0.90, 0.24),
                 (11, "tom_m2", 0.94, 0.32),
-                # Beat 4: Low tom -> Floor tom landing into Peak Daylight Chorus!
                 (12, "tom_lo", 0.96, 0.42),
                 (13, "tom_lo", 0.94, 0.48),
                 (14, "tom_fl", 0.98, 0.54),
@@ -346,16 +425,15 @@ def drums_bridge_build(bars: int = 4) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Groovy Octave Synthwave Bass (sub_bass + mid_bass -> bus_soft_clip in song.py)
+# Dynamic Bassline Articulation (Pocket 8ths, Rolling 16ths, Punchy Staccato)
 # ---------------------------------------------------------------------------
 
 
-def sub_bass_octave(bars: int = 4, prog: str = "a") -> np.ndarray:
-    """Clean mono sub-bass fundamental (D1-C2) anchoring the rolling synthwave octave groove."""
+def sub_bass_octave(bars: int = 4, prog: str = "a", style: str = "pocket") -> np.ndarray:
+    """Clean mono sub-bass fundamental (D1-C2) with section-specific rhythmic articulation."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
 
     if prog == "b":
-        # Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4
         roots = (
             ("D1", "D1", None),
             ("Bb1", "Bb1", None),
@@ -363,7 +441,6 @@ def sub_bass_octave(bars: int = 4, prog: str = "a") -> np.ndarray:
             ("C2", "C2", "D1"),
         )
     else:
-        # Fmaj9 -> Am7 -> Dm9 -> Bbmaj7 (walkup C2)
         roots = (
             ("F1", "F1", None),
             ("A1", "A1", None),
@@ -375,16 +452,39 @@ def sub_bass_octave(bars: int = 4, prog: str = "a") -> np.ndarray:
     for b_idx in range(bars):
         root_a, root_b, slide_end = roots[b_idx % 4]
         off = b_idx * SAMPLES_PER_BAR
-        pattern = (
-            (0, root_a, None, 1.8, 1.00),
-            (2, root_a, None, 1.7, 0.88),
-            (4, root_a, None, 1.8, 0.96),
-            (6, root_a, None, 1.7, 0.88),
-            (8, root_a, None, 1.8, 0.98),
-            (10, root_a, None, 1.7, 0.90),
-            (12, root_b, None, 1.8, 0.96),
-            (14, root_b, slide_end, 1.8, 0.92),
-        )
+
+        if style == "staccato":
+            # Punchy staccato stabs leaving wide-open pocket for perc fills & sweeping arp
+            pattern = (
+                (0, root_a, None, 1.0, 1.00),
+                (3, root_a, None, 0.9, 0.86),
+                (6, root_a, None, 1.0, 0.92),
+                (8, root_a, None, 1.0, 0.98),
+                (12, root_b, None, 1.0, 0.94),
+                (14, root_b, None, 0.9, 0.88),
+            )
+        elif style == "rolling16":
+            # Driving 8th-note sub engine anchoring the energetic rolling 16th mid-bass
+            pattern = (
+                (0, root_a, None, 1.7, 1.00),
+                (2, root_a, None, 1.6, 0.90),
+                (4, root_a, None, 1.7, 0.96),
+                (6, root_a, None, 1.6, 0.90),
+                (8, root_a, None, 1.7, 0.98),
+                (10, root_a, None, 1.6, 0.92),
+                (12, root_b, None, 1.7, 0.96),
+                (14, root_b, slide_end, 1.7, 0.94),
+            )
+        else:  # "pocket" — tight syncopated 8th-note verse groove
+            pattern = (
+                (0, root_a, None, 2.4, 1.00),
+                (6, root_a, None, 1.6, 0.90),
+                (8, root_a, None, 2.0, 0.96),
+                (10, root_a, None, 1.6, 0.88),
+                (12, root_b, None, 1.8, 0.94),
+                (14, root_b, slide_end, 1.6, 0.90),
+            )
+
         for st, note, s_to, st_len, vel in pattern:
             dur = _step_dur(st_len, 16)
             key = (note, s_to, round(dur, 4))
@@ -396,12 +496,17 @@ def sub_bass_octave(bars: int = 4, prog: str = "a") -> np.ndarray:
     return buf
 
 
-def mid_bass_octave(bars: int = 4, prog: str = "a", groovy: bool = False) -> np.ndarray:
-    """Rolling 8th/16th-note octave synthwave mid-bass locked to F Major / D Minor harmony."""
+def mid_bass_octave(
+    bars: int = 4,
+    prog: str = "a",
+    groovy: bool = False,
+    style: Optional[str] = None,
+) -> np.ndarray:
+    """Section-dynamic octave mid-bass: syncopated pocket, rolling 16ths, or punchy staccato."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    art = style if style is not None else ("rolling16" if groovy else "pocket")
 
     if prog == "b":
-        # Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4: (low_oct, hi_oct, fifth_accent, turnaround)
         bar_notes = (
             ("D2", "D3", "A2", "C3"),
             ("Bb2", "Bb3", "F3", "A2"),
@@ -409,7 +514,6 @@ def mid_bass_octave(bars: int = 4, prog: str = "a", groovy: bool = False) -> np.
             ("C2", "C3", "G2", "C3"),
         )
     else:
-        # Fmaj9 -> Am7 -> Dm9 -> Bbmaj7
         bar_notes = (
             ("F2", "F3", "C3", "G2"),
             ("A2", "A3", "E3", "G2"),
@@ -417,28 +521,56 @@ def mid_bass_octave(bars: int = 4, prog: str = "a", groovy: bool = False) -> np.
             ("Bb2", "Bb3", "F3", "C3"),
         )
 
-    cutoff = 800.0 if groovy else 700.0
+    cutoff = 820.0 if art == "rolling16" else (780.0 if art == "staccato" else 690.0)
     cache: dict[tuple[str, Optional[str], float, float], np.ndarray] = {}
 
     for b_idx in range(bars):
         lo, hi, fifth, turn = bar_notes[b_idx % 4]
         off = b_idx * SAMPLES_PER_BAR
 
-        events: list[tuple[int, str, Optional[str], float, float]] = [
-            (0, lo, None, 1.6, 0.94),
-            (2, hi, None, 1.5, 0.88),
-            (4, lo, None, 1.6, 0.92),
-            (6, hi, None, 1.4, 0.86),
-            (7, fifth, None, 0.9, 0.72),
-            (8, lo, None, 1.6, 0.96),
-            (10, hi, None, 1.5, 0.90),
-            (12, lo, None, 1.5, 0.92),
-            (14, turn, hi if groovy else None, 1.6, 0.88),
-        ]
-        if groovy:
-            events.append((11, fifth, None, 0.9, 0.76))
-            if b_idx % 2 == 1:
-                events.append((3, fifth, None, 0.85, 0.70))
+        if art == "rolling16":
+            # Energetic rolling 16th-note octave synthwave bassline for choruses!
+            seq = (
+                (0, lo, 0.96),
+                (1, lo, 0.72),
+                (2, hi, 0.90),
+                (3, lo, 0.74),
+                (4, lo, 0.94),
+                (5, fifth, 0.74),
+                (6, hi, 0.88),
+                (7, lo, 0.76),
+                (8, lo, 0.98),
+                (9, lo, 0.74),
+                (10, hi, 0.92),
+                (11, fifth, 0.78),
+                (12, lo, 0.94),
+                (13, hi, 0.82),
+                (14, turn, 0.90),
+                (15, hi, 0.80),
+            )
+            events: list[tuple[int, str, Optional[str], float, float]] = [
+                (st, note, None, 0.92, vel) for st, note, vel in seq
+            ]
+        elif art == "staccato":
+            # Punchy staccato bass stabs leaving space for spotlight drums & sweeping arp
+            events = [
+                (0, lo, None, 0.78, 0.98),
+                (3, hi, None, 0.70, 0.88),
+                (6, fifth, None, 0.75, 0.86),
+                (8, lo, None, 0.80, 0.96),
+                (12, hi, None, 0.72, 0.92),
+                (14, turn, None, 0.75, 0.88),
+            ]
+        else:  # "pocket" — tight, groovy syncopated 8th-note verse pocket
+            events = [
+                (0, lo, None, 1.6, 0.94),
+                (3, fifth, None, 1.0, 0.74),
+                (6, hi, None, 1.4, 0.88),
+                (8, lo, None, 1.5, 0.94),
+                (10, hi, None, 1.4, 0.88),
+                (12, lo, None, 1.4, 0.90),
+                (14, turn, None, 1.5, 0.86),
+            ]
 
         for st, note, s_to, st_len, vel in events:
             dur = _step_dur(st_len, 16)
@@ -454,7 +586,7 @@ def mid_bass_octave(bars: int = 4, prog: str = "a", groovy: bool = False) -> np.
 
 
 # ---------------------------------------------------------------------------
-# Melodic Layer 1: poly_chords (Smooth Sustained 80s Juno Polysynth Bed)
+# Melodic Layer 1: poly_chords (Sustained Juno Bed + Stereo Ear-Candy Stabs)
 # ---------------------------------------------------------------------------
 
 
@@ -469,13 +601,11 @@ def poly_chords_loop(bars: int = 4, prog: str = "a", stabs: bool = False) -> np.
         off = b_idx * SAMPLES_PER_BAR
 
         if stabs:
-            # Gentle sustained bar hold + single soft bar-end harmonic push (used in Launch/Outro)
             hits = (
                 (0, _step_dur(13.8, 16), 0.84, 0.92),
                 (14, _step_dur(2.2, 16), 0.64, 0.48),
             )
         else:
-            # Smooth, unbroken full-bar harmonic bed that never competes with lead_melody
             hits = ((0, _step_dur(15.8, 16), 0.82, 0.94),)
 
         for st, dur, vel, gain in hits:
@@ -489,7 +619,32 @@ def poly_chords_loop(bars: int = 4, prog: str = "a", stabs: bool = False) -> np.
     chorused = effect_stereo_chorus(
         buf, rate=0.50, depth_ms=3.2, mix=0.36, sample_rate=SAMPLE_RATE
     )
-    return lowpass_filter(chorused, cutoff_hz=3000.0, order=2, sample_rate=SAMPLE_RATE)
+    return lowpass_filter(chorused, cutoff_hz=2950.0, order=2, sample_rate=SAMPLE_RATE)
+
+
+def poly_ear_candy_stabs(bars: int = 4, prog: str = "a") -> np.ndarray:
+    """Stereo-panned short 16th-note brassy poly-stabs popping in phrase-end gaps."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
+    chords = _chords_for_prog(prog)
+    stab_dur = _step_dur(1.25, 16)
+
+    for b_idx in range(bars):
+        if b_idx % 2 == 0:
+            continue
+        _, notes = chords[b_idx % len(chords)]
+        off = b_idx * SAMPLES_PER_BAR
+        stab = synth_80s_polysynth([freq_of(n) for n in notes], duration=stab_dur, velocity=0.96)
+        # Wide alternating stereo ear-candy stabs on the empty phrase-end gaps (steps 13 & 15)
+        stab_l = np.column_stack((stab[:, 0] * np.float32(1.15), stab[:, 1] * np.float32(0.28)))
+        stab_r = np.column_stack((stab[:, 0] * np.float32(0.28), stab[:, 1] * np.float32(1.15)))
+        if b_idx % 4 == 1:
+            mix_into(buf, stab_l, off + step_to_sample(13, 16), gain=0.46)
+            mix_into(buf, stab_r, off + step_to_sample(15, 16), gain=0.42)
+        else:
+            mix_into(buf, stab_r, off + step_to_sample(11, 16), gain=0.42)
+            mix_into(buf, stab_l, off + step_to_sample(14, 16), gain=0.48)
+
+    return lowpass_filter(buf, cutoff_hz=3100.0, order=2, sample_rate=SAMPLE_RATE)
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +657,6 @@ def arp_runner_loop(bars: int = 4, prog: str = "a", mode: str = "full") -> np.nd
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
 
     if prog == "b":
-        # Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4: exact (root, 5th, octave, 3rd/4th)
         arp_sets = (
             ("D4", "A4", "D5", "F4"),
             ("Bb3", "F4", "Bb4", "D5"),
@@ -510,7 +664,6 @@ def arp_runner_loop(bars: int = 4, prog: str = "a", mode: str = "full") -> np.nd
             ("C4", "G4", "C5", "F4"),
         )
     else:
-        # Fmaj9 -> Am7 -> Dm9 -> Bbmaj7: exact (root, 5th, octave, 3rd)
         arp_sets = (
             ("F4", "C5", "F5", "A4"),
             ("A3", "E4", "A4", "C5"),
@@ -525,7 +678,6 @@ def arp_runner_loop(bars: int = 4, prog: str = "a", mode: str = "full") -> np.nd
         cell = arp_sets[b_idx % len(arp_sets)]
         off = b_idx * SAMPLES_PER_BAR
 
-        # In "trade" mode, arp leads bars 0 & 2 and breathes quietly on bars 1 & 3
         if mode == "trade" and b_idx % 2 == 1:
             active_steps = (0, 4, 8, 12)
             bar_gain = 0.42
@@ -543,56 +695,56 @@ def arp_runner_loop(bars: int = 4, prog: str = "a", mode: str = "full") -> np.nd
             pan = -0.34 + 0.68 * ((st % 4) / 3.0)
             mix_into(buf, arp_cache[key], pos, gain=vel, pan=pan)
 
-    return lowpass_filter(buf, cutoff_hz=3100.0, order=2, sample_rate=SAMPLE_RATE)
+    return lowpass_filter(buf, cutoff_hz=3050.0, order=2, sample_rate=SAMPLE_RATE)
 
 
 # ---------------------------------------------------------------------------
-# Melodic Layer 3: lead_melody (One Unified, Catchy 4-Bar Core Hook in D4-D5)
+# Melodic Layer 3: lead_melody (Unified 4-Bar Core Hook + Bar 37 Consonant Fix)
 # ---------------------------------------------------------------------------
 
 # Unified 4-bar Core Motif A (Prog A: Fmaj9 -> Am7 -> Dm9 -> Bbmaj7)
-# Rhythmically grounded call (Bars 1-2) & resolution (Bars 3-4), strictly in warm E4-D5,
-# leaving steps 8-15 of Bar 2 & Bar 4 open for bell_counter's 2-3 note answers!
+# Smooth consonant chord tones strictly inside D4-D5, leaving Bar 2 & 4 rests for bell_counter!
 CORE_MOTIF_A: tuple[tuple[int, int, str, Optional[str], float, float], ...] = (
-    # Bar 0 (Fmaj9): confident, singable opening call
+    # Bar 0 (Fmaj9): confident opening call (A4=3rd, G4=9th, A4=3rd, C5=5th, A4=3rd)
     (0, 0, "A4", None, 2.8, 0.96),
     (0, 3, "G4", None, 2.2, 0.90),
     (0, 6, "A4", "G4", 3.2, 0.96),
     (0, 10, "C5", "A4", 3.6, 1.00),
     (0, 14, "A4", None, 1.8, 0.92),
-    # Bar 1 (Am7): warm stepwise landing, then REST (steps 8-15) for bell_counter answer
+    # Bar 1 (Am7): warm stepwise landing (G4=7th -> E4=5th), then REST steps 8-15
     (1, 0, "G4", "A4", 3.8, 0.96),
     (1, 4, "E4", None, 3.8, 0.90),
-    # Bar 2 (Dm9): mirroring upward call reaching soulful D5 peak
+    # Bar 2 (Dm9): consonant Dm chord-tone rise (F4=3rd -> A4=5th -> D5=root -> C5=7th)
     (2, 0, "F4", None, 2.8, 0.94),
-    (2, 3, "G4", None, 2.2, 0.92),
-    (2, 6, "A4", "G4", 3.2, 0.98),
+    (2, 3, "A4", "F4", 2.4, 0.94),
+    (2, 6, "A4", None, 3.0, 0.96),
     (2, 10, "D5", "C5", 3.6, 1.02),
     (2, 14, "C5", None, 1.8, 0.94),
-    # Bar 3 (Bbmaj7): warm chord-tone resolution, then REST (steps 8-15) for bell_counter answer
+    # Bar 3 (Bbmaj7): warm resolution (A4=maj7 -> F4=5th), then REST steps 8-15
     (3, 0, "A4", "C5", 3.8, 0.98),
     (3, 4, "F4", None, 3.8, 0.92),
 )
 
 # Unified 4-bar Core Motif B (Prog B: Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4)
-# Identical rhythmic silhouette & stepwise DNA adapted to warm mid-register D4-D5!
+# Bar 0 (Bar 37 Horizon Lift!): lands cleanly on pure consonant Dm chord tones
+# A4 (5th) -> F4 (3rd) -> A4 (5th) -> C5 (7th) -> A4 (5th) with smooth G4->A4 voice-leading!
 CORE_MOTIF_B: tuple[tuple[int, int, str, Optional[str], float, float], ...] = (
-    # Bar 0 (Dm9): soulful core call
-    (0, 0, "A4", None, 2.8, 0.98),
-    (0, 3, "G4", None, 2.2, 0.92),
-    (0, 6, "A4", "G4", 3.2, 0.98),
+    # Bar 0 (Dm9 / Bar 37): 100% pure consonant chord tones (zero G4/E4/F4 cluster clash!)
+    (0, 0, "A4", "G4", 2.8, 0.98),
+    (0, 3, "F4", None, 2.4, 0.94),
+    (0, 6, "A4", "F4", 3.2, 0.98),
     (0, 10, "C5", "A4", 3.6, 1.02),
     (0, 14, "A4", None, 1.8, 0.94),
-    # Bar 1 (Bbmaj7): warm D5 crest -> A4 landing, then REST (steps 8-15)
+    # Bar 1 (Bbmaj7): soulful D5 (3rd) -> A4 (maj7), then REST steps 8-15
     (1, 0, "D5", "C5", 3.8, 1.02),
     (1, 4, "A4", None, 3.8, 0.94),
-    # Bar 2 (Fmaj9): echoing core call on tonic major-9th
+    # Bar 2 (Fmaj9): echoing core call on tonic major-9th (A4, G4, A4, C5, A4)
     (2, 0, "A4", None, 2.8, 0.98),
     (2, 3, "G4", None, 2.2, 0.92),
     (2, 6, "A4", "G4", 3.2, 0.98),
     (2, 10, "C5", "A4", 3.6, 1.02),
     (2, 14, "A4", None, 1.8, 0.94),
-    # Bar 3 (Csus4): grounded warm suspension resolution, then REST (steps 8-15)
+    # Bar 3 (Csus4): grounded suspension resolution (G4=5th -> F4=sus4), then REST steps 8-15
     (3, 0, "G4", "A4", 3.8, 0.98),
     (3, 4, "F4", None, 3.8, 0.92),
 )
@@ -616,7 +768,6 @@ def lead_melody_loop(bars: int = 4, variant: str = "verse") -> np.ndarray:
     elif variant in ("chorus", "chorus_warm", "chorus_octave"):
         phrase = CORE_MOTIF_B
     elif variant == "bridge_echo":
-        # Sparse, spacious echoes of Core Motif B's exact signature landings
         phrase = (
             (0, 2, "A4", None, 3.4, 0.88),
             (0, 6, "C5", "A4", 4.2, 0.92),
@@ -627,7 +778,6 @@ def lead_melody_loop(bars: int = 4, variant: str = "verse") -> np.ndarray:
             (3, 4, "F4", None, 4.4, 0.84),
         )
     else:  # "relay_solo"
-        # Expressive solo showcase built directly from Core Motif A with connecting pickups
         phrase = (
             *CORE_MOTIF_A,
             (1, 12, "G4", None, 1.8, 0.86),
@@ -653,7 +803,6 @@ def lead_melody_loop(bars: int = 4, variant: str = "verse") -> np.ndarray:
             mix_into(buf, voice, pos, gain=vel, pan=-0.06 if add_warm_harmony else 0.0)
 
             if add_warm_harmony:
-                # Soulful warm third/fourth harmony shadow inside D4-D5 (never overly bright!)
                 harm_note = _CHORUS_WARM_HARMONY.get(note, "F4")
                 h_voice = synth_chill_lead(
                     freq_of(harm_note),
@@ -663,10 +812,30 @@ def lead_melody_loop(bars: int = 4, variant: str = "verse") -> np.ndarray:
                 )
                 mix_into(buf, h_voice, pos, gain=vel * 0.46, pan=0.18)
 
-    # Mellow warm low-pass ceiling (~2.75 kHz) keeps choruses & lead rich rather than sugary
     warm_variants = ("chorus", "chorus_warm", "chorus_octave", "bridge_echo")
     cutoff = 2750.0 if variant in warm_variants else 3100.0
     return lowpass_filter(buf, cutoff_hz=cutoff, order=2, sample_rate=SAMPLE_RATE)
+
+
+def lead_tail_flourish(prog: str = "a") -> np.ndarray:
+    """Subtle 1-bar pitch-bent synthwave lead tail flourish for empty phrase-end gaps."""
+    buf = make_stereo_buffer(SAMPLES_PER_BAR)
+    if prog == "b":
+        # Csus4 -> Dm9 smooth pitch-bent upward scoop (F4 -> G4 -> A4) on steps 11-15
+        notes = ((11, "G4", "F4", 1.8, 0.52, -0.28), (13, "A4", "G4", 2.4, 0.56, 0.28))
+    else:
+        # Bbmaj7 -> Fmaj9 / Dm9 gentle bent scoop (F4 -> G4) on steps 11-15
+        notes = ((11, "G4", "F4", 1.8, 0.50, 0.26), (13, "A4", "G4", 2.2, 0.54, -0.26))
+    for st, note, s_from, st_len, vel, pan in notes:
+        voice = synth_chill_lead(
+            freq_of(note),
+            duration=_step_dur(st_len, 16),
+            slide_from_freq=freq_of(s_from),
+            vibrato_hz=5.2,
+            vibrato_depth=0.0055,
+        )
+        mix_into(buf, voice, step_to_sample(st, 16), gain=vel, pan=pan)
+    return lowpass_filter(buf, cutoff_hz=2650.0, order=2, sample_rate=SAMPLE_RATE)
 
 
 # ---------------------------------------------------------------------------
@@ -679,56 +848,47 @@ def bell_counter_loop(bars: int = 4, prog: str = "a", mode: str = "answer") -> n
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
 
     if mode == "answer":
-        # Strictly simple 2- or 3-note rhythmic answering motifs ONLY in Bar 2 & Bar 4 rests!
         if prog == "b":
-            # Prog B (Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4)
+            # Prog B (Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4): strictly in Bar 2 & 4 rests
             events: tuple[tuple[int, int, str, float, float], ...] = (
-                # Bar 1 (Bbmaj7) rest: clean 3-note chord-tone lift
                 (1, 10, "F4", 0.84, -0.28),
                 (1, 12, "A4", 0.88, 0.24),
                 (1, 14, "C5", 0.90, -0.18),
-                # Bar 3 (Csus4) rest: clean 2-note warm suspension answer
-                (3, 10, "G4", 0.86, 0.26),
-                (3, 12, "F4", 0.84, -0.22),
+                # Bar 3 (Csus4) rest: smooth stepwise pickup F4 -> G4 into Bar 0 A4!
+                (3, 10, "F4", 0.86, 0.26),
+                (3, 13, "G4", 0.88, -0.22),
             )
         else:
-            # Prog A (Fmaj9 -> Am7 -> Dm9 -> Bbmaj7)
+            # Prog A (Fmaj9 -> Am7 -> Dm9 -> Bbmaj7): Bar 3 answers F4 -> G4 leading
+            # smoothly stepwise UP to A4 on BOTH Fmaj9 (Bar 21) AND Dm9 (Bar 37)!
             events = (
-                # Bar 1 (Am7) rest: clean 3-note lift back into Dm9
                 (1, 10, "G4", 0.84, -0.28),
                 (1, 12, "A4", 0.88, 0.24),
                 (1, 14, "C5", 0.90, -0.18),
-                # Bar 3 (Bbmaj7) rest: clean 3-note peaceful resolution to Fmaj9
-                (3, 10, "A4", 0.88, 0.26),
-                (3, 12, "G4", 0.84, -0.22),
-                (3, 14, "F4", 0.86, 0.16),
+                (3, 10, "D4", 0.84, 0.24),
+                (3, 12, "F4", 0.88, -0.22),
+                (3, 14, "G4", 0.86, 0.18),
             )
     elif mode == "bridge":
-        # Clean, predictable chord-tone ostinato pulses across Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4
         events = (
-            # Bar 0 (Dm9): steady quarter-note D4-A4-F4-A4 pulse
             (0, 0, "D4", 0.78, -0.24),
             (0, 4, "A4", 0.74, 0.24),
             (0, 8, "F4", 0.76, -0.24),
             (0, 12, "A4", 0.74, 0.24),
-            # Bar 1 (Bbmaj7): steady Bb4-F4-D5-F4 pulse
             (1, 0, "Bb4", 0.78, -0.24),
             (1, 4, "F4", 0.74, 0.24),
             (1, 8, "D5", 0.78, -0.24),
             (1, 12, "F4", 0.74, 0.24),
-            # Bar 2 (Fmaj9): steady F4-C5-A4-C5 pulse
             (2, 0, "F4", 0.78, -0.24),
             (2, 4, "C5", 0.76, 0.24),
             (2, 8, "A4", 0.76, -0.24),
             (2, 12, "C5", 0.74, 0.24),
-            # Bar 3 (Csus4): steady G4-C5-F4-C5 pulse
             (3, 0, "G4", 0.78, -0.24),
             (3, 4, "C5", 0.74, 0.24),
             (3, 8, "F4", 0.76, -0.24),
             (3, 12, "C5", 0.74, 0.24),
         )
     elif mode == "trade":
-        # Knob Twist 1: echoes the Core Motif rhythm cleanly in bars 1 & 3 while arp leads 0 & 2
         events = (
             (1, 0, "D5", 0.90, -0.26),
             (1, 4, "A4", 0.86, 0.26),
@@ -737,11 +897,10 @@ def bell_counter_loop(bars: int = 4, prog: str = "a", mode: str = "answer") -> n
             (1, 14, "C5", 0.88, -0.18),
             (3, 0, "G4", 0.90, -0.26),
             (3, 4, "F4", 0.86, 0.26),
-            (3, 10, "G4", 0.84, -0.22),
-            (3, 12, "F4", 0.82, 0.22),
+            (3, 10, "F4", 0.84, -0.22),
+            (3, 13, "G4", 0.86, 0.22),
         )
     else:  # "relay"
-        # Live-Looper Relay solo: plays the unified Core Motif A directly on warm marimba!
         events = (
             (0, 0, "A4", 0.92, -0.24),
             (0, 3, "G4", 0.86, 0.22),
@@ -754,15 +913,15 @@ def bell_counter_loop(bars: int = 4, prog: str = "a", mode: str = "answer") -> n
             (1, 12, "A4", 0.88, -0.20),
             (1, 14, "C5", 0.90, 0.24),
             (2, 0, "F4", 0.90, -0.24),
-            (2, 3, "G4", 0.86, 0.22),
-            (2, 6, "A4", 0.92, -0.20),
+            (2, 3, "A4", 0.88, 0.22),
+            (2, 6, "A4", 0.90, -0.20),
             (2, 10, "D5", 0.96, 0.24),
             (2, 14, "C5", 0.90, -0.18),
             (3, 0, "A4", 0.92, 0.22),
             (3, 4, "F4", 0.88, -0.22),
-            (3, 10, "A4", 0.86, 0.20),
-            (3, 12, "G4", 0.84, -0.20),
-            (3, 14, "F4", 0.86, 0.16),
+            (3, 10, "D4", 0.84, 0.20),
+            (3, 12, "F4", 0.88, -0.20),
+            (3, 14, "G4", 0.86, 0.16),
         )
 
     br = 0.36 if mode in ("bridge", "answer") else 0.40
@@ -789,21 +948,20 @@ def bell_counter_loop(bars: int = 4, prog: str = "a", mode: str = "answer") -> n
 
 
 def string_swell_loop(bars: int = 4, prog: str = "b") -> np.ndarray:
-    """Warm, soulful mid-register analog string ensemble (D3-D5, mellow LP ceiling)."""
+    """Warm, soulful mid-register analog string ensemble (D3-D5, zero semitone rubs)."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
     if prog == "b":
-        # Grounded mid-register voicings inside D3-D5 (never bright or sugary)
         voicings: tuple[tuple[str, tuple[str, ...]], ...] = (
-            ("Dm9", ("D3", "A3", "C4", "E4", "A4")),
+            ("Dm9", ("D3", "F3", "A3", "C4", "A4")),
             ("Bbmaj7", ("Bb2", "F3", "A3", "D4", "F4")),
-            ("Fmaj9", ("F3", "C4", "E4", "G4", "A4")),
+            ("Fmaj9", ("F3", "A3", "C4", "G4", "A4")),
             ("Csus4", ("C3", "G3", "C4", "F4", "G4")),
         )
     else:
         voicings = (
-            ("Fmaj9", ("F3", "C4", "E4", "G4", "A4")),
+            ("Fmaj9", ("F3", "A3", "C4", "G4", "A4")),
             ("Am7", ("A2", "E3", "G3", "C4", "E4")),
-            ("Dm9", ("D3", "A3", "C4", "E4", "A4")),
+            ("Dm9", ("D3", "F3", "A3", "C4", "A4")),
             ("Bbmaj7", ("Bb2", "F3", "A3", "D4", "F4")),
         )
 

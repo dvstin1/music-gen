@@ -53,13 +53,18 @@ from tracks.sunlit_cruise.patterns import (
     arp_runner_loop,
     bell_counter_loop,
     drums_bridge_build,
+    drums_bridge_halftime,
     drums_bridge_perc,
     drums_chorus_drive,
     drums_cruise_groove,
     drums_perc_spotlight,
     lead_melody_loop,
+    lead_tail_flourish,
+    make_80s_tom_turnaround_2beats,
+    make_noise_riser_2beats,
     mid_bass_octave,
     poly_chords_loop,
+    poly_ear_candy_stabs,
     string_swell_loop,
     sub_bass_octave,
 )
@@ -89,56 +94,56 @@ class TrackBlock:
     resonant_bloom: bool = False
 
 
-# Exact 152-bar (325.71s / ~05:26 at 112 BPM) warm sunlit synthwave arc
+# Exact 152-bar (325.71s / ~05:26 at 112 BPM) dynamic synthwave arrangement arc
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Sunlit Launch",
         1,
         16,
         "LPF 700->3400 Hz",
-        "Immediate upbeat beat + rolling octave bass + Juno poly opening filter; arp joins Bar 9",
+        "Immediate upbeat beat + pocket bass + Juno poly opening filter; arp joins Bar 9",
     ),
     SectionSpec(
         "Coastal Cruise",
         17,
         36,
-        "Core Hook + Bell",
-        "Verse 1: unified 4-bar core hook + crisp 2-3 note bell answers in bar 2 & 4 rests",
+        "Pocket + Turnarounds",
+        "Verse 1: unified core hook, syncopated 8th pocket bass, bell answers & 8-bar turnarounds",
     ),
     SectionSpec(
         "Horizon Lift",
         37,
         56,
-        "Drive 1.0->2.1x",
-        "Chorus 1: warm Dm9-Bbmaj7-Fmaj9-Csus4 lift, mid-register lead/strings (~2.8 kHz LP)",
+        "Rolling 16s + Drive",
+        "Chorus 1: consonant Dm9 lift, rolling 16th octave bass, warm ~2.8 kHz lead/strings",
     ),
     SectionSpec(
         "Percussion & Arp Groove",
         57,
         76,
-        "HPF + Rev Swell",
-        "Knob Twist 1: perc fills + rolling bass + chord-locked arp/bell trade; HPF + rev swell",
+        "Staccato + HPF/Rev",
+        "Knob Twist 1: staccato bass stabs, perc fills, chord arp/bell trade; HPF + reverb swell",
     ),
     SectionSpec(
         "Golden Hour Bridge",
         77,
         96,
-        "Ostinato + 80s Toms",
-        "12-bar kick dropout (ostinato bells, warm strings, motif echoes) + Bar 96 80s tom fill",
+        "Half-Time -> Toms",
+        "Bars 77-84 half-time beat-3 reverb snare, Bar 89 driving beat return, Bar 96 80s toms",
     ),
     SectionSpec(
         "Peak Daylight Chorus",
         97,
         120,
-        "Arp 900<->3200 Hz",
-        "Chorus 2: warm harmony lead (~2.8 kHz LP), soulful strings, poly & sweeping chord arp",
+        "Rolling 16s + Arp",
+        "Chorus 2: rolling 16th bass, warm harmony lead, stereo stabs, sweeping arp & turnarounds",
     ),
     SectionSpec(
         "Live-Looper Relay",
         121,
         136,
         "4-Bar Relay + Rev",
-        "4-bar core-motif solo relay (bell -> arp -> lead -> duet) over drums & reverb swells",
+        "4-bar core-motif solo relay (bell -> arp -> lead -> duet) over staccato bass & swells",
     ),
     SectionSpec(
         "Breezy Outro",
@@ -149,9 +154,25 @@ SECTIONS: tuple[SectionSpec, ...] = (
     ),
 )
 
+# 8-bar turnarounds (1-based bar_number, kind) alternating micro-dropouts, 80s toms & noise risers
+TURNAROUND_PLAN: tuple[tuple[int, str], ...] = (
+    (8, "noise_riser"),
+    (16, "tom_fill"),
+    (24, "dropout"),
+    (32, "tom_fill"),
+    (36, "noise_riser"),
+    (44, "dropout"),
+    (52, "noise_riser"),
+    (56, "tom_fill"),
+    (64, "tom_fill"),
+    (72, "dropout"),
+    (104, "dropout"),
+    (112, "noise_riser"),
+    (120, "tom_fill"),
+)
+
 
 # Declarative 152-bar arrangement grid across all 7 tracks
-# Melodic layers lock around one unified 4-bar core motif and weave cleanly across sections.
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_synthwave": (
         # Bars 1-16: Sunlit Launch (immediate energetic synthwave beat on Bar 1!)
@@ -162,11 +183,21 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(37, 56, "drums_chorus_drive", gain_start=1.02, gain_end=1.06),
         # Bars 57-76: Percussion & Arp Groove (Knob Twist 1)
         TrackBlock(57, 76, "drums_perc_spotlight", gain_start=1.04, gain_end=1.08),
-        # Bars 77-92: Golden Hour Bridge (12-bar kick dropout Bars 77-88 + gentle rise 89-92)
-        TrackBlock(77, 88, "drums_bridge_perc", gain_start=0.86, gain_end=0.90),
-        TrackBlock(89, 92, "drums_bridge_perc", gain_start=0.90, gain_end=0.98),
-        # Bars 93-96: Rising tom/kick pulse (93-95) + classic descending 80s tom fill (Bar 96)
-        TrackBlock(93, 96, "drums_bridge_build", gain_start=0.96, gain_end=1.08),
+        # Bars 77-84: Spacious half-time feel (beat-3 wide reverb snare, no kick!)
+        TrackBlock(77, 84, "drums_bridge_halftime", gain_start=0.92, gain_end=0.94),
+        # Bars 85-88: Kick-free transition shimmer completing the 12-bar kick dropout
+        TrackBlock(85, 88, "drums_bridge_perc", gain_start=0.90, gain_end=0.98),
+        # Bars 89-92: Full driving beat locks back in cleanly at Bar 89!
+        TrackBlock(
+            89,
+            92,
+            "drums_cruise_groove",
+            gain_start=0.82,
+            gain_end=0.98,
+            lp_sweep=(2000.0, 12000.0),
+        ),
+        # Bars 93-96: Driving build + classic descending 80s tom fill on Bar 96 beats 1-4
+        TrackBlock(93, 96, "drums_bridge_build", gain_start=0.98, gain_end=1.08),
         # Bars 97-120: Peak Daylight Chorus (Chorus 2)
         TrackBlock(97, 120, "drums_chorus_drive", gain_start=1.06, gain_end=1.10),
         # Bars 121-136: Live-Looper Relay
@@ -183,27 +214,27 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         ),
     ),
     "synth_bass": (
-        # Bars 1-16: Sunlit Launch (immediate rolling octave bass on Bar 1!)
-        TrackBlock(1, 16, "bass_prog_a", gain_start=0.92, gain_end=1.00),
-        # Bars 17-36: Coastal Cruise (Verse 1)
-        TrackBlock(17, 36, "bass_prog_a", gain_start=1.00, gain_end=1.02),
-        # Bars 37-56: Horizon Lift (Chorus 1)
-        TrackBlock(37, 56, "bass_prog_b", gain_start=1.02, gain_end=1.06),
-        # Bars 57-76: Percussion & Arp Groove (Knob Twist 1)
-        TrackBlock(57, 76, "bass_prog_b_groovy", gain_start=1.04, gain_end=1.06),
-        # Bars 77-88: Muted during 12-bar Golden Hour kick dropout
-        # Bars 89-96: Warm rising bass pulse leading through Bar 96 tom fill into Chorus 2
+        # Bars 1-16: Sunlit Launch (tight syncopated 8th-note pocket groove)
+        TrackBlock(1, 16, "bass_a_pocket", gain_start=0.92, gain_end=1.00),
+        # Bars 17-36: Coastal Cruise / Verse 1 (syncopated 8th-note pocket pattern)
+        TrackBlock(17, 36, "bass_a_pocket", gain_start=1.00, gain_end=1.02),
+        # Bars 37-56: Horizon Lift / Chorus 1 (energetic rolling 16th-note octave synthwave bass!)
+        TrackBlock(37, 56, "bass_b_rolling16", gain_start=1.02, gain_end=1.06),
+        # Bars 57-76: Percussion & Arp Groove (punchy staccato bass stabs!)
+        TrackBlock(57, 76, "bass_b_staccato", gain_start=1.04, gain_end=1.06),
+        # Bars 77-88: Muted during 12-bar Golden Hour kick dropout (half-time + transition)
+        # Bars 89-96: Driving pocket bass returns at Bar 89, rising into Chorus 2
         TrackBlock(
-            89, 96, "bass_prog_b", gain_start=0.25, gain_end=1.02, lp_sweep=(320.0, 1200.0)
+            89, 96, "bass_b_pocket", gain_start=0.55, gain_end=1.02, lp_sweep=(380.0, 1250.0)
         ),
-        # Bars 97-120: Peak Daylight Chorus (Chorus 2)
-        TrackBlock(97, 120, "bass_prog_b_groovy", gain_start=1.06, gain_end=1.10),
-        # Bars 121-136: Live-Looper Relay
-        TrackBlock(121, 136, "bass_prog_a_groovy", gain_start=1.00, gain_end=1.02),
-        # Bars 137-148: Breezy Outro (progressive mute-out at Bar 149)
-        TrackBlock(137, 144, "bass_prog_a", gain_start=0.96, gain_end=0.86),
+        # Bars 97-120: Peak Daylight Chorus / Chorus 2 (energetic rolling 16th-note octave bass!)
+        TrackBlock(97, 120, "bass_b_rolling16", gain_start=1.06, gain_end=1.10),
+        # Bars 121-136: Live-Looper Relay (punchy staccato bass stabs leaving space for solos)
+        TrackBlock(121, 136, "bass_a_staccato", gain_start=1.00, gain_end=1.02),
+        # Bars 137-148: Breezy Outro (pocket bass, progressive mute-out at Bar 149)
+        TrackBlock(137, 144, "bass_a_pocket", gain_start=0.96, gain_end=0.86),
         TrackBlock(
-            145, 148, "bass_prog_a", gain_start=0.84, gain_end=0.38, lp_sweep=(1100.0, 320.0)
+            145, 148, "bass_a_pocket", gain_start=0.84, gain_end=0.38, lp_sweep=(1100.0, 320.0)
         ),
     ),
     "poly_chords": (
@@ -224,7 +255,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Bars 57-68: Steps out for perc + arp spotlight; rejoins gently Bars 69-76
         TrackBlock(69, 76, "poly_chords_b", gain_start=0.40, gain_end=0.72),
         # Bars 77-88: Muted during first 12 bars of Golden Hour Bridge (strings hold harmony)
-        # Bars 89-96: Swells back in with smooth LPF build sweep into Chorus 2
+        # Bars 89-96: Swells back in at Bar 89 with smooth LPF build sweep into Chorus 2
         TrackBlock(
             89, 92, "poly_chords_b", gain_start=0.45, gain_end=0.76, lp_sweep=(650.0, 1750.0)
         ),
@@ -289,7 +320,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "lead_melody": (
         # Bars 17-36: Coastal Cruise (Verse 1) unified 4-bar core hook
         TrackBlock(17, 36, "lead_verse", gain_start=0.94, gain_end=1.00),
-        # Bars 37-56: Horizon Lift (Chorus 1) warm mid-register core hook
+        # Bars 37-56: Horizon Lift (Chorus 1) consonant Dm9 lift + warm mid-register core hook
         TrackBlock(37, 56, "lead_chorus", gain_start=1.00, gain_end=1.04),
         # Bars 57-76: Weaves out cleanly for Knob Twist 1
         # Bars 81-92: Golden Hour Bridge echoing core-motif fragments
@@ -330,10 +361,10 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
 }
 
 
-# Mix balance gains (percussion-forward, warm octave bass, cohesive melodic clarity)
+# Mix balance gains (percussion-forward, dynamic octave bass, cohesive melodic clarity)
 TRACK_MIX_GAINS: dict[str, float] = {
     "drums_synthwave": 0.95,
-    "synth_bass": 0.76,
+    "synth_bass": 0.78,
     "poly_chords": 1.55,
     "arp_runner": 2.05,
     "lead_melody": 1.28,
@@ -376,12 +407,12 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "wet 0.18 -> 0.58",
     },
     {
-        "name": "Golden Hour Bridge Build LPF & Bar 96 80s Tom Fill",
+        "name": "Golden Hour Bridge Half-Time -> Driving Build & Bar 96 Toms",
         "effect": "lowpass_sweep",
-        "target": "poly_chords, arp_runner, string_swell",
-        "start_bar": 93,
+        "target": "drums_synthwave, poly_chords, arp_runner, string_swell",
+        "start_bar": 77,
         "end_bar": 96,
-        "range": "700 Hz -> 2900 Hz + Bar 96 descending tom cascade",
+        "range": "Half-time beat-3 reverb snare -> Bar 89 beat -> Bar 96 80s toms",
     },
     {
         "name": "Peak Daylight Arp Filter Wave",
@@ -412,30 +443,39 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
 
 def _build_clip_library() -> dict[str, np.ndarray]:
     """Synthesize and cache every reusable 4-bar loop clip once per render."""
-    sub_a = sub_bass_octave(bars=4, prog="a")
-    sub_b = sub_bass_octave(bars=4, prog="b")
-    mid_a = mid_bass_octave(bars=4, prog="a", groovy=False)
-    mid_a_grv = mid_bass_octave(bars=4, prog="a", groovy=True)
-    mid_b = mid_bass_octave(bars=4, prog="b", groovy=False)
-    mid_b_grv = mid_bass_octave(bars=4, prog="b", groovy=True)
+    sub_a_p = sub_bass_octave(bars=4, prog="a", style="pocket")
+    sub_a_s = sub_bass_octave(bars=4, prog="a", style="staccato")
+    sub_b_p = sub_bass_octave(bars=4, prog="b", style="pocket")
+    sub_b_r = sub_bass_octave(bars=4, prog="b", style="rolling16")
+    sub_b_s = sub_bass_octave(bars=4, prog="b", style="staccato")
+
+    mid_a_p = mid_bass_octave(bars=4, prog="a", style="pocket")
+    mid_a_s = mid_bass_octave(bars=4, prog="a", style="staccato")
+    mid_b_p = mid_bass_octave(bars=4, prog="b", style="pocket")
+    mid_b_r = mid_bass_octave(bars=4, prog="b", style="rolling16")
+    mid_b_s = mid_bass_octave(bars=4, prog="b", style="staccato")
 
     builders: dict[str, Callable[[], np.ndarray]] = {
         "drums_cruise_groove": lambda: drums_cruise_groove(bars=4),
         "drums_chorus_drive": lambda: drums_chorus_drive(bars=4),
         "drums_perc_spotlight": lambda: drums_perc_spotlight(bars=4),
+        "drums_bridge_halftime": lambda: drums_bridge_halftime(bars=4),
         "drums_bridge_perc": lambda: drums_bridge_perc(bars=4),
         "drums_bridge_build": lambda: drums_bridge_build(bars=4),
-        "bass_prog_a": lambda: bus_soft_clip(
-            sub_a, mid_a, sub_gain=1.15, mid_gain=0.44, drive=1.45
+        "bass_a_pocket": lambda: bus_soft_clip(
+            sub_a_p, mid_a_p, sub_gain=1.15, mid_gain=0.45, drive=1.45
         ),
-        "bass_prog_a_groovy": lambda: bus_soft_clip(
-            sub_a, mid_a_grv, sub_gain=1.15, mid_gain=0.48, drive=1.60
+        "bass_a_staccato": lambda: bus_soft_clip(
+            sub_a_s, mid_a_s, sub_gain=1.18, mid_gain=0.48, drive=1.58
         ),
-        "bass_prog_b": lambda: bus_soft_clip(
-            sub_b, mid_b, sub_gain=1.18, mid_gain=0.46, drive=1.55
+        "bass_b_pocket": lambda: bus_soft_clip(
+            sub_b_p, mid_b_p, sub_gain=1.15, mid_gain=0.45, drive=1.48
         ),
-        "bass_prog_b_groovy": lambda: bus_soft_clip(
-            sub_b, mid_b_grv, sub_gain=1.20, mid_gain=0.50, drive=1.72
+        "bass_b_rolling16": lambda: bus_soft_clip(
+            sub_b_r, mid_b_r, sub_gain=1.18, mid_gain=0.50, drive=1.68
+        ),
+        "bass_b_staccato": lambda: bus_soft_clip(
+            sub_b_s, mid_b_s, sub_gain=1.18, mid_gain=0.50, drive=1.62
         ),
         "poly_chords_a_launch": lambda: poly_chords_loop(bars=4, prog="a", stabs=True),
         "poly_chords_a": lambda: poly_chords_loop(bars=4, prog="a", stabs=False),
@@ -506,6 +546,72 @@ def _render_block(block: TrackBlock, clip_lib: dict[str, np.ndarray]) -> np.ndar
         seg[-edge:] *= fade[::-1]
 
     return seg
+
+
+def _apply_turnarounds_and_ear_candy(tracks: dict[str, np.ndarray]) -> None:
+    """Inject 8-bar turnarounds (micro-dropouts, 80s toms, noise risers) & stereo ear candy."""
+    drums = tracks["drums_synthwave"]
+    bass = tracks["synth_bass"]
+    tom_2b = make_80s_tom_turnaround_2beats()
+    riser_2b = make_noise_riser_2beats(seed=8080)
+    fade_n = max(4, int(0.006 * SAMPLE_RATE))
+
+    for bar_num, kind in TURNAROUND_PLAN:
+        bar_s0 = bar_to_sample(bar_num - 1)
+        beat3_s0 = bar_s0 + SAMPLES_PER_BEAT * 2
+        beat4_s0 = bar_s0 + SAMPLES_PER_BEAT * 3
+        bar_s1 = min(TOTAL_SAMPLES, bar_s0 + SAMPLES_PER_BAR)
+
+        if kind == "dropout":
+            # 1-beat dramatic drum + bass micro-dropout on beat 4 (steps 12-15)
+            for buf in (drums, bass):
+                fo0 = max(bar_s0, beat4_s0 - fade_n)
+                if beat4_s0 > fo0:
+                    ramp_dn = np.linspace(1.0, 0.0, beat4_s0 - fo0, dtype=np.float32)[:, np.newaxis]
+                    buf[fo0:beat4_s0] *= ramp_dn
+                buf[beat4_s0:bar_s1] = 0.0
+                fi1 = min(TOTAL_SAMPLES, bar_s1 + fade_n)
+                if fi1 > bar_s1:
+                    ramp_up = np.linspace(0.0, 1.0, fi1 - bar_s1, dtype=np.float32)[:, np.newaxis]
+                    buf[bar_s1:fi1] *= ramp_up
+        elif kind == "tom_fill":
+            # Crisp 2-beat 80s descending tom-tom turnaround across beats 3-4
+            span = min(tom_2b.shape[0], bar_s1 - beat3_s0)
+            drums[beat3_s0 : beat3_s0 + span] *= np.float32(0.35)
+            drums[beat3_s0 : beat3_s0 + span] += tom_2b[:span] * np.float32(0.95)
+        elif kind == "noise_riser":
+            # Filtered stereo noise + shaker swell lifting into the next downbeat
+            span = min(riser_2b.shape[0], bar_s1 - beat3_s0)
+            drums[beat3_s0 : beat3_s0 + span] += riser_2b[:span] * np.float32(0.88)
+
+    # Stereo-panned brassy poly-stabs in alternating 4-bar phrase gaps
+    stabs_a = poly_ear_candy_stabs(bars=4, prog="a")
+    stabs_b = poly_ear_candy_stabs(bars=4, prog="b")
+    for sb, eb, stab_clip, g_val in (
+        (25, 36, stabs_a, 0.42),
+        (45, 56, stabs_b, 0.48),
+        (105, 120, stabs_b, 0.50),
+        (121, 136, stabs_a, 0.44),
+    ):
+        s0 = bar_to_sample(sb - 1)
+        s1 = min(TOTAL_SAMPLES, bar_to_sample(eb))
+        tracks["poly_chords"][s0:s1] += _tile_clip(stab_clip, s1 - s0) * np.float32(g_val)
+
+    # Subtle pitch-bent lead tail flourishes in empty phrase-end gaps (pre-delay!)
+    fl_a = lead_tail_flourish(prog="a")
+    fl_b = lead_tail_flourish(prog="b")
+    for b_num, fl_clip in (
+        (20, fl_a),
+        (28, fl_a),
+        (40, fl_b),
+        (48, fl_b),
+        (100, fl_b),
+        (108, fl_b),
+        (116, fl_b),
+    ):
+        s0 = bar_to_sample(b_num - 1)
+        s1 = min(TOTAL_SAMPLES, s0 + SAMPLES_PER_BAR)
+        tracks["lead_melody"][s0:s1] += fl_clip[: s1 - s0] * np.float32(0.65)
 
 
 def _crossfade_replace(
@@ -734,6 +840,7 @@ def build_arrangement_map() -> dict:
         "tracks": list(TRACK_NAMES),
         "sections": sections_meta,
         "knob_automations": list(KNOB_AUTOMATIONS),
+        "turnarounds": [{"bar": b, "kind": k} for b, k in TURNAROUND_PLAN],
         "bars": bars_meta,
     }
 
@@ -741,16 +848,16 @@ def build_arrangement_map() -> dict:
 def print_summary_table(arrangement_map: dict) -> None:
     """Print a concise Bar-to-Timestamp summary table to stdout."""
     print()
-    print("=" * 108)
+    print("=" * 110)
     print(
         f"  SUNLIT CRUISE RENDER COMPLETE  |  "
         f"{BPM} BPM  |  {ROOT_NOTE} Major / D Minor  |  "
         f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']} / "
         f"{arrangement_map['duration_seconds']:.2f}s)"
     )
-    print("=" * 108)
-    print(f"  {'Bars':<10} {'Time':<13} {'Section':<24} {'Knob Focus':<20} {'Active Tracks'}")
-    print("-" * 108)
+    print("=" * 110)
+    print(f"  {'Bars':<10} {'Time':<13} {'Section':<24} {'Knob Focus':<22} {'Active Tracks'}")
+    print("-" * 110)
     bars = arrangement_map["bars"]
     for sec in arrangement_map["sections"]:
         sb, eb = sec["start_bar"], sec["end_bar"]
@@ -761,9 +868,9 @@ def print_summary_table(arrangement_map: dict) -> None:
         ]
         print(
             f"  {sb:03d}-{eb:03d}    {sec['start_time']}-{sec['end_time']:<7} "
-            f"{sec['name']:<24} {sec['knob_focus']:<20} {', '.join(active)}"
+            f"{sec['name']:<24} {sec['knob_focus']:<22} {', '.join(active)}"
         )
-    print("=" * 108)
+    print("=" * 110)
     print()
 
 
@@ -777,7 +884,7 @@ def render_track(
 
     if not quiet:
         print(f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, F Major / D Minor)...")
-        print("  Synthesizing 80s percussion, octave bass, and 5 unified melodic layers...")
+        print("  Synthesizing dynamic drums, 3-style octave bass, and 5 unified melodic layers...")
     clip_lib = _build_clip_library()
 
     if not quiet:
@@ -793,6 +900,11 @@ def render_track(
             seg = _render_block(blk, clip_lib)
             s1 = min(TOTAL_SAMPLES, s0 + seg.shape[0])
             t_buf[s0:s1] += seg[: s1 - s0]
+
+    # Inject 8-bar turnarounds (dropouts, 80s toms, noise risers), stereo stabs & lead flourishes
+    if not quiet:
+        print("  Applying 8-bar turnarounds, micro-dropouts, stereo stabs & lead flourishes...")
+    _apply_turnarounds_and_ear_candy(tracks)
 
     # Track-level signature delays: warm ping_pong_delay on lead_melody, dotted delay on bell
     if not quiet:
