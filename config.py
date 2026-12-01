@@ -77,9 +77,14 @@ def track_output_dir(track_name: str) -> Path:
     return OUTPUT_ROOT / track_name
 
 
-def track_master_wav(track_name: str) -> Path:
-    """Return the master.wav path for a named track."""
-    return track_output_dir(track_name) / "master.wav"
+def track_master_ogg(track_name: str) -> Path:
+    """Return the master.ogg path for a named track."""
+    return track_output_dir(track_name) / "master.ogg"
+
+
+def track_stem_ogg(track_name: str, stem_name: str) -> Path:
+    """Return the stem_<stem_name>.ogg path for a named track."""
+    return track_output_dir(track_name) / f"stem_{stem_name}.ogg"
 
 
 def track_map_path(track_name: str) -> Path:

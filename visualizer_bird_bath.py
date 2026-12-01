@@ -15,11 +15,11 @@ import shutil
 import subprocess
 import sys
 import time
-import wave
 
 import numpy as np
 
-from config import SAMPLE_RATE, format_timestamp, track_map_path, track_master_wav, track_output_dir
+from audio_io import load_audio_stereo_and_mono
+from config import SAMPLE_RATE, format_timestamp, track_map_path, track_master_ogg, track_output_dir
 
 # Native low-res retro 3D canvas & output resolutions
 NATIVE_W: int = 320
@@ -106,7 +106,7 @@ SUN_DIR = SUN_DIR / float(np.linalg.norm(SUN_DIR))
 
 @dataclass
 class AudioFeatures:
-    """Precomputed 30 FPS audio & timeline features synced to master.wav."""
+    """Precomputed 30 FPS audio & timeline features synced to master.ogg."""
 
     duration_sec: float
     total_frames: int
@@ -118,18 +118,9 @@ class AudioFeatures:
     cycle_wraps: list[int]       # frame indices where Risset cycles wrap
 
 
-def load_wav_mono_and_stereo(wav_path: Path) -> tuple[np.ndarray, np.ndarray, int]:
-    """Load 16-bit WAV and return (stereo_int16, mono_float32, sample_rate)."""
-    with wave.open(str(wav_path), "rb") as wf:
-        sr = wf.getframerate()
-        channels = wf.getnchannels()
-        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
-    data = raw.reshape(-1, channels)
-    if channels == 1:
-        data = np.repeat(data, 2, axis=1)
-    stereo = np.ascontiguousarray(data)
-    mono = stereo.mean(axis=1, dtype=np.float32) / 32768.0
-    return stereo, mono, sr
+def load_audio_mono_and_stereo(audio_path: Path) -> tuple[np.ndarray, np.ndarray, int]:
+    """Load OGG (or WAV) audio and return (stereo_int16, mono_float32, sample_rate)."""
+    return load_audio_stereo_and_mono(audio_path, sample_rate=SAMPLE_RATE)
 
 
 def extract_audio_features(
@@ -1333,24 +1324,24 @@ class Retro3DRenderer:
 
 def _load_scene_pipeline(pygame_mod, track_name: str) -> tuple[Retro3DRenderer, np.ndarray, int, Path]:
     """Load audio, arrangement map, features, simulation cache, and renderer."""
-    wav_path = track_master_wav(track_name)
+    audio_path = track_master_ogg(track_name)
     map_path = track_map_path(track_name)
-    if not wav_path.exists() or not map_path.exists():
+    if not audio_path.exists() or not map_path.exists():
         raise FileNotFoundError(
-            f"Missing {wav_path} or {map_path}; render first with: "
+            f"Missing {audio_path} or {map_path}; render first with: "
             f"python3 main.py --track {track_name} --render"
         )
     with map_path.open(encoding="utf-8") as fh:
         amap = json.load(fh)
-    stereo, mono, sr = load_wav_mono_and_stereo(wav_path)
+    stereo, mono, sr = load_audio_mono_and_stereo(audio_path)
     features = extract_audio_features(mono, sr, amap)
     sim = run_simulation(features)
     renderer = Retro3DRenderer(pygame_mod, features, sim)
-    return renderer, stereo, sr, wav_path
+    return renderer, stereo, sr, audio_path
 
 
 def run_visualizer(track_name: str = "bird_bath") -> int:
-    """Launch 960x720 live preview synced to output/<track>/master.wav."""
+    """Launch 960x720 live preview synced to output/<track>/master.ogg."""
     import pygame
 
     from player import Deck
@@ -1421,7 +1412,7 @@ def export_video(
 
     pygame.init()
     try:
-        renderer, _, _, wav_path = _load_scene_pipeline(pygame, track_name)
+        renderer, _, _, audio_path = _load_scene_pipeline(pygame, track_name)
     except FileNotFoundError as exc:
         print(exc)
         pygame.quit()
@@ -1453,7 +1444,7 @@ def export_video(
         "-i",
         "-",
         "-i",
-        str(wav_path),
+        str(audio_path),
         "-c:v",
         "libx264",
         "-preset",

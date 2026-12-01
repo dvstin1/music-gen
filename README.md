@@ -22,6 +22,13 @@ with `ffmpeg` MP4 export.
 3. **`sunset`** *(4:55 / 160 bars @ 130 BPM, F natural minor)* — Melodic drift /
    Brazilian phonk instrumental with tamborzão percussion, split-band grungy 808s,
    TR-808 cowbell hooks, atmospheric breakdown arp, and kick sidechain ducking.
+4. **`agro_phonk`** *(1:22 / 48 bars @ 140 BPM, C# Phrygian)* — High-energy aggressive phonk
+   in three 16-bar blocks: heavy sustained saturated 808/Reese bass with sharp `165–245 ms`
+   pre-impact micro-cutouts (active Bars 1–16, complete 16-bar bass dropout Bars 17–32,
+   full-power max-drive return Bars 33–48), grungy low-mid cowbell/saw riff, high-pitch
+   beepy lead with `+7/+10/+12st` upward pitch-shift glitches, buzzy multi-sound portamento
+   synth, 16-bar repeating `+4st` / `1.26x` pitched-up & time-compressed chorus hook
+   (`Bars 13–16`, `29–32`, `45–48`), rapid 16th/32nd trap hi-hat rolls, and heavy sidechain pump.
 
 ## Install
 
@@ -29,28 +36,30 @@ with `ffmpeg` MP4 export.
 pip install -r requirements.txt   # numpy, scipy, pygame
 ```
 
-Video export (`--export-video`) requires `ffmpeg` on `PATH`.
+Ogg Vorbis audio I/O (`audio_io.py`) and video export (`--export-video`) require `ffmpeg` on `PATH`.
 `synth.py` uses `scipy.signal` for Butterworth/biquad filters and automatically falls
 back to an exact vectorized NumPy frequency-domain implementation if SciPy is not installed.
 
 ## CLI
 
-Outputs are routed cleanly to `output/<track_name>/` (`master.wav`, `arrangement_map.json`,
-optional `stem_*.wav`, and `<track_name>.mp4`).
+Outputs are routed cleanly to `output/<track_name>/` (`master.ogg`, `arrangement_map.json`,
+optional `stem_*.ogg`, and `<track_name>.mp4`).
 
 | Command | Effect |
 |---|---|
 | `python3 main.py` | Render `bird_bath` if missing/stale, then open the live-looper deck |
-| `python3 main.py --track bird_bath --render` | Render `output/bird_bath/master.wav` + map and print section & knob table |
+| `python3 main.py --track agro_phonk --render --stems` | Render `output/agro_phonk/master.ogg` + 6 OGG stems and print 48-bar table |
+| `python3 main.py --track agro_phonk --play` | Launch the Pygame live-looper deck for `agro_phonk` |
+| `python3 main.py --track bird_bath --render` | Render `output/bird_bath/master.ogg` + map and print section & knob table |
 | `python3 main.py --track bird_bath --visualize` | Open `960x720` retro 3D Bird Bath live preview synced to audio |
 | `python3 main.py --track bird_bath --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/bird_bath/bird_bath.mp4` |
-| `python3 main.py --track evening_bike_ride --stems` | Render master + stems (including `stem_bass.wav`) to `output/evening_bike_ride/` |
+| `python3 main.py --track evening_bike_ride --stems` | Render master + stems (including `stem_bass.ogg`) to `output/evening_bike_ride/` |
 | `python3 main.py --track evening_bike_ride --visualize` | Open `960x720` low-poly 3D Evening Bike Ride live visualizer synced to audio |
 | `python3 main.py --track evening_bike_ride --export-video` | Export `1280x960` 30 FPS H.264/AAC MP4 to `output/evening_bike_ride/evening_bike_ride.mp4` |
 | `python3 main.py --track evening_bike_ride --play` | Launch the Pygame live-looper deck for `evening_bike_ride` |
-| `python3 main.py --track sunset --render` | Render `output/sunset/master.wav` + map and print bar table |
-| `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.wav` files |
-| `python3 main.py --track bird_bath --play` | Launch the Pygame live-looper deck directly |
+| `python3 main.py --track sunset --render` | Render `output/sunset/master.ogg` + map and print bar table |
+| `python3 main.py --track sunset --stems` | Render master + individual `output/sunset/stem_*.ogg` files |
+| `python3 main.py --convert-wavs` | Convert any legacy `.wav` files under `output/*/` to `.ogg` and remove redundant `.wav`s |
 
 Combine flags freely (e.g., `--render --export-video` or `--render --visualize`).
 
@@ -72,15 +81,17 @@ Combine flags freely (e.g., `--render --export-video` or `--render --visualize`)
 
 ## Project Layout
 
-- `config.py` – shared sample rate (`44100`), note/scale helpers, and per-track output paths.
-- `synth.py` – shared DSP utilities (filters, sweeps, bit-crusher, ping-pong delay, chorus/phaser, Schroeder stereo reverb swell, drive ramp) and procedural instruments.
-- `player.py` – reusable `1000x500` Pygame live-looper deck.
+- `config.py` – shared sample rate (`44100`), note/scale helpers, and per-track `.ogg` output paths.
+- `audio_io.py` – shared Ogg Vorbis (`-q:a 6`) encoder/decoder and `--convert-wavs` migration utility via `ffmpeg`.
+- `synth.py` – shared DSP utilities (filters, sweeps, bit-crusher, ping-pong delay, chorus/phaser, Schroeder stereo reverb swell, drive ramp, sidechain envelope, pitch/time resampler) and procedural instruments.
+- `player.py` – reusable `1000x500` Pygame live-looper deck loading `.ogg` audio cleanly at 44.1 kHz stereo.
 - `visualizer_bird_bath.py` – early-2000s `320x240` 3D Bird Bath renderer, bird AI, live preview, and `ffmpeg` MP4 exporter.
-- `visualizer_evening_bike_ride.py` – `480x360` low-poly 3D twilight cycling narrative renderer (articulated cyclist, bass-driven pedaling, passing car, glowing corner store water break, additive lights, `ffmpeg` MP4 exporter).
-- `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`, `--visualize`, `--export-video`).
-- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`, `evening_bike_ride`).
+- `visualizer_evening_bike_ride.py` – `480x360` low-poly 3D twilight cycling narrative renderer (articulated cyclist, bass-driven pedaling, T-intersection right turn, lane-changing passing car, glowing corner store water break, `ffmpeg` MP4 exporter).
+- `main.py` – multi-track CLI entrypoint (`--track`, `--render`, `--stems`, `--play`, `--visualize`, `--export-video`, `--convert-wavs`).
+- `tracks/__init__.py` – track registry (`sunset`, `bird_bath`, `evening_bike_ride`, `agro_phonk`).
+- `tracks/agro_phonk/` – `config.py` (140 BPM, 48 bars / ~82.3s, C# Phrygian), `patterns.py`, `song.py` (3×16-bar aggressive phonk track with sustained Reese bass micro-cutouts, 16-bar dropout, and pitched/compressed chorus hook).
 - `tracks/bird_bath/` – `config.py` (exact decelerating Risset phase calculus), `song.py` (6-section 3:30 composition).
-- `tracks/evening_bike_ride/` – `config.py` (96 BPM, 58% swing, `CHORD_STYLE`), `patterns.py`, `song.py` (96-bar 4:00 track + `stem_bass.wav`).
+- `tracks/evening_bike_ride/` – `config.py` (96 BPM, 58% swing, `CHORD_STYLE`), `patterns.py`, `song.py` (96-bar 4:00 track + `stem_bass.ogg`).
 - `tracks/sunset/` – `config.py`, `patterns.py`, `song.py` (original 160-bar phonk track).
 - `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
 

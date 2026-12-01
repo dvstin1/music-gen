@@ -9,10 +9,10 @@ import json
 import math
 from pathlib import Path
 from typing import Optional
-import wave
 
 import numpy as np
 
+from audio_io import write_ogg
 from synth import (
     drive_ramp,
     highpass_sweep,
@@ -36,7 +36,7 @@ from tracks.bird_bath.config import (
     BPM_HIGH,
     BPM_LOW,
     CYCLE_BEATS,
-    MASTER_WAV_PATH,
+    MASTER_OGG_PATH,
     OUTPUT_DIR,
     RISSET_OCTAVE_INDICES,
     ROOT_NOTE,
@@ -914,19 +914,6 @@ def apply_master_bus(
     return (glued * np.float32(norm_scale)).astype(np.float32), norm_scale
 
 
-def write_wav_16bit(path: Path, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
-    """Write a float32 stereo/mono array in [-1, 1] to 16-bit PCM WAV."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    arr = np.asarray(audio, dtype=np.float32)
-    channels = 1 if arr.ndim == 1 else arr.shape[1]
-    pcm = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
-
-
 def _active_knobs_for_span(start_sec: float, end_sec: float) -> list[str]:
     """Return human-readable knob-turn labels overlapping [start_sec, end_sec]."""
     labels: list[str] = []
@@ -1019,6 +1006,7 @@ def build_arrangement_map() -> dict:
     return {
         "track_name": TRACK_ID,
         "title": TRACK_TITLE,
+        "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "CYCLE",
         "bpm_display": f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM (Deep Risset Decel)",
         "sample_rate": SAMPLE_RATE,
@@ -1127,24 +1115,24 @@ def render_track(
         print("Mixing master bus (glue compression + -1.0 dBFS normalization)...")
     master_audio, norm_scale = apply_master_bus(tracks, target_dbfs=-1.0)
 
-    master_path = output_dir / MASTER_WAV_PATH.name
+    master_path = output_dir / MASTER_OGG_PATH.name
     map_path = output_dir / ARRANGEMENT_MAP_PATH.name
-    write_wav_16bit(master_path, master_audio, sample_rate=SAMPLE_RATE)
+    write_ogg(master_path, master_audio, sample_rate=SAMPLE_RATE)
     if not quiet:
-        print(f"Wrote master WAV: {master_path}")
+        print(f"Wrote master OGG: {master_path}")
 
     if export_stems:
         stem_scale = np.float32(0.52 * norm_scale)
         for t_name in TRACK_NAMES:
-            stem_path = output_dir / f"stem_{t_name}.wav"
+            stem_path = output_dir / f"stem_{t_name}.ogg"
             stem_audio = (
                 tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name]) * stem_scale
             )
             if float(np.max(np.abs(stem_audio))) > 0.98:
                 stem_audio = soft_clip(stem_audio, drive=1.1) * np.float32(0.95)
-            write_wav_16bit(stem_path, stem_audio, sample_rate=SAMPLE_RATE)
+            write_ogg(stem_path, stem_audio, sample_rate=SAMPLE_RATE)
             if not quiet:
-                print(f"Wrote stem WAV:   {stem_path}")
+                print(f"Wrote stem OGG:   {stem_path}")
 
     arrangement_map = build_arrangement_map()
     with map_path.open("w", encoding="utf-8") as fh:
@@ -1163,7 +1151,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export individual stem WAVs (output/bird_bath/stem_*.wav).",
+        help="Also export individual stem OGGs (output/bird_bath/stem_*.ogg).",
     )
     return parser.parse_args()
 

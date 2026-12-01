@@ -8,10 +8,11 @@ import argparse
 import importlib
 import sys
 
-from config import PROJECT_ROOT, track_map_path, track_master_wav
+from audio_io import convert_wavs_to_ogg
+from config import PROJECT_ROOT, track_map_path, track_master_ogg
 from tracks import DEFAULT_TRACK, available_tracks, get_track
 
-SHARED_SOURCES = ("config.py", "synth.py")
+SHARED_SOURCES = ("config.py", "audio_io.py", "synth.py")
 
 VISUALIZER_MODULES: dict[str, str] = {
     "bird_bath": "visualizer_bird_bath",
@@ -20,12 +21,12 @@ VISUALIZER_MODULES: dict[str, str] = {
 
 
 def output_is_stale(track_name: str) -> bool:
-    """True if master.wav/map for track_name is missing or older than source modules."""
-    wav_path = track_master_wav(track_name)
+    """True if master.ogg/map for track_name is missing or older than source modules."""
+    audio_path = track_master_ogg(track_name)
     map_path = track_map_path(track_name)
-    if not wav_path.exists() or not map_path.exists():
+    if not audio_path.exists() or not map_path.exists():
         return True
-    out_time = min(wav_path.stat().st_mtime, map_path.stat().st_mtime)
+    out_time = min(audio_path.stat().st_mtime, map_path.stat().st_mtime)
     spec = get_track(track_name)
     watch_paths = [PROJECT_ROOT / f for f in SHARED_SOURCES] + list(spec.source_files)
     return any(p.exists() and p.stat().st_mtime > out_time for p in watch_paths)
@@ -46,12 +47,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--render",
         action="store_true",
-        help="Render output/<track>/master.wav + arrangement_map.json",
+        help="Render output/<track>/master.ogg + arrangement_map.json",
     )
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also render output/<track>/stem_*.wav (implies --render)",
+        help="Also render output/<track>/stem_*.ogg (implies --render)",
     )
     parser.add_argument(
         "--play",
@@ -67,6 +68,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--export-video",
         action="store_true",
         help="Export a 1280x960 30 FPS 3D MP4 video via ffmpeg to output/<track>/<track>.mp4",
+    )
+    parser.add_argument(
+        "--convert-wavs",
+        action="store_true",
+        help="Convert existing .wav files under output/*/ to .ogg and remove redundant .wavs",
     )
     return parser.parse_args(argv)
 
@@ -85,6 +91,11 @@ def _load_visualizer(track_name: str):
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI."""
     args = parse_args(argv)
+    if args.convert_wavs:
+        convert_wavs_to_ogg(remove_wav=True, verbose=True)
+        if not (args.render or args.stems or args.play or args.visualize or args.export_video):
+            return 0
+
     spec = get_track(args.track)
     do_render = args.render or args.stems
     do_visual = args.visualize or args.export_video

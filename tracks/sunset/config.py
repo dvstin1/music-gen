@@ -13,7 +13,7 @@ from config import (
     note_to_freq,
     note_to_midi,
     track_map_path,
-    track_master_wav,
+    track_master_ogg,
     track_output_dir,
 )
 
@@ -41,7 +41,7 @@ TRACK_NAMES: tuple[str, ...] = (
 )
 
 OUTPUT_DIR: Path = track_output_dir(TRACK_ID)
-MASTER_WAV_PATH: Path = track_master_wav(TRACK_ID)
+MASTER_OGG_PATH: Path = track_master_ogg(TRACK_ID)
 ARRANGEMENT_MAP_PATH: Path = track_map_path(TRACK_ID)
 
 F_MINOR_NOTES: tuple[str, ...] = ("F", "G", "Ab", "Bb", "C", "Db", "Eb")
@@ -90,7 +90,7 @@ __all__ = [
     "BPM",
     "F_MINOR_NOTES",
     "F_MINOR_SCALE",
-    "MASTER_WAV_PATH",
+    "MASTER_OGG_PATH",
     "OUTPUT_DIR",
     "ROOT_NOTE",
     "SAMPLE_RATE",

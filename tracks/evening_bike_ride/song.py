@@ -8,10 +8,10 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 from typing import Callable, Optional
-import wave
 
 import numpy as np
 
+from audio_io import write_ogg
 from synth import (
     bus_soft_clip,
     effect_dotted_delay,
@@ -26,7 +26,7 @@ from tracks.evening_bike_ride.config import (
     BEATS_PER_BAR,
     BPM,
     CHORD_STYLE,
-    MASTER_WAV_PATH,
+    MASTER_OGG_PATH,
     OUTPUT_DIR,
     ROOT_NOTE,
     SAMPLE_RATE,
@@ -366,19 +366,6 @@ def apply_master_bus(
     return (glued * np.float32(norm_scale)).astype(np.float32), norm_scale
 
 
-def write_wav_16bit(path: Path, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
-    """Write float32 stereo/mono NumPy array in [-1, 1] to 16-bit PCM WAV."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    arr = np.asarray(audio, dtype=np.float32)
-    channels = 1 if arr.ndim == 1 else arr.shape[1]
-    pcm = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
-
-
 def build_arrangement_map() -> dict:
     """Build bar-to-timestamp and live-looper track automation map for player.py."""
     sections_meta = [
@@ -457,6 +444,7 @@ def build_arrangement_map() -> dict:
     return {
         "track_name": TRACK_ID,
         "title": TRACK_TITLE,
+        "audio_file": MASTER_OGG_PATH.name,
         "chord_style": CHORD_STYLE,
         "unit_label": "BAR",
         "bpm_display": f"{BPM} BPM (58% Swing)",
@@ -586,25 +574,25 @@ def render_track(
     drive_curve = _build_soft_clip_drive_curve()
     master_audio, norm_scale = apply_master_bus(tracks, drive_curve=drive_curve, target_dbfs=-1.0)
 
-    master_path = output_dir / MASTER_WAV_PATH.name
+    master_path = output_dir / MASTER_OGG_PATH.name
     map_path = output_dir / ARRANGEMENT_MAP_PATH.name
-    write_wav_16bit(master_path, master_audio, sample_rate=SAMPLE_RATE)
+    write_ogg(master_path, master_audio, sample_rate=SAMPLE_RATE)
     if not quiet:
-        print(f"Wrote master WAV: {master_path}")
+        print(f"Wrote master OGG: {master_path}")
 
     if export_stems:
         stem_scale = np.float32(0.56 * norm_scale)
         for t_name in TRACK_NAMES:
-            stem_path = output_dir / f"stem_{t_name}.wav"
+            stem_path = output_dir / f"stem_{t_name}.ogg"
             stem_audio = tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name]) * stem_scale
             if float(np.max(np.abs(stem_audio))) > 0.98:
                 stem_audio = soft_clip(stem_audio, drive=1.1) * np.float32(0.95)
-            write_wav_16bit(stem_path, stem_audio, sample_rate=SAMPLE_RATE)
+            write_ogg(stem_path, stem_audio, sample_rate=SAMPLE_RATE)
             if not quiet:
-                print(f"Wrote stem WAV:   {stem_path}")
+                print(f"Wrote stem OGG:   {stem_path}")
 
-        # Export combined dual-band bass stem (stem_bass.wav) for bass-reactive visualizer
-        bass_stem_path = output_dir / "stem_bass.wav"
+        # Export combined dual-band bass stem (stem_bass.ogg) for bass-reactive visualizer
+        bass_stem_path = output_dir / "stem_bass.ogg"
         bass_combined = bus_soft_clip(
             tracks["sub_bass"] * np.float32(TRACK_MIX_GAINS["sub_bass"]),
             tracks["mid_bass"] * np.float32(TRACK_MIX_GAINS["mid_bass"]),
@@ -614,9 +602,9 @@ def render_track(
         ) * stem_scale
         if float(np.max(np.abs(bass_combined))) > 0.98:
             bass_combined = soft_clip(bass_combined, drive=1.1) * np.float32(0.95)
-        write_wav_16bit(bass_stem_path, bass_combined, sample_rate=SAMPLE_RATE)
+        write_ogg(bass_stem_path, bass_combined, sample_rate=SAMPLE_RATE)
         if not quiet:
-            print(f"Wrote stem WAV:   {bass_stem_path}")
+            print(f"Wrote stem OGG:   {bass_stem_path}")
 
     arrangement_map = build_arrangement_map()
     with map_path.open("w", encoding="utf-8") as fh:
@@ -635,7 +623,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export stem WAVs including output/evening_bike_ride/stem_bass.wav.",
+        help="Also export stem OGGs including output/evening_bike_ride/stem_bass.ogg.",
     )
     return parser.parse_args()
 

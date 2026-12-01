@@ -6,15 +6,20 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import sys
+import wave
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import audio_io  # noqa: E402
 import config  # noqa: E402
 import main as cli_main  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
+from tracks.agro_phonk import config as agro_cfg  # noqa: E402
+from tracks.agro_phonk import patterns as agro_patterns  # noqa: E402
+from tracks.agro_phonk import song as agro_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
@@ -29,13 +34,21 @@ import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride"}
+    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride", "agro_phonk"}
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
     assert get_track("bird_bath").name == "bird_bath"
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
+    assert get_track("agro_phonk").name == "agro_phonk"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
+    assert args.convert_wavs is False
+    args_conv = cli_main.parse_args(["--convert-wavs"])
+    assert args_conv.convert_wavs is True
+    args_agro = cli_main.parse_args(["--track", "agro_phonk", "--render", "--stems"])
+    assert args_agro.track == "agro_phonk"
+    assert args_agro.render is True
+    assert args_agro.stems is True
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
@@ -285,3 +298,97 @@ def test_evening_bike_ride_dsp_patterns_map_and_visualizer():
     assert float(tl.speed[int(137 * 30)]) < 0.05
     assert bool(tl.bottle_in_hand[int(137 * 30)]) is True
     assert float(tl.speed[int(175 * 30)]) > 2.0
+
+
+def test_ogg_io_and_wav_conversion(tmp_path: Path):
+    sr = config.SAMPLE_RATE
+    t = np.arange(sr, dtype=np.float32) / float(sr)
+    tone = np.column_stack((0.4 * np.sin(2.0 * np.pi * 220.0 * t), 0.4 * np.sin(2.0 * np.pi * 330.0 * t))).astype(
+        np.float32
+    )
+    ogg_path = tmp_path / "sample.ogg"
+    audio_io.write_ogg(ogg_path, tone, sample_rate=sr)
+    assert ogg_path.exists() and ogg_path.stat().st_size > 1000
+
+    stereo, mono, out_sr = audio_io.load_audio_stereo_and_mono(ogg_path, sample_rate=sr)
+    assert out_sr == sr
+    assert stereo.dtype == np.int16 and stereo.shape[1] == 2
+    assert abs(stereo.shape[0] - sr) < 256
+    assert mono.dtype == np.float32 and float(np.sqrt(np.mean(mono * mono))) > 0.15
+
+    # Write a legacy WAV and verify convert_wavs_to_ogg converts and removes it
+    sub_dir = tmp_path / "legacy_track"
+    sub_dir.mkdir()
+    wav_path = sub_dir / "master.wav"
+    pcm = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2")
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    res = audio_io.convert_wavs_to_ogg(output_root=tmp_path, remove_wav=True, verbose=False)
+    assert not wav_path.exists()
+    assert (sub_dir / "master.ogg").exists()
+    assert res["ogg_bytes"] < res["wav_bytes"]
+
+
+def test_agro_phonk_structure_bass_dropout_cutouts_and_layers():
+    assert agro_cfg.BPM == 140
+    assert agro_cfg.TOTAL_BARS == 48
+    assert agro_cfg.SAMPLES_PER_BEAT == 18900
+    assert agro_cfg.SAMPLES_PER_BAR == 75600
+    assert 82.0 <= agro_cfg.TOTAL_DURATION_SECONDS <= 86.0
+
+    # Verify arrangement map structure (3 x 16-bar blocks, chorus repeats every 16 bars)
+    amap = agro_song.build_arrangement_map()
+    assert amap["track_name"] == "agro_phonk"
+    assert amap["audio_file"] == "master.ogg"
+    assert len(amap["bars"]) == 48
+    assert len(amap["sections"]) == 3
+    # Chorus hook repeats on Bars 13-16, 29-32, 45-48 (every 16 bars)
+    chorus_bars = [b["bar"] for b in amap["bars"] if b["tracks"]["chorus_hook"]["active"]]
+    assert chorus_bars == [13, 14, 15, 16, 29, 30, 31, 32, 45, 46, 47, 48]
+    # Bass strictly inactive on Bars 17-32 (complete 16-bar dropout)
+    bass_bars = [b["bar"] for b in amap["bars"] if b["tracks"]["reese_bass"]["active"]]
+    assert bass_bars == list(range(1, 17)) + list(range(33, 49))
+
+    # Verify sustained Reese bass audio: Block 1 active, Block 2 EXACT silence, Block 3 max return,
+    # and sharp 150-250 ms micro-cutouts drop to ~0 silence inside their cutout windows
+    bass = agro_patterns.render_sustained_reese_track(agro_cfg.TOTAL_SAMPLES)
+    s16 = agro_cfg.bar_to_sample(16)
+    s32 = agro_cfg.bar_to_sample(32)
+    assert float(np.sqrt(np.mean(bass[:s16] ** 2))) > 0.25
+    assert float(np.max(np.abs(bass[s16:s32]))) == 0.0
+    assert float(np.sqrt(np.mean(bass[s32:] ** 2))) > 0.28
+
+    _, b1_cuts, _, b3_cuts = agro_patterns.build_bass_notes_and_cutouts()
+    for c0, c1 in b1_cuts + b3_cuts:
+        dur_ms = (c1 - c0) * 1000.0 / float(agro_cfg.SAMPLE_RATE)
+        assert 150.0 <= dur_ms <= 250.0
+        mid_a = c0 + int(0.015 * agro_cfg.SAMPLE_RATE)
+        mid_b = c1 - int(0.015 * agro_cfg.SAMPLE_RATE)
+        assert float(np.max(np.abs(bass[mid_a:mid_b]))) < 1e-4
+
+    # Verify all 4 melodic & hook layers + pitch/time-compressed chorus resampling
+    cowbell = agro_patterns.render_grunge_cowbell_clip("a")
+    glitch = agro_patterns.render_beepy_glitch_clip("a")
+    porta = agro_patterns.render_buzzy_portamento_clip("a")
+    chorus = agro_patterns.render_chorus_hook_4bars()
+    assert cowbell.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
+    assert glitch.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
+    assert porta.shape == (8 * agro_cfg.SAMPLES_PER_BAR, 2)
+    assert chorus.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
+    for clip in (cowbell, glitch, porta, chorus):
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.15
+
+    # Verify upward pitch-shift glitch shifts high-frequency centroid upward in second half
+    g_note = synth.synth_beepy_glitch_lead(554.37, duration=0.25, glitch_semitones=12.0, glitch_at=0.4)
+    assert g_note.ndim == 1 and np.isfinite(g_note).all()
+    n_half = g_note.shape[0] // 2
+    spec1 = np.abs(np.fft.rfft(g_note[: n_half - 400]))
+    spec2 = np.abs(np.fft.rfft(g_note[n_half + 400 :]))
+    f1 = np.fft.rfftfreq(n_half - 400, d=1.0 / agro_cfg.SAMPLE_RATE)
+    f2 = np.fft.rfftfreq(g_note.shape[0] - (n_half + 400), d=1.0 / agro_cfg.SAMPLE_RATE)
+    assert float(f2[np.argmax(spec2)]) > float(f1[np.argmax(spec1)]) * 1.6

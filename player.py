@@ -8,15 +8,15 @@ import json
 from pathlib import Path
 import sys
 import time
-import wave
 
 import numpy as np
 
+from audio_io import load_audio_stereo_int16
 from config import (
     SAMPLE_RATE,
     format_timestamp,
     track_map_path,
-    track_master_wav,
+    track_master_ogg,
 )
 
 WIDTH, HEIGHT = 1000, 500
@@ -41,12 +41,19 @@ TRACK_COLORS = {
     "lead_synth": (60, 235, 175),
     "pluck_counter": (75, 195, 255),
     "harmony_pad": (255, 115, 210),
-    # Chill Groove (96 BPM nocturnal electronic)
+    # Chill Groove / Evening Bike Ride (96 BPM nocturnal electronic)
     "drums_12bit": (255, 170, 75),
     "sub_bass": (130, 85, 255),
     "mid_bass": (210, 110, 255),
     "epiano_chords": (95, 185, 255),
     "bell_arp": (255, 220, 110),
+    # Agro Phonk (140 BPM aggressive phonk)
+    "drums_phonk": (255, 80, 85),
+    "reese_bass": (155, 70, 255),
+    "grunge_cowbell": (255, 175, 65),
+    "beepy_glitch": (75, 240, 220),
+    "buzzy_porta": (255, 95, 195),
+    "chorus_hook": (110, 235, 125),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
@@ -59,17 +66,10 @@ FALLBACK_PALETTE = (
 SECTION_SHADES = ((38, 38, 56), (29, 29, 44))
 
 
-def load_wav(path: Path) -> np.ndarray:
-    """Load a 16-bit stereo WAV into an int16 array of shape (N, 2)."""
-    with wave.open(str(path), "rb") as wf:
-        if wf.getsampwidth() != 2:
-            raise ValueError("Only 16-bit WAV files are supported")
-        channels = wf.getnchannels()
-        data = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
-    data = data.reshape(-1, channels)
-    if channels == 1:
-        data = np.repeat(data, 2, axis=1)
-    return np.ascontiguousarray(data)
+def load_audio(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """Load an audio file (.ogg/.wav) as contiguous 16-bit stereo PCM (N, 2)."""
+    stereo, _ = load_audio_stereo_int16(path, sample_rate=sample_rate)
+    return stereo
 
 
 class Deck:
@@ -161,12 +161,13 @@ class Deck:
 
 
 def _load_track_assets(track_name: str) -> tuple[dict, np.ndarray, list[int]]:
-    """Load arrangement_map.json, master.wav, and frame start offsets for track_name."""
+    """Load arrangement_map.json, master.ogg, and frame start offsets for track_name."""
     map_path = track_map_path(track_name)
-    wav_path = track_master_wav(track_name)
+    audio_path = track_master_ogg(track_name)
     with map_path.open(encoding="utf-8") as fh:
         amap = json.load(fh)
-    audio = load_wav(wav_path)
+    sr = int(amap.get("sample_rate", SAMPLE_RATE))
+    audio = load_audio(audio_path, sample_rate=sr)
     starts = [int(entry["start_sample"]) for entry in amap["bars"]]
     return amap, audio, starts
 
@@ -175,11 +176,11 @@ def run_player(track_name: str = "bird_bath") -> int:
     """Launch the Pygame deck for the specified track. Returns a process exit code."""
     import pygame  # imported lazily so rendering works without a display
 
-    wav_path = track_master_wav(track_name)
+    audio_path = track_master_ogg(track_name)
     map_path = track_map_path(track_name)
-    if not wav_path.exists() or not map_path.exists():
+    if not audio_path.exists() or not map_path.exists():
         print(
-            f"Missing {wav_path} or {map_path}; "
+            f"Missing {audio_path} or {map_path}; "
             f"run with: python3 main.py --track {track_name} --render"
         )
         return 1

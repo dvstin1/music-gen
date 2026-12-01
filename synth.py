@@ -2317,3 +2317,547 @@ def synth_80s_polysynth(
     shaped = filtered * env[:, np.newaxis] * np.float32(0.75 + 0.25 * vel)
     chorused = effect_stereo_chorus(shaped, rate=0.62, depth_ms=3.5, mix=0.45, sample_rate=sample_rate)
     return (soft_clip(chorused, drive=1.22) * np.float32(0.84)).astype(np.float32)
+
+
+# =============================================================================
+# Aggressive Phonk Synthesis Voices & Resampling (agro_phonk)
+# =============================================================================
+
+
+def synth_agro_kick(
+    duration: float = 0.28,
+    punch_hz: float = 195.0,
+    tail_hz: float = 46.0,
+    drive: float = 3.8,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Hard-clipping aggressive phonk kick with rapid pitch slam and sub punch."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Aggressive pitch drop from punch_hz -> tail_hz in ~24 ms
+    freq = tail_hz + (punch_hz - tail_hz) * np.exp(-t / 0.019)
+    phase = 2.0 * np.pi * np.cumsum(freq) / float(sample_rate)
+    body = np.sin(phase) * np.exp(-t / 0.095)
+
+    # Crisp click transient for cut-through on distorted phonk mixes
+    click = np.sin(2.0 * np.pi * 1650.0 * t) * np.exp(-t / 0.0022)
+    rng = np.random.default_rng(1401)
+    snap_noise = highpass_filter(
+        rng.standard_normal(n).astype(np.float32), 1800.0, order=2, sample_rate=sample_rate
+    ) * np.exp(-t / 0.003).astype(np.float32)
+
+    raw = (body + 0.35 * click).astype(np.float32) + snap_noise * np.float32(0.18)
+    # Asymmetric soft-to-hard clipping for blown-out phonk trunk knock
+    driven = np.tanh((raw * np.float32(drive)) + np.float32(0.08)) - np.float32(math.tanh(0.08))
+    clipped = np.clip(driven * np.float32(1.25), -0.96, 0.96).astype(np.float32)
+
+    fade = min(n, int(0.014 * sample_rate))
+    if fade > 0:
+        clipped[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return clipped
+
+
+def synth_agro_snare(
+    duration: float = 0.22,
+    tone_hz: float = 225.0,
+    drive: float = 3.2,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Snapping distorted phonk snare with tight shell knock and crunchy clipped wires."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Pitch-dropping snappy shell
+    f_shell = tone_hz + 140.0 * np.exp(-t / 0.011)
+    shell = np.sin(2.0 * np.pi * np.cumsum(f_shell) / float(sample_rate)) * np.exp(-t / 0.042)
+
+    # Distorted noisy crack (bandpass + high sizzle)
+    rng = np.random.default_rng(1402)
+    noise = rng.standard_normal(n).astype(np.float32)
+    crack = bandpass_filter(noise, 1100.0, 6800.0, order=2, sample_rate=sample_rate)
+    air = highpass_filter(noise, 5500.0, order=2, sample_rate=sample_rate)
+    noise_env = np.exp(-t / 0.068).astype(np.float32)
+    clap_burst = (
+        np.exp(-np.maximum(0.0, t - 0.006) / 0.012) * (t >= 0.006)
+        + np.exp(-np.maximum(0.0, t - 0.014) / 0.016) * (t >= 0.014)
+    ).astype(np.float32)
+
+    raw = (
+        shell.astype(np.float32) * np.float32(0.85)
+        + crack * (noise_env * np.float32(0.85) + clap_burst * np.float32(0.45))
+        + air * noise_env * np.float32(0.28)
+    )
+    driven = np.clip(soft_clip(raw, drive=drive) * np.float32(1.18), -0.95, 0.95).astype(np.float32)
+    fade = min(n, int(0.012 * sample_rate))
+    if fade > 0:
+        driven[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return driven
+
+
+def synth_trap_hihat(
+    duration: float = 0.055,
+    pitch_scale: float = 1.0,
+    open_hat: bool = False,
+    seed: int = 1403,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Crisp metallic trap hi-hat supporting pitched rapid 16th/32nd-note rolls."""
+    dur = max(duration, 0.16 if open_hat else 0.032)
+    n = max(1, int(dur * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal(n).astype(np.float32)
+
+    # Classic 808 metallic square cluster scaled by pitch_scale for pitched trap rolls
+    metal = np.zeros(n, dtype=np.float64)
+    for f0 in (315.0, 468.0, 610.0, 812.0, 1085.0, 1445.0):
+        metal += np.sign(np.sin(2.0 * np.pi * (f0 * pitch_scale) * t))
+    metal = (metal / 6.0).astype(np.float32)
+
+    hp_cut = float(np.clip(6200.0 * pitch_scale, 3600.0, 11000.0))
+    bright = highpass_filter(
+        0.55 * noise + 0.45 * metal, hp_cut, order=3, sample_rate=sample_rate
+    )
+    decay_s = 0.088 if open_hat else max(0.016, dur * 0.42)
+    env = np.exp(-t / decay_s).astype(np.float32)
+    env *= np.minimum(1.0, t / 0.0008).astype(np.float32)
+    out = soft_clip(bright * env, drive=1.45) * np.float32(0.75)
+    fade = min(n, int(0.005 * sample_rate))
+    if fade > 0:
+        out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return out.astype(np.float32)
+
+
+def synth_agro_reese_bass(
+    note_events: list[tuple[int, int, float]],
+    total_samples: int,
+    cutouts_samples: list[tuple[int, int]] | None = None,
+    drive: float = 4.6,
+    glide_ms: float = 28.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Continuous heavily saturated 808/Reese bass with micro-cutouts and mono sub core.
+
+    Parameters
+    ----------
+    note_events:
+        List of (start_sample, end_sample, freq_hz) sustained bass notes.
+    total_samples:
+        Total length of the output stereo buffer.
+    cutouts_samples:
+        Optional list of (cut_start, cut_end) sharp total-silence micro-cutout windows
+        (e.g. 150-250 ms right before key impacts).
+    """
+    stereo = make_stereo_buffer(total_samples)
+    if not note_events or total_samples <= 0:
+        return stereo
+
+    freq_curve = np.zeros(total_samples, dtype=np.float64)
+    gate = np.zeros(total_samples, dtype=np.float32)
+
+    # Populate continuous frequency & gate tracks
+    ordered = sorted(note_events, key=lambda e: e[0])
+    last_freq = float(ordered[0][2])
+    glide_n = max(1, int((glide_ms / 1000.0) * sample_rate))
+    atk_n = max(1, int(0.005 * sample_rate))
+    rel_n = max(1, int(0.012 * sample_rate))
+
+    for idx, (s0_raw, s1_raw, f_hz) in enumerate(ordered):
+        s0 = max(0, min(total_samples, int(s0_raw)))
+        s1 = max(s0, min(total_samples, int(s1_raw)))
+        if s1 <= s0:
+            continue
+        seg_len = s1 - s0
+        target_f = float(f_hz)
+        freq_curve[s0:s1] = target_f
+
+        # Smooth exponential portamento when immediately following another sustained note
+        if idx > 0 and s0 - ordered[idx - 1][1] <= int(0.04 * sample_rate) and abs(target_f - last_freq) > 0.1:
+            g_len = min(glide_n, seg_len)
+            u = np.linspace(0.0, 1.0, g_len, dtype=np.float64)
+            freq_curve[s0 : s0 + g_len] = last_freq * ((target_f / max(1e-3, last_freq)) ** u)
+
+        # Gate envelope (only apply attack/release at true starts/ends of continuous regions)
+        g_seg = np.ones(seg_len, dtype=np.float32)
+        prev_gap = s0 - ordered[idx - 1][1] if idx > 0 else total_samples
+        next_gap = ordered[idx + 1][0] - s1 if idx + 1 < len(ordered) else total_samples
+        if prev_gap > int(0.03 * sample_rate):
+            a = min(atk_n, seg_len)
+            g_seg[:a] *= np.linspace(0.0, 1.0, a, dtype=np.float32)
+        if next_gap > int(0.03 * sample_rate):
+            r = min(rel_n, seg_len)
+            g_seg[-r:] *= np.linspace(1.0, 0.0, r, dtype=np.float32)
+
+        gate[s0:s1] = np.maximum(gate[s0:s1], g_seg)
+        last_freq = target_f
+
+    # Fill zero-frequency gaps with last valid frequency so phase stays smooth
+    valid_mask = freq_curve > 0.0
+    if not np.any(valid_mask):
+        return stereo
+    first_valid = int(np.argmax(valid_mask))
+    freq_curve[:first_valid] = freq_curve[first_valid]
+    zero_idx = np.where(freq_curve <= 0.0)[0]
+    if zero_idx.size > 0:
+        # Forward-fill non-zero frequencies
+        nz_idx = np.where(freq_curve > 0.0)[0]
+        pos = np.searchsorted(nz_idx, zero_idx, side="right") - 1
+        pos = np.clip(pos, 0, nz_idx.size - 1)
+        freq_curve[zero_idx] = freq_curve[nz_idx[pos]]
+
+    # Phase-continuous sub-808 core + 3-voice detuned Reese upper stack
+    t = np.arange(total_samples, dtype=np.float64) / float(sample_rate)
+    phase_core = np.cumsum(freq_curve / float(sample_rate))
+    phase_l = np.cumsum((freq_curve * 0.9922) / float(sample_rate))
+    phase_r = np.cumsum((freq_curve * 1.0079) / float(sample_rate))
+
+    sub_sine = np.sin(2.0 * np.pi * phase_core)
+    sub_2nd = np.sin(4.0 * np.pi * phase_core) * 0.24
+    sub_mono = np.tanh((sub_sine + sub_2nd) * (1.35 + 0.18 * drive)).astype(np.float32)
+
+    saw_c = 2.0 * (phase_core % 1.0) - 1.0
+    saw_l = 2.0 * (phase_l % 1.0) - 1.0
+    saw_r = 2.0 * (phase_r % 1.0) - 1.0
+    pulse_c = np.where((phase_core % 1.0) < 0.38, 1.0, -1.0)
+
+    # Mid-bass Reese growl with subtle stereo spread above 130 Hz
+    reese_l = (0.45 * saw_c + 0.40 * saw_l + 0.15 * saw_r + 0.22 * pulse_c).astype(np.float32)
+    reese_r = (0.45 * saw_c + 0.15 * saw_l + 0.40 * saw_r + 0.22 * pulse_c).astype(np.float32)
+    reese_st = np.column_stack((reese_l, reese_r))
+
+    # Heavy asymmetric distortion + warm low-pass grit (520-760 Hz breathing)
+    lfo = (0.86 + 0.14 * np.sin(2.0 * np.pi * 0.65 * t)).astype(np.float32)[:, np.newaxis]
+    reese_driven = np.tanh(reese_st * np.float32(drive) * lfo + np.float32(0.12)) - np.float32(0.119)
+    reese_filt = lowpass_filter(reese_driven, cutoff_hz=680.0, order=3, sample_rate=sample_rate)
+    reese_mid = highpass_filter(reese_filt, cutoff_hz=115.0, order=2, sample_rate=sample_rate)
+
+    # Combine rock-solid mono sub (<120 Hz) with ferocious wide Reese buzz
+    sub_clean = lowpass_filter(sub_mono, cutoff_hz=135.0, order=3, sample_rate=sample_rate)
+    stereo[:, 0] = sub_clean * np.float32(0.84) + reese_mid[:, 0] * np.float32(0.66)
+    stereo[:, 1] = sub_clean * np.float32(0.84) + reese_mid[:, 1] * np.float32(0.66)
+    stereo *= gate[:, np.newaxis]
+
+    # Carve razor-sharp micro-cutouts (150-250 ms dead silences before key impacts!)
+    if cutouts_samples:
+        fade_out_n = max(1, int(0.004 * sample_rate))
+        fade_in_n = max(1, int(0.003 * sample_rate))
+        cut_env = np.ones(total_samples, dtype=np.float32)
+        for c0_raw, c1_raw in cutouts_samples:
+            c0 = max(0, min(total_samples, int(c0_raw)))
+            c1 = max(c0, min(total_samples, int(c1_raw)))
+            if c1 <= c0:
+                continue
+            cut_env[c0:c1] = 0.0
+            fo_start = max(0, c0 - fade_out_n)
+            if c0 > fo_start:
+                cut_env[fo_start:c0] *= np.linspace(1.0, 0.0, c0 - fo_start, dtype=np.float32)
+            fi_end = min(total_samples, c1 + fade_in_n)
+            if fi_end > c1:
+                cut_env[c1:fi_end] *= np.linspace(0.0, 1.0, fi_end - c1, dtype=np.float32)
+        stereo *= cut_env[:, np.newaxis]
+
+    return np.clip(soft_clip(stereo, drive=1.25), -0.98, 0.98).astype(np.float32)
+
+
+def synth_grungy_cowbell_saw(
+    freq: float,
+    duration: float = 0.24,
+    drive: float = 5.2,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 1: Heavily distorted bandpass-grit 808 cowbell + octave-down saw phonk riff."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Classic 808 metallic dual-square cowbell partials (1.0x & 1.481x) + gritty low-mid saw
+    sq1 = np.sign(np.sin(2.0 * np.pi * freq * t))
+    sq2 = np.sign(np.sin(2.0 * np.pi * (freq * 1.481) * t))
+    saw_low = 2.0 * (((freq * 0.5 * t) % 1.0)) - 1.0
+    saw_mid = 2.0 * (((freq * 1.004 * t) % 1.0)) - 1.0
+
+    # Fast punchy cowbell transient + grungy sustained saw bite
+    cb_env = np.exp(-t / max(0.045, duration * 0.42))
+    saw_env = np.exp(-t / max(0.09, duration * 0.78))
+    raw = (
+        (0.56 * sq1 + 0.44 * sq2) * cb_env
+        + (0.48 * saw_low + 0.34 * saw_mid) * saw_env
+    ).astype(np.float32)
+
+    # Bandpass grit + brutal saturation -> re-shape so low-mid bite cuts aggressively
+    grit = bandpass_filter(raw, 280.0, 2500.0, order=2, sample_rate=sample_rate)
+    distorted = np.tanh(grit * np.float32(drive) + np.float32(0.14)) - np.float32(math.tanh(0.14))
+    shaped = bandpass_filter(distorted, 320.0, 3100.0, order=2, sample_rate=sample_rate)
+
+    atk = np.minimum(1.0, t / 0.0025).astype(np.float32)
+    fade = min(n, int(0.012 * sample_rate))
+    if fade > 0:
+        atk[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return (shaped * atk * np.float32(0.90)).astype(np.float32)
+
+
+def synth_beepy_glitch_lead(
+    freq: float,
+    duration: float = 0.18,
+    glitch_semitones: float = 0.0,
+    glitch_at: float = 0.42,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 2: High-pitch sharp pulse/square beepy lead with mid-note upward pitch-shift glitches."""
+    n = max(1, int(duration * sample_rate))
+
+    freq_curve = np.full(n, float(freq), dtype=np.float64)
+    if glitch_semitones > 0.0 and n > 32:
+        g_idx = int(np.clip(glitch_at, 0.18, 0.78) * n)
+        chirp_n = max(8, min(n - g_idx, int(0.014 * sample_rate)))
+        target_f = float(freq) * (2.0 ** (float(glitch_semitones) / 12.0))
+        # Rapid 14 ms upward snap/chirp into upper octave/fifth + micro-stutter notch
+        u = np.linspace(0.0, 1.0, chirp_n, dtype=np.float64)
+        freq_curve[g_idx : g_idx + chirp_n] = float(freq) * ((target_f / float(freq)) ** u)
+        freq_curve[g_idx + chirp_n :] = target_f
+
+    phase = np.cumsum(freq_curve / float(sample_rate))
+    # Sharp high-octave narrow pulse (22%) + bright square harmonic
+    pulse = np.where((phase % 1.0) < 0.22, 1.0, -1.0)
+    sq = np.where((phase % 1.0) < 0.50, 1.0, -1.0)
+    ring = np.sin(2.0 * np.pi * phase * 2.0) * 0.22
+    raw = (0.58 * pulse + 0.30 * sq + ring).astype(np.float32)
+
+    # Crisp high-pass + bright top end so it cuts right above the grungy low-mid riff
+    bright = highpass_filter(raw, 650.0, order=2, sample_rate=sample_rate)
+    bright = lowpass_filter(bright, 6800.0, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=0.002,
+        decay_s=min(0.06, duration * 0.35),
+        sustain=0.72,
+        release_s=min(0.025, duration * 0.20),
+        sample_rate=sample_rate,
+    )
+    # Add crisp rhythmic glitch re-attack micro-chop right at the pitch jump
+    if glitch_semitones > 0.0 and n > 64:
+        g_idx = int(np.clip(glitch_at, 0.18, 0.78) * n)
+        dip = min(g_idx, int(0.006 * sample_rate))
+        if dip > 2:
+            env[g_idx - dip : g_idx] *= np.linspace(1.0, 0.15, dip, dtype=np.float32)
+        boost_end = min(n, g_idx + int(0.025 * sample_rate))
+        env[g_idx:boost_end] *= np.float32(1.18)
+
+    return (soft_clip(bright * env, drive=1.9) * np.float32(0.72)).astype(np.float32)
+
+
+def synth_buzzy_portamento(
+    note_events: list[tuple[int, int, float, float]],
+    total_samples: int,
+    glide_ms: float = 88.0,
+    drive: float = 2.7,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Layer 3: Thick multi-sound unison (detuned saw + buzzy square + sub) with smooth portamento.
+
+    Parameters
+    ----------
+    note_events:
+        List of (start_sample, end_sample, freq_hz, velocity) events.
+    """
+    stereo = make_stereo_buffer(total_samples)
+    if not note_events or total_samples <= 0:
+        return stereo
+
+    ordered = sorted(note_events, key=lambda e: e[0])
+    freq_curve = np.zeros(total_samples, dtype=np.float64)
+    env_curve = np.zeros(total_samples, dtype=np.float32)
+
+    glide_n = max(1, int((glide_ms / 1000.0) * sample_rate))
+    atk_n = max(1, int(0.012 * sample_rate))
+    rel_n = max(1, int(0.028 * sample_rate))
+    prev_f = float(ordered[0][2])
+
+    for idx, (s0_raw, s1_raw, f_hz, vel) in enumerate(ordered):
+        s0 = max(0, min(total_samples, int(s0_raw)))
+        s1 = max(s0, min(total_samples, int(s1_raw)))
+        if s1 <= s0:
+            continue
+        seg_len = s1 - s0
+        target_f = float(f_hz)
+        freq_curve[s0:s1] = target_f
+
+        # Smooth S-curve exponential portamento pitch glide from previous note
+        if idx > 0 and abs(target_f - prev_f) > 0.1:
+            g_len = min(glide_n, seg_len)
+            u = np.linspace(0.0, 1.0, g_len, dtype=np.float64)
+            smooth_u = 0.5 * (1.0 - np.cos(np.pi * u))
+            freq_curve[s0 : s0 + g_len] = prev_f * ((target_f / max(1e-3, prev_f)) ** smooth_u)
+
+        e_seg = np.full(seg_len, float(vel), dtype=np.float32)
+        prev_gap = s0 - ordered[idx - 1][1] if idx > 0 else total_samples
+        next_gap = ordered[idx + 1][0] - s1 if idx + 1 < len(ordered) else total_samples
+        if prev_gap > int(0.025 * sample_rate):
+            a = min(atk_n, seg_len)
+            e_seg[:a] *= np.linspace(0.0, 1.0, a, dtype=np.float32)
+        if next_gap > int(0.025 * sample_rate):
+            r = min(rel_n, seg_len)
+            e_seg[-r:] *= np.linspace(1.0, 0.0, r, dtype=np.float32)
+
+        env_curve[s0:s1] = np.maximum(env_curve[s0:s1], e_seg)
+        prev_f = target_f
+
+    valid_mask = freq_curve > 0.0
+    if not np.any(valid_mask):
+        return stereo
+    first_v = int(np.argmax(valid_mask))
+    freq_curve[:first_v] = freq_curve[first_v]
+    zero_idx = np.where(freq_curve <= 0.0)[0]
+    if zero_idx.size > 0:
+        nz_idx = np.where(freq_curve > 0.0)[0]
+        pos = np.clip(np.searchsorted(nz_idx, zero_idx, side="right") - 1, 0, nz_idx.size - 1)
+        freq_curve[zero_idx] = freq_curve[nz_idx[pos]]
+
+    # Thick multi-sound unison stack: detuned saws + buzzy PWM square + octave-down sub-harmonic
+    t = np.arange(total_samples, dtype=np.float64) / float(sample_rate)
+    p_l = np.cumsum((freq_curve * 0.9936) / float(sample_rate))
+    p_c = np.cumsum(freq_curve / float(sample_rate))
+    p_r = np.cumsum((freq_curve * 1.0064) / float(sample_rate))
+    p_sq = np.cumsum((freq_curve * 1.0028) / float(sample_rate))
+    p_sub = np.cumsum((freq_curve * 0.5) / float(sample_rate))
+
+    pwm = 0.28 + 0.09 * np.sin(2.0 * np.pi * 3.2 * t)
+    saw_l = 2.0 * (p_l % 1.0) - 1.0
+    saw_c = 2.0 * (p_c % 1.0) - 1.0
+    saw_r = 2.0 * (p_r % 1.0) - 1.0
+    buzzy_sq = np.where((p_sq % 1.0) < pwm, 1.0, -1.0)
+    sub_harm = np.where((p_sub % 1.0) < 0.5, 1.0, -1.0) * 0.34
+
+    left = (0.42 * saw_l + 0.28 * saw_c + 0.14 * saw_r + 0.36 * buzzy_sq + sub_harm).astype(np.float32)
+    right = (0.14 * saw_l + 0.28 * saw_c + 0.42 * saw_r + 0.36 * buzzy_sq + sub_harm).astype(np.float32)
+    raw = np.column_stack((left, right))
+
+    shaped = highpass_filter(raw, 190.0, order=2, sample_rate=sample_rate)
+    shaped = lowpass_filter(shaped, 3400.0, order=3, sample_rate=sample_rate)
+    driven = soft_clip(shaped, drive=drive) * env_curve[:, np.newaxis]
+    return (driven * np.float32(0.76)).astype(np.float32)
+
+
+def synth_chorus_chop_voice(
+    freq: float,
+    duration: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Brassy/formant synth-chop voice designed to shine when pitched up & time-compressed."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Rich harmonic stack (detuned saws + 5th harmonic + vowel-like formant resonance)
+    saw_a = 2.0 * ((freq * 0.996 * t) % 1.0) - 1.0
+    saw_b = 2.0 * ((freq * 1.004 * t) % 1.0) - 1.0
+    sq_oct = np.where(((freq * 2.0 * t) % 1.0) < 0.42, 1.0, -1.0)
+    raw = (0.45 * saw_a + 0.45 * saw_b + 0.26 * sq_oct).astype(np.float32)
+
+    # Two vocal/phonk formant bands that pitch up cleanly into bright hook shimmer
+    form1 = bandpass_filter(raw, 480.0, 1250.0, order=2, sample_rate=sample_rate)
+    form2 = bandpass_filter(raw, 1650.0, 3200.0, order=2, sample_rate=sample_rate)
+    voiced = raw * np.float32(0.32) + form1 * np.float32(0.85) + form2 * np.float32(0.62)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.008, duration * 0.10),
+        decay_s=min(0.09, duration * 0.30),
+        sustain=0.78,
+        release_s=min(0.035, duration * 0.22),
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(voiced * env, drive=1.85) * np.float32(0.82)).astype(np.float32)
+
+
+def resample_pitch_time_compress(
+    audio: np.ndarray,
+    speed_factor: float = 1.2599210498948732,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Resample audio by speed_factor (>1 = pitched higher AND time-compressed).
+
+    For speed_factor = 2**(semitones/12):
+      - 2**(4/12) ~= 1.2599 -> +4 semitones higher & 1.26x faster (time-compressed).
+      - 2**(5/12) ~= 1.3348 -> +5 semitones higher & 1.33x faster.
+    """
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.shape[0] < 2 or speed_factor <= 0.0:
+        return arr.copy()
+
+    # Anti-alias lowpass before down-stepping (speed_factor > 1)
+    if speed_factor > 1.0:
+        cutoff = min(0.45 * sample_rate / float(speed_factor), 0.46 * sample_rate)
+        arr = lowpass_filter(arr, cutoff_hz=cutoff, order=4, sample_rate=sample_rate)
+
+    n_in = arr.shape[0]
+    n_out = max(1, int(round(n_in / float(speed_factor))))
+    pos = np.linspace(0.0, float(n_in - 1), n_out, dtype=np.float64)
+    idx0 = np.floor(pos).astype(np.int64)
+    idx1 = np.minimum(n_in - 1, idx0 + 1)
+    frac = (pos - idx0).astype(np.float32)
+
+    if arr.ndim == 1:
+        return (arr[idx0] * (1.0 - frac) + arr[idx1] * frac).astype(np.float32)
+
+    frac_2d = frac[:, np.newaxis]
+    return (arr[idx0] * (1.0 - frac_2d) + arr[idx1] * frac_2d).astype(np.float32)
+
+
+def compute_sidechain_envelope(
+    trigger_track: np.ndarray,
+    duck_depth: float = 0.55,
+    release_ms: float = 110.0,
+    lowpass_hz: float | None = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Compute a smooth kick/snare-triggered sidechain ducking gain envelope in [1-duck, 1]."""
+    arr = np.asarray(trigger_track, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return np.ones(0, dtype=np.float32)
+
+    mono = 0.5 * (arr[:, 0] + arr[:, 1]) if arr.ndim == 2 else arr
+    sig = (
+        lowpass_filter(mono, lowpass_hz, order=4, sample_rate=sample_rate)
+        if lowpass_hz is not None
+        else mono
+    )
+
+    block_size = max(1, int(0.002 * sample_rate))
+    num_blocks = n // block_size
+    if num_blocks == 0:
+        return np.ones(n, dtype=np.float32)
+
+    peaks = np.abs(sig[: num_blocks * block_size]).reshape(num_blocks, block_size).max(axis=1)
+    max_lvl = float(peaks.max())
+    if max_lvl < 1e-4:
+        return np.ones(n, dtype=np.float32)
+
+    threshold = max_lvl * 0.25
+    min_gap = max(1, int(0.065 * sample_rate / block_size))
+    onsets: list[int] = []
+    last_blk = -min_gap
+    for blk in np.flatnonzero(peaks >= threshold):
+        blk_i = int(blk)
+        if blk_i - last_blk >= min_gap:
+            onsets.append(blk_i * block_size)
+            last_blk = blk_i
+
+    env = np.ones(n, dtype=np.float32)
+    atk_n = max(1, int(0.0025 * sample_rate))
+    rel_n = max(1, int((release_ms / 1000.0) * sample_rate))
+    floor = float(np.clip(1.0 - duck_depth, 0.05, 1.0))
+
+    atk_ramp = np.linspace(1.0, floor, atk_n, dtype=np.float32)
+    t_rel = np.linspace(0.0, 1.0, rel_n, dtype=np.float32)
+    rel_curve = floor + (1.0 - floor) * (1.0 - np.exp(-3.8 * t_rel)) / (1.0 - math.exp(-3.8))
+    duck_shape = np.concatenate((atk_ramp, rel_curve))
+    d_len = duck_shape.shape[0]
+
+    for start in onsets:
+        end = min(n, start + d_len)
+        seg = duck_shape[: end - start]
+        env[start:end] = np.minimum(env[start:end], seg)
+    return env

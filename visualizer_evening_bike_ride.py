@@ -14,11 +14,18 @@ import shutil
 import subprocess
 import sys
 import time
-import wave
 
 import numpy as np
 
-from config import SAMPLE_RATE, format_timestamp, track_map_path, track_master_wav, track_output_dir
+from audio_io import load_audio_stereo_and_mono
+from config import (
+    SAMPLE_RATE,
+    format_timestamp,
+    track_map_path,
+    track_master_ogg,
+    track_output_dir,
+    track_stem_ogg,
+)
 
 # Native low-poly 3D canvas & output resolutions
 NATIVE_W: int = 480
@@ -61,18 +68,9 @@ class RideAudioData:
     t_outro_start: float        # Bar 85 (3:30)
 
 
-def load_wav_stereo_mono(wav_path: Path) -> tuple[np.ndarray, np.ndarray, int]:
-    """Load 16-bit WAV into (stereo_int16, mono_float32, sample_rate)."""
-    with wave.open(str(wav_path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
-    data = raw.reshape(-1, ch)
-    if ch == 1:
-        data = np.repeat(data, 2, axis=1)
-    stereo = np.ascontiguousarray(data)
-    mono = stereo.mean(axis=1, dtype=np.float32) / 32768.0
-    return stereo, mono, sr
+def load_audio_stereo_mono(audio_path: Path) -> tuple[np.ndarray, np.ndarray, int]:
+    """Load OGG (or WAV) audio into (stereo_int16, mono_float32, sample_rate)."""
+    return load_audio_stereo_and_mono(audio_path, sample_rate=SAMPLE_RATE)
 
 
 def extract_ride_audio_data(
@@ -81,7 +79,7 @@ def extract_ride_audio_data(
     amap: dict,
     bass_mono: np.ndarray | None = None,
 ) -> RideAudioData:
-    """Compute 30 FPS bass cadence envelope from stem_bass.wav (or low-passed master)."""
+    """Compute 30 FPS bass cadence envelope from stem_bass.ogg (or low-passed master)."""
     duration_sec = master_mono.shape[0] / float(sr)
     total_frames = max(1, int(round(duration_sec * FPS)))
     hop = max(1, int(round(sr / float(FPS))))
@@ -1509,31 +1507,31 @@ def _load_ride_pipeline(
     pygame_mod,
     track_name: str = "evening_bike_ride",
 ) -> tuple[EveningBikeRenderer, np.ndarray, int, Path]:
-    """Load master.wav, optional stem_bass.wav, arrangement_map.json, & pre-simulate."""
-    wav_path = track_master_wav(track_name)
+    """Load master.ogg, optional stem_bass.ogg, arrangement_map.json, & pre-simulate."""
+    audio_path = track_master_ogg(track_name)
     map_path = track_map_path(track_name)
-    if not wav_path.exists() or not map_path.exists():
+    if not audio_path.exists() or not map_path.exists():
         raise FileNotFoundError(
-            f"Missing {wav_path} or {map_path}; render first with: "
+            f"Missing {audio_path} or {map_path}; render first with: "
             f"python3 main.py --track {track_name} --stems"
         )
     with map_path.open(encoding="utf-8") as fh:
         amap = json.load(fh)
-    stereo, master_mono, sr = load_wav_stereo_mono(wav_path)
+    stereo, master_mono, sr = load_audio_stereo_mono(audio_path)
 
-    bass_stem_path = track_output_dir(track_name) / "stem_bass.wav"
+    bass_stem_path = track_stem_ogg(track_name, "bass")
     bass_mono = None
     if bass_stem_path.exists():
-        _, bass_mono, _ = load_wav_stereo_mono(bass_stem_path)
+        _, bass_mono, _ = load_audio_stereo_mono(bass_stem_path)
 
     audio_data = extract_ride_audio_data(master_mono, sr, amap, bass_mono=bass_mono)
     timeline = simulate_ride(audio_data)
     renderer = EveningBikeRenderer(pygame_mod, audio_data, timeline)
-    return renderer, stereo, sr, wav_path
+    return renderer, stereo, sr, audio_path
 
 
 def run_visualizer(track_name: str = "evening_bike_ride") -> int:
-    """Launch 960x720 live preview synced to output/<track>/master.wav."""
+    """Launch 960x720 live preview synced to output/<track>/master.ogg."""
     import pygame
 
     from player import Deck
@@ -1603,7 +1601,7 @@ def export_video(
 
     pygame.init()
     try:
-        renderer, _, _, wav_path = _load_ride_pipeline(pygame, track_name)
+        renderer, _, _, audio_path = _load_ride_pipeline(pygame, track_name)
     except FileNotFoundError as exc:
         print(exc)
         pygame.quit()
@@ -1635,7 +1633,7 @@ def export_video(
         "-i",
         "-",
         "-i",
-        str(wav_path),
+        str(audio_path),
         "-c:v",
         "libx264",
         "-preset",
