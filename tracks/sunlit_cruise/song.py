@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Sunlit Cruise: 152-bar (~5:26) 112 BPM cheerful F Major/Lydian synthwave renderer."""
+"""Sunlit Cruise: 152-bar (~5:26) 112 BPM warm F Major / D Minor synthwave renderer."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from synth import (
     effect_dotted_delay,
     effect_stereo_chorus,
     highpass_sweep,
+    lowpass_filter,
     lowpass_sweep,
     make_stereo_buffer,
     ping_pong_delay,
@@ -88,7 +89,7 @@ class TrackBlock:
     resonant_bloom: bool = False
 
 
-# Exact 152-bar (325.71s / ~05:26 at 112 BPM) energetic sunlit synthwave arc
+# Exact 152-bar (325.71s / ~05:26 at 112 BPM) warm sunlit synthwave arc
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Sunlit Launch",
@@ -101,43 +102,43 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Coastal Cruise",
         17,
         36,
-        "Lead <-> Bell",
-        "Verse 1: joyful main lead hook + bell counter in phrase gaps; arp weaves out for space",
+        "Core Hook + Bell",
+        "Verse 1: unified 4-bar core hook + crisp 2-3 note bell answers in bar 2 & 4 rests",
     ),
     SectionSpec(
         "Horizon Lift",
         37,
         56,
         "Drive 1.0->2.1x",
-        "Chorus 1: analog strings bloom, arp rejoins half-gain, warm drive_ramp + chorus shimmer",
+        "Chorus 1: warm Dm9-Bbmaj7-Fmaj9-Csus4 lift, mid-register lead/strings (~2.8 kHz LP)",
     ),
     SectionSpec(
         "Percussion & Arp Groove",
         57,
         76,
         "HPF + Rev Swell",
-        "Knob Twist 1: perc fills + rolling bass + arp/bell trading; HPF arch + reverb swell",
+        "Knob Twist 1: perc fills + rolling bass + chord-locked arp/bell trade; HPF + rev swell",
     ),
     SectionSpec(
         "Golden Hour Bridge",
         77,
         96,
-        "Kick Drop + Build",
-        "12-bar kick dropout (toms/shakers, strings, bells, echo lead) + 4-bar snare/tom LPF build",
+        "Ostinato + 80s Toms",
+        "12-bar kick dropout (ostinato bells, warm strings, motif echoes) + Bar 96 80s tom fill",
     ),
     SectionSpec(
         "Peak Daylight Chorus",
         97,
         120,
-        "Arp 900<->4200 Hz",
-        "Chorus 2: full groove slams back with octave-lifted lead, strings, poly & sweeping arp",
+        "Arp 900<->3200 Hz",
+        "Chorus 2: warm harmony lead (~2.8 kHz LP), soulful strings, poly & sweeping chord arp",
     ),
     SectionSpec(
         "Live-Looper Relay",
         121,
         136,
         "4-Bar Relay + Rev",
-        "Rapid 4-bar solo relay (bell -> arp -> lead -> duet) over punchy drums & reverb swells",
+        "4-bar core-motif solo relay (bell -> arp -> lead -> duet) over drums & reverb swells",
     ),
     SectionSpec(
         "Breezy Outro",
@@ -150,7 +151,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
 
 
 # Declarative 152-bar arrangement grid across all 7 tracks
-# Melodic layers weave in and out so all 5 never clutter at once outside Peak Daylight Chorus lift.
+# Melodic layers lock around one unified 4-bar core motif and weave cleanly across sections.
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_synthwave": (
         # Bars 1-16: Sunlit Launch (immediate energetic synthwave beat on Bar 1!)
@@ -161,10 +162,10 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(37, 56, "drums_chorus_drive", gain_start=1.02, gain_end=1.06),
         # Bars 57-76: Percussion & Arp Groove (Knob Twist 1)
         TrackBlock(57, 76, "drums_perc_spotlight", gain_start=1.04, gain_end=1.08),
-        # Bars 77-92: Golden Hour Bridge (kick dropped out Bars 77-88 + gentle perc rise 89-92)
+        # Bars 77-92: Golden Hour Bridge (12-bar kick dropout Bars 77-88 + gentle rise 89-92)
         TrackBlock(77, 88, "drums_bridge_perc", gain_start=0.86, gain_end=0.90),
         TrackBlock(89, 92, "drums_bridge_perc", gain_start=0.90, gain_end=0.98),
-        # Bars 93-96: 4-bar escalating snare/tom fill building back into Chorus 2
+        # Bars 93-96: Rising tom/kick pulse (93-95) + classic descending 80s tom fill (Bar 96)
         TrackBlock(93, 96, "drums_bridge_build", gain_start=0.96, gain_end=1.08),
         # Bars 97-120: Peak Daylight Chorus (Chorus 2)
         TrackBlock(97, 120, "drums_chorus_drive", gain_start=1.06, gain_end=1.10),
@@ -191,7 +192,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Bars 57-76: Percussion & Arp Groove (Knob Twist 1)
         TrackBlock(57, 76, "bass_prog_b_groovy", gain_start=1.04, gain_end=1.06),
         # Bars 77-88: Muted during 12-bar Golden Hour kick dropout
-        # Bars 89-96: Warm rising bass pulse leading through the 4-bar fill into Chorus 2
+        # Bars 89-96: Warm rising bass pulse leading through Bar 96 tom fill into Chorus 2
         TrackBlock(
             89, 96, "bass_prog_b", gain_start=0.25, gain_end=1.02, lp_sweep=(320.0, 1200.0)
         ),
@@ -210,134 +211,134 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(
             1,
             16,
-            "poly_chords_a",
+            "poly_chords_a_launch",
             gain_start=0.76,
             gain_end=0.96,
             lp_sweep=(700.0, 3400.0),
             resonant_bloom=True,
         ),
-        # Bars 17-36: Coastal Cruise (Verse 1)
-        TrackBlock(17, 36, "poly_chords_a", gain_start=0.86, gain_end=0.90),
-        # Bars 37-56: Horizon Lift (Chorus 1)
-        TrackBlock(37, 56, "poly_chords_b", gain_start=0.92, gain_end=0.98),
-        # Bars 57-68: Steps out so perc + bass + arp/bell take spotlight; gently rejoins 69-76
-        TrackBlock(69, 76, "poly_chords_b_pad", gain_start=0.40, gain_end=0.72),
-        # Bars 77-88: Muted during first 12 bars of Golden Hour Bridge (strings carry harmony)
-        # Bars 89-96: Swells back in with LPF build sweep into Chorus 2
+        # Bars 17-36: Coastal Cruise (smooth sustained harmonic bed under core hook)
+        TrackBlock(17, 36, "poly_chords_a", gain_start=0.84, gain_end=0.88),
+        # Bars 37-56: Horizon Lift (warm sustained Dm9-Bbmaj7-Fmaj9-Csus4 bed)
+        TrackBlock(37, 56, "poly_chords_b", gain_start=0.90, gain_end=0.96),
+        # Bars 57-68: Steps out for perc + arp spotlight; rejoins gently Bars 69-76
+        TrackBlock(69, 76, "poly_chords_b", gain_start=0.40, gain_end=0.72),
+        # Bars 77-88: Muted during first 12 bars of Golden Hour Bridge (strings hold harmony)
+        # Bars 89-96: Swells back in with smooth LPF build sweep into Chorus 2
         TrackBlock(
-            89, 92, "poly_chords_b_pad", gain_start=0.45, gain_end=0.76, lp_sweep=(650.0, 1800.0)
+            89, 92, "poly_chords_b", gain_start=0.45, gain_end=0.76, lp_sweep=(650.0, 1750.0)
         ),
         TrackBlock(
             93,
             96,
             "poly_chords_b",
             gain_start=0.78,
-            gain_end=1.00,
-            lp_sweep=(700.0, 4200.0),
+            gain_end=0.98,
+            lp_sweep=(700.0, 2900.0),
             resonant_bloom=True,
         ),
-        # Bars 97-120: Peak Daylight Chorus (Chorus 2)
-        TrackBlock(97, 120, "poly_chords_b", gain_start=0.95, gain_end=1.00),
+        # Bars 97-120: Peak Daylight Chorus (warm sustained bed)
+        TrackBlock(97, 120, "poly_chords_b", gain_start=0.92, gain_end=0.98),
         # Bars 121-136: Live-Looper Relay (warm supportive pad bed)
-        TrackBlock(121, 136, "poly_chords_a_pad", gain_start=0.72, gain_end=0.72),
+        TrackBlock(121, 136, "poly_chords_a", gain_start=0.74, gain_end=0.74),
         # Bars 137-152: Breezy Outro with smooth closing LP filter sweep 3600 -> 420 Hz
         TrackBlock(
             137,
             152,
-            "poly_chords_a",
+            "poly_chords_a_launch",
             gain_start=0.88,
             gain_end=0.05,
             lp_sweep=(3600.0, 420.0),
         ),
     ),
     "arp_runner": (
-        # Bars 9-16: Fades in cleanly halfway through Sunlit Launch
+        # Bars 9-16: Chord-locked 16th arp fades in halfway through Sunlit Launch
         TrackBlock(
-            9, 16, "arp_a_full", gain_start=0.16, gain_end=0.82, lp_sweep=(900.0, 3200.0)
+            9, 16, "arp_a_full", gain_start=0.16, gain_end=0.80, lp_sweep=(900.0, 3000.0)
         ),
-        # Bars 17-36: Weaves out cleanly during Verse 1 to leave space for lead & bell
+        # Bars 17-36: Weaves out cleanly during Verse 1 to leave space for core hook & bell answers
         # Bars 37-56: Rejoins at half-gain in Horizon Lift (Chorus 1)
-        TrackBlock(37, 56, "arp_b_full", gain_start=0.48, gain_end=0.56),
-        # Bars 57-76: Knob Twist 1 spotlight trading phrases with bell_counter
-        TrackBlock(57, 76, "arp_b_trade", gain_start=0.90, gain_end=0.98),
+        TrackBlock(37, 56, "arp_b_full", gain_start=0.46, gain_end=0.54),
+        # Bars 57-76: Knob Twist 1 spotlight trading cleanly with bell_counter
+        TrackBlock(57, 76, "arp_b_trade", gain_start=0.90, gain_end=0.96),
         # Bars 77-92: Muted in Golden Hour Bridge
-        # Bars 93-96: Rising LPF filter sweep build into Chorus 2
+        # Bars 93-96: Smooth LPF filter sweep build accompanying Bar 96 descending tom fill
         TrackBlock(
-            93, 96, "arp_b_full", gain_start=0.35, gain_end=0.92, lp_sweep=(700.0, 4200.0)
+            93, 96, "arp_b_full", gain_start=0.35, gain_end=0.90, lp_sweep=(700.0, 3000.0)
         ),
-        # Bars 97-120: Peak Daylight Chorus with sweeping filter automation 900 <-> 4200 Hz
+        # Bars 97-120: Peak Daylight Chorus with sweeping chord-locked filter automation
         TrackBlock(
-            97, 104, "arp_b_full", gain_start=0.84, gain_end=0.92, lp_sweep=(900.0, 4200.0)
-        ),
-        TrackBlock(
-            105, 112, "arp_b_full", gain_start=0.92, gain_end=0.86, lp_sweep=(4200.0, 900.0)
+            97, 104, "arp_b_full", gain_start=0.78, gain_end=0.88, lp_sweep=(900.0, 3200.0)
         ),
         TrackBlock(
-            113, 120, "arp_b_full", gain_start=0.86, gain_end=0.96, lp_sweep=(900.0, 4200.0)
+            105, 112, "arp_b_full", gain_start=0.88, gain_end=0.80, lp_sweep=(3200.0, 900.0)
         ),
-        # Bars 125-128 & 133-136: Live-Looper Relay solo spotlight + final duet handoff
         TrackBlock(
-            125, 128, "arp_a_relay", gain_start=0.96, gain_end=1.02, lp_sweep=(1100.0, 4000.0)
+            113, 120, "arp_b_full", gain_start=0.80, gain_end=0.92, lp_sweep=(900.0, 3200.0)
         ),
-        TrackBlock(133, 136, "arp_a_full", gain_start=0.66, gain_end=0.74),
+        # Bars 125-128 & 133-136: Live-Looper Relay solo spotlight + duet handoff
+        TrackBlock(
+            125, 128, "arp_a_relay", gain_start=0.94, gain_end=1.00, lp_sweep=(1000.0, 3200.0)
+        ),
+        TrackBlock(133, 136, "arp_a_full", gain_start=0.64, gain_end=0.72),
         # Bars 137-144: Breezy Outro (mutes out at Bar 145)
         TrackBlock(
-            137, 144, "arp_a_full", gain_start=0.68, gain_end=0.18, lp_sweep=(3200.0, 850.0)
+            137, 144, "arp_a_full", gain_start=0.66, gain_end=0.18, lp_sweep=(3000.0, 820.0)
         ),
     ),
     "lead_melody": (
-        # Bars 17-36: Coastal Cruise (Verse 1) main cheerful hook
-        TrackBlock(17, 36, "lead_verse", gain_start=0.92, gain_end=1.00),
-        # Bars 37-56: Horizon Lift (Chorus 1) soaring F Lydian hook
-        TrackBlock(37, 56, "lead_chorus", gain_start=1.00, gain_end=1.05),
+        # Bars 17-36: Coastal Cruise (Verse 1) unified 4-bar core hook
+        TrackBlock(17, 36, "lead_verse", gain_start=0.94, gain_end=1.00),
+        # Bars 37-56: Horizon Lift (Chorus 1) warm mid-register core hook
+        TrackBlock(37, 56, "lead_chorus", gain_start=1.00, gain_end=1.04),
         # Bars 57-76: Weaves out cleanly for Knob Twist 1
-        # Bars 81-92: Golden Hour Bridge echoing lead fragments
+        # Bars 81-92: Golden Hour Bridge echoing core-motif fragments
         TrackBlock(81, 92, "lead_bridge_echo", gain_start=0.72, gain_end=0.86),
-        # Bars 97-120: Peak Daylight Chorus with octave-lifted harmonies
-        TrackBlock(97, 120, "lead_chorus_octave", gain_start=1.02, gain_end=1.08),
-        # Bars 129-132: Live-Looper Relay 4-bar solo spotlight
+        # Bars 97-120: Peak Daylight Chorus with warm soulful mid-register harmony
+        TrackBlock(97, 120, "lead_chorus_warm", gain_start=1.00, gain_end=1.06),
+        # Bars 129-132: Live-Looper Relay 4-bar core-motif solo spotlight
         TrackBlock(129, 132, "lead_relay_solo", gain_start=0.98, gain_end=1.04),
-        # Bars 137-152: First melodic lead muted at Outro entry (Bar 137)
+        # Bars 137-152: Muted cleanly at Outro entry (Bar 137)
     ),
     "bell_counter": (
-        # Bars 17-36: Coastal Cruise (Verse 1) playful call-and-response in lead phrase gaps
-        TrackBlock(17, 36, "bell_a_answer", gain_start=0.78, gain_end=0.90),
+        # Bars 17-36: Coastal Cruise structured 2-3 note answers strictly inside bar 2 & 4 rests
+        TrackBlock(17, 36, "bell_a_answer", gain_start=0.78, gain_end=0.88),
         # Bars 37-56: Steps out during Chorus 1 so 4 layers breathe cleanly
-        # Bars 57-76: Knob Twist 1 trading phrases with arp_runner
-        TrackBlock(57, 76, "bell_b_trade", gain_start=0.92, gain_end=1.00),
-        # Bars 77-92: Golden Hour Bridge shimmering mallet motifs over strings
-        TrackBlock(77, 92, "bell_b_bridge", gain_start=0.84, gain_end=0.92),
-        # Bars 109-120: Peak Daylight Chorus final 12-bar full-5-layer harmonic sparkle
+        # Bars 57-76: Knob Twist 1 core-motif trade with arp_runner
+        TrackBlock(57, 76, "bell_b_trade", gain_start=0.90, gain_end=0.98),
+        # Bars 77-92: Golden Hour Bridge clean, predictable chord-tone ostinato pulse
+        TrackBlock(77, 92, "bell_b_bridge", gain_start=0.80, gain_end=0.88),
+        # Bars 109-120: Peak Daylight Chorus final 12-bar structured rest answers
         TrackBlock(109, 120, "bell_b_answer", gain_start=0.58, gain_end=0.74),
-        # Bars 121-124 & 133-136: Live-Looper Relay opening solo + closing duet handoff
-        TrackBlock(121, 124, "bell_a_relay", gain_start=0.96, gain_end=1.02),
+        # Bars 121-124 & 133-136: Live-Looper Relay core-motif solo + closing duet handoff
+        TrackBlock(121, 124, "bell_a_relay", gain_start=0.96, gain_end=1.00),
         TrackBlock(133, 136, "bell_a_answer", gain_start=0.84, gain_end=0.88),
         # Bars 137-140: Breezy Outro first 4 bars, then mutes out at Bar 141
-        TrackBlock(137, 140, "bell_a_answer", gain_start=0.74, gain_end=0.22),
+        TrackBlock(137, 140, "bell_a_answer", gain_start=0.72, gain_end=0.22),
     ),
     "string_swell": (
-        # Bars 37-56: Horizon Lift (Chorus 1) analog string ensemble bloom
-        TrackBlock(37, 56, "strings_b", gain_start=0.45, gain_end=0.94, lp_sweep=(1200.0, 2900.0)),
+        # Bars 37-56: Horizon Lift (Chorus 1) warm soulful mid-register strings
+        TrackBlock(37, 56, "strings_b", gain_start=0.45, gain_end=0.92, lp_sweep=(1100.0, 2600.0)),
         # Bars 57-76: Weaves out cleanly for Knob Twist 1
-        # Bars 77-96: Golden Hour Bridge lush warm pad lift + rising LPF sweep build
-        TrackBlock(77, 92, "strings_b", gain_start=0.88, gain_end=0.96, lp_sweep=(1200.0, 2500.0)),
-        TrackBlock(93, 96, "strings_b", gain_start=0.96, gain_end=1.04, lp_sweep=(900.0, 3800.0)),
-        # Bars 97-120: Peak Daylight Chorus wide sunlit harmonic lift
-        TrackBlock(97, 120, "strings_b", gain_start=0.92, gain_end=1.02),
+        # Bars 77-96: Golden Hour Bridge warm harmonic bed + smooth LPF build into Chorus 2
+        TrackBlock(77, 92, "strings_b", gain_start=0.88, gain_end=0.94, lp_sweep=(1100.0, 2300.0)),
+        TrackBlock(93, 96, "strings_b", gain_start=0.94, gain_end=1.02, lp_sweep=(850.0, 2750.0)),
+        # Bars 97-120: Peak Daylight Chorus warm mid-register harmonic lift
+        TrackBlock(97, 120, "strings_b", gain_start=0.90, gain_end=0.98),
         # Bars 121-152: Weaves out cleanly for Live-Looper Relay & Breezy Outro
     ),
 }
 
 
-# Mix balance gains (percussion-forward, warm octave bass, radiant melodic clarity)
+# Mix balance gains (percussion-forward, warm octave bass, cohesive melodic clarity)
 TRACK_MIX_GAINS: dict[str, float] = {
     "drums_synthwave": 0.95,
     "synth_bass": 0.76,
     "poly_chords": 1.55,
-    "arp_runner": 2.10,
-    "lead_melody": 1.22,
-    "bell_counter": 0.96,
-    "string_swell": 1.65,
+    "arp_runner": 2.05,
+    "lead_melody": 1.28,
+    "bell_counter": 0.94,
+    "string_swell": 1.60,
 }
 
 # Documented knob-twisting automations exported to arrangement_map.json
@@ -356,7 +357,7 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "target": "melodic_bus",
         "start_bar": 37,
         "end_bar": 56,
-        "range": "1.0x -> 2.1x + chorus shimmer",
+        "range": "1.0x -> 2.1x + chorus shimmer (~2.8 kHz warm ceiling)",
     },
     {
         "name": "Knob Twist 1 High-Pass Arch",
@@ -375,12 +376,12 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "wet 0.18 -> 0.58",
     },
     {
-        "name": "Golden Hour Bridge Build LPF Open",
+        "name": "Golden Hour Bridge Build LPF & Bar 96 80s Tom Fill",
         "effect": "lowpass_sweep",
         "target": "poly_chords, arp_runner, string_swell",
         "start_bar": 93,
         "end_bar": 96,
-        "range": "700 Hz -> 4200 Hz",
+        "range": "700 Hz -> 2900 Hz + Bar 96 descending tom cascade",
     },
     {
         "name": "Peak Daylight Arp Filter Wave",
@@ -388,7 +389,7 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "target": "arp_runner",
         "start_bar": 97,
         "end_bar": 120,
-        "range": "900 Hz <-> 4200 Hz",
+        "range": "900 Hz <-> 3200 Hz (~2.8 kHz warm lead/string ceiling)",
     },
     {
         "name": "Live-Looper Relay Reverb Swells",
@@ -411,7 +412,6 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
 
 def _build_clip_library() -> dict[str, np.ndarray]:
     """Synthesize and cache every reusable 4-bar loop clip once per render."""
-    # Pre-build sub_bass & mid_bass clips routed through bus_soft_clip for warm analog glue
     sub_a = sub_bass_octave(bars=4, prog="a")
     sub_b = sub_bass_octave(bars=4, prog="b")
     mid_a = mid_bass_octave(bars=4, prog="a", groovy=False)
@@ -437,17 +437,16 @@ def _build_clip_library() -> dict[str, np.ndarray]:
         "bass_prog_b_groovy": lambda: bus_soft_clip(
             sub_b, mid_b_grv, sub_gain=1.20, mid_gain=0.50, drive=1.72
         ),
-        "poly_chords_a": lambda: poly_chords_loop(bars=4, prog="a", stabs=True),
-        "poly_chords_a_pad": lambda: poly_chords_loop(bars=4, prog="a", stabs=False),
-        "poly_chords_b": lambda: poly_chords_loop(bars=4, prog="b", stabs=True),
-        "poly_chords_b_pad": lambda: poly_chords_loop(bars=4, prog="b", stabs=False),
+        "poly_chords_a_launch": lambda: poly_chords_loop(bars=4, prog="a", stabs=True),
+        "poly_chords_a": lambda: poly_chords_loop(bars=4, prog="a", stabs=False),
+        "poly_chords_b": lambda: poly_chords_loop(bars=4, prog="b", stabs=False),
         "arp_a_full": lambda: arp_runner_loop(bars=4, prog="a", mode="full"),
         "arp_a_relay": lambda: arp_runner_loop(bars=4, prog="a", mode="relay"),
         "arp_b_full": lambda: arp_runner_loop(bars=4, prog="b", mode="full"),
         "arp_b_trade": lambda: arp_runner_loop(bars=4, prog="b", mode="trade"),
         "lead_verse": lambda: lead_melody_loop(bars=4, variant="verse"),
         "lead_chorus": lambda: lead_melody_loop(bars=4, variant="chorus"),
-        "lead_chorus_octave": lambda: lead_melody_loop(bars=4, variant="chorus_octave"),
+        "lead_chorus_warm": lambda: lead_melody_loop(bars=4, variant="chorus_warm"),
         "lead_bridge_echo": lambda: lead_melody_loop(bars=4, variant="bridge_echo"),
         "lead_relay_solo": lambda: lead_melody_loop(bars=4, variant="relay_solo"),
         "bell_a_answer": lambda: bell_counter_loop(bars=4, prog="a", mode="answer"),
@@ -487,9 +486,8 @@ def _render_block(block: TrackBlock, clip_lib: dict[str, np.ndarray]) -> np.ndar
         f0, f1 = block.lp_sweep
         swept = lowpass_sweep(seg, f0, f1, order=4, sample_rate=SAMPLE_RATE)
         if block.resonant_bloom:
-            # Blend subtle resonant mid-filter shimmer for authentic analog filter-knob feel
             res_mid = resonant_lowpass(
-                seg, cutoff_hz=float(np.sqrt(f0 * f1)), resonance=0.38, sample_rate=SAMPLE_RATE
+                seg, cutoff_hz=float(np.sqrt(f0 * f1)), resonance=0.36, sample_rate=SAMPLE_RATE
             )
             seg = (swept * np.float32(0.84) + res_mid * np.float32(0.16)).astype(np.float32)
         else:
@@ -535,23 +533,25 @@ def _apply_melodic_knob_automations(melodic_bus: np.ndarray) -> np.ndarray:
     """Apply continuous knob-twisting FX across the melodic bus (drive, chorus, HPF, reverb)."""
     out = melodic_bus.copy()
 
-    # 1) Horizon Lift (Bars 37-56): warm drive_ramp (1.0 -> 2.1) + stereo chorus shimmer lift
+    # 1) Horizon Lift (Bars 37-56): warm drive_ramp (1.0 -> 2.1) + mellow 2.8 kHz LP + chorus
     c1_s0, c1_s1 = bar_to_sample(36), bar_to_sample(56)
     c1_len = c1_s1 - c1_s0
     c1_drive = np.linspace(1.0, 2.1, c1_len, dtype=np.float32)
     c1_proc = drive_ramp(out[c1_s0:c1_s1], c1_drive, sample_rate=SAMPLE_RATE)
+    c1_warm = lowpass_filter(c1_proc, cutoff_hz=2800.0, order=2, sample_rate=SAMPLE_RATE)
     c1_shimmer = effect_stereo_chorus(
-        c1_proc, rate=0.72, depth_ms=4.2, mix=0.38, sample_rate=SAMPLE_RATE
+        c1_warm, rate=0.68, depth_ms=3.8, mix=0.34, sample_rate=SAMPLE_RATE
     )
     _crossfade_replace(out, c1_s0, c1_s1, c1_shimmer, xf_ms=30.0)
 
-    # 2) Peak Daylight Chorus (Bars 97-120): warm drive_ramp (1.3 -> 2.0) + wide chorus shimmer
+    # 2) Peak Daylight Chorus (Bars 97-120): warm drive_ramp (1.3 -> 2.0) + 2.8 kHz LP + chorus
     c2_s0, c2_s1 = bar_to_sample(96), bar_to_sample(120)
     c2_len = c2_s1 - c2_s0
     c2_drive = np.linspace(1.3, 2.0, c2_len, dtype=np.float32)
     c2_proc = drive_ramp(out[c2_s0:c2_s1], c2_drive, sample_rate=SAMPLE_RATE)
+    c2_warm = lowpass_filter(c2_proc, cutoff_hz=2800.0, order=2, sample_rate=SAMPLE_RATE)
     c2_shimmer = effect_stereo_chorus(
-        c2_proc, rate=0.78, depth_ms=4.5, mix=0.40, sample_rate=SAMPLE_RATE
+        c2_warm, rate=0.72, depth_ms=4.0, mix=0.36, sample_rate=SAMPLE_RATE
     )
     _crossfade_replace(out, c2_s0, c2_s1, c2_shimmer, xf_ms=30.0)
 
@@ -564,43 +564,36 @@ def _apply_melodic_knob_automations(melodic_bus: np.ndarray) -> np.ndarray:
     hp_proc = highpass_sweep(out[hp_s0:hp_s1], hp_curve, order=3, sample_rate=SAMPLE_RATE)
     _crossfade_replace(out, hp_s0, hp_s1, hp_proc, xf_ms=35.0)
 
-    # 4) Continuous stereo_reverb_swell across Knob Twist 1, Golden Hour Bridge, & Live-Looper Relay
-    # Process two spacious windows (Bars 57-98 and Bars 121-152) to keep FFT crisp & memory-light
+    # 4) Continuous stereo_reverb_swell across Knob Twist 1, Golden Hour Bridge, & Relay
     win1_s0, win1_s1 = bar_to_sample(56), bar_to_sample(98)
     w1_len = win1_s1 - win1_s0
     wet1 = np.full(w1_len, 0.16, dtype=np.float32)
-    # Bars 57-76: stereo_reverb_swell 0.18 -> 0.58 -> 0.24
     kt_len = bar_to_sample(76) - win1_s0
     u_kt = np.linspace(0.0, 1.0, kt_len, dtype=np.float64)
     arch_kt = 0.5 * (1.0 - np.cos(2.0 * np.pi * u_kt))
     wet1[:kt_len] = (0.18 + 0.40 * arch_kt).astype(np.float32)
-    # Bars 77-92: Golden Hour warm ambient shimmer (0.24 -> 0.44 -> 0.20)
     br_s0 = kt_len
     br_s1 = bar_to_sample(92) - win1_s0
     u_br = np.linspace(0.0, 1.0, br_s1 - br_s0, dtype=np.float64)
-    wet1[br_s0:br_s1] = (0.22 + 0.22 * np.sin(np.pi * u_br)).astype(np.float32)
-    # Bars 93-96: Tighten reverb dry for crisp Chorus 2 impact
+    wet1[br_s0:br_s1] = (0.22 + 0.20 * np.sin(np.pi * u_br)).astype(np.float32)
     bd_s1 = bar_to_sample(96) - win1_s0
     wet1[br_s1:bd_s1] = np.linspace(0.22, 0.10, bd_s1 - br_s1, dtype=np.float32)
     rv1 = stereo_reverb_swell(
-        out[win1_s0:win1_s1], wet_curve=wet1, feedback=0.78, damp=0.38, sample_rate=SAMPLE_RATE
+        out[win1_s0:win1_s1], wet_curve=wet1, feedback=0.78, damp=0.42, sample_rate=SAMPLE_RATE
     )
     _crossfade_replace(out, win1_s0, win1_s1, rv1, xf_ms=40.0)
 
-    # Bars 121-152: Live-Looper Relay rhythmic 4-bar reverb-tail swells + breezy outro shimmer
     win2_s0, win2_s1 = bar_to_sample(120), TOTAL_SAMPLES
     w2_len = win2_s1 - win2_s0
     wet2 = np.full(w2_len, 0.18, dtype=np.float32)
     relay_len = bar_to_sample(136) - win2_s0
-    # 4 rhythmic reverb swells peaking cleanly at each 4-bar relay handoff
     u_rel = np.linspace(0.0, 4.0, relay_len, dtype=np.float64)
     phase_4 = u_rel % 1.0
     swell_4 = np.power(np.sin(np.pi * phase_4), 2.0)
     wet2[:relay_len] = (0.16 + 0.32 * swell_4).astype(np.float32)
-    # Outro gentle airy bloom (0.18 -> 0.34)
     wet2[relay_len:] = np.linspace(0.18, 0.34, w2_len - relay_len, dtype=np.float32)
     rv2 = stereo_reverb_swell(
-        out[win2_s0:win2_s1], wet_curve=wet2, feedback=0.76, damp=0.36, sample_rate=SAMPLE_RATE
+        out[win2_s0:win2_s1], wet_curve=wet2, feedback=0.76, damp=0.40, sample_rate=SAMPLE_RATE
     )
     _crossfade_replace(out, win2_s0, win2_s1, rv2, xf_ms=40.0)
 
@@ -622,7 +615,6 @@ def apply_master_bus(
 
     headroom = mix * np.float32(0.54)
 
-    # Gentle bus glue compression for cohesive 80s analog master warmth
     block = 1024
     num_blocks = max(1, headroom.shape[0] // block)
     trimmed = headroom[: num_blocks * block].reshape(num_blocks, block, 2)
@@ -752,12 +744,12 @@ def print_summary_table(arrangement_map: dict) -> None:
     print("=" * 108)
     print(
         f"  SUNLIT CRUISE RENDER COMPLETE  |  "
-        f"{BPM} BPM  |  {ROOT_NOTE} Major / Lydian  |  "
+        f"{BPM} BPM  |  {ROOT_NOTE} Major / D Minor  |  "
         f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']} / "
         f"{arrangement_map['duration_seconds']:.2f}s)"
     )
     print("=" * 108)
-    print(f"  {'Bars':<10} {'Time':<13} {'Section':<24} {'Knob Focus':<19} {'Active Tracks'}")
+    print(f"  {'Bars':<10} {'Time':<13} {'Section':<24} {'Knob Focus':<20} {'Active Tracks'}")
     print("-" * 108)
     bars = arrangement_map["bars"]
     for sec in arrangement_map["sections"]:
@@ -769,7 +761,7 @@ def print_summary_table(arrangement_map: dict) -> None:
         ]
         print(
             f"  {sb:03d}-{eb:03d}    {sec['start_time']}-{sec['end_time']:<7} "
-            f"{sec['name']:<24} {sec['knob_focus']:<19} {', '.join(active)}"
+            f"{sec['name']:<24} {sec['knob_focus']:<20} {', '.join(active)}"
         )
     print("=" * 108)
     print()
@@ -784,8 +776,8 @@ def render_track(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not quiet:
-        print(f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, F Major/Lydian)...")
-        print("  Synthesizing 80s percussion, octave bass, and 5 interweaving melodic layers...")
+        print(f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, F Major / D Minor)...")
+        print("  Synthesizing 80s percussion, octave bass, and 5 unified melodic layers...")
     clip_lib = _build_clip_library()
 
     if not quiet:
@@ -802,27 +794,26 @@ def render_track(
             s1 = min(TOTAL_SAMPLES, s0 + seg.shape[0])
             t_buf[s0:s1] += seg[: s1 - s0]
 
-    # Track-level signature delays: ping_pong_delay on lead_melody, dotted delay on bell_counter
+    # Track-level signature delays: warm ping_pong_delay on lead_melody, dotted delay on bell
     if not quiet:
         print("  Applying ping-pong delay (lead), dotted delay (bell), and sidechain ducking...")
     dotted_8th_samples = int(round(SAMPLES_PER_BEAT * 0.75))
     lead_main_dly = ping_pong_delay(
         tracks["lead_melody"],
         delay_samples=dotted_8th_samples,
-        feedback=0.40,
-        mix=0.30,
-        damp_hz=4200.0,
+        feedback=0.38,
+        mix=0.28,
+        damp_hz=2800.0,
         num_taps=6,
         sample_rate=SAMPLE_RATE,
     )
-    # Deeper dreamy echo tail on lead fragments during Golden Hour Bridge (Bars 77-96)
     br_s0, br_s1 = bar_to_sample(76), bar_to_sample(96)
     lead_bridge_dly = ping_pong_delay(
         tracks["lead_melody"][br_s0:br_s1],
         delay_samples=dotted_8th_samples,
-        feedback=0.56,
-        mix=0.48,
-        damp_hz=3200.0,
+        feedback=0.52,
+        mix=0.44,
+        damp_hz=2400.0,
         num_taps=8,
         sample_rate=SAMPLE_RATE,
     )
@@ -832,9 +823,9 @@ def render_track(
     tracks["bell_counter"] = effect_dotted_delay(
         tracks["bell_counter"],
         bpm=BPM,
-        mix=0.28,
-        feedback=0.38,
-        cutoff_hz=3200.0,
+        mix=0.26,
+        feedback=0.34,
+        cutoff_hz=2600.0,
         sample_rate=SAMPLE_RATE,
     )
 

@@ -26,7 +26,11 @@ from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
-from tracks.motifs import agro_phonk_v1_melody, upbeat_chiptune_lead  # noqa: E402
+from tracks.motifs import (  # noqa: E402
+    agro_phonk_v1_melody,
+    sunlit_cruise_v1_melody,
+    upbeat_chiptune_lead,
+)
 from tracks.skeleton import config as skel_cfg  # noqa: E402
 from tracks.skeleton import patterns as skel_patterns  # noqa: E402
 from tracks.skeleton import song as skel_song  # noqa: E402
@@ -443,6 +447,12 @@ def test_skeleton_structure_motifs_bass_dropout_and_visualizer():
 
 
 def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
+    # Verify archived v1 sunlit_cruise melody motif integrity
+    assert sunlit_cruise_v1_melody.ROOT_NOTE == "F"
+    assert sunlit_cruise_v1_melody.TEMPO_BPM == 112
+    assert len(sunlit_cruise_v1_melody.LEAD_V1_VERSE) >= 12
+    assert len(sunlit_cruise_v1_melody.LEAD_V1_CHORUS) >= 14
+
     # Verify exact 112 BPM integer timing and ~05:26 duration
     assert sunlit_cfg.BPM == 112
     assert sunlit_cfg.BEATS_PER_BAR == 4
@@ -452,6 +462,21 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
     assert sunlit_cfg.SAMPLES_PER_BAR == 94500
     assert sunlit_cfg.TOTAL_SAMPLES == 94500 * 152
     assert math.isclose(sunlit_cfg.TOTAL_DURATION_SECONDS, 325.7143, abs_tol=1e-3)
+
+    # Verify warm F Major / D Minor relative harmony & soulful D4-D5 core motif range
+    assert [name for name, _ in sunlit_patterns.CHORDS_PROG_A] == ["Fmaj9", "Am7", "Dm9", "Bbmaj7"]
+    assert [name for name, _ in sunlit_patterns.CHORDS_PROG_B] == ["Dm9", "Bbmaj7", "Fmaj9", "Csus4"]
+    d4_midi, d5_midi = config.note_to_midi("D4"), config.note_to_midi("D5")
+    for motif in (sunlit_patterns.CORE_MOTIF_A, sunlit_patterns.CORE_MOTIF_B):
+        for _, _, note_name, _, _, _ in motif:
+            midi_val = config.note_to_midi(note_name)
+            assert d4_midi <= midi_val <= d5_midi, f"Core motif note {note_name} outside D4-D5"
+
+    # Verify bell_counter answer mode stays strictly silent during Bar 1 & Bar 3 (only Bar 2 & 4 rests)
+    bell_ans = sunlit_patterns.bell_counter_loop(4, prog="a", mode="answer")
+    bar_n = sunlit_cfg.SAMPLES_PER_BAR
+    assert float(np.max(np.abs(bell_ans[:bar_n]))) < 1e-6
+    assert float(np.max(np.abs(bell_ans[2 * bar_n + 20000 : 3 * bar_n]))) < 1e-4
 
     # Verify synth_gated_snare(): punchy 195 Hz body + 180 ms gated stereo burst
     snare = synth.synth_gated_snare(duration=0.28, body_hz=195.0, gate_ms=180.0, seed=1984)
@@ -479,8 +504,9 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
         sunlit_patterns.mid_bass_octave(4, prog="b", groovy=True),
         sunlit_patterns.poly_chords_loop(4, prog="a"),
         sunlit_patterns.arp_runner_loop(4, prog="b", mode="trade"),
-        sunlit_patterns.lead_melody_loop(4, variant="chorus_octave"),
+        sunlit_patterns.lead_melody_loop(4, variant="chorus_warm"),
         sunlit_patterns.bell_counter_loop(4, prog="a", mode="answer"),
+        sunlit_patterns.bell_counter_loop(4, prog="b", mode="bridge"),
         sunlit_patterns.string_swell_loop(4, prog="b"),
     ):
         assert clip.dtype == np.float32

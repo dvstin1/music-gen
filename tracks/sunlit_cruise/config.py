@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Sunlit Cruise config: 112 BPM, 152 bars (~5:26), F Major/Lydian & 7 track layers."""
+"""Sunlit Cruise config: 112 BPM, 152 bars (~5:26), F Major/D Minor & 7 track layers."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ BPM: int = 112
 BEATS_PER_BAR: int = 4
 TOTAL_BARS: int = 152
 ROOT_NOTE: str = "F"
-SCALE: str = "major_lydian"
+SCALE: str = "major"
 
 # Exact integer sample timing: 44100 * 60 / 112 == 23625 samples/beat, 94500 samples/bar
 # 152 bars * 94500 == 14,364,000 samples == 325.7143s (~05:26)
@@ -47,15 +47,14 @@ OUTPUT_DIR: Path = track_output_dir(TRACK_ID)
 MASTER_OGG_PATH: Path = track_master_ogg(TRACK_ID)
 ARRANGEMENT_MAP_PATH: Path = track_map_path(TRACK_ID)
 
-# Bright, uplifting F Major / Lydian pitch lookup (F, G, A, Bb, B, C, D, E across octaves 1-6)
-F_SUNLIT_SCALE: dict[str, float] = {
-    **build_scale_table("F", "major", min_octave=1, max_octave=6, prefer_flats=True),
-    **{f"B{oct_num}": note_to_freq(f"B{oct_num}") for oct_num in range(1, 7)},
-}
+# Warm, grounded F Major / D Minor relative pitch lookup (F, G, A, Bb, C, D, E across octaves 1-6)
+F_SUNLIT_SCALE: dict[str, float] = build_scale_table(
+    "F", "major", min_octave=1, max_octave=6, prefer_flats=True
+)
 
 
 def freq_of(note_name: str) -> float:
-    """Resolve note frequency from F Major/Lydian table or general pitch helper."""
+    """Resolve note frequency from F Major / D Minor table or general pitch helper."""
     if note_name in F_SUNLIT_SCALE:
         return F_SUNLIT_SCALE[note_name]
     return note_to_freq(note_name)

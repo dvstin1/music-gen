@@ -58,10 +58,10 @@ Entrypoint: `python3 main.py [flags]`
 - **Visualizer:** `visualizer_skeleton.py` (reads `master.ogg` + `stem_reese_bass.ogg`).
 
 ### `sunlit_cruise` — Sunlit Cruise (112 BPM Synthwave)
-- **Timing & Key:** `112 BPM` (`SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`) | `152 bars` | `325.71s` (`05:26`) | `F major_lydian` (`Fmaj9 -> Em7 -> Dm9 -> Bbmaj7` and `Fmaj9 -> G6/F -> Am7 -> Bbmaj7`)
+- **Timing & Key:** `112 BPM` (`SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`) | `152 bars` | `325.71s` (`05:26`) | `F major / D minor` (`Fmaj9 -> Am7 -> Dm9 -> Bbmaj7` and `Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4`)
 - **Layers (7):** `drums_synthwave`, `synth_bass`, `poly_chords`, `arp_runner`, `lead_melody`, `bell_counter`, `string_swell`
 - **Sections (8):** Sunlit Launch (1–16), Coastal Cruise (17–36), Horizon Lift (37–56), Percussion & Arp Groove (57–76), Golden Hour Bridge (77–96), Peak Daylight Chorus (97–120), Live-Looper Relay (121–136), Breezy Outro (137–152).
-- **Signature Sound:** Immediate Bar 1 upbeat synthwave launch, `synth_gated_snare()` + tight kick + driving 16th hats + syncopated shakers + melodic 80s tom fills, `bus_soft_clip()` octave bass with kick/snare sidechain ducking, 5 interweaving melodic layers (`poly_chords`, `arp_runner`, `lead_melody` with `ping_pong_delay`, `bell_counter` with `effect_dotted_delay`, `string_swell`), and heavy knob-twisting automations (`lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, `drive_ramp`, chorus shimmer).
+- **Signature Sound:** Immediate Bar 1 upbeat synthwave launch, `synth_gated_snare()` + tight kick + driving 16th hats + syncopated shakers + melodic 80s tom fills (including a clean Bar 96 descending 80s tom cascade exiting the bridge), `bus_soft_clip()` octave bass with kick/snare sidechain ducking, 5 unified melodic layers locked around one soulful `D4–D5` 4-bar core hook (`CORE_MOTIF_A`/`CORE_MOTIF_B` with mellow `~2.8 kHz` chorus LP ceiling, strictly rest-aligned 2–3 note `bell_counter` answers & predictable bridge ostinato, `root–5th–octave–3rd` chord-locked `arp_runner`, sustained `poly_chords` & warm mid-register `string_swell`), and continuous knob-twisting automations (`lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, `drive_ramp`, chorus shimmer).
 - **Visualizer:** None (use `--play` deck).
 
 ---
@@ -70,6 +70,7 @@ Entrypoint: `python3 main.py [flags]`
 
 - `tracks/motifs/upbeat_chiptune_lead.py`: D Dorian (`110–150 BPM`) 4-chord progression (`Dm9`, `G9`, `Fmaj7`, `Am9`), `LEAD_MELODY_A`, `LEAD_MELODY_B`, `LEAD_MELODY_SPARSE`, `COUNTER_PLUCK_PATTERN`, and recommended `synth_chip_lead` / `synth_pluck_counter` presets.
 - `tracks/motifs/agro_phonk_v1_melody.py`: C# Phrygian (`140 BPM`) archived v1 `COWBELL_V1_A/B`, `BEEPY_GLITCH_V1_A/B`, and `BUZZY_PORTA_V1_A/B` patterns saved before the `skeleton` melody upgrade.
+- `tracks/motifs/sunlit_cruise_v1_melody.py`: F Major/Lydian (`112 BPM`) archived v1 `LEAD_V1_VERSE`, `LEAD_V1_CHORUS`, and `BELL_V1_BRIDGE` patterns saved before the `sunlit_cruise` unified-motif & F Major/D Minor harmony refinement.
 
 ---
 
