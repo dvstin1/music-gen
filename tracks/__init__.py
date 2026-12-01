@@ -70,14 +70,14 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "evening_bike_ride" / "song.py",
         ),
     ),
-    "agro_phonk": TrackSpec(
-        name="agro_phonk",
-        title="Agro Phonk (140 BPM Aggressive Phonk)",
-        module_path="tracks.agro_phonk.song",
+    "skeleton": TrackSpec(
+        name="skeleton",
+        title="Skeleton (140 BPM Aggressive Phonk)",
+        module_path="tracks.skeleton.song",
         source_files=(
-            _TRACKS_DIR / "agro_phonk" / "config.py",
-            _TRACKS_DIR / "agro_phonk" / "patterns.py",
-            _TRACKS_DIR / "agro_phonk" / "song.py",
+            _TRACKS_DIR / "skeleton" / "config.py",
+            _TRACKS_DIR / "skeleton" / "patterns.py",
+            _TRACKS_DIR / "skeleton" / "song.py",
         ),
     ),
 }

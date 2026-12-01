@@ -20,7 +20,7 @@ Load these detailed references as needed before authoring code or prompts:
   behavior for every public function in `synth.py` and `audio_io.py`.
 - [Tracks, CLI, Motifs & 3D Visualizers](./references/tracks_cli_visualizers.md) — Exact CLI
   flags in `main.py`, every registered track (`sunset`, `bird_bath`, `evening_bike_ride`,
-  `agro_phonk`), archived motifs, `player.py` deck controls, and both 3D visualizers/MP4
+  `skeleton`), archived motifs, `player.py` deck controls, and all 3D visualizers/MP4
   exporters.
 
 ---
@@ -29,12 +29,12 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `agro_phonk`) compute exact integer
+- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `skeleton`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
   - `sunset` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
   - `evening_bike_ride` (96 BPM, 58% swing): `SAMPLES_PER_BAR = 110250`, 96 bars (`240.00s`).
-  - `agro_phonk` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 48 bars (`82.29s`).
+  - `skeleton` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 48 bars (`82.29s`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
@@ -57,14 +57,16 @@ Load these detailed references as needed before authoring code or prompts:
   - Prevent clipping on individual stems (`soft_clip(..., drive=1.1) * 0.95` if peak > `0.98`).
   - `synth.py` runs seamlessly with or without SciPy (falls back to vectorized NumPy FFT filters).
 
-### 3. Multi-Track Isolation, Motif Archiving & Split Licensing
+### 3. Multi-Track Isolation, Audio-Preserving Stem Edits & Split Licensing
 - **Never overwrite or mutate existing tracks** (`sunset`, `bird_bath`, `evening_bike_ride`,
-  `agro_phonk`) unless the user explicitly names that track to edit.
+  `skeleton`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
-- Before replacing a notable melody/hook in an existing track, archive it as a reusable module
-  under `tracks/motifs/` (following `tracks/motifs/upbeat_chiptune_lead.py`).
+- **Audio-Preserving Stem Edit Rule:** Before replacing melodies/patterns in an existing track,
+  archive the original patterns under `tracks/motifs/` (following `upbeat_chiptune_lead.py` and
+  `agro_phonk_v1_melody.py`), and keep unaffected rhythm, bass, cutouts, chorus hooks, sidechain
+  ducking, and master bus settings 100% unchanged.
 - **Split Licensing & Mandatory SPDX Headers:**
   - Engine, DSP, audio I/O, CLI, player, visualizers, track registry (`tracks/__init__.py`),
     tests, and this skill are licensed under **GPL-3.0-or-later** (`LICENSE`): add
@@ -98,7 +100,12 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
    - Wire into `main.py` `VISUALIZER_MODULES` so `--track <name> --visualize` and
      `--export-video` work automatically.
    - Read audio via `audio_io.load_audio_stereo_and_mono()` from `track_master_ogg()` and any
-     required stems (e.g., `track_stem_ogg(track_name, "bass")`).
+     required stems (e.g., `track_stem_ogg(track_name, "bass")` or
+     `track_stem_ogg(track_name, "reese_bass")`).
+   - **Multi-Rate (`1x`/`2x`) Visualizer Motion Pattern:** Drive heavy structural motion &
+     primary lighting from `1x` beat phase + bass-stem RMS, and drive fast secondary accents
+     (head nods, wrist snaps, inner flicker, particle spawn rate) from `2x` double-time phase +
+     high-band transient flux.
    - Support headless export (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`) piping `rgb24`
      frames to `ffmpeg` muxed with `master.ogg`.
 4. **Tests, Linting & Skill Sync (Mandatory):**

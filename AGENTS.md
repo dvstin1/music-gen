@@ -28,17 +28,25 @@ behavior, **always read**:
      sample indices (`step_to_sample`, `bar_to_sample`) with zero floating-point drift.
    - Continuous tempo-curve tracks (such as Risset rhythms) must use an exact analytical phase
      integral and inverse (`phase_at` / `time_for_phase`).
-3. **Stem Compatibility for Audio-Reactive Visualizers:**
+3. **Stem Compatibility & Multi-Rate (`1x`/`2x`) Audio-Reactive Visualizers:**
    - Preserve any stem naming expected by visualizers (e.g., `evening_bike_ride` must continue
-     exporting combined `output/evening_bike_ride/stem_bass.ogg` under `--stems`).
+     exporting combined `output/evening_bike_ride/stem_bass.ogg`, and `skeleton` exports
+     `output/skeleton/stem_reese_bass.ogg` under `--stems`).
+   - Prefer **multi-rate (`1x`/`2x`) audio-reactive motion** in visualizers: bind heavy structural
+     body motion and primary lighting/flame scale to `1x` beat phase + bass-stem RMS, and bind
+     rapid secondary accents (head nods, hand snaps, inner flicker, sparks/smoke spawns) to `2x`
+     double-time phase + high-band transient flux.
    - Visualizers must support headless export (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`)
      and mux directly against `master.ogg` via `ffmpeg`.
-4. **Multi-Track Isolation & Motif Preservation:**
+4. **Multi-Track Isolation, Motif Preservation & Audio-Preserving Stem Edits:**
    - Never overwrite or break existing tracks (`sunset`, `bird_bath`, `evening_bike_ride`,
-     `agro_phonk`) unless the user explicitly asks to edit that specific track.
+     `skeleton`) unless the user explicitly asks to edit that specific track.
    - Put new tracks in their own package `tracks/<new_track>/`, register them in
      `tracks/__init__.py`, and add layer colors in `player.py` (`TRACK_COLORS`).
-   - Before replacing a distinctive melody in an existing track, archive it under `tracks/motifs/`.
+   - **Audio-Preserving Stem Edit Rule:** When upgrading or replacing melodies/layers in an
+     existing track, first archive the original patterns under `tracks/motifs/` (with
+     `# SPDX-License-Identifier: CC-BY-SA-4.0`), and keep all unaffected stems (drums, bass,
+     cutouts, chorus hooks, sidechain ducking, and master bus) 100% untouched.
 5. **Split Licensing, SPDX Headers & Verification:**
    - This repository uses **split licensing**:
      - **Software Engine, DSP, CLI, Player, Visualizers, Tests, Track Registry & Skill**

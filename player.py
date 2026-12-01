@@ -48,7 +48,7 @@ TRACK_COLORS = {
     "mid_bass": (210, 110, 255),
     "epiano_chords": (95, 185, 255),
     "bell_arp": (255, 220, 110),
-    # Agro Phonk (140 BPM aggressive phonk)
+    # Skeleton (140 BPM aggressive phonk)
     "drums_phonk": (255, 80, 85),
     "reese_bass": (155, 70, 255),
     "grunge_cowbell": (255, 175, 65),

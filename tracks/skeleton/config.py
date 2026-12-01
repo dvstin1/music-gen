@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Agro Phonk config: 140 BPM, 48 bars (~82.3s), C# Phrygian/Minor, exact integer grid."""
+"""Skeleton config: 140 BPM, 48 bars (~82.3s), C# Phrygian/Minor, exact integer grid."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from config import (
     track_output_dir,
 )
 
-TRACK_ID: str = "agro_phonk"
-TRACK_TITLE: str = "Agro Phonk (140 BPM Aggressive Phonk)"
+TRACK_ID: str = "skeleton"
+TRACK_TITLE: str = "Skeleton (140 BPM Aggressive Phonk)"
 
 BPM: int = 140
 BEATS_PER_BAR: int = 4

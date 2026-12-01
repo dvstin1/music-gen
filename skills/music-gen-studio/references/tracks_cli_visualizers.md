@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `agro_phonk` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
@@ -19,7 +19,7 @@ Entrypoint: `python3 main.py [flags]`
 | `--convert-wavs` | boolean | Runs `audio_io.convert_wavs_to_ogg()` to convert any legacy `.wav` files under `output/*/` to `.ogg` and remove redundant `.wav`s. |
 
 - **Auto-render staleness check (`output_is_stale`):** Watches `config.py`, `audio_io.py`, `synth.py`, plus the track's `source_files`; re-renders automatically when `master.ogg` or `arrangement_map.json` is missing or older than sources (unless `--play` alone is passed).
-- **Registered visualizers (`VISUALIZER_MODULES`):** `bird_bath` → `visualizer_bird_bath`, `evening_bike_ride` → `visualizer_evening_bike_ride`.
+- **Registered visualizers (`VISUALIZER_MODULES`):** `bird_bath` → `visualizer_bird_bath`, `evening_bike_ride` → `visualizer_evening_bike_ride`, `skeleton` → `visualizer_skeleton`.
 
 ---
 
@@ -47,21 +47,22 @@ Entrypoint: `python3 main.py [flags]`
 - **Signature Sound:** 12-bit hardware-sampler drums, sub-driven `bus_soft_clip()` master saturation, Juno/Oberheim 80s polysynth + analog strings + dotted-delay marimba hybrid chords, tape wobble, and dotted-eighth delayed lead & bell arp.
 - **Visualizer:** `visualizer_evening_bike_ride.py` (reads `master.ogg` + optional `stem_bass.ogg`).
 
-### `agro_phonk` — Agro Phonk (140 BPM Aggressive Phonk)
+### `skeleton` — Skeleton (140 BPM Aggressive Phonk)
 - **Timing & Key:** `140 BPM` (`SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`) | `48 bars` | `82.29s` (`01:22`) | `C# phrygian`
 - **Layers (6):** `drums_phonk`, `reese_bass`, `grunge_cowbell`, `beepy_glitch`, `buzzy_porta`, `chorus_hook`
 - **Sections (3 × 16-bar blocks):**
   1. **Block 1: Heavy Assault** (Bars 1–16, `00:00–00:27`) — Sustained Reese bass active with 8 sharp `165–240 ms` pre-impact micro-cutouts + Chorus I (Bars 13–16).
   2. **Block 2: 16-Bar Bass Dropout** (Bars 17–32, `00:27–00:54`) — Complete 16-bar bass silence (`0.0`), 32nd trap hi-hat rolls, snare riser (Bars 31–32) + Chorus II (Bars 29–32).
   3. **Block 3: Max Drive Return** (Bars 33–48, `00:54–01:22`) — Max-drive Reese bass slams back in with 8 `175–245 ms` micro-cutouts + all 4 melodic/hook layers + Chorus III (Bars 45–48).
-- **Signature Sound:** Continuous heavily saturated 808/Reese bass, grungy bandpass cowbell/saw riff, high-octave beepy lead with `+7/+10/+12st` upward mid-note glitch chirps, buzzy unison portamento synth, `+4 st` / `1.260x` resampled chorus hook repeating every 16 bars, and aggressive kick/snare sidechain pumping.
-- **Visualizer:** None yet (use `--play` deck).
+- **Signature Sound:** Continuous heavily saturated 808/Reese bass, bold 2-bar syncopated C# Phrygian `grunge_cowbell` hook, call-and-response `beepy_glitch` answering motifs with `+7/+12st` upward chirps, expressive octave/fifth `buzzy_porta` glides, `+4 st` / `1.260x` resampled chorus hook repeating every 16 bars, and aggressive kick/snare sidechain pumping.
+- **Visualizer:** `visualizer_skeleton.py` (reads `master.ogg` + `stem_reese_bass.ogg`).
 
 ---
 
 ## 3. Archived Motifs (`tracks/motifs/`)
 
 - `tracks/motifs/upbeat_chiptune_lead.py`: D Dorian (`110–150 BPM`) 4-chord progression (`Dm9`, `G9`, `Fmaj7`, `Am9`), `LEAD_MELODY_A`, `LEAD_MELODY_B`, `LEAD_MELODY_SPARSE`, `COUNTER_PLUCK_PATTERN`, and recommended `synth_chip_lead` / `synth_pluck_counter` presets.
+- `tracks/motifs/agro_phonk_v1_melody.py`: C# Phrygian (`140 BPM`) archived v1 `COWBELL_V1_A/B`, `BEEPY_GLITCH_V1_A/B`, and `BUZZY_PORTA_V1_A/B` patterns saved before the `skeleton` melody upgrade.
 
 ---
 
@@ -75,7 +76,8 @@ Entrypoint: `python3 main.py [flags]`
 
 ## 5. 3D Visualizers & MP4 Exporter Conventions
 
-Both visualizers use pure Pygame + NumPy flat-shaded 3D software rendering, expose `run_visualizer(track_name)` (`960x720` live preview) and `export_video(track_name, output_path=None, max_duration=None)` (`1280x960` @ `30 FPS`, `libx264 -crf 16 -pix_fmt yuv420p` + `aac 320k` muxed directly with `master.ogg`), and work headlessly via `SDL_VIDEODRIVER=dummy` / `SDL_AUDIODRIVER=dummy`.
+All visualizers use pure Pygame + NumPy flat-shaded 3D software rendering, expose `run_visualizer(track_name)` (`960x720` live preview) and `export_video(track_name, output_path=None, max_duration=None)` (`1280x960` @ `30 FPS`, `libx264 -crf 16 -pix_fmt yuv420p` + `aac 320k` muxed directly with `master.ogg`), and work headlessly via `SDL_VIDEODRIVER=dummy` / `SDL_AUDIODRIVER=dummy`.
 
 - **`visualizer_bird_bath.py`:** Native `320x240` early-2000s retro 3D renderer (vertex snapping, distance fog, swaying trees/grass, water ripples, 6 autonomous songbirds with scatter bursts, 90-frame reverse-time glitch rewinds with RGB split & scanlines, and 8s `4x3` pixelation mosaic intro/outro). Reads `master.ogg`.
 - **`visualizer_evening_bike_ride.py`:** Native `480x360` low-poly 3D dusk cycling narrative (articulated cyclist with forward crank/wheel pedaling driven by `stem_bass.ogg` RMS, smooth 90° banking right turn from park path onto an infinite perpendicular two-lane road at Bars 11–14, overtaking car executing a right → left → right lane pass with amber turn signals at Bars 24–36, glowing corner-store water break at Bars 49–64, additive light cones). Reads `master.ogg` + `stem_bass.ogg`.
+- **`visualizer_skeleton.py`:** Native `320x240` retro low-poly 3D moonlit clearing with an articulated dancing skeleton (5 smoothly blended cycling routines: *Phonk Bounce & Head-Nod*, *Side-Step Arm Swing*, *Hands-Up Rave Pump*, *Double-Time Footwork Shuffle*, *Dropout Breakdown Sway*) in front of a stone-ring burning bonfire casting flickering orange point-light & rim illumination, plus rising low-poly smoke puffs and embers. Uses **dual-rate (`1x`/`2x`) audio reactivity** reading `master.ogg` + `stem_reese_bass.ogg` (`1x` beat & bass RMS drive heavy knee bounce & bonfire surge/smolder; `2x` double-time & high-transient flux drive rapid skull nods, wrist snaps, inner yellow flame flickers, and ember/smoke spawn rate).

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Agro Phonk: 48-bar (~82.3s) 140 BPM aggressive phonk arrangement & OGG renderer."""
+"""Skeleton: 48-bar (~82.3s) 140 BPM aggressive phonk arrangement & OGG renderer."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from synth import (
     make_stereo_buffer,
     soft_clip,
 )
-from tracks.agro_phonk.config import (
+from tracks.skeleton.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
@@ -42,7 +42,7 @@ from tracks.agro_phonk.config import (
     bar_to_seconds,
     format_timestamp,
 )
-from tracks.agro_phonk.patterns import (
+from tracks.skeleton.patterns import (
     build_bass_notes_and_cutouts,
     render_beepy_glitch_clip,
     render_buzzy_portamento_clip,
@@ -326,7 +326,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 98)
     print(
-        f"  AGRO PHONK — {BPM} BPM | {ROOT_NOTE} {SCALE.title()} | "
+        f"  SKELETON — {BPM} BPM | {ROOT_NOTE} {SCALE.title()} | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
@@ -484,18 +484,18 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 48-bar (~82.3s) 140 BPM Agro Phonk track."
+        description="Render the 48-bar (~82.3s) 140 BPM Skeleton aggressive phonk track."
     )
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export individual stem OGGs (output/agro_phonk/stem_*.ogg).",
+        help="Also export individual stem OGGs (output/skeleton/stem_*.ogg).",
     )
     return parser.parse_args()
 
 
 def main() -> None:
-    """CLI entrypoint when running tracks/agro_phonk/song.py directly."""
+    """CLI entrypoint when running tracks/skeleton/song.py directly."""
     args = _parse_args()
     render_track(output_dir=OUTPUT_DIR, export_stems=args.stems, quiet=False)
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Agro Phonk patterns: drums, sustained Reese bass w/ cutouts, 4 melodic & hook layers."""
+"""Skeleton patterns: drums, sustained Reese bass w/ cutouts, 4 melodic & hook layers."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from synth import (
     synth_grungy_cowbell_saw,
     synth_trap_hihat,
 )
-from tracks.agro_phonk.config import (
+from tracks.skeleton.config import (
     CHORUS_SPEED_FACTOR,
     SAMPLE_RATE,
     SAMPLES_PER_BAR,
@@ -268,71 +268,65 @@ def render_sustained_reese_track(total_samples: int) -> np.ndarray:
 
 
 def render_grunge_cowbell_clip(variant: str = "a") -> np.ndarray:
-    """Render a 4-bar heavily distorted low-mid cowbell/saw phonk riff in C# Phrygian."""
+    """Render a bold, catchy 4-bar C# Phrygian syncopated cowbell/saw hook (2-bar motifs)."""
     buf = make_stereo_buffer(4 * SAMPLES_PER_BAR)
 
     # (bar_0based, step_16, dur_steps, note_name, vel)
+    # Deliberate call-and-response rhythmic pockets on steps 10-15 let beepy_glitch answer cleanly!
     if variant == "a":
         notes = [
-            # Bar 1: iconic menacing C# -> E -> D -> C# Phrygian gallop
-            (0, 0, 2, "C#4", 0.95),
-            (0, 3, 2, "E4", 0.88),
-            (0, 6, 2, "D4", 0.96),
-            (0, 8, 2, "C#4", 0.92),
-            (0, 11, 2, "G#3", 0.86),
-            (0, 14, 2, "A3", 0.90),
-            # Bar 2: darker turn with chromatic D4 bite
-            (1, 0, 2, "C#4", 0.95),
-            (1, 3, 2, "D4", 0.92),
-            (1, 6, 2, "E4", 0.90),
-            (1, 10, 2, "F#4", 0.88),
-            (1, 12, 2, "D4", 0.96),
-            (1, 14, 2, "C#4", 0.90),
-            # Bar 3: syncopated double-hit drop to A3 / G#3
-            (2, 0, 2, "A3", 0.94),
-            (2, 2, 2, "A3", 0.82),
-            (2, 5, 2, "C#4", 0.90),
-            (2, 8, 2, "D4", 0.95),
-            (2, 11, 2, "E4", 0.88),
-            (2, 14, 2, "D4", 0.92),
-            # Bar 4: brutal G#3 -> D4 tritone/Phrygian turnaround
-            (3, 0, 3, "G#3", 0.96),
-            (3, 4, 2, "C#4", 0.90),
-            (3, 7, 2, "D4", 0.98),
-            (3, 10, 2, "C#4", 0.90),
-            (3, 12, 2, "A3", 0.88),
-            (3, 14, 2, "G#3", 0.92),
+            # Phrase 1 (Bars 1-2): Iconic driving C# Phrygian bounce motif
+            (0, 0, 2, "C#4", 0.98),
+            (0, 3, 2, "C#4", 0.88),
+            (0, 6, 2, "E4", 0.95),
+            (0, 8, 2, "D4", 0.98),    # Signature Phrygian b2 slam (leaves steps 10-13 open!)
+            (0, 14, 2, "G#3", 0.88),  # Syncopated pickup into Bar 2
+            (1, 0, 2, "C#4", 0.98),
+            (1, 3, 2, "E4", 0.92),
+            (1, 6, 2, "G#4", 0.98),   # High fifth hook apex
+            (1, 8, 2, "F#4", 0.92),
+            (1, 10, 2, "D4", 0.96),   # Leaves steps 12-15 open for high-lead answer!
+            # Phrase 2 (Bars 3-4): Same catchy syncopated rhythm shifted to dark A3 -> G#3 turnaround
+            (2, 0, 2, "A3", 0.98),
+            (2, 3, 2, "A3", 0.88),
+            (2, 6, 2, "C#4", 0.94),
+            (2, 8, 2, "D4", 0.98),    # Leaves steps 10-13 open for beepy_glitch answer!
+            (2, 14, 2, "C#4", 0.90),
+            (3, 0, 3, "G#3", 0.98),
+            (3, 3, 2, "D4", 0.96),
+            (3, 6, 2, "C#4", 0.92),
+            (3, 8, 2, "D4", 0.98),
+            (3, 11, 2, "E4", 0.94),
+            (3, 14, 2, "D4", 0.96),   # Phrygian tension resolves straight back to C#4!
         ]
     else:
-        # Variant B: higher-energy stuttered double-time phonk variation
+        # Variant B: Same unforgettable 2-bar hook rhythm with double-tap punch & upper-fifth bite
         notes = [
-            (0, 0, 2, "C#4", 0.96),
-            (0, 2, 1, "D4", 0.84),
-            (0, 3, 2, "E4", 0.92),
-            (0, 6, 2, "G#4", 0.95),
-            (0, 9, 2, "E4", 0.88),
-            (0, 12, 2, "D4", 0.96),
-            (0, 14, 2, "C#4", 0.90),
-            (1, 0, 2, "C#4", 0.95),
-            (1, 3, 2, "F#4", 0.92),
-            (1, 6, 2, "E4", 0.90),
-            (1, 8, 2, "D4", 0.96),
-            (1, 11, 2, "C#4", 0.88),
-            (1, 14, 2, "G#3", 0.92),
-            (2, 0, 2, "A3", 0.96),
-            (2, 3, 2, "C#4", 0.90),
-            (2, 6, 2, "D4", 0.96),
-            (2, 8, 1, "E4", 0.86),
-            (2, 10, 2, "D4", 0.92),
-            (2, 12, 2, "C#4", 0.94),
-            (2, 14, 2, "A3", 0.88),
-            (3, 0, 2, "G#3", 0.96),
-            (3, 3, 2, "A3", 0.90),
-            (3, 6, 2, "D4", 0.98),
-            (3, 8, 2, "C#4", 0.92),
-            (3, 10, 2, "D4", 0.95),
-            (3, 12, 2, "E4", 0.94),
-            (3, 14, 2, "D4", 0.96),
+            # Phrase 1 (Bars 1-2)
+            (0, 0, 2, "C#4", 1.00),
+            (0, 2, 1, "C#4", 0.82),
+            (0, 3, 2, "E4", 0.94),
+            (0, 6, 2, "G#4", 0.98),
+            (0, 8, 2, "D4", 1.00),
+            (0, 14, 2, "G#3", 0.90),
+            (1, 0, 2, "C#4", 1.00),
+            (1, 3, 2, "E4", 0.94),
+            (1, 6, 2, "A4", 0.98),    # Dramatic b6 peak over C# Phrygian
+            (1, 8, 2, "G#4", 0.96),
+            (1, 10, 2, "D4", 0.98),
+            # Phrase 2 (Bars 3-4)
+            (2, 0, 2, "A3", 1.00),
+            (2, 2, 1, "A3", 0.82),
+            (2, 3, 2, "C#4", 0.94),
+            (2, 6, 2, "E4", 0.96),
+            (2, 8, 2, "D4", 1.00),
+            (2, 14, 2, "C#4", 0.92),
+            (3, 0, 2, "G#3", 1.00),
+            (3, 3, 2, "D4", 0.98),
+            (3, 6, 2, "E4", 0.95),
+            (3, 8, 2, "G#4", 0.98),
+            (3, 11, 2, "F#4", 0.94),
+            (3, 14, 2, "D4", 1.00),
         ]
 
     step_sec = (SAMPLES_PER_BAR / 16.0) / float(SAMPLE_RATE)
@@ -341,7 +335,7 @@ def render_grunge_cowbell_clip(variant: str = "a") -> np.ndarray:
         dur = max(0.08, dur_st * step_sec * 1.12)
         sig = synth_grungy_cowbell_saw(freq_of(note_name), duration=dur, drive=5.4)
         pan = -0.22 if idx % 2 == 0 else 0.22
-        mix_into(buf, sig, pos, gain=vel * 0.78, pan=pan)
+        mix_into(buf, sig, pos, gain=vel * 0.80, pan=pan)
 
     # Subtle tight 16th-note slapback for wide grungy garage presence
     return ping_pong_delay(
@@ -355,62 +349,48 @@ def render_grunge_cowbell_clip(variant: str = "a") -> np.ndarray:
 
 
 def render_beepy_glitch_clip(variant: str = "a") -> np.ndarray:
-    """Render a 4-bar high-octave beepy pulse lead with rapid +7/+10/+12st upward glitch chirps."""
+    """Render crisp high-register answering motifs in the cowbell gaps w/ +7/+12st glitch chirps."""
     buf = make_stereo_buffer(4 * SAMPLES_PER_BAR)
 
     # (bar_0based, step_16, dur_steps, note_name, glitch_semitones, glitch_at, vel)
+    # Placed intentionally inside the rhythmic gaps of grunge_cowbell for tight call-and-response!
     if variant == "a":
         notes = [
-            (0, 0, 2, "C#5", 0.0, 0.45, 0.86),
-            (0, 2, 2, "E5", 12.0, 0.40, 0.95),     # +12st octave snap glitch!
-            (0, 6, 2, "D5", 0.0, 0.45, 0.84),
-            (0, 8, 2, "C#5", 7.0, 0.38, 0.92),     # +7st fifth chirp glitch!
-            (0, 12, 2, "G#5", 0.0, 0.45, 0.88),
-            (0, 14, 2, "E5", 10.0, 0.42, 0.92),    # +10st glitch!
-            (1, 2, 2, "F#5", 0.0, 0.45, 0.86),
-            (1, 4, 2, "E5", 12.0, 0.35, 0.96),     # +12st chirp!
-            (1, 8, 2, "D5", 0.0, 0.45, 0.85),
-            (1, 10, 2, "C#5", 7.0, 0.44, 0.90),
-            (1, 14, 2, "D5", 12.0, 0.40, 0.96),
-            (2, 0, 2, "A5", 0.0, 0.45, 0.88),
-            (2, 3, 2, "G#5", 7.0, 0.40, 0.92),
-            (2, 6, 2, "E5", 12.0, 0.36, 0.96),
-            (2, 10, 2, "D5", 0.0, 0.45, 0.86),
-            (2, 12, 2, "C#5", 12.0, 0.38, 0.95),
-            (3, 0, 2, "G#5", 0.0, 0.45, 0.88),
-            (3, 4, 2, "F#5", 7.0, 0.42, 0.92),
-            (3, 8, 2, "E5", 12.0, 0.35, 0.96),
-            (3, 12, 1, "D5", 0.0, 0.45, 0.85),
-            (3, 13, 2, "C#5", 12.0, 0.38, 0.98),   # Final upward octave chirp!
+            # Bar 1 Answer (steps 10-13 pocket after cowbell D4 slam)
+            (0, 10, 2, "E5", 0.0, 0.45, 0.88),
+            (0, 12, 2, "D5", 12.0, 0.36, 0.98),    # +12st octave glitch chirp on phrase accent!
+            # Bar 2 Answer (steps 12-15 pocket after cowbell G#4->F#4->D4)
+            (1, 12, 2, "C#5", 0.0, 0.45, 0.86),
+            (1, 14, 2, "E5", 7.0, 0.38, 0.96),     # +7st fifth chirp leading into Bar 3!
+            # Bar 3 Answer (steps 10-13 pocket echoing Bar 1 motif higher)
+            (2, 10, 2, "F#5", 0.0, 0.45, 0.90),
+            (2, 12, 2, "E5", 12.0, 0.35, 0.98),    # +12st octave glitch snap!
+            # Bar 4 Tag Answer (clean offbeat syncopated stabs)
+            (3, 4, 2, "G#5", 0.0, 0.45, 0.88),
+            (3, 12, 2, "D5", 0.0, 0.45, 0.90),
+            (3, 14, 2, "C#5", 12.0, 0.38, 1.00),   # Crisp +12st octave turnaround chirp!
         ]
     else:
-        # Variant B: frantic high-energy glitch stabs for breakdown & climax
+        # Variant B: tighter call-and-response with extra high-energy +7/+12st accents
         notes = [
-            (0, 0, 1, "C#5", 12.0, 0.36, 0.94),
-            (0, 2, 2, "G#5", 0.0, 0.45, 0.86),
-            (0, 4, 2, "E5", 7.0, 0.38, 0.92),
-            (0, 7, 2, "D5", 12.0, 0.36, 0.96),
-            (0, 10, 2, "C#5", 0.0, 0.45, 0.85),
-            (0, 12, 2, "E5", 10.0, 0.40, 0.94),
-            (0, 14, 2, "G#5", 7.0, 0.42, 0.95),
-            (1, 0, 2, "A5", 0.0, 0.45, 0.88),
-            (1, 3, 2, "G#5", 12.0, 0.35, 0.96),
-            (1, 6, 2, "F#5", 0.0, 0.45, 0.86),
-            (1, 8, 2, "E5", 7.0, 0.38, 0.92),
-            (1, 11, 2, "D5", 12.0, 0.36, 0.98),
-            (1, 14, 2, "C#5", 7.0, 0.40, 0.90),
-            (2, 0, 2, "C#5", 12.0, 0.38, 0.95),
-            (2, 3, 2, "D5", 0.0, 0.45, 0.86),
-            (2, 6, 2, "E5", 12.0, 0.35, 0.96),
-            (2, 9, 2, "G#5", 7.0, 0.40, 0.94),
-            (2, 12, 2, "A5", 0.0, 0.45, 0.88),
-            (2, 14, 2, "G#5", 12.0, 0.36, 0.96),
-            (3, 0, 2, "E5", 7.0, 0.40, 0.92),
-            (3, 2, 2, "D5", 12.0, 0.36, 0.96),
-            (3, 6, 2, "C#5", 0.0, 0.45, 0.88),
-            (3, 8, 2, "G#5", 10.0, 0.38, 0.94),
-            (3, 11, 2, "E5", 12.0, 0.35, 0.98),
-            (3, 14, 2, "D5", 12.0, 0.36, 0.98),
+            # Bar 1: quick pickup + main pocket answer
+            (0, 4, 2, "C#5", 7.0, 0.40, 0.86),
+            (0, 10, 2, "G#5", 0.0, 0.45, 0.90),
+            (0, 12, 2, "E5", 12.0, 0.35, 0.98),    # +12st accent snap
+            # Bar 2: crisp answer on steps 12-15
+            (1, 4, 2, "F#5", 0.0, 0.45, 0.84),
+            (1, 12, 1, "E5", 0.0, 0.45, 0.88),
+            (1, 13, 1, "D5", 0.0, 0.45, 0.90),
+            (1, 14, 2, "C#5", 7.0, 0.36, 0.98),    # +7st fifth glitch lift
+            # Bar 3: soaring high-octave answer
+            (2, 4, 2, "E5", 7.0, 0.38, 0.88),
+            (2, 10, 2, "A5", 0.0, 0.45, 0.92),
+            (2, 12, 2, "G#5", 12.0, 0.35, 0.98),   # +12st peak glitch
+            # Bar 4: explosive call-and-response turnaround
+            (3, 4, 2, "F#5", 0.0, 0.45, 0.88),
+            (3, 10, 2, "E5", 7.0, 0.38, 0.94),
+            (3, 12, 2, "D5", 0.0, 0.45, 0.90),
+            (3, 14, 2, "C#5", 12.0, 0.35, 1.00),   # +12st slam into next 4 bars
         ]
 
     step_sec = (SAMPLES_PER_BAR / 16.0) / float(SAMPLE_RATE)
@@ -424,8 +404,8 @@ def render_beepy_glitch_clip(variant: str = "a") -> np.ndarray:
             glitch_at=g_at,
             sample_rate=SAMPLE_RATE,
         )
-        pan = 0.28 if idx % 2 == 0 else -0.28
-        mix_into(buf, sig, pos, gain=vel * 0.68, pan=pan)
+        pan = 0.30 if idx % 2 == 0 else -0.30
+        mix_into(buf, sig, pos, gain=vel * 0.72, pan=pan)
 
     return ping_pong_delay(
         buf, delay_samples=SAMPLES_PER_BEAT // 2, feedback=0.28, mix=0.22, sample_rate=SAMPLE_RATE
@@ -438,48 +418,51 @@ def render_beepy_glitch_clip(variant: str = "a") -> np.ndarray:
 
 
 def render_buzzy_portamento_clip(variant: str = "a") -> np.ndarray:
-    """Render an 8-bar thick unison multi-sound synth with smooth continuous portamento glides."""
+    """Render an 8-bar expressive octave & fifth portamento counter-melody."""
     total = 8 * SAMPLES_PER_BAR
 
     # (bar_0based, start_beat, dur_beats, note_name, vel)
+    # Expressive octave & fifth glides swelling into chorus transitions & lifting bass dropout!
     if variant == "a":
         phrase = [
-            (0, 0.0, 2.0, "G#3", 0.88),
-            (0, 2.0, 2.0, "C#4", 0.94),   # Smooth glide up a 4th
-            (1, 0.0, 1.5, "D4", 0.96),    # Sinister Phrygian half-step glide
-            (1, 1.5, 2.5, "A3", 0.90),    # Wide descending glide
-            (2, 0.0, 2.0, "G#3", 0.88),
-            (2, 2.0, 2.0, "E3", 0.86),
-            (3, 0.0, 1.5, "F#3", 0.92),
-            (3, 1.5, 2.5, "C#4", 0.96),   # Big upward slide into bar 5
-            (4, 0.0, 2.0, "E4", 0.95),
-            (4, 2.0, 2.0, "D4", 0.92),
-            (5, 0.0, 2.0, "C#4", 0.90),
-            (5, 2.0, 2.0, "A3", 0.88),
-            (6, 0.0, 1.5, "G#3", 0.90),
-            (6, 1.5, 2.5, "D4", 0.96),    # Dramatic tritone/Phrygian glide up
-            (7, 0.0, 2.0, "C#4", 0.94),
-            (7, 2.0, 2.0, "G#3", 0.88),
+            # Bars 1-4: Smooth octave & fifth rising swells under pre-chorus build
+            (0, 0.0, 2.0, "C#3", 0.86),
+            (0, 2.0, 2.0, "C#4", 0.96),   # Expressive +12st octave glide up!
+            (1, 0.0, 2.0, "G#4", 0.98),   # +7st fifth glide apex
+            (1, 2.0, 2.0, "D4", 0.92),    # Dark Phrygian resolve down
+            (2, 0.0, 2.0, "A3", 0.88),
+            (2, 2.0, 2.0, "E4", 0.96),    # +7st fifth glide up
+            (3, 0.0, 2.0, "G#3", 0.90),
+            (3, 2.0, 2.0, "G#4", 0.98),   # Big +12st octave swell into Bars 5-8!
+            # Bars 5-8: Wide harmonic anchor swelling seamlessly under the Chorus Hook
+            (4, 0.0, 2.0, "C#4", 0.92),
+            (4, 2.0, 2.0, "G#4", 0.98),   # +7st fifth lift
+            (5, 0.0, 2.0, "A4", 0.96),
+            (5, 2.0, 2.0, "E4", 0.90),
+            (6, 0.0, 2.0, "D4", 0.92),
+            (6, 2.0, 2.0, "A4", 0.98),    # +7st fifth dramatic tension swell
+            (7, 0.0, 2.0, "G#4", 0.96),
+            (7, 2.0, 2.0, "C#4", 0.94),   # Smooth fifth drop back to tonic
         ]
     else:
-        # Variant B: intense higher-register portamento soaring over the breakdown & climax
+        # Variant B: High-energy soaring octave/fifth glides lifting Bars 17-32 bass dropout & climax
         phrase = [
-            (0, 0.0, 1.5, "C#4", 0.92),
-            (0, 1.5, 2.5, "G#4", 0.98),   # Huge 5th glide up
-            (1, 0.0, 2.0, "A4", 0.96),
-            (1, 2.0, 2.0, "E4", 0.90),
-            (2, 0.0, 1.5, "F#4", 0.92),
-            (2, 1.5, 2.5, "D4", 0.96),
-            (3, 0.0, 2.0, "C#4", 0.92),
-            (3, 2.0, 2.0, "G#3", 0.88),
-            (4, 0.0, 1.5, "A3", 0.90),
-            (4, 1.5, 2.5, "E4", 0.95),
-            (5, 0.0, 1.5, "D4", 0.94),
-            (5, 1.5, 2.5, "G#4", 0.98),
-            (6, 0.0, 2.0, "F#4", 0.94),
-            (6, 2.0, 2.0, "D4", 0.96),
-            (7, 0.0, 2.0, "E4", 0.94),
-            (7, 2.0, 2.0, "C#4", 0.96),
+            (0, 0.0, 2.0, "C#4", 0.92),
+            (0, 2.0, 2.0, "C#5", 1.00),   # Massive +12st octave soar!
+            (1, 0.0, 2.0, "G#4", 0.96),   # Smooth down a 4th
+            (1, 2.0, 2.0, "D5", 0.98),    # Dramatic Phrygian b2 high glide
+            (2, 0.0, 2.0, "A3", 0.90),
+            (2, 2.0, 2.0, "A4", 0.98),    # +12st octave leap
+            (3, 0.0, 2.0, "E4", 0.92),
+            (3, 2.0, 2.0, "G#4", 0.96),
+            (4, 0.0, 2.0, "G#3", 0.90),
+            (4, 2.0, 2.0, "G#4", 0.98),   # +12st octave surge
+            (5, 0.0, 2.0, "C#5", 1.00),   # Climactic tonic peak
+            (5, 2.0, 2.0, "F#4", 0.92),   # Sweeping fifth drop
+            (6, 0.0, 2.0, "D4", 0.94),
+            (6, 2.0, 2.0, "A4", 0.98),    # +7st fifth lift into turnaround
+            (7, 0.0, 2.0, "G#4", 0.96),
+            (7, 2.0, 2.0, "C#4", 0.98),
         ]
 
     events: list[tuple[int, int, float, float]] = []
@@ -491,7 +474,7 @@ def render_buzzy_portamento_clip(variant: str = "a") -> np.ndarray:
     return synth_buzzy_portamento(
         events,
         total_samples=total,
-        glide_ms=95.0,
+        glide_ms=105.0,
         drive=2.8,
         sample_rate=SAMPLE_RATE,
     )

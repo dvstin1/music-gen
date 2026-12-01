@@ -20,38 +20,43 @@ import config  # noqa: E402
 import main as cli_main  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
-from tracks.agro_phonk import config as agro_cfg  # noqa: E402
-from tracks.agro_phonk import patterns as agro_patterns  # noqa: E402
-from tracks.agro_phonk import song as agro_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
-from tracks.motifs import upbeat_chiptune_lead  # noqa: E402
+from tracks.motifs import agro_phonk_v1_melody, upbeat_chiptune_lead  # noqa: E402
+from tracks.skeleton import config as skel_cfg  # noqa: E402
+from tracks.skeleton import patterns as skel_patterns  # noqa: E402
+from tracks.skeleton import song as skel_song  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
+import visualizer_skeleton as skel_vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride", "agro_phonk"}
+    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride", "skeleton"}
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
     assert get_track("bird_bath").name == "bird_bath"
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
-    assert get_track("agro_phonk").name == "agro_phonk"
+    assert get_track("skeleton").name == "skeleton"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
     args_conv = cli_main.parse_args(["--convert-wavs"])
     assert args_conv.convert_wavs is True
-    args_agro = cli_main.parse_args(["--track", "agro_phonk", "--render", "--stems"])
-    assert args_agro.track == "agro_phonk"
-    assert args_agro.render is True
-    assert args_agro.stems is True
+    args_skel = cli_main.parse_args(
+        ["--track", "skeleton", "--render", "--stems", "--visualize", "--export-video"]
+    )
+    assert args_skel.track == "skeleton"
+    assert args_skel.render is True
+    assert args_skel.stems is True
+    assert args_skel.visualize is True
+    assert args_skel.export_video is True
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
@@ -336,16 +341,23 @@ def test_ogg_io_and_wav_conversion(tmp_path: Path):
     assert res["ogg_bytes"] < res["wav_bytes"]
 
 
-def test_agro_phonk_structure_bass_dropout_cutouts_and_layers():
-    assert agro_cfg.BPM == 140
-    assert agro_cfg.TOTAL_BARS == 48
-    assert agro_cfg.SAMPLES_PER_BEAT == 18900
-    assert agro_cfg.SAMPLES_PER_BAR == 75600
-    assert 82.0 <= agro_cfg.TOTAL_DURATION_SECONDS <= 86.0
+def test_skeleton_structure_motifs_bass_dropout_and_visualizer():
+    # Verify archived v1 agro_phonk melody motif integrity
+    assert agro_phonk_v1_melody.ROOT_NOTE == "C#"
+    assert agro_phonk_v1_melody.SCALE == "phrygian"
+    assert len(agro_phonk_v1_melody.COWBELL_V1_A) >= 20
+    assert len(agro_phonk_v1_melody.BEEPY_GLITCH_V1_A) >= 18
+    assert len(agro_phonk_v1_melody.BUZZY_PORTA_V1_A) == 16
+
+    assert skel_cfg.BPM == 140
+    assert skel_cfg.TOTAL_BARS == 48
+    assert skel_cfg.SAMPLES_PER_BEAT == 18900
+    assert skel_cfg.SAMPLES_PER_BAR == 75600
+    assert 82.0 <= skel_cfg.TOTAL_DURATION_SECONDS <= 86.0
 
     # Verify arrangement map structure (3 x 16-bar blocks, chorus repeats every 16 bars)
-    amap = agro_song.build_arrangement_map()
-    assert amap["track_name"] == "agro_phonk"
+    amap = skel_song.build_arrangement_map()
+    assert amap["track_name"] == "skeleton"
     assert amap["audio_file"] == "master.ogg"
     assert len(amap["bars"]) == 48
     assert len(amap["sections"]) == 3
@@ -358,30 +370,30 @@ def test_agro_phonk_structure_bass_dropout_cutouts_and_layers():
 
     # Verify sustained Reese bass audio: Block 1 active, Block 2 EXACT silence, Block 3 max return,
     # and sharp 150-250 ms micro-cutouts drop to ~0 silence inside their cutout windows
-    bass = agro_patterns.render_sustained_reese_track(agro_cfg.TOTAL_SAMPLES)
-    s16 = agro_cfg.bar_to_sample(16)
-    s32 = agro_cfg.bar_to_sample(32)
+    bass = skel_patterns.render_sustained_reese_track(skel_cfg.TOTAL_SAMPLES)
+    s16 = skel_cfg.bar_to_sample(16)
+    s32 = skel_cfg.bar_to_sample(32)
     assert float(np.sqrt(np.mean(bass[:s16] ** 2))) > 0.25
     assert float(np.max(np.abs(bass[s16:s32]))) == 0.0
     assert float(np.sqrt(np.mean(bass[s32:] ** 2))) > 0.28
 
-    _, b1_cuts, _, b3_cuts = agro_patterns.build_bass_notes_and_cutouts()
+    _, b1_cuts, _, b3_cuts = skel_patterns.build_bass_notes_and_cutouts()
     for c0, c1 in b1_cuts + b3_cuts:
-        dur_ms = (c1 - c0) * 1000.0 / float(agro_cfg.SAMPLE_RATE)
+        dur_ms = (c1 - c0) * 1000.0 / float(skel_cfg.SAMPLE_RATE)
         assert 150.0 <= dur_ms <= 250.0
-        mid_a = c0 + int(0.015 * agro_cfg.SAMPLE_RATE)
-        mid_b = c1 - int(0.015 * agro_cfg.SAMPLE_RATE)
+        mid_a = c0 + int(0.015 * skel_cfg.SAMPLE_RATE)
+        mid_b = c1 - int(0.015 * skel_cfg.SAMPLE_RATE)
         assert float(np.max(np.abs(bass[mid_a:mid_b]))) < 1e-4
 
     # Verify all 4 melodic & hook layers + pitch/time-compressed chorus resampling
-    cowbell = agro_patterns.render_grunge_cowbell_clip("a")
-    glitch = agro_patterns.render_beepy_glitch_clip("a")
-    porta = agro_patterns.render_buzzy_portamento_clip("a")
-    chorus = agro_patterns.render_chorus_hook_4bars()
-    assert cowbell.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
-    assert glitch.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
-    assert porta.shape == (8 * agro_cfg.SAMPLES_PER_BAR, 2)
-    assert chorus.shape == (4 * agro_cfg.SAMPLES_PER_BAR, 2)
+    cowbell = skel_patterns.render_grunge_cowbell_clip("a")
+    glitch = skel_patterns.render_beepy_glitch_clip("a")
+    porta = skel_patterns.render_buzzy_portamento_clip("a")
+    chorus = skel_patterns.render_chorus_hook_4bars()
+    assert cowbell.shape == (4 * skel_cfg.SAMPLES_PER_BAR, 2)
+    assert glitch.shape == (4 * skel_cfg.SAMPLES_PER_BAR, 2)
+    assert porta.shape == (8 * skel_cfg.SAMPLES_PER_BAR, 2)
+    assert chorus.shape == (4 * skel_cfg.SAMPLES_PER_BAR, 2)
     for clip in (cowbell, glitch, porta, chorus):
         assert np.isfinite(clip).all()
         assert float(np.max(np.abs(clip))) > 0.15
@@ -392,9 +404,27 @@ def test_agro_phonk_structure_bass_dropout_cutouts_and_layers():
     n_half = g_note.shape[0] // 2
     spec1 = np.abs(np.fft.rfft(g_note[: n_half - 400]))
     spec2 = np.abs(np.fft.rfft(g_note[n_half + 400 :]))
-    f1 = np.fft.rfftfreq(n_half - 400, d=1.0 / agro_cfg.SAMPLE_RATE)
-    f2 = np.fft.rfftfreq(g_note.shape[0] - (n_half + 400), d=1.0 / agro_cfg.SAMPLE_RATE)
+    f1 = np.fft.rfftfreq(n_half - 400, d=1.0 / skel_cfg.SAMPLE_RATE)
+    f2 = np.fft.rfftfreq(g_note.shape[0] - (n_half + 400), d=1.0 / skel_cfg.SAMPLE_RATE)
     assert float(f2[np.argmax(spec2)]) > float(f1[np.argmax(spec1)]) * 1.6
+
+    # Verify Skeleton 3D visualizer: 5 dance routines, dual-rate 1x/2x phases & bonfire dropout smolder
+    seen_routines = {skel_vis.routine_for_bar(b) for b in range(48)}
+    assert seen_routines == {0, 1, 2, 3, 4}
+    sr_fast = 1000
+    n_fast = int(round(skel_cfg.TOTAL_DURATION_SECONDS * sr_fast))
+    dummy_master = np.zeros(n_fast, dtype=np.float32)
+    dummy_bass = np.ones(n_fast, dtype=np.float32) * 0.5
+    dummy_bass[int(27.43 * sr_fast) : int(54.86 * sr_fast)] = 0.0
+    sdata = skel_vis.extract_skeleton_audio_data(dummy_master, sr_fast, amap, bass_mono=dummy_bass)
+    assert np.allclose(sdata.beat_2x, sdata.beat_1x * 2.0)
+    fsim = skel_vis.simulate_bonfire(sdata)
+    # Bonfire drops to low smolder during Bars 17-32 bass dropout and flares back up at Bar 33+
+    f_b1 = int(10.0 * skel_vis.FPS)
+    f_drop = int(38.0 * skel_vis.FPS)
+    f_b3 = int(64.0 * skel_vis.FPS)
+    assert float(fsim.fire_power[f_drop]) < float(fsim.fire_power[f_b1]) * 0.55
+    assert float(fsim.fire_power[f_b3]) > float(fsim.fire_power[f_b1])
 
 
 def test_skill_package_in_sync():
@@ -467,6 +497,7 @@ def test_split_licensing_and_spdx_headers():
         "synth.py",
         "visualizer_bird_bath.py",
         "visualizer_evening_bike_ride.py",
+        "visualizer_skeleton.py",
         "tests/test_timing.py",
         "tracks/__init__.py",
     }

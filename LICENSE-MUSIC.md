@@ -10,7 +10,7 @@ All musical compositions, melodies, motifs, pattern arrangements, and rendered a
 
 ## Covered Works (`CC-BY-SA-4.0`)
 
-- All track packages under `tracks/<track_name>/` (`sunset`, `bird_bath`, `evening_bike_ride`, `agro_phonk`, and any future tracks).
+- All track packages under `tracks/<track_name>/` (`sunset`, `bird_bath`, `evening_bike_ride`, `skeleton`, and any future tracks).
 - All archived melodies and musical hooks under `tracks/motifs/`.
 - All rendered audio masters and stems (`output/*/*.ogg`) and exported visualizer videos (`output/*/*.mp4`).
 
