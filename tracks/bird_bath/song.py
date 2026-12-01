@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Risset Glitch: 3:30 deep decelerating Risset, call-and-response melody & knob automation."""
 
 from __future__ import annotations

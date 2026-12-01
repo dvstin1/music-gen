@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Early-2000s 320x240 retro 3D software renderer & ffmpeg video exporter for Bird Bath."""
 
 from __future__ import annotations

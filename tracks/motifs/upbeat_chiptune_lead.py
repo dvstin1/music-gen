@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Archived upbeat D Dorian chiptune lead & counter-melody motifs.
 
 Originally composed for the first (accelerating) version of ``risset_glitch``

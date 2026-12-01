@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Shared Ogg Vorbis audio I/O and WAV-to-OGG migration helpers powered by ffmpeg."""
 
 from __future__ import annotations

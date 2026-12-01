@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Sunset track: 130 BPM F natural minor drift / Brazilian phonk configuration."""
 
 from __future__ import annotations

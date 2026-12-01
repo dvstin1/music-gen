@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Bird Bath config & exact analytical decelerating Risset rhythm engine."""
 
 from __future__ import annotations

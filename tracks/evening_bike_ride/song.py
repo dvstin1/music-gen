@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Chill Groove: 96-bar (4:00) 96 BPM live-looper arrangement, bus_soft_clip & renderer."""
 
 from __future__ import annotations

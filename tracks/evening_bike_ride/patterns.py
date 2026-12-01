@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Reusable 2- to 4-bar stereo loops for Chill Groove (96 BPM, 58% swing, D Minor/Dorian)."""
 
 from __future__ import annotations

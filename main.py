@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """CLI entrypoint: render, play deck, visualize in 3D, or export MP4 video."""
 
 from __future__ import annotations

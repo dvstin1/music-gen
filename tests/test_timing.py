@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Tests for multi-track registry, sunset, bird_bath Risset engine, motifs, synths & 3D visualizer."""
 
 from __future__ import annotations
@@ -444,3 +445,40 @@ def test_skill_package_in_sync():
         for arc_name in expected:
             disk_bytes = (root / "skills" / arc_name).read_bytes()
             assert zf.read(arc_name) == disk_bytes
+
+
+def test_split_licensing_and_spdx_headers():
+    root = config.PROJECT_ROOT
+    gpl_license = root / "LICENSE"
+    music_license = root / "tracks" / "LICENSE"
+    music_notice = root / "LICENSE-MUSIC.md"
+
+    assert gpl_license.exists() and "GNU GENERAL PUBLIC LICENSE" in gpl_license.read_text(encoding="utf-8")
+    assert "Version 3" in gpl_license.read_text(encoding="utf-8")
+    assert music_license.exists() and "CC BY-SA 4.0" in music_license.read_text(encoding="utf-8")
+    assert "Music by Dustin Massop" in music_license.read_text(encoding="utf-8")
+    assert music_notice.exists() and "tracks/LICENSE" in music_notice.read_text(encoding="utf-8")
+
+    gpl_engine_files = {
+        "audio_io.py",
+        "config.py",
+        "main.py",
+        "player.py",
+        "synth.py",
+        "visualizer_bird_bath.py",
+        "visualizer_evening_bike_ride.py",
+        "tests/test_timing.py",
+        "tracks/__init__.py",
+    }
+
+    for py_path in sorted(root.rglob("*.py")):
+        rel = py_path.relative_to(root).as_posix()
+        top_lines = py_path.read_text(encoding="utf-8").splitlines()[:3]
+        if rel in gpl_engine_files:
+            assert "# SPDX-License-Identifier: GPL-3.0-or-later" in top_lines, (
+                f"Expected GPL-3.0-or-later SPDX header in {rel}"
+            )
+        elif rel.startswith("tracks/"):
+            assert "# SPDX-License-Identifier: CC-BY-SA-4.0" in top_lines, (
+                f"Expected CC-BY-SA-4.0 SPDX header in {rel}"
+            )

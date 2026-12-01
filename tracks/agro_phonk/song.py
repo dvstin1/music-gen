@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Agro Phonk: 48-bar (~82.3s) 140 BPM aggressive phonk arrangement & OGG renderer."""
 
 from __future__ import annotations

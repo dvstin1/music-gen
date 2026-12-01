@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Reusable Pygame live-looper deck: playback, track matrix, meters, and timeline."""
 
 from __future__ import annotations

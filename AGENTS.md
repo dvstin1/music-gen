@@ -39,9 +39,26 @@ behavior, **always read**:
    - Put new tracks in their own package `tracks/<new_track>/`, register them in
      `tracks/__init__.py`, and add layer colors in `player.py` (`TRACK_COLORS`).
    - Before replacing a distinctive melody in an existing track, archive it under `tracks/motifs/`.
-5. **Python Standards & Verification:**
-   - Every newly created `*.py` file must begin with `# copyright 2026 Dustin Massop, License: GPLv2`
-     (directly below any `#!/usr/bin/env python3` shebang); never change copyright years on existing files.
+5. **Split Licensing, SPDX Headers & Verification:**
+   - This repository uses **split licensing**:
+     - **Software Engine, DSP, CLI, Player, Visualizers, Tests, Track Registry & Skill**
+       (`main.py`, `synth.py`, `audio_io.py`, `config.py`, `player.py`, `visualizer_*.py`,
+       `tracks/__init__.py`, `tests/*.py`, `skills/music-gen-studio/`): **GPL-3.0-or-later**
+       (root `LICENSE`). Every new/edited Python file in this scope must start (directly below
+       any `#!/usr/bin/env python3` shebang) with:
+       ```python
+       # SPDX-License-Identifier: GPL-3.0-or-later
+       # Copyright 2026 Dustin Massop
+       ```
+     - **Musical Compositions, Motifs & Rendered Audio/Video Outputs**
+       (`tracks/<track_name>/*.py`, `tracks/motifs/*.py`, `output/*/*.ogg`, `output/*/*.mp4`):
+       **CC-BY-SA-4.0** (`tracks/LICENSE` and `LICENSE-MUSIC.md`, attribution: `Music by Dustin Massop`).
+       Every new/edited Python file in this scope must start with:
+       ```python
+       # SPDX-License-Identifier: CC-BY-SA-4.0
+       # Copyright 2026 Dustin Massop
+       ```
+   - Never change the copyright year on existing files when editing them.
    - Keep `synth.py` working both with and without SciPy (preserve NumPy fallbacks).
    - Run `pytest -v tests` and `pylint` before reporting completion, and commit changes cleanly.
 

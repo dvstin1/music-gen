@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Reusable sample-accurate 1- to 4-bar procedural loops for drift & Brazilian phonk."""
 
 from __future__ import annotations

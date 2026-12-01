@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Evening Bike Ride config: 96 BPM, 96 bars (4:00), 58% swing grid & D Minor/Dorian."""
 
 from __future__ import annotations

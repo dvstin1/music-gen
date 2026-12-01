@@ -96,11 +96,21 @@ Combine flags freely (e.g., `--render --export-video` or `--render --visualize`)
 - `tracks/motifs/` – reusable archived motifs (including `upbeat_chiptune_lead.py`).
 - `AGENTS.md` – mandatory agent guardrails and anti-drift skill synchronization rules.
 - `skills/music-gen-studio/` & `skills/music-gen-studio.zip` – portable Custom Skill package (`SKILL.md` + `references/*.md`) kept permanently synchronized with `synth.py`, `main.py`, `tracks/`, and visualizers.
+- `LICENSE`, `LICENSE-MUSIC.md`, `tracks/LICENSE` – split licensing (`GPL-3.0-or-later` for software & skill; `CC-BY-SA-4.0` for compositions, motifs, and rendered media).
 
 ## Agent Governance & Custom Skill
 
-- Read [`AGENTS.md`](AGENTS.md) before making architectural changes; it enforces `.ogg` storage, integer sample alignment, multi-track isolation, and mandatory skill updates.
+- Read [`AGENTS.md`](AGENTS.md) before making architectural changes; it enforces `.ogg` storage, integer sample alignment, multi-track isolation, split SPDX headers, and mandatory skill updates.
 - [`skills/music-gen-studio/`](skills/music-gen-studio/SKILL.md) documents every live DSP voice/effect, CLI flag, track, motif, and visualizer. Upload [`skills/music-gen-studio.zip`](skills/music-gen-studio.zip) directly to Gemini Chat (`More -> Customize -> Skills`) to keep chat-side track/prompt design synchronized with the repo.
+
+## Licensing
+
+This repository uses **split licensing**:
+
+| Scope | License | Details |
+|---|---|---|
+| **Software Engine & Skill** (`main.py`, `synth.py`, `audio_io.py`, `config.py`, `player.py`, `visualizer_*.py`, `tracks/__init__.py`, `tests/`, `skills/music-gen-studio/`) | **GPL-3.0-or-later** | See [`LICENSE`](LICENSE). Every engine `.py` file carries `# SPDX-License-Identifier: GPL-3.0-or-later`. |
+| **Music, Motifs & Rendered Media** (`tracks/<track_name>/`, `tracks/motifs/`, and exported `output/*/*.ogg` & `output/*/*.mp4`) | **CC BY-SA 4.0** | See [`LICENSE-MUSIC.md`](LICENSE-MUSIC.md) and [`tracks/LICENSE`](tracks/LICENSE). Every composition/motif `.py` file carries `# SPDX-License-Identifier: CC-BY-SA-4.0`. Attribution: `Music by Dustin Massop`. |
 
 ## Tests
 

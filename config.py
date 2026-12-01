@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Shared audio constants, pitch/scale helpers, and per-track output paths."""
 
 from __future__ import annotations

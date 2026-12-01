@@ -1,4 +1,5 @@
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
 """Agro Phonk patterns: drums, sustained Reese bass w/ cutouts, 4 melodic & hook layers."""
 
 from __future__ import annotations

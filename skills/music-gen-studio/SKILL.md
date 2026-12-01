@@ -57,7 +57,7 @@ Load these detailed references as needed before authoring code or prompts:
   - Prevent clipping on individual stems (`soft_clip(..., drive=1.1) * 0.95` if peak > `0.98`).
   - `synth.py` runs seamlessly with or without SciPy (falls back to vectorized NumPy FFT filters).
 
-### 3. Multi-Track Isolation & Motif Archiving
+### 3. Multi-Track Isolation, Motif Archiving & Split Licensing
 - **Never overwrite or mutate existing tracks** (`sunset`, `bird_bath`, `evening_bike_ride`,
   `agro_phonk`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
@@ -65,6 +65,16 @@ Load these detailed references as needed before authoring code or prompts:
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
 - Before replacing a notable melody/hook in an existing track, archive it as a reusable module
   under `tracks/motifs/` (following `tracks/motifs/upbeat_chiptune_lead.py`).
+- **Split Licensing & Mandatory SPDX Headers:**
+  - Engine, DSP, audio I/O, CLI, player, visualizers, track registry (`tracks/__init__.py`),
+    tests, and this skill are licensed under **GPL-3.0-or-later** (`LICENSE`): add
+    `# SPDX-License-Identifier: GPL-3.0-or-later` and `# Copyright 2026 Dustin Massop` at the top
+    of every new engine `.py` file (directly below any shebang).
+  - Musical compositions (`tracks/<track_name>/*.py`), archived motifs (`tracks/motifs/*.py`),
+    and rendered `.ogg`/`.mp4` media are licensed under **CC-BY-SA-4.0** (`tracks/LICENSE` /
+    `LICENSE-MUSIC.md`, attribution `Music by Dustin Massop`): add
+    `# SPDX-License-Identifier: CC-BY-SA-4.0` and `# Copyright 2026 Dustin Massop` at the top
+    of every new track or motif `.py` file.
 
 ---
 

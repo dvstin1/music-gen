@@ -1,0 +1,62 @@
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+=======================================================================
+
+Copyright (c) 2026 Dustin Massop
+
+All musical compositions, melodies, harmonic progressions, rhythmic patterns,
+archived motifs (`tracks/motifs/`), track arrangement definitions (`tracks/*/`),
+and rendered audio/video outputs (`output/*/*.ogg`, `output/*/*.mp4`) in this
+repository are licensed under the Creative Commons Attribution-ShareAlike 4.0
+International License ("CC BY-SA 4.0").
+
+License Reference
+-----------------
+- Human-readable summary: https://creativecommons.org/licenses/by-sa/4.0/
+- Full legal code:        https://creativecommons.org/licenses/by-sa/4.0/legalcode
+- SPDX identifier:        CC-BY-SA-4.0
+
+Scope Note
+----------
+The software engine, synthesizer (`synth.py`), audio I/O (`audio_io.py`),
+track registry (`tracks/__init__.py`), playback deck (`player.py`), CLI
+(`main.py`), 3D visualizers (`visualizer_*.py`), tests, and agent skill
+(`skills/music-gen-studio/`) are licensed separately under the GNU General
+Public License v3.0 or later (`GPL-3.0-or-later`; see the root `LICENSE` file).
+
+How to Give Attribution
+-----------------------
+If you share, stream, remix, sample, or adapt any musical composition, motif,
+or rendered audio/video from this repository, you must provide appropriate
+credit, link to the CC BY-SA 4.0 license, and indicate if changes were made.
+
+Recommended attribution text:
+
+    Music by Dustin Massop — licensed under CC BY-SA 4.0
+    (https://creativecommons.org/licenses/by-sa/4.0/)
+
+You may give credit in any reasonable manner (e.g., video description, audio
+metadata/tags, project README, or liner notes), but not in any way that suggests
+the licensor endorses you or your use.
+
+Summary of Terms
+----------------
+Under CC BY-SA 4.0, you are free to:
+  * Share — copy and redistribute the material in any medium or format for any
+    purpose, even commercially.
+  * Adapt — remix, transform, and build upon the material for any purpose, even
+    commercially.
+
+Under the following terms:
+  * Attribution — You must give appropriate credit ("Music by Dustin Massop"),
+    provide a link to the license, and indicate if changes were made.
+  * ShareAlike — If you remix, transform, or build upon the material, you must
+    distribute your contributions under the same license (CC BY-SA 4.0) as the
+    original.
+  * No additional restrictions — You may not apply legal terms or technological
+    measures that legally restrict others from doing anything the license
+    permits.
+
+No Warranties
+-------------
+This work is provided "as-is" without warranties of any kind. See Section 5 of
+the CC BY-SA 4.0 legal code for full disclaimer and limitation of liability.

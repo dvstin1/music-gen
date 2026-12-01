@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# copyright 2026 Dustin Massop, License: GPLv2
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Dustin Massop
 """Low-poly 3D dusk narrative visualizer & ffmpeg MP4 exporter for Evening Bike Ride."""
 
 from __future__ import annotations
