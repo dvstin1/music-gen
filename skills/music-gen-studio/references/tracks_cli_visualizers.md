@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
@@ -56,6 +56,13 @@ Entrypoint: `python3 main.py [flags]`
   3. **Block 3: Max Drive Return** (Bars 33–48, `00:54–01:22`) — Max-drive Reese bass slams back in with 8 `175–245 ms` micro-cutouts + all 4 melodic/hook layers + Chorus III (Bars 45–48).
 - **Signature Sound:** Continuous heavily saturated 808/Reese bass, bold 2-bar syncopated C# Phrygian `grunge_cowbell` hook, call-and-response `beepy_glitch` answering motifs with `+7/+12st` upward chirps, expressive octave/fifth `buzzy_porta` glides, `+4 st` / `1.260x` resampled chorus hook repeating every 16 bars, and aggressive kick/snare sidechain pumping.
 - **Visualizer:** `visualizer_skeleton.py` (reads `master.ogg` + `stem_reese_bass.ogg`).
+
+### `sunlit_cruise` — Sunlit Cruise (112 BPM Synthwave)
+- **Timing & Key:** `112 BPM` (`SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`) | `152 bars` | `325.71s` (`05:26`) | `F major_lydian` (`Fmaj9 -> Em7 -> Dm9 -> Bbmaj7` and `Fmaj9 -> G6/F -> Am7 -> Bbmaj7`)
+- **Layers (7):** `drums_synthwave`, `synth_bass`, `poly_chords`, `arp_runner`, `lead_melody`, `bell_counter`, `string_swell`
+- **Sections (8):** Sunlit Launch (1–16), Coastal Cruise (17–36), Horizon Lift (37–56), Percussion & Arp Groove (57–76), Golden Hour Bridge (77–96), Peak Daylight Chorus (97–120), Live-Looper Relay (121–136), Breezy Outro (137–152).
+- **Signature Sound:** Immediate Bar 1 upbeat synthwave launch, `synth_gated_snare()` + tight kick + driving 16th hats + syncopated shakers + melodic 80s tom fills, `bus_soft_clip()` octave bass with kick/snare sidechain ducking, 5 interweaving melodic layers (`poly_chords`, `arp_runner`, `lead_melody` with `ping_pong_delay`, `bell_counter` with `effect_dotted_delay`, `string_swell`), and heavy knob-twisting automations (`lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, `drive_ramp`, chorus shimmer).
+- **Visualizer:** None (use `--play` deck).
 
 ---
 

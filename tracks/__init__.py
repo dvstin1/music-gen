@@ -80,6 +80,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "skeleton" / "song.py",
         ),
     ),
+    "sunlit_cruise": TrackSpec(
+        name="sunlit_cruise",
+        title="Sunlit Cruise (112 BPM Synthwave)",
+        module_path="tracks.sunlit_cruise.song",
+        source_files=(
+            _TRACKS_DIR / "sunlit_cruise" / "config.py",
+            _TRACKS_DIR / "sunlit_cruise" / "patterns.py",
+            _TRACKS_DIR / "sunlit_cruise" / "song.py",
+        ),
+    ),
 }
 
 

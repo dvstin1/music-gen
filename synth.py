@@ -2009,6 +2009,88 @@ def synth_shaker(
     return (filtered * env * np.float32(0.32 * velocity)).astype(np.float32)
 
 
+def synth_gated_snare(
+    duration: float = 0.28,
+    body_hz: float = 195.0,
+    gate_ms: float = 180.0,
+    seed: int = 1984,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Classic 80s synthwave gated snare: 195 Hz body, 180 ms gated noise tail & 12-bit sheen."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Punchy 195 Hz snare shell body with crisp pitch snap + stick attack click
+    f_body = float(body_hz) * (1.0 + 0.58 * np.exp(-t / 0.011))
+    body_phase = 2.0 * np.pi * np.cumsum(f_body) / float(sample_rate)
+    body = (
+        np.sin(body_phase) * np.exp(-t / 0.052)
+        + 0.26 * np.sin(2.0 * np.pi * (float(body_hz) * 2.02) * t) * np.exp(-t / 0.022)
+    )
+    stick = np.sin(2.0 * np.pi * 1650.0 * t) * np.exp(-t / 0.0032) * 0.24
+    dry_center = ((body * 0.72 + stick) * np.minimum(1.0, t / 0.0008)).astype(np.float32)
+
+    # Bright stereo gated noise tail (180 ms burst cut cleanly at the gate threshold)
+    gate_s = max(0.03, float(gate_ms) / 1000.0)
+    gate_end = min(n, max(1, int(round(gate_s * sample_rate))))
+    gate_env = np.zeros(n, dtype=np.float32)
+    t_gate = t[:gate_end]
+    # Sustained bright burst that holds energy into the gate close, then drops cleanly to zero
+    hold_curve = np.minimum(1.0, t_gate / 0.0018) * (
+        0.48 + 0.52 * np.exp(-t_gate / max(0.045, gate_s * 0.78))
+    )
+    gate_env[:gate_end] = hold_curve.astype(np.float32)
+    close_n = min(gate_end // 3, max(4, int(0.010 * sample_rate)))
+    if close_n > 1:
+        gate_env[gate_end - close_n : gate_end] *= np.linspace(
+            1.0, 0.0, close_n, dtype=np.float32
+        )
+
+    noise_l = rng.standard_normal(n).astype(np.float32)
+    noise_r = rng.standard_normal(n).astype(np.float32)
+    tail_l = bandpass_filter(noise_l, 900.0, 11800.0, order=2, sample_rate=sample_rate)
+    tail_r = bandpass_filter(noise_r, 900.0, 11800.0, order=2, sample_rate=sample_rate)
+    air_l = highpass_filter(noise_l, 4500.0, order=2, sample_rate=sample_rate)
+    air_r = highpass_filter(noise_r, 4500.0, order=2, sample_rate=sample_rate)
+
+    # Dense early-reflection shimmer blended into the gated stereo burst
+    burst_l = (tail_l * np.float32(0.76) + air_l * np.float32(0.28)) * gate_env
+    burst_r = (tail_r * np.float32(0.76) + air_r * np.float32(0.28)) * gate_env
+    refl_l = burst_l.copy()
+    refl_r = burst_r.copy()
+    for d_ms, g_tap in ((9.0, 0.32), (21.0, 0.24), (37.0, 0.18)):
+        d_samp = int(round((d_ms / 1000.0) * sample_rate))
+        if 0 < d_samp < gate_end:
+            refl_l[d_samp:gate_end] += burst_r[: gate_end - d_samp] * np.float32(g_tap)
+            refl_r[d_samp:gate_end] += burst_l[: gate_end - d_samp] * np.float32(g_tap)
+    # Re-apply hard gate envelope so early-reflection taps also cut cleanly at gate_ms
+    refl_l *= (gate_env > 0.0).astype(np.float32)
+    refl_r *= (gate_env > 0.0).astype(np.float32)
+    if close_n > 1 and gate_end >= close_n:
+        ramp_close = np.linspace(1.0, 0.0, close_n, dtype=np.float32)
+        refl_l[gate_end - close_n : gate_end] *= ramp_close
+        refl_r[gate_end - close_n : gate_end] *= ramp_close
+
+    stereo = make_stereo_buffer(n)
+    stereo[:, 0] = dry_center + refl_l * np.float32(0.72)
+    stereo[:, 1] = dry_center + refl_r * np.float32(0.72)
+
+    # Subtle 12-bit hardware sampler sheen blended with crisp full-bandwidth top end
+    sampled = effect_12bit_sampler(stereo, bits=12, downsample=2, sample_rate=sample_rate)
+    blended = stereo * np.float32(0.60) + sampled * np.float32(0.40)
+    out = soft_clip(blended, drive=1.65) * np.float32(0.88)
+
+    # Ensure strictly clean post-gate silence tail beyond body decay
+    if gate_end < n:
+        body_tail_mask = (np.exp(-t[gate_end:] / 0.025)).astype(np.float32)
+        out[gate_end:] *= body_tail_mask[:, np.newaxis]
+    fade = min(n, int(0.008 * sample_rate))
+    if fade > 0:
+        out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, np.newaxis]
+    return out.astype(np.float32)
+
+
 def synth_sub_bass(
     freq: float,
     duration: float,

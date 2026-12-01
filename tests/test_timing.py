@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import audio_io  # noqa: E402
 import config  # noqa: E402
 import main as cli_main  # noqa: E402
+import player  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
@@ -29,6 +30,9 @@ from tracks.motifs import agro_phonk_v1_melody, upbeat_chiptune_lead  # noqa: E4
 from tracks.skeleton import config as skel_cfg  # noqa: E402
 from tracks.skeleton import patterns as skel_patterns  # noqa: E402
 from tracks.skeleton import song as skel_song  # noqa: E402
+from tracks.sunlit_cruise import config as sunlit_cfg  # noqa: E402
+from tracks.sunlit_cruise import patterns as sunlit_patterns  # noqa: E402
+from tracks.sunlit_cruise import song as sunlit_song  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
@@ -38,12 +42,19 @@ import visualizer_skeleton as skel_vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
-    assert set(available_tracks()) == {"sunset", "bird_bath", "evening_bike_ride", "skeleton"}
+    assert set(available_tracks()) == {
+        "sunset",
+        "bird_bath",
+        "evening_bike_ride",
+        "skeleton",
+        "sunlit_cruise",
+    }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
     assert get_track("bird_bath").name == "bird_bath"
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
     assert get_track("skeleton").name == "skeleton"
+    assert get_track("sunlit_cruise").name == "sunlit_cruise"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -57,6 +68,10 @@ def test_registry_and_cli_defaults():
     assert args_skel.stems is True
     assert args_skel.visualize is True
     assert args_skel.export_video is True
+    args_sunlit = cli_main.parse_args(["--track", "sunlit_cruise", "--render", "--stems"])
+    assert args_sunlit.track == "sunlit_cruise"
+    assert args_sunlit.render is True
+    assert args_sunlit.stems is True
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
@@ -425,6 +440,79 @@ def test_skeleton_structure_motifs_bass_dropout_and_visualizer():
     f_b3 = int(64.0 * skel_vis.FPS)
     assert float(fsim.fire_power[f_drop]) < float(fsim.fire_power[f_b1]) * 0.55
     assert float(fsim.fire_power[f_b3]) > float(fsim.fire_power[f_b1])
+
+
+def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
+    # Verify exact 112 BPM integer timing and ~05:26 duration
+    assert sunlit_cfg.BPM == 112
+    assert sunlit_cfg.BEATS_PER_BAR == 4
+    assert sunlit_cfg.TOTAL_BARS == 152
+    assert sunlit_cfg.SAMPLE_RATE == 44100
+    assert sunlit_cfg.SAMPLES_PER_BEAT == 23625
+    assert sunlit_cfg.SAMPLES_PER_BAR == 94500
+    assert sunlit_cfg.TOTAL_SAMPLES == 94500 * 152
+    assert math.isclose(sunlit_cfg.TOTAL_DURATION_SECONDS, 325.7143, abs_tol=1e-3)
+
+    # Verify synth_gated_snare(): punchy 195 Hz body + 180 ms gated stereo burst
+    snare = synth.synth_gated_snare(duration=0.28, body_hz=195.0, gate_ms=180.0, seed=1984)
+    assert snare.dtype == np.float32
+    assert snare.ndim == 2 and snare.shape[1] == 2
+    assert np.isfinite(snare).all()
+    gate_idx = int(round(0.180 * sunlit_cfg.SAMPLE_RATE))
+    rms_burst = float(np.sqrt(np.mean(snare[:gate_idx] ** 2)))
+    rms_post_gate = float(np.sqrt(np.mean(snare[gate_idx + 400 :] ** 2)))
+    assert rms_burst > 0.08
+    assert rms_post_gate < rms_burst * 0.15
+
+    # Verify distinct player.py TRACK_COLORS for all 7 layers
+    sunlit_colors = [player.TRACK_COLORS[name] for name in sunlit_cfg.TRACK_NAMES]
+    assert len(set(sunlit_colors)) == 7
+
+    # Verify all reusable 4-bar pattern generators
+    for clip in (
+        sunlit_patterns.drums_cruise_groove(4),
+        sunlit_patterns.drums_chorus_drive(4),
+        sunlit_patterns.drums_perc_spotlight(4),
+        sunlit_patterns.drums_bridge_perc(4),
+        sunlit_patterns.drums_bridge_build(4),
+        sunlit_patterns.sub_bass_octave(4, prog="a"),
+        sunlit_patterns.mid_bass_octave(4, prog="b", groovy=True),
+        sunlit_patterns.poly_chords_loop(4, prog="a"),
+        sunlit_patterns.arp_runner_loop(4, prog="b", mode="trade"),
+        sunlit_patterns.lead_melody_loop(4, variant="chorus_octave"),
+        sunlit_patterns.bell_counter_loop(4, prog="a", mode="answer"),
+        sunlit_patterns.string_swell_loop(4, prog="b"),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (sunlit_cfg.SAMPLES_PER_BAR * 4, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    # Verify arrangement map, 8 sections, energetic Bar 1 launch & melodic weaving
+    amap = sunlit_song.build_arrangement_map()
+    assert amap["track_name"] == "sunlit_cruise"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["duration_formatted"] == "05:26"
+    assert len(amap["bars"]) == 152
+    assert len(amap["sections"]) == 8
+    assert len(amap["knob_automations"]) >= 5
+    assert set(sunlit_song.ARRANGEMENT_GRID) == set(sunlit_cfg.TRACK_NAMES)
+
+    # Energetic launch on Bar 1 (drums, bass, poly_chords active immediately; arp enters Bar 9)
+    bar1 = amap["bars"][0]["tracks"]
+    assert bar1["drums_synthwave"]["active"] is True
+    assert bar1["synth_bass"]["active"] is True
+    assert bar1["poly_chords"]["active"] is True
+    assert bar1["arp_runner"]["active"] is False
+    assert amap["bars"][8]["tracks"]["arp_runner"]["active"] is True
+    assert amap["bars"][16]["tracks"]["arp_runner"]["active"] is False
+
+    # All 5 melodic layers never clutter simultaneously outside Peak Daylight Chorus (Bars 97-120)
+    melodic_layers = ("poly_chords", "arp_runner", "lead_melody", "bell_counter", "string_swell")
+    for b_entry in amap["bars"]:
+        active_melodic = sum(1 for m in melodic_layers if b_entry["tracks"][m]["active"])
+        if not (97 <= b_entry["bar"] <= 120):
+            assert active_melodic < 5, f"All 5 melodic layers active on non-chorus bar {b_entry['bar']}"
 
 
 def test_skill_package_in_sync():

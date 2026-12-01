@@ -71,6 +71,9 @@ All audio arrays use `np.float32` (`(N,)` mono or `(N, 2)` stereo).
 - `synth_agro_snare(duration: float = 0.22, tone_hz: float = 225.0, drive: float = 3.2, sample_rate: int = 44100) -> np.ndarray`
 - `synth_trap_hihat(duration: float = 0.055, pitch_scale: float = 1.0, open_hat: bool = False, seed: int = 1403, sample_rate: int = 44100) -> np.ndarray`
 
+### Sunlit Cruise (80s Synthwave)
+- `synth_gated_snare(duration: float = 0.28, body_hz: float = 195.0, gate_ms: float = 180.0, seed: int = 1984, sample_rate: int = 44100) -> np.ndarray` — Classic 80s synthwave stereo gated snare combining a punchy `195 Hz` body with a bright `180 ms` gated noise burst cut cleanly at the gate threshold and subtle `effect_12bit_sampler` sheen.
+
 ---
 
 ## 5. Bass Voices (`synth.py`)

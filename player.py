@@ -55,6 +55,13 @@ TRACK_COLORS = {
     "beepy_glitch": (75, 240, 220),
     "buzzy_porta": (255, 95, 195),
     "chorus_hook": (110, 235, 125),
+    # Sunlit Cruise (112 BPM cheerful F Major/Lydian synthwave; shares synth_bass above)
+    "drums_synthwave": (255, 110, 80),
+    "poly_chords": (255, 195, 70),
+    "arp_runner": (70, 225, 245),
+    "lead_melody": (255, 95, 175),
+    "bell_counter": (125, 240, 145),
+    "string_swell": (145, 175, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
