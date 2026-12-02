@@ -421,10 +421,27 @@ PERC_HAND_DRUM_LPF_HZ: float = 950.0
 PERC_KIT_SEED: int = 7201
 PERC_STREAM_RATE: float = 1.0  # Locked strictly to a single decelerating Risset stream
 
-# Repeating ~8.75s phrase window: ~6.0s active decelerating cascade + ~2.75s open silence
+# Repeating ~9.0s phrase window: ~6.0s Stream A cascade + ~3.0s gap (Stream B bridge)
 PERC_PHRASE_ACTIVE_S: float = 6.0
-PERC_PHRASE_REST_S: float = 2.75
+PERC_PHRASE_REST_S: float = 3.0
 PERC_PHRASE_PERIOD_S: float = PERC_PHRASE_ACTIVE_S + PERC_PHRASE_REST_S
+
+# Stream B bridge timing inside the ~3.0s gap:
+#   ~0.60s clean leading silence + ~1.80s Stream B bridge + ~0.60s clean trailing silence
+PERC_BRIDGE_STREAM_RATE: float = 2.0  # Adjacent 2x Risset octave stream (separate from Stream A)
+PERC_BRIDGE_LEAD_SILENCE_S: float = 0.60
+PERC_BRIDGE_TRAIL_SILENCE_S: float = 0.60
+PERC_BRIDGE_SKIP_EVERY: int = 3  # Omit Stream B bridge on every 3rd gap for macro breathing room
+
+# Sparse syncopated 8-step Stream B pattern with intentional rests on steps 1, 4, 6
+# Tuple: (step_mod_8, voice_kind, velocity, pan) — ~6-8 dB quieter than Stream A hand-drum/kick
+PERC_BRIDGE_PATTERN: dict[int, tuple[str, float, float]] = {
+    0: ("wood_click", 0.30, -0.22),
+    2: ("airy_hat", 0.22, 0.24),
+    3: ("rim_tick", 0.26, 0.16),
+    5: ("wood_click", 0.27, -0.18),
+    7: ("airy_hat", 0.20, -0.24),
+}
 
 # Single-stream exponential Risset deceleration across each 6.0s phrase:
 # rate(t) = r0 * 2^(-octaves * t / T_active) -> dt widens smoothly from ~0.14s to ~0.60s
@@ -596,6 +613,129 @@ def generate_cascade_phrase_hits(
     return hits
 
 
+@dataclass(frozen=True)
+class BridgeHit:
+    """Single delicate Stream B bridge hit placed inside the ~3.0s inter-cascade gap."""
+
+    time_s: float
+    stream_b_step: int
+    kind: str  # "wood_click", "rim_tick", or "airy_hat"
+    velocity: float
+    pan: float
+
+
+def should_play_stream_b_bridge(phrase_idx: int) -> bool:
+    """Return True if the gap after phrase_idx plays the Stream B bridge (every 3rd skipped)."""
+    return ((int(phrase_idx) + 1) % PERC_BRIDGE_SKIP_EVERY) != 0
+
+
+def generate_stream_b_bridge_hits(
+    gap_start_s: float,
+    gap_end_s: float,
+    phase_at_fn,
+    time_for_phase_fn,
+    phrase_idx: int = 0,
+) -> list[BridgeHit]:
+    """Generate a ~1.6-2.0s Stream B bridge with ~0.6s leading & trailing clean silence.
+
+    Locked strictly to Stream B (the adjacent 2x Risset octave stream) on half-beat
+    subdivisions using a sparse syncopated pattern with intentional rests. Returns an
+    empty list on every 3rd gap (macro breathing room) or if the gap is too narrow.
+    """
+    if not should_play_stream_b_bridge(phrase_idx):
+        return []
+
+    win_start = float(gap_start_s) + PERC_BRIDGE_LEAD_SILENCE_S
+    win_end = float(gap_end_s) - PERC_BRIDGE_TRAIL_SILENCE_S
+    if win_end - win_start < 0.8:
+        return []
+    # Cap bridge span cleanly around ~1.8s so it never crowds the trailing reset silence
+    win_end = min(win_end, win_start + 1.85)
+
+    # Stream B (2x) half-beat index: 1 step = 0.5 Stream B beats = 0.25 base 1x beats
+    step_scale = 2.0 * PERC_BRIDGE_STREAM_RATE  # 4 steps per base 1x beat
+    step_idx = int(math.ceil(float(phase_at_fn(win_start)) * step_scale))
+    hits: list[BridgeHit] = []
+    local_idx = 0
+
+    while True:
+        t_hit = float(time_for_phase_fn(step_idx / step_scale))
+        if t_hit > win_end:
+            break
+        if t_hit >= win_start:
+            spec = PERC_BRIDGE_PATTERN.get(local_idx % 8)
+            if spec is not None:
+                kind, vel, pan = spec
+                # Subtle organic velocity shading toward bridge edges
+                edge_u = (t_hit - win_start) / max(1e-6, win_end - win_start)
+                edge_env = 0.80 + 0.20 * math.sin(math.pi * edge_u)
+                hits.append(
+                    BridgeHit(
+                        time_s=t_hit,
+                        stream_b_step=step_idx,
+                        kind=kind,
+                        velocity=vel * edge_env,
+                        pan=pan,
+                    )
+                )
+            local_idx += 1
+        step_idx += 1
+
+    return hits
+
+
+def synth_woody_click(
+    style: str = "click",
+    pitch_hz: float = 780.0,
+    duration: float = 0.048,
+    seed: int = 7501,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a soft woody micro-click or muted rim tick for the Stream B bridge."""
+    n = max(1, int(round(duration * sample_rate)))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    if style == "rim":
+        f0 = float(np.clip(pitch_hz, 850.0, 1450.0))
+        tone = (
+            0.62 * np.sin(2.0 * np.pi * f0 * t)
+            + 0.38 * np.sin(2.0 * np.pi * (f0 * 1.62) * t) * np.exp(-t / 0.009)
+        ).astype(np.float32)
+        brush = bandpass_filter(
+            rng.standard_normal(n).astype(np.float32),
+            1200.0,
+            3400.0,
+            order=2,
+            sample_rate=sample_rate,
+        )
+        raw = tone * np.float32(0.68) + brush * np.float32(0.32)
+        att_s = 0.003
+        tau_s = 0.014
+    else:
+        f0 = float(np.clip(pitch_hz, 580.0, 1050.0))
+        f_env = f0 * (1.0 + 0.24 * np.exp(-t / 0.005))
+        phase = 2.0 * np.pi * np.cumsum(f_env) / float(sample_rate)
+        tone = (
+            0.74 * np.sin(phase)
+            + 0.26 * np.sin(2.32 * phase) * np.exp(-t / 0.007)
+        ).astype(np.float32)
+        raw = tone
+        att_s = 0.0035
+        tau_s = 0.013
+
+    att_n = max(1, min(n // 3, int(round(att_s * sample_rate))))
+    attack = np.ones(n, dtype=np.float64)
+    attack[:att_n] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
+    env = (attack * np.exp(-t / tau_s)).astype(np.float32)
+    fade_n = min(n // 4, int(round(0.008 * sample_rate)))
+    if fade_n > 1:
+        env[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+
+    shaped = bandpass_filter(raw * env, 480.0, 3200.0, order=2, sample_rate=sample_rate)
+    return (shaped * np.float32(0.48)).astype(np.float32)
+
+
 def synth_soft_low_kick(
     body_hz: float = 74.0,
     duration: float = 0.40,
@@ -733,6 +873,7 @@ def synth_soft_brushed_hat(
 __all__ = [
     "BASS_LPF_HZ",
     "BASS_PROGRESSION",
+    "BridgeHit",
     "CHORD_PROGRESSION",
     "CHORD_TRIAD_SPECS",
     "CascadeHit",
@@ -740,6 +881,11 @@ __all__ = [
     "LEAD_CALM_B",
     "LEAD_CALM_BREAKDOWN",
     "LEAD_CALM_OUTRO",
+    "PERC_BRIDGE_LEAD_SILENCE_S",
+    "PERC_BRIDGE_PATTERN",
+    "PERC_BRIDGE_SKIP_EVERY",
+    "PERC_BRIDGE_STREAM_RATE",
+    "PERC_BRIDGE_TRAIL_SILENCE_S",
     "PERC_CASCADE_OCTAVES",
     "PERC_CASCADE_START_HZ",
     "PERC_HAND_DRUM_ATTACK_S",
@@ -764,8 +910,10 @@ __all__ = [
     "cascade_time_for_step",
     "generate_cascade_phrase_hits",
     "generate_raindrop_events",
+    "generate_stream_b_bridge_hits",
     "map_raindrop_n_to_midi",
     "percussion_step_beats",
+    "should_play_stream_b_bridge",
     "synth_mild_hand_drum",
     "synth_raindrop_bell",
     "synth_soft_brushed_hat",
@@ -773,5 +921,6 @@ __all__ = [
     "synth_water_droplet_voice",
     "synth_water_tap",
     "synth_whole_note_bass",
+    "synth_woody_click",
     "risset_layer_phase_gate",
 ]

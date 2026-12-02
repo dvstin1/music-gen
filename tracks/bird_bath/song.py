@@ -70,6 +70,7 @@ from tracks.bird_bath.patterns import (
     RISSET_LPF_HZ,
     generate_cascade_phrase_hits,
     generate_raindrop_events,
+    generate_stream_b_bridge_hits,
     risset_layer_phase_gate,
     synth_mild_hand_drum,
     synth_raindrop_bell,
@@ -77,6 +78,7 @@ from tracks.bird_bath.patterns import (
     synth_soft_low_kick,
     synth_water_droplet_voice,
     synth_whole_note_bass,
+    synth_woody_click,
 )
 
 
@@ -429,12 +431,12 @@ def _render_risset_drums() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 2. Smooth Crossfaded Single-Stream Risset Cascade (Hat -> Hand -> Low Kick)
+# 2. Dual-Phase Risset Percussion: Stream A (~6s Cascade) + Stream B Bridge
 # ---------------------------------------------------------------------------
 
 
 def _render_bass_drum() -> np.ndarray:
-    """Render ~6s phase-locked soft-hat -> hand-drum -> low-kick cascades every ~8.75s."""
+    """Render Stream A (~6s hat->hand->kick cascade) & Stream B (~1.8s click/hat bridge)."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     active_sections = (
         "Bass & Glitch Lock",
@@ -447,7 +449,16 @@ def _render_bass_drum() -> np.ndarray:
     hat_acc = synth_soft_brushed_hat(duration=0.070, velocity=0.95, is_accent=True, seed=7301)
     hat_soft = synth_soft_brushed_hat(duration=0.062, velocity=0.72, is_accent=False, seed=7319)
 
-    # Anchor each ~8.75s phrase cleanly to the nearest primary 1x Risset beat
+    # Stream B delicate bridge voices (woody micro-click, muted rim tick, airy closed hat)
+    bridge_voices: dict[str, np.ndarray] = {
+        "wood_click": synth_woody_click(style="click", pitch_hz=780.0, duration=0.048, seed=7501),
+        "rim_tick": synth_woody_click(style="rim", pitch_hz=1120.0, duration=0.044, seed=7517),
+        "airy_hat": synth_soft_brushed_hat(
+            duration=0.046, velocity=0.68, is_accent=False, seed=7341
+        ),
+    }
+
+    # Anchor each ~9.0s phrase cleanly to the nearest primary 1x Risset beat
     t_cursor = 30.0
     phrase_idx = 0
     while t_cursor + PERC_PHRASE_ACTIVE_S < TOTAL_DURATION_SECONDS:
@@ -467,7 +478,7 @@ def _render_bass_drum() -> np.ndarray:
                 t_hit = t_start + hit.offset_s
                 if t_hit >= TOTAL_DURATION_SECONDS:
                     continue
-                # Strict single-stream phase lock: all blended voices share exact start_samp
+                # Strict Stream A single-stream phase lock: exact shared start_samp
                 start_samp = int(round(t_hit * SAMPLE_RATE))
 
                 if hit.w_hat > 1e-4:
@@ -514,6 +525,34 @@ def _render_bass_drum() -> np.ndarray:
                         gain=0.92 * hit.w_kick,
                         pan=0.0,
                     )
+
+            # Stream B phase-separated bridge inside the ~3.0s gap (~0.6s lead/trail silence,
+            # skipped completely on every 3rd gap and outside active sections)
+            t_next = time_for_phase(float(math.ceil(phase_at(t_start + PERC_PHRASE_PERIOD_S))))
+            gap_end = min(t_next, TOTAL_DURATION_SECONDS)
+            if (
+                gap_end - t_end >= 2.2
+                and section_at_time(t_end + 0.6).name in active_sections
+                and section_at_time(gap_end - 0.6).name in active_sections
+            ):
+                bridge_hits = generate_stream_b_bridge_hits(
+                    gap_start_s=t_end,
+                    gap_end_s=gap_end,
+                    phase_at_fn=phase_at,
+                    time_for_phase_fn=time_for_phase,
+                    phrase_idx=phrase_idx,
+                )
+                for b_hit in bridge_hits:
+                    if b_hit.time_s >= TOTAL_DURATION_SECONDS:
+                        continue
+                    mix_into(
+                        buf,
+                        bridge_voices[b_hit.kind],
+                        int(round(b_hit.time_s * SAMPLE_RATE)),
+                        gain=b_hit.velocity,
+                        pan=b_hit.pan,
+                    )
+
             phrase_idx += 1
             t_cursor = t_start + PERC_PHRASE_PERIOD_S
         else:
@@ -956,7 +995,7 @@ def render_track(
     risset_drums = _render_risset_drums()
 
     if not quiet:
-        print("  [2/6] Smooth crossfaded ~6s Risset hat->hand->kick cascade (bass_drum)...")
+        print("  [2/6] Dual-phase Risset perc: Stream A ~6s cascade + Stream B bridge (bass_drum)...")
     bass_drum = _render_bass_drum()
 
     if not quiet:

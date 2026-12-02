@@ -362,6 +362,43 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     assert cascade[-1].w_hat == 0.0 and cascade[-1].w_hand == 0.0
     assert 0.15 <= (cascade[-1].offset_s - cascade[-2].offset_s) <= 0.30
 
+    # Stream B phase-separated bridge inside ~3.0s gap (~0.6s lead/trail silence, skip every 3rd)
+    assert bath_patterns.PERC_BRIDGE_STREAM_RATE == 2.0
+    assert bath_patterns.should_play_stream_b_bridge(0) is True
+    assert bath_patterns.should_play_stream_b_bridge(1) is True
+    assert bath_patterns.should_play_stream_b_bridge(2) is False
+    assert bath_patterns.should_play_stream_b_bridge(5) is False
+
+    w_click = bath_patterns.synth_woody_click(style="click")
+    w_rim = bath_patterns.synth_woody_click(style="rim")
+    for arr in (w_click, w_rim):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all()
+        assert 0.02 < float(np.max(np.abs(arr))) < 0.65
+
+    b_hits = bath_patterns.generate_stream_b_bridge_hits(
+        gap_start_s=36.0,
+        gap_end_s=39.2,
+        phase_at_fn=bath_cfg.phase_at,
+        time_for_phase_fn=bath_cfg.time_for_phase,
+        phrase_idx=0,
+    )
+    assert 3 <= len(b_hits) <= 10
+    assert b_hits[0].time_s >= 36.0 + bath_patterns.PERC_BRIDGE_LEAD_SILENCE_S - 1e-6
+    assert b_hits[-1].time_s <= 39.2 - bath_patterns.PERC_BRIDGE_TRAIL_SILENCE_S + 1e-6
+    assert (b_hits[-1].time_s - b_hits[0].time_s) <= 1.90
+    assert max(h.velocity for h in b_hits) <= 0.35  # Quiet (~6-8 dB softer than Stream A)
+    # Every 3rd gap returns empty list (macro breathing room)
+    assert (
+        bath_patterns.generate_stream_b_bridge_hits(
+            gap_start_s=36.0,
+            gap_end_s=39.2,
+            phase_at_fn=bath_cfg.phase_at,
+            time_for_phase_fn=bath_cfg.time_for_phase,
+            phrase_idx=2,
+        )
+        == []
+    )
+
 
 def test_knob_automation_processors():
     sr = config.SAMPLE_RATE
