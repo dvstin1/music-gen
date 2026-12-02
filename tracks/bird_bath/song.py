@@ -63,6 +63,7 @@ from tracks.bird_bath.patterns import (
     LEAD_CALM_B,
     LEAD_CALM_BREAKDOWN,
     LEAD_CALM_OUTRO,
+    PERC_HAT_CASCADE_GAIN,
     PERC_KIT_SEED,
     PERC_PHRASE_ACTIVE_S,
     PERC_PHRASE_PERIOD_S,
@@ -76,7 +77,6 @@ from tracks.bird_bath.patterns import (
     synth_soft_low_kick,
     synth_water_droplet_voice,
     synth_whole_note_bass,
-    synth_wind_chime,
 )
 
 
@@ -429,12 +429,12 @@ def _render_risset_drums() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 2. Density-Mapped Single-Stream Risset Percussion Cascade (~6s on / ~2.75s rest)
+# 2. Smooth Crossfaded Single-Stream Risset Cascade (Hat -> Hand -> Low Kick)
 # ---------------------------------------------------------------------------
 
 
 def _render_bass_drum() -> np.ndarray:
-    """Render ~6s density-mapped chime->hat->tom->soft-kick cascades every ~8.75s."""
+    """Render ~6s phase-locked soft-hat -> hand-drum -> low-kick cascades every ~8.75s."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     active_sections = (
         "Bass & Glitch Lock",
@@ -442,10 +442,9 @@ def _render_bass_drum() -> np.ndarray:
         "Climax / Wistful Overdrive",
     )
 
-    chime_cache: dict[int, np.ndarray] = {}
     tom_cache: dict[int, np.ndarray] = {}
     kick_cache: dict[int, np.ndarray] = {}
-    hat_acc = synth_soft_brushed_hat(duration=0.072, velocity=1.00, is_accent=True, seed=7301)
+    hat_acc = synth_soft_brushed_hat(duration=0.070, velocity=0.95, is_accent=True, seed=7301)
     hat_soft = synth_soft_brushed_hat(duration=0.062, velocity=0.72, is_accent=False, seed=7319)
 
     # Anchor each ~8.75s phrase cleanly to the nearest primary 1x Risset beat
@@ -464,54 +463,63 @@ def _render_bass_drum() -> np.ndarray:
             phrase_hits = generate_cascade_phrase_hits(
                 phrase_idx=phrase_idx, active_s=PERC_PHRASE_ACTIVE_S
             )
-            for hit in phrase_hits:
+            for hit_i, hit in enumerate(phrase_hits):
                 t_hit = t_start + hit.offset_s
                 if t_hit >= TOTAL_DURATION_SECONDS:
                     continue
-                if hit.instrument == "chime":
-                    p_key = int(round(hit.pitch_hz))
-                    if p_key not in chime_cache:
-                        chime_cache[p_key] = synth_wind_chime(
-                            freq=hit.pitch_hz, duration=0.26, seed=7401 + p_key % 97
-                        )
-                    sample = chime_cache[p_key]
-                elif hit.instrument == "hat":
-                    sample = hat_acc if hit.velocity >= 0.30 else hat_soft
-                elif hit.instrument == "tom":
-                    p_key = int(round(hit.pitch_hz))
-                    if p_key not in tom_cache:
-                        tom_cache[p_key] = synth_mild_hand_drum(
-                            body_hz=hit.pitch_hz,
+                # Strict single-stream phase lock: all blended voices share exact start_samp
+                start_samp = int(round(t_hit * SAMPLE_RATE))
+
+                if hit.w_hat > 1e-4:
+                    hat_smp = hat_acc if hit_i % 2 == 0 else hat_soft
+                    mix_into(
+                        buf,
+                        hat_smp,
+                        start_samp,
+                        gain=PERC_HAT_CASCADE_GAIN * hit.w_hat,
+                        pan=hit.pan_hat,
+                    )
+
+                if hit.w_hand > 1e-4:
+                    t_key = int(round(hit.hand_hz))
+                    if t_key not in tom_cache:
+                        tom_cache[t_key] = synth_mild_hand_drum(
+                            body_hz=hit.hand_hz,
                             duration=0.30,
-                            attack_s=0.012,
+                            attack_s=0.011,
                             cutoff_hz=920.0,
-                            seed=PERC_KIT_SEED + p_key % 31,
+                            seed=PERC_KIT_SEED + t_key % 31,
                         )
-                    sample = tom_cache[p_key]
-                else:
-                    p_key = int(round(hit.pitch_hz))
-                    if p_key not in kick_cache:
-                        kick_cache[p_key] = synth_soft_low_kick(
-                            body_hz=hit.pitch_hz,
+                    mix_into(
+                        buf,
+                        tom_cache[t_key],
+                        start_samp,
+                        gain=0.74 * hit.w_hand,
+                        pan=hit.pan_hand,
+                    )
+
+                if hit.w_kick > 1e-4:
+                    k_key = int(round(hit.kick_hz))
+                    if k_key not in kick_cache:
+                        kick_cache[k_key] = synth_soft_low_kick(
+                            body_hz=hit.kick_hz,
                             duration=0.40,
                             attack_s=0.010,
                             cutoff_hz=260.0,
                         )
-                    sample = kick_cache[p_key]
-
-                mix_into(
-                    buf,
-                    sample,
-                    int(round(t_hit * SAMPLE_RATE)),
-                    gain=hit.velocity,
-                    pan=hit.pan,
-                )
+                    mix_into(
+                        buf,
+                        kick_cache[k_key],
+                        start_samp,
+                        gain=0.92 * hit.w_kick,
+                        pan=0.0,
+                    )
             phrase_idx += 1
             t_cursor = t_start + PERC_PHRASE_PERIOD_S
         else:
             t_cursor += 1.0
 
-    glued = soft_clip(buf, drive=1.22)
+    glued = soft_clip(buf, drive=1.20)
     return _apply_section_automation(glued, "bass_drum")
 
 
@@ -948,7 +956,7 @@ def render_track(
     risset_drums = _render_risset_drums()
 
     if not quiet:
-        print("  [2/6] Density-mapped ~6s Risset chime->hat->tom->kick cascade (bass_drum)...")
+        print("  [2/6] Smooth crossfaded ~6s Risset hat->hand->kick cascade (bass_drum)...")
     bass_drum = _render_bass_drum()
 
     if not quiet:

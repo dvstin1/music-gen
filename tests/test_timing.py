@@ -320,16 +320,15 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
         assert float(np.max(np.abs(h_arr))) > 0.02
     assert float(np.sqrt(np.mean(hat_acc**2))) > float(np.sqrt(np.mean(hat_soft**2)))
 
-    # Density-mapped single-stream Risset percussion cascade (~6s active / ~2.75s rest)
+    # Smooth continuous crossfade single-stream Risset cascade (hat -> hand-drum -> soft kick)
+    assert not hasattr(bath_patterns, "synth_wind_chime")
     assert math.isclose(bath_patterns.PERC_PHRASE_ACTIVE_S, 6.0, abs_tol=1e-6)
     assert 2.5 <= bath_patterns.PERC_PHRASE_REST_S <= 3.0
     assert 8.5 <= bath_patterns.PERC_PHRASE_PERIOD_S <= 9.0
 
-    chime = bath_patterns.synth_wind_chime(freq=3136.0, duration=0.26)
     low_kick = bath_patterns.synth_soft_low_kick(body_hz=74.0, duration=0.40, attack_s=0.010)
-    for arr in (chime, low_kick):
-        assert arr.dtype == np.float32 and np.isfinite(arr).all()
-        assert 0.05 < float(np.max(np.abs(arr))) <= 1.0
+    assert low_kick.dtype == np.float32 and np.isfinite(low_kick).all()
+    assert 0.05 < float(np.max(np.abs(low_kick))) <= 1.0
     # Soft low kick has pillowy 10 ms attack and clean low-pass body (< 280 Hz)
     pk_lk = float(np.max(np.abs(low_kick)))
     assert float(np.max(np.abs(low_kick[: int(0.002 * config.SAMPLE_RATE)]))) < pk_lk * 0.25
@@ -337,20 +336,30 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     freqs_lk = np.fft.rfftfreq(low_kick.size, d=1.0 / config.SAMPLE_RATE)
     assert float(np.mean(spec_lk[freqs_lk > 500.0] ** 2)) < float(np.mean(spec_lk[freqs_lk <= 260.0] ** 2)) * 0.01
 
+    # Verify continuous overlapping crossfade weights (w_hat, w_hand, w_kick)
+    wh0, wd0, wk0 = bath_patterns.cascade_blend_weights(0.0)
+    assert wh0 > 0.3 and wd0 == 0.0 and wk0 == 0.0
+    # Hand-drum overlaps hi-hat around u=0.35
+    wh35, wd35, wk35 = bath_patterns.cascade_blend_weights(0.35)
+    assert wh35 > 0.3 and wd35 > 0.3 and wk35 == 0.0
+    # Low kick is already clearly audible when hi-hat finishes dying off at u=0.55
+    wh55, wd55, wk55 = bath_patterns.cascade_blend_weights(0.55)
+    assert wh55 <= 1e-6 and wd55 > 0.8 and wk55 >= 0.25
+    # Tail end (u >= 0.85) is carried purely by the low kick
+    wh90, wd90, wk90 = bath_patterns.cascade_blend_weights(0.90)
+    assert wh90 == 0.0 and wd90 == 0.0 and wk90 >= 0.99
+
     cascade = bath_patterns.generate_cascade_phrase_hits(phrase_idx=0)
     assert len(cascade) >= 16
     assert cascade[0].offset_s >= 0.0 and cascade[-1].offset_s < bath_patterns.PERC_PHRASE_ACTIVE_S
-    # Decelerating spacing widens monotonically before the final double-kick hit
+    # Decelerating spacing widens monotonically on the single stream before the double-kick
     main_hits = cascade[:-1]
     for prev_h, next_h in zip(main_hits, main_hits[1:]):
         assert next_h.offset_s > prev_h.offset_s
         assert next_h.dt_s >= prev_h.dt_s - 1e-6
-    # Ordered timbre cascade: chime -> hat -> tom -> kick, ending in a double-kick
-    stage_order = {"chime": 0, "hat": 1, "tom": 2, "kick": 3}
-    stages = [stage_order[h.instrument] for h in cascade]
-    assert stages == sorted(stages)
-    assert set(stages) == {0, 1, 2, 3}
-    assert cascade[-1].instrument == "kick" and cascade[-2].instrument == "kick"
+    # Ends cleanly with a subtle double-kick
+    assert cascade[-1].w_kick > 0.5 and cascade[-2].w_kick > 0.5
+    assert cascade[-1].w_hat == 0.0 and cascade[-1].w_hand == 0.0
     assert 0.15 <= (cascade[-1].offset_s - cascade[-2].offset_s) <= 0.30
 
 

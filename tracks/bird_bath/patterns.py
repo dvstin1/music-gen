@@ -413,7 +413,7 @@ def synth_water_tap(
 
 
 # ---------------------------------------------------------------------------
-# 4. Gentle Percussion Kit & Density-Mapped Risset Deceleration Cascade
+# 4. Gentle Percussion Kit & Smooth Crossfade Risset Cascade (Hat -> Hand -> Kick)
 # ---------------------------------------------------------------------------
 
 PERC_HAND_DRUM_ATTACK_S: tuple[float, float] = (0.010, 0.014)
@@ -431,19 +431,10 @@ PERC_PHRASE_PERIOD_S: float = PERC_PHRASE_ACTIVE_S + PERC_PHRASE_REST_S
 PERC_CASCADE_START_HZ: float = 7.2
 PERC_CASCADE_OCTAVES: float = 2.2
 
-# Timbre-by-spacing thresholds (seconds between consecutive hits):
-#   dt < 0.185s        -> metallic wind-chime / high bell (~2.4-4.2 kHz)
-#   0.185 <= dt < 0.275 -> restrained brushed closed hi-hat
-#   0.275 <= dt < 0.420 -> warm soft muted hand-drum / low tom (~110-145 Hz)
-#   dt >= 0.420s       -> pillowy soft low kick (~65-85 Hz) + subtle double-kick finish
-PERC_DT_CHIME_MAX: float = 0.185
-PERC_DT_HAT_MAX: float = 0.275
-PERC_DT_TOM_MAX: float = 0.420
+# Whisper-quiet brushed hi-hat cascade ceiling (~6-9 dB softer than earlier 0.34 peak)
+PERC_HAT_CASCADE_GAIN: float = 0.14
 
-# Shimmering consonant wind-chime frequencies (~2.4-4.2 kHz)
-PERC_CHIME_FREQS_HZ: tuple[float, ...] = (2489.0, 2793.8, 3136.0, 3520.0, 3951.1)
-
-# Warm descending muted hand-drum / low tom pitches (~110-145 Hz)
+# Warm descending muted hand-drum pitches (~110-145 Hz) across mid-phrase blend
 PERC_TOM_FREQS_HZ: tuple[float, ...] = (142.0, 134.0, 126.0, 118.0, 112.0)
 
 # Restrained velocity-accent curve kept for humanized micro-feel compatibility
@@ -469,25 +460,51 @@ PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
 
 @dataclass(frozen=True)
 class CascadeHit:
-    """Single percussion hit in a 6-second density-mapped decelerating Risset phrase."""
+    """Single phase-locked percussion hit carrying smooth crossfade weights (hat, hand, kick)."""
 
     offset_s: float
     dt_s: float
-    instrument: str  # "chime", "hat", "tom", or "kick"
-    velocity: float
-    pan: float
-    pitch_hz: float
+    u: float
+    w_hat: float
+    w_hand: float
+    w_kick: float
+    hand_hz: float
+    kick_hz: float
+    pan_hat: float
+    pan_hand: float
 
 
-def classify_cascade_instrument(dt_sec: float) -> str:
-    """Select percussion timbre directly from instantaneous inter-hit spacing dt_sec."""
-    if dt_sec < PERC_DT_CHIME_MAX:
-        return "chime"
-    if dt_sec < PERC_DT_HAT_MAX:
-        return "hat"
-    if dt_sec < PERC_DT_TOM_MAX:
-        return "tom"
-    return "kick"
+def _raised_cosine_ramp(edge0: float, edge1: float, val: float) -> float:
+    """Smooth raised-cosine ramp from 0.0 (<= edge0) to 1.0 (>= edge1)."""
+    if edge1 <= edge0:
+        return 1.0 if val >= edge1 else 0.0
+    t = max(0.0, min(1.0, (float(val) - float(edge0)) / (float(edge1) - float(edge0))))
+    return 0.5 * (1.0 - math.cos(math.pi * t))
+
+
+def cascade_blend_weights(u: float) -> tuple[float, float, float]:
+    """Compute overlapping raised-cosine crossfade weights (w_hat, w_hand, w_kick) for u in [0, 1].
+
+    - Early phrase (u: 0.00 -> 0.55): quiet soft hi-hat starts gently, swells, then tapers
+      smoothly over u = 0.25 -> 0.55.
+    - Mid phrase (u: 0.20 -> 0.80): muted hand-drum fades in over u = 0.20 -> 0.45 while
+      the hi-hat is still present, peaks around u = 0.50, and tapers over u = 0.55 -> 0.80.
+    - Late phrase (u: 0.45 -> 1.00): pillowy low kick fades in early at u = 0.45 so it is
+      already clearly audible before the hi-hat finishes dying off at u = 0.55, rising to
+      1.0 to carry the final 2-3 wide beats and gentle double-kick tail.
+    """
+    uc = max(0.0, min(1.0, float(u)))
+
+    hat_in = 0.48 + 0.52 * _raised_cosine_ramp(0.00, 0.14, uc)
+    hat_out = 1.0 - _raised_cosine_ramp(0.25, 0.55, uc)
+    w_hat = hat_in * hat_out
+
+    hand_in = _raised_cosine_ramp(0.20, 0.45, uc)
+    hand_out = 1.0 - _raised_cosine_ramp(0.55, 0.80, uc)
+    w_hand = hand_in * hand_out
+
+    w_kick = _raised_cosine_ramp(0.45, 0.72, uc)
+    return (float(w_hat), float(w_hand), float(w_kick))
 
 
 def cascade_time_for_step(
@@ -511,12 +528,10 @@ def generate_cascade_phrase_hits(
     phrase_idx: int = 0,
     active_s: float = PERC_PHRASE_ACTIVE_S,
 ) -> list[CascadeHit]:
-    """Generate one ~6.0s density-mapped decelerating cascade ending in a soft double-kick.
+    """Generate one ~6.0s single-stream crossfaded cascade (hat -> hand-drum -> soft kick).
 
-    Hits decelerate continuously along a single exponential Risset curve so inter-hit
-    spacing widens monotonically from ~0.14s to ~0.60s:
-      chime (~2.4-4.2 kHz) -> brushed hat -> low tom (~110-145 Hz) -> 2-3 soft kicks
-      (~65-85 Hz) finishing cleanly with a subtle double-kick before the ~2.75s rest.
+    All three voices share exact identical single-stream timestamps scaled by continuous
+    raised-cosine blend weights (w_hat, w_hand, w_kick), ending with a gentle double-kick.
     """
     times: list[float] = []
     k = 0
@@ -531,45 +546,33 @@ def generate_cascade_phrase_hits(
         return []
 
     hits: list[CascadeHit] = []
-    chime_i = 0
-    tom_i = 0
-    kick_i = 0
+    n_toms = len(PERC_TOM_FREQS_HZ)
     for idx, t_cur in enumerate(times):
         if idx + 1 < len(times):
             dt_val = times[idx + 1] - t_cur
         else:
             dt_val = t_cur - times[idx - 1]
-        inst = classify_cascade_instrument(dt_val)
+        u = max(0.0, min(1.0, t_cur / max(1e-6, float(active_s))))
+        w_hat, w_hand, w_kick = cascade_blend_weights(u)
 
-        if inst == "chime":
-            # Soft shimmer ramp at very start of phrase
-            vel = 0.24 + 0.14 * min(1.0, idx / 4.0)
-            pan = -0.28 + 0.56 * ((chime_i % 4) / 3.0)
-            pitch = PERC_CHIME_FREQS_HZ[(chime_i + phrase_idx) % len(PERC_CHIME_FREQS_HZ)]
-            chime_i += 1
-        elif inst == "hat":
-            vel = 0.34 if idx % 2 == 0 else 0.24
-            pan = 0.18 if idx % 2 == 0 else -0.14
-            pitch = 0.0
-        elif inst == "tom":
-            vel = 0.72 + 0.04 * min(3, tom_i)
-            pan = -0.12 if tom_i % 2 == 0 else 0.12
-            pitch = PERC_TOM_FREQS_HZ[min(tom_i, len(PERC_TOM_FREQS_HZ) - 1)]
-            tom_i += 1
-        else:
-            vel = 0.88 if kick_i == 0 else 0.96
-            pan = 0.0
-            pitch = 78.0 if kick_i == 0 else 72.0
-            kick_i += 1
+        # Gentle descending hand-drum pitch across mid phrase & warm kick pitch settling
+        tom_pos = int(round(max(0.0, min(1.0, (u - 0.20) / 0.60)) * (n_toms - 1)))
+        hand_hz = PERC_TOM_FREQS_HZ[tom_pos]
+        kick_hz = 78.0 if u < 0.78 else 72.0
+        alt = 1 if (idx + phrase_idx) % 2 == 0 else -1
 
         hits.append(
             CascadeHit(
                 offset_s=t_cur,
                 dt_s=dt_val,
-                instrument=inst,
-                velocity=vel,
-                pan=pan,
-                pitch_hz=pitch,
+                u=u,
+                w_hat=w_hat,
+                w_hand=w_hand,
+                w_kick=w_kick,
+                hand_hz=hand_hz,
+                kick_hz=kick_hz,
+                pan_hat=0.14 * alt,
+                pan_hand=-0.08 * alt,
             )
         )
 
@@ -580,53 +583,17 @@ def generate_cascade_phrase_hits(
         CascadeHit(
             offset_s=double_t,
             dt_s=double_t - last_t,
-            instrument="kick",
-            velocity=0.82,
-            pan=0.0,
-            pitch_hz=68.0,
+            u=min(1.0, double_t / max(1e-6, float(active_s))),
+            w_hat=0.0,
+            w_hand=0.0,
+            w_kick=0.80,
+            hand_hz=PERC_TOM_FREQS_HZ[-1],
+            kick_hz=68.0,
+            pan_hat=0.0,
+            pan_hand=0.0,
         )
     )
     return hits
-
-
-def synth_wind_chime(
-    freq: float = 3136.0,
-    duration: float = 0.26,
-    seed: int = 7401,
-    sample_rate: int = SAMPLE_RATE,
-) -> np.ndarray:
-    """Synthesize a delicate metallic wind-chime / high bell transient (~2.4-4.2 kHz)."""
-    n = max(1, int(round(duration * sample_rate)))
-    t = np.arange(n, dtype=np.float64) / float(sample_rate)
-    rng = np.random.default_rng(seed)
-
-    f0 = float(np.clip(freq, 2350.0, 4250.0))
-    # Pure high bell fundamental + gentle metallic overtone ratios
-    partials = (
-        0.64 * np.sin(2.0 * np.pi * f0 * t)
-        + 0.24 * np.sin(2.0 * np.pi * (f0 * 1.498) * t) * np.exp(-t / 0.065)
-        + 0.12 * np.sin(2.0 * np.pi * (f0 * 2.008) * t) * np.exp(-t / 0.032)
-    )
-    air_spark = bandpass_filter(
-        rng.standard_normal(n).astype(np.float32),
-        2400.0,
-        4600.0,
-        order=2,
-        sample_rate=sample_rate,
-    ) * np.exp(-t / 0.014).astype(np.float32)
-
-    att_n = max(1, min(n // 3, int(round(0.006 * sample_rate))))
-    attack = np.ones(n, dtype=np.float64)
-    attack[:att_n] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
-    decay = 0.45 * np.exp(-t / 0.045) + 0.55 * np.exp(-t / max(0.085, duration * 0.42))
-    env = (attack * decay).astype(np.float32)
-    fade_len = min(n // 4, int(round(0.020 * sample_rate)))
-    if fade_len > 1:
-        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
-
-    raw = partials.astype(np.float32) * env + air_spark * np.float32(0.08)
-    shaped = bandpass_filter(raw, 2200.0, 4800.0, order=2, sample_rate=sample_rate)
-    return (shaped * np.float32(0.42)).astype(np.float32)
 
 
 def synth_soft_low_kick(
@@ -730,7 +697,7 @@ def synth_soft_brushed_hat(
     seed: int = 7301,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
-    """Synthesize a restrained brushed closed hi-hat / soft shaker accent."""
+    """Synthesize a whisper-quiet, warmly damped brushed closed hi-hat."""
     shaker = synth_shaker(duration=duration, velocity=1.0, seed=seed, sample_rate=sample_rate)
     hat = synth_hihat(
         duration=max(0.038, duration * 0.85),
@@ -741,23 +708,26 @@ def synth_soft_brushed_hat(
     )
     n = max(shaker.shape[0], hat.shape[0])
     mix = np.zeros(n, dtype=np.float32)
-    mix[: shaker.shape[0]] += shaker * np.float32(0.68)
-    mix[: hat.shape[0]] += hat * np.float32(0.32)
+    mix[: shaker.shape[0]] += shaker * np.float32(0.76)
+    mix[: hat.shape[0]] += hat * np.float32(0.24)
 
-    # Clean high-pass air with silky upper rolloff so accents sit gently behind the drum
-    aired = highpass_filter(mix, cutoff_hz=5200.0, order=3, sample_rate=sample_rate)
-    aired = lowpass_filter(aired, cutoff_hz=12200.0, order=2, sample_rate=sample_rate)
+    # Warm high-frequency damping (< 8.2 kHz) so rapid opening hits whisper smoothly
+    damped = highpass_filter(mix, cutoff_hz=3600.0, order=3, sample_rate=sample_rate)
+    damped = lowpass_filter(damped, cutoff_hz=8200.0, order=3, sample_rate=sample_rate)
 
-    att_ms = 2.5 if is_accent else 6.0
-    att_n = max(1, min(n // 3, int(round((att_ms / 1000.0) * sample_rate))))
+    # Soft 6-9 ms raised-cosine onset aligns cleanly with hand-drum & kick attack phase
+    att_ms = 6.0 if is_accent else 9.0
+    att_n = max(1, min(n // 2, int(round((att_ms / 1000.0) * sample_rate))))
     if att_n > 1:
-        aired[:att_n] *= np.linspace(0.0, 1.0, att_n, dtype=np.float32)
-    fade_n = min(n // 4, int(round(0.010 * sample_rate)))
+        ramp = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
+        damped[:att_n] *= ramp.astype(np.float32)
+    fade_n = min(n // 4, int(round(0.012 * sample_rate)))
     if fade_n > 1:
-        aired[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+        damped[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
 
-    gain = (0.85 if is_accent else 0.62) * float(np.clip(velocity, 0.1, 1.2))
-    return (aired * np.float32(gain)).astype(np.float32)
+    # ~6-9 dB softer overall output so brushed hats never sound sharp or loud
+    gain = (0.48 if is_accent else 0.36) * float(np.clip(velocity, 0.1, 1.2))
+    return (damped * np.float32(gain)).astype(np.float32)
 
 
 __all__ = [
@@ -772,12 +742,9 @@ __all__ = [
     "LEAD_CALM_OUTRO",
     "PERC_CASCADE_OCTAVES",
     "PERC_CASCADE_START_HZ",
-    "PERC_CHIME_FREQS_HZ",
-    "PERC_DT_CHIME_MAX",
-    "PERC_DT_HAT_MAX",
-    "PERC_DT_TOM_MAX",
     "PERC_HAND_DRUM_ATTACK_S",
     "PERC_HAND_DRUM_LPF_HZ",
+    "PERC_HAT_CASCADE_GAIN",
     "PERC_HAT_VELOCITY_ACCENTS",
     "PERC_KIT_SEED",
     "PERC_PATTERN_STEPS",
@@ -793,8 +760,8 @@ __all__ = [
     "RISSET_ATTACK_RANGE_S",
     "RISSET_LPF_HZ",
     "RaindropEvent",
+    "cascade_blend_weights",
     "cascade_time_for_step",
-    "classify_cascade_instrument",
     "generate_cascade_phrase_hits",
     "generate_raindrop_events",
     "map_raindrop_n_to_midi",
@@ -806,6 +773,5 @@ __all__ = [
     "synth_water_droplet_voice",
     "synth_water_tap",
     "synth_whole_note_bass",
-    "synth_wind_chime",
     "risset_layer_phase_gate",
 ]
