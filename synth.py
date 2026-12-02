@@ -3286,3 +3286,174 @@ def effect_speaker_flavor(
         )
 
     raise ValueError(f"Unknown speaker flavor {mode!r}; expected 'radio', 'boombox', or 'cassette'")
+
+
+# =============================================================================
+# Drum Bus Dynamics: Dual-Envelope Transient Shaper & Parallel Drum Glue
+# =============================================================================
+
+
+def _one_pole_envelope(
+    signal_1d: np.ndarray,
+    tau_s: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Causal 1-pole exponential envelope smoother (SciPy lfilter w/ vectorized FFT fallback)."""
+    x = np.asarray(signal_1d, dtype=np.float64)
+    n = x.shape[0]
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+
+    safe_tau = max(1e-5, float(tau_s))
+    alpha = math.exp(-1.0 / (safe_tau * float(sample_rate)))
+    b_gain = 1.0 - alpha
+
+    if scipy_signal is not None:
+        return scipy_signal.lfilter([b_gain], [1.0, -alpha], x)
+
+    # Pure-NumPy causal exponential kernel convolution via FFT (zero Python loops)
+    k_len = min(n, max(16, int(math.ceil(6.0 * safe_tau * float(sample_rate)))))
+    kernel = b_gain * np.power(alpha, np.arange(k_len, dtype=np.float64))
+    n_fft = 1 << int(math.ceil(math.log2(n + k_len)))
+    conv = np.fft.irfft(
+        np.fft.rfft(x, n=n_fft) * np.fft.rfft(kernel, n=n_fft),
+        n=n_fft,
+    )[:n]
+    return np.maximum(0.0, conv)
+
+
+def transient_shaper(
+    audio: np.ndarray,
+    attack_boost: float = 0.35,
+    sustain_cut: float = 0.25,
+    fast_ms: float = 3.2,
+    slow_ms: float = 38.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Dual fast/slow envelope transient shaper accentuating attack and tightening tails.
+
+    Uses stereo-linked fast and slow exponential followers so transient onsets
+    (`env_fast > env_slow`) receive crisp punch while boxy room/sustain tails
+    (`env_slow > env_fast`) are cleanly tightened without increasing peak clipping.
+    """
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0 or (abs(attack_boost) < 1e-6 and abs(sustain_cut) < 1e-6):
+        return arr.copy()
+
+    in_peak = float(np.max(np.abs(arr)))
+    if in_peak < 1e-7:
+        return arr.copy()
+
+    rect = (
+        np.max(np.abs(arr), axis=1).astype(np.float64)
+        if arr.ndim == 2
+        else np.abs(arr).astype(np.float64)
+    )
+
+    f_ms = max(0.4, float(fast_ms))
+    s_ms = max(f_ms * 2.5, float(slow_ms))
+    env_fast = _one_pole_envelope(rect, f_ms * 0.001, sample_rate=sample_rate)
+    env_slow = _one_pole_envelope(rect, s_ms * 0.001, sample_rate=sample_rate)
+
+    denom = np.maximum(env_fast, env_slow) + 1e-4
+    diff_norm = (env_fast - env_slow) / denom
+    attack_env = np.maximum(0.0, diff_norm)
+    sustain_env = np.maximum(0.0, -diff_norm)
+
+    # Smooth exponential gain curve: positive attack_boost lifts stick/beater snap;
+    # positive sustain_cut tightens decaying room tails cleanly.
+    atk_clamped = float(np.clip(attack_boost, -0.85, 1.5))
+    sus_clamped = float(np.clip(sustain_cut, -0.85, 1.5))
+    raw_gain = np.exp(atk_clamped * 1.15 * attack_env - sus_clamped * 1.45 * sustain_env)
+    gain = _one_pole_envelope(raw_gain, 0.001, sample_rate=sample_rate).astype(np.float32)
+
+    shaped = arr * (gain[:, np.newaxis] if arr.ndim == 2 else gain)
+
+    # Transparent soft peak-ceiling guard so shaping never raises peak clipping
+    ceiling = min(0.985, max(in_peak, 1e-5))
+    out_peak = float(np.max(np.abs(shaped)))
+    if out_peak > ceiling:
+        knee = ceiling * 0.86
+        head = max(1e-5, ceiling - knee)
+        abs_s = np.abs(shaped)
+        over = np.maximum(0.0, abs_s - knee)
+        limited_mag = np.where(
+            abs_s > knee,
+            knee + head * np.tanh(over / np.float32(head)),
+            abs_s,
+        )
+        shaped = np.sign(shaped) * limited_mag
+
+    return shaped.astype(np.float32)
+
+
+def parallel_drum_glue(
+    audio: np.ndarray,
+    threshold_db: float = -18.0,
+    ratio: float = 4.5,
+    wet: float = 0.32,
+    attack_ms: float = 5.0,
+    release_ms: float = 65.0,
+    knee_db: float = 6.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """'New York' parallel drum bus compression blending a punchy soft-knee wet bus."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    w = float(np.clip(wet, 0.0, 1.0))
+    if n == 0 or w <= 0.0:
+        return arr.copy()
+
+    in_peak = float(np.max(np.abs(arr)))
+    if in_peak < 1e-7:
+        return arr.copy()
+
+    rect = (
+        np.max(np.abs(arr), axis=1).astype(np.float64)
+        if arr.ndim == 2
+        else np.abs(arr).astype(np.float64)
+    )
+    e_att = _one_pole_envelope(rect, max(0.5, float(attack_ms)) * 0.001, sample_rate=sample_rate)
+    e_rel = _one_pole_envelope(rect, max(8.0, float(release_ms)) * 0.001, sample_rate=sample_rate)
+    env = _one_pole_envelope(
+        np.maximum(e_att, e_rel * 0.96),
+        max(0.5, float(attack_ms)) * 0.001,
+        sample_rate=sample_rate,
+    )
+
+    # Quadratic soft-knee gain reduction computer
+    env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+    safe_ratio = max(1.0, float(ratio))
+    slope = 1.0 - (1.0 / safe_ratio)
+    k_db = max(0.5, float(knee_db))
+    half_k = 0.5 * k_db
+    over = env_db - float(threshold_db)
+
+    gr_db = np.where(
+        over <= -half_k,
+        0.0,
+        np.where(
+            over < half_k,
+            -slope * np.square(over + half_k) / (2.0 * k_db),
+            -slope * over,
+        ),
+    )
+
+    # Automatic makeup gain so the compressed bus sits thickly beneath the dry kit
+    makeup_db = max(0.0, -float(threshold_db) * slope * 0.48)
+    comp_gain = np.power(10.0, (gr_db + makeup_db) / 20.0).astype(np.float32)
+
+    wet_raw = arr * (comp_gain[:, np.newaxis] if arr.ndim == 2 else comp_gain)
+    wet_bus = soft_clip(wet_raw, drive=1.22)
+
+    # Classic NY parallel blend: preserve dry punch while folding compressed glue underneath
+    dry_scale = np.float32(1.0 - 0.25 * w)
+    mixed = arr * dry_scale + wet_bus * np.float32(w)
+
+    # Prevent unintended peak overflow while preserving glued RMS lift
+    ceiling = min(0.985, max(in_peak * 1.04, 0.92))
+    out_peak = float(np.max(np.abs(mixed)))
+    if out_peak > ceiling:
+        mixed = (mixed * np.float32(ceiling / out_peak)).astype(np.float32)
+    return mixed.astype(np.float32)

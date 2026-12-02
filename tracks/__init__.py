@@ -143,6 +143,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "crimson_horizon" / "song.py",
         ),
     ),
+    "submerged_signal": TrackSpec(
+        name="submerged_signal",
+        title="Submerged Signal (174 BPM Liquid-Tech Drum & Bass)",
+        module_path="tracks.submerged_signal.song",
+        source_files=(
+            _TRACKS_DIR / "submerged_signal" / "config.py",
+            _TRACKS_DIR / "submerged_signal" / "patterns.py",
+            _TRACKS_DIR / "submerged_signal" / "song.py",
+        ),
+    ),
 }
 
 

@@ -21,7 +21,7 @@ Load these detailed references as needed before authoring code or prompts:
 - [Tracks, CLI, Motifs & 3D Visualizers](./references/tracks_cli_visualizers.md) — Exact CLI
   flags in `main.py`, every registered track (`sunset`, `bird_bath`, `evening_bike_ride`,
   `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`,
-  `baile_phonk_extended`, `crimson_horizon`), archived motifs, `player.py` deck controls, and
+  `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`), archived motifs, `player.py` deck controls, and
   all 3D visualizers/MP4 exporters.
 
 ---
@@ -30,7 +30,7 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`) compute exact integer
+- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
   - `sunset` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
@@ -42,6 +42,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `baile_phonk_slow` (96 BPM): `SAMPLES_PER_BEAT = 27562`, `SAMPLES_PER_BAR = 110250`, 45 bars (`112.50s`).
   - `baile_phonk_extended` (136 BPM): `SAMPLES_PER_BEAT = 19455`, `SAMPLES_PER_BAR = 77820`, 156 bars (`275.28s` / `04:35`).
   - `crimson_horizon` (128 BPM): `SAMPLES_PER_BEAT = 20671`, `SAMPLES_PER_BAR = 82684`, 128 bars (`239.99s` / `04:00`).
+  - `submerged_signal` (174 BPM): `SAMPLES_PER_BEAT = 15206`, `SAMPLES_PER_BAR = 60824`, 174 bars (`239.99s` / `04:00`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
@@ -67,7 +68,7 @@ Load these detailed references as needed before authoring code or prompts:
 ### 3. Multi-Track Isolation, Audio-Preserving Stem Edits & Split Licensing
 - **Never overwrite or mutate existing tracks** (`sunset`, `bird_bath`, `evening_bike_ride`,
   `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`,
-  `baile_phonk_extended`, `crimson_horizon`) unless the user explicitly names that track to edit.
+  `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
@@ -96,8 +97,10 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
 1. **DSP & Groovebox Layer (`synth.py`, `groovebox.py`):**
    - Reuse existing voices/effects from [dsp_and_effects.md](./references/dsp_and_effects.md)
      where they fit, and leverage `groovebox.py` primitives (`StepEvent`, `render_step_sequence`,
-     `humanize_grid`, `LockState`, `morph_states`, `apply_state_morph`, `HarmonyTrack`) for
-     humanized pockets, ratcheted fills, scene morphs, and chord-locked harmonies.
+     `humanize_grid`, `render_choke_group`, `VelocityRoundRobinVoice`, `euclidean_pattern`,
+     `eval_step_condition`, `PatternMutator`, `LockState`, `morph_states`, `apply_state_morph`,
+     `HarmonyTrack`) plus `transient_shaper` and `parallel_drum_glue` for humanized pockets,
+     choked hats/stabs, Euclidean polyrhythms, conditional fills, scene morphs, and chord-locked harmonies.
    - Keep all DSP deterministic (explicit `np.random.default_rng(seed)` seeds) and pure NumPy
      (with SciPy optional).
 2. **Track Package (`tracks/<track_name>/` + `tracks/__init__.py` + `player.py`):**

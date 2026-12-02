@@ -51,6 +51,9 @@ from tracks.skeleton import config as skel_cfg  # noqa: E402
 from tracks.skeleton import patterns as skel_patterns  # noqa: E402
 from tracks.skeleton import song as skel_song  # noqa: E402
 from tracks.skeleton import song_extended as skel_ext_song  # noqa: E402
+from tracks.submerged_signal import config as sub_cfg  # noqa: E402
+from tracks.submerged_signal import patterns as sub_patterns  # noqa: E402
+from tracks.submerged_signal import song as sub_song  # noqa: E402
 from tracks.sunlit_cruise import config as sunlit_cfg  # noqa: E402
 from tracks.sunlit_cruise import patterns as sunlit_patterns  # noqa: E402
 from tracks.sunlit_cruise import song as sunlit_song  # noqa: E402
@@ -75,6 +78,7 @@ def test_registry_and_cli_defaults():
         "baile_phonk_slow",
         "baile_phonk_extended",
         "crimson_horizon",
+        "submerged_signal",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -87,6 +91,7 @@ def test_registry_and_cli_defaults():
     assert get_track("baile_phonk_slow").name == "baile_phonk_slow"
     assert get_track("baile_phonk_extended").name == "baile_phonk_extended"
     assert get_track("crimson_horizon").name == "crimson_horizon"
+    assert get_track("submerged_signal").name == "submerged_signal"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -1424,6 +1429,7 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
         "baile_phonk_slow",
         "baile_phonk_extended",
         "crimson_horizon",
+        "submerged_signal",
         "skeleton_extended",
         "future_unregistered_track",
     ):
@@ -1513,5 +1519,217 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     assert math.isclose(a.mass * a.vx + b.mass * b.vx, p_before, rel_tol=1e-3)
     assert a.collision_glow > 0.3 and b.collision_glow > 0.3
     assert math.hypot(a.vx, a.vy) <= 240.0 + 1e-5 and math.hypot(b.vx, b.vy) <= 240.0 + 1e-5
+
+
+def test_batch2_groovebox_dsp_and_submerged_signal(monkeypatch):
+    sr = config.SAMPLE_RATE
+
+    # 1) Choke Groups (`render_choke_group`): clean truncation w/ 3-6 ms anti-click ramp
+    t_long = np.arange(sr // 2, dtype=np.float32) / float(sr)
+    long_voice = (0.7 * np.sin(2.0 * np.pi * 440.0 * t_long)).astype(np.float32)
+    short_choker = np.zeros(64, dtype=np.float32)
+    choke_at = 4000
+    choked = groovebox.render_choke_group(
+        [(0, long_voice, 1.0), (choke_at, short_choker, 1.0)],
+        total_samples=sr // 2,
+        choke_fade_ms=4.5,
+        sample_rate=sr,
+    )
+    assert choked.shape == (sr // 2, 2) and choked.dtype == np.float32 and np.isfinite(choked).all()
+    fade_n = int(round(0.0045 * sr))
+    # Signal rings strongly before choke_at, ramps down smoothly, and is strictly 0.0 after fade
+    assert float(np.sqrt(np.mean(choked[1000:3500] ** 2))) > 0.30
+    assert float(np.max(np.abs(choked[choke_at + fade_n + 4 :]))) == 0.0
+    # Smooth anti-click boundary at choke_at (no discontinuous hard step)
+    max_step = float(np.max(np.abs(np.diff(choked[choke_at - 8 : choke_at + fade_n + 8, 0]))))
+    assert max_step < 0.08
+
+    # 2) Velocity-Layered & Round-Robin Kits (`VelocityRoundRobinVoice`)
+    base_hat = sub_patterns.synth_dnb_hat(duration=0.06, is_open=False, seed=9001)
+    rr_voice = groovebox.VelocityRoundRobinVoice(
+        base_hat,
+        layers=4,
+        pitch_cents=10.0,
+        lpf_min_hz=2600.0,
+        lpf_max_hz=16000.0,
+        transient_snap=0.30,
+        seed=9010,
+    )
+    h1 = rr_voice.hit(velocity=0.85)
+    h2 = rr_voice.hit(velocity=0.85)
+    assert h1.dtype == np.float32 and h2.dtype == np.float32
+    # Repeated hits must differ (eliminating robotic machine-gun cloning)
+    min_len = min(h1.shape[0], h2.shape[0])
+    assert float(np.max(np.abs(h1[:min_len] - h2[:min_len]))) > 0.01
+    # Deterministic replay after reset()
+    rr_voice.reset()
+    h1_replay = rr_voice.hit(velocity=0.85)
+    assert np.array_equal(h1, h1_replay)
+    # Soft hits are darker (lower high-frequency energy ratio) than hard hits
+    rr_voice.reset()
+    soft_hit = rr_voice.hit(velocity=0.22)
+    rr_voice.reset()
+    hard_hit = rr_voice.hit(velocity=1.00)
+    f_s = np.fft.rfftfreq(soft_hit.size, d=1.0 / sr)
+    f_h = np.fft.rfftfreq(hard_hit.size, d=1.0 / sr)
+    sp_s = np.abs(np.fft.rfft(soft_hit)) ** 2
+    sp_h = np.abs(np.fft.rfft(hard_hit)) ** 2
+    hi_ratio_soft = float(np.sum(sp_s[f_s > 6000.0])) / max(1e-9, float(np.sum(sp_s)))
+    hi_ratio_hard = float(np.sum(sp_h[f_h > 6000.0])) / max(1e-9, float(np.sum(sp_h)))
+    assert hi_ratio_hard > hi_ratio_soft * 1.4
+
+    # 3) Transient Shaper & Parallel Drum Glue (`synth.transient_shaper`, `synth.parallel_drum_glue`)
+    t_hit = np.arange(int(0.25 * sr), dtype=np.float64) / float(sr)
+    rng = np.random.default_rng(77)
+    raw_snare = (
+        0.75 * np.sin(2.0 * np.pi * 200.0 * t_hit) * np.exp(-t_hit / 0.065)
+        + 0.25 * rng.standard_normal(t_hit.size) * np.exp(-t_hit / 0.090)
+    ).astype(np.float32)
+    drum_sig = synth.to_stereo(raw_snare)
+    in_peak = float(np.max(np.abs(drum_sig)))
+    shaped = synth.transient_shaper(drum_sig, attack_boost=0.45, sustain_cut=0.40)
+    assert shaped.shape == drum_sig.shape and shaped.dtype == np.float32 and np.isfinite(shaped).all()
+    # Attack-to-tail energy ratio increases & peak clipping is NOT raised
+    atk_n = int(0.015 * sr)
+    tail_s = int(0.055 * sr)
+    ratio_in = float(np.sqrt(np.mean(drum_sig[:atk_n] ** 2))) / max(
+        1e-6, float(np.sqrt(np.mean(drum_sig[tail_s:] ** 2)))
+    )
+    ratio_out = float(np.sqrt(np.mean(shaped[:atk_n] ** 2))) / max(
+        1e-6, float(np.sqrt(np.mean(shaped[tail_s:] ** 2)))
+    )
+    assert ratio_out > ratio_in * 1.15
+    assert float(np.max(np.abs(shaped))) <= in_peak + 1e-4
+
+    # Verify NumPy fallback (scipy_signal=None) works cleanly for transient_shaper & parallel_drum_glue
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    shaped_np = synth.transient_shaper(drum_sig, attack_boost=0.35, sustain_cut=0.25)
+    glued_np = synth.parallel_drum_glue(drum_sig, threshold_db=-18.0, ratio=4.5, wet=0.32)
+    monkeypatch.undo()
+    assert shaped_np.shape == drum_sig.shape and np.isfinite(shaped_np).all()
+    assert glued_np.shape == drum_sig.shape and np.isfinite(glued_np).all()
+
+    dry_same = synth.parallel_drum_glue(drum_sig, wet=0.0)
+    assert np.array_equal(dry_same, drum_sig)
+    glued = synth.parallel_drum_glue(drum_sig, threshold_db=-18.0, ratio=4.5, wet=0.35)
+    assert glued.shape == drum_sig.shape and glued.dtype == np.float32 and np.isfinite(glued).all()
+    assert float(np.sqrt(np.mean(glued ** 2))) > float(np.sqrt(np.mean(drum_sig ** 2))) * 1.05
+    assert float(np.max(np.abs(glued))) <= 0.99
+
+    # 4) Euclidean Rhythm Generator (`euclidean_pattern`)
+    assert groovebox.euclidean_pattern(3, 8) == [0, 3, 6]
+    assert groovebox.euclidean_pattern(5, 16) == [0, 3, 6, 9, 12]
+    assert groovebox.euclidean_pattern(7, 16) == [0, 3, 5, 7, 10, 12, 14]
+    assert groovebox.euclidean_pattern(3, 8, rotation=1) == [1, 4, 7]
+    euc_events = groovebox.euclidean_pattern(5, 16, note_or_fn=base_hat, velocity=0.7)
+    assert len(euc_events) == 5 and all(isinstance(e, groovebox.StepEvent) for e in euc_events)
+
+    # 5) Conditional Triggers & Pattern Mutation Engine (`eval_step_condition`, `PatternMutator`)
+    assert groovebox.eval_step_condition("1:2", 0) is True
+    assert groovebox.eval_step_condition("1:2", 1) is False
+    assert groovebox.eval_step_condition("2:2", 1) is True
+    assert groovebox.eval_step_condition("4:4", 3) is True
+    assert groovebox.eval_step_condition("4:4", 2) is False
+    assert groovebox.eval_step_condition("fill", 3, is_fill=True) is True
+    assert groovebox.eval_step_condition("not_fill", 3, is_fill=True) is False
+
+    mut = groovebox.PatternMutator(steps_per_bar=16, harmony=sub_cfg.HARMONY_TRACK, seed=4040)
+    riff_2bar = [
+        groovebox.StepEvent(0, 50, velocity=1.0),
+        groovebox.StepEvent(4, 53, velocity=0.9),
+        groovebox.StepEvent(10, 57, velocity=0.95),
+        groovebox.StepEvent(16 + 0, 50, velocity=1.0),
+        groovebox.StepEvent(16 + 12, 55, velocity=0.9, condition="not_fill"),
+        groovebox.StepEvent(16 + 14, 57, velocity=1.0, condition="fill"),
+    ]
+    inv = mut.invert_tail(riff_2bar, tail_steps=6, bar_number=4)
+    scat = mut.octave_scatter(riff_2bar, prob=1.0, shifts=(12,), bar_number=4)
+    sync = mut.syncopate_shift(riff_2bar, shift_steps=-1, min_step=2)
+    assert len(inv) == len(riff_2bar)
+    assert all(e.note_or_fn >= 62 for e in scat)
+    assert any(e.step == 3 for e in sync)  # step 4 shifted to 3
+    evolved = mut.evolve_pattern(
+        riff_2bar, total_bars=4, fill_every=4, mutations=("syncopate_shift", "invert_tail")
+    )
+    assert len(evolved) >= 10
+    # Bar 2 (index 1, non-fill) vs Bar 4 (index 3, fill) evolve differently (steps & pitches)
+    bar1_pairs = [(e.step, e.note_or_fn) for e in evolved if 0 <= e.step < 16]
+    bar3_pairs = [(e.step - 32, e.note_or_fn) for e in evolved if 32 <= e.step < 48]
+    bar2_pairs = [(e.step - 16, e.note_or_fn) for e in evolved if 16 <= e.step < 32]
+    bar4_pairs = [(e.step - 48, e.note_or_fn) for e in evolved if 48 <= e.step < 64]
+    assert bar1_pairs != bar3_pairs
+    assert bar2_pairs != bar4_pairs
+
+    # 6) Submerged Signal (174 BPM Liquid-Tech DnB): exact timing, harmony, clips & map
+    assert sub_cfg.BPM == 174
+    assert sub_cfg.TOTAL_BARS == 174
+    assert sub_cfg.SAMPLES_PER_BEAT == 15206
+    assert sub_cfg.SAMPLES_PER_BAR == 60824
+    assert sub_cfg.TOTAL_SAMPLES == 60824 * 174
+    assert 239.95 <= sub_cfg.TOTAL_DURATION_SECONDS <= 240.05
+
+    # Harmony progression: Dm9 -> Bbmaj7 -> Gm9 -> Am7 (2 bars per chord)
+    assert sub_cfg.HARMONY_TRACK.chord_at(1).name == "Dm9"
+    assert sub_cfg.HARMONY_TRACK.chord_at(3).name == "Bbmaj7"
+    assert sub_cfg.HARMONY_TRACK.chord_at(5).name == "Gm9"
+    assert sub_cfg.HARMONY_TRACK.chord_at(7).name == "Am7"
+
+    # Distinct player.py TRACK_COLORS for all 7 layers
+    sub_colors = [player.TRACK_COLORS[name] for name in sub_cfg.TRACK_NAMES]
+    assert len(set(sub_colors)) == 7
+
+    for clip, bars in (
+        (sub_patterns.drums_intro_hats_loop(4), 4),
+        (sub_patterns.drums_dnb_twostep_loop(4, neuro=False), 4),
+        (sub_patterns.drums_dnb_twostep_loop(4, neuro=True), 4),
+        (sub_patterns.drums_tension_roll_8bars(), 8),
+        (sub_patterns.perc_breaks_loop(4, mode="drop1"), 4),
+        (sub_patterns.perc_breaks_loop(4, mode="breakdown"), 4),
+        (sub_patterns.perc_breaks_loop(4, mode="drop2"), 4),
+        (sub_patterns.sub_bass_loop(4, style="rolling"), 4),
+        (sub_patterns.sub_bass_fakeout_swell_2bars(), 2),
+        (sub_patterns.neuro_bass_loop(4, mutated=False), 4),
+        (sub_patterns.neuro_bass_loop(4, mutated=True, start_bar_global=113), 4),
+        (sub_patterns.atmo_pads_loop(4, lush=True), 4),
+        (sub_patterns.dub_stabs_loop(4, start_bar_global=1), 4),
+        (sub_patterns.dub_stabs_fakeout_2bars(), 2),
+        (sub_patterns.liquid_arp_loop(4, start_bar_global=81, airy=True), 4),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (sub_cfg.SAMPLES_PER_BAR * bars, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    # Sub-bass must be strictly mono (< 105 Hz)
+    sub_clip = sub_patterns.sub_bass_loop(4)
+    assert np.allclose(sub_clip[:, 0], sub_clip[:, 1], atol=1e-6)
+
+    smap = sub_song.build_arrangement_map()
+    assert smap["track_name"] == "submerged_signal"
+    assert smap["audio_file"] == "master.ogg"
+    assert smap["bpm"] == 174
+    assert smap["total_bars"] == 174
+    assert smap["duration_formatted"] == "04:00"
+    assert len(smap["bars"]) == 174
+    assert len(smap["sections"]) == 6
+    assert len(smap["lock_states"]) >= 6
+    assert len(smap["perform_fx"]) >= 5
+    assert set(sub_song.ARRANGEMENT_GRID) == set(sub_cfg.TRACK_NAMES)
+    # Bars 31-32 fakeout cutout: isolated dub_stabs + sub_bass swell, no neuro_bass/perc_breaks
+    for b_num in (31, 32):
+        tr = smap["bars"][b_num - 1]["tracks"]
+        assert tr["dub_stabs"]["clip"] == "dub_fakeout"
+        assert tr["sub_bass"]["clip"] == "sub_fakeout_swell"
+        assert tr["neuro_bass"]["active"] is False
+        assert tr["perc_breaks"]["active"] is False
+    # Bars 81-112 Submerged Breakdown: drums_dnb, sub_bass, neuro_bass stripped
+    for b_num in (81, 96, 112):
+        tr = smap["bars"][b_num - 1]["tracks"]
+        assert tr["drums_dnb"]["active"] is False
+        assert tr["sub_bass"]["active"] is False
+        assert tr["neuro_bass"]["active"] is False
+        assert tr["atmo_pads"]["active"] is True
+        assert tr["liquid_arp"]["active"] is True
+
 
 

@@ -92,6 +92,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "string_anthem": (110, 185, 255),
     "lead_brass_hook": (255, 215, 75),
     "arp_pulse": (65, 235, 195),
+    # Submerged Signal (174 BPM Liquid-Tech Drum & Bass; shares sub_bass above)
+    "drums_dnb": (255, 78, 105),
+    "perc_breaks": (255, 182, 68),
+    "neuro_bass": (215, 72, 245),
+    "atmo_pads": (72, 168, 255),
+    "dub_stabs": (64, 232, 198),
+    "liquid_arp": (135, 242, 148),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

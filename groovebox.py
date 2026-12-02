@@ -16,10 +16,14 @@ from synth import (
     effect_speaker_flavor,
     effect_tape_stop,
     highpass_sweep,
+    lowpass_filter,
     lowpass_sweep,
     make_stereo_buffer,
     mix_into,
+    parallel_drum_glue,
+    soft_clip,
     stereo_reverb_swell,
+    transient_shaper,
 )
 
 # 16th-note MPC-style pocket velocity accent template (strong beats 1/3, snappy 2/4, soft ghosts)
@@ -70,7 +74,7 @@ _PITCH_CLASS_MAP: dict[str, int] = {
 
 @dataclass(frozen=True)
 class StepEvent:
-    """Single 16th-note groovebox trigger with probability, ratcheting & stereo pan."""
+    """Single 16th-note groovebox trigger with probability, ratcheting, condition & pan."""
 
     step: int
     note_or_fn: Any
@@ -79,6 +83,7 @@ class StepEvent:
     ratchet: int = 1
     pan: float = 0.0
     duration_steps: float = 1.0
+    condition: Optional[str] = None
 
 
 def humanize_grid(
@@ -182,7 +187,7 @@ def _resolve_event_audio(
     )
 
 
-def render_step_sequence(
+def render_step_sequence(  # pylint: disable=too-many-arguments,too-many-locals
     events: Sequence[StepEvent],
     samples_per_bar: int,
     bars: int = 1,
@@ -192,10 +197,12 @@ def render_step_sequence(
     jitter_ms: float = 0.0,
     velocity_accents: Optional[Sequence[float]] = None,
     voice_fn: Optional[Callable[[Any, float, float], np.ndarray]] = None,
+    fill_bars: Optional[Sequence[int]] = None,
+    bar_offset: int = 0,
     seed: int = 1001,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
-    """Render a sequence of StepEvents with probability, ratcheting, swing & humanization."""
+    """Render a sequence of StepEvents with conditions, probability, ratcheting & swing."""
     total_samples = max(0, int(samples_per_bar) * max(1, int(bars)))
     buf = make_stereo_buffer(total_samples)
     if not events or total_samples == 0:
@@ -203,6 +210,7 @@ def render_step_sequence(
 
     rng = np.random.default_rng(seed)
     step_samples = max(1, samples_per_bar // steps_per_bar)
+    fill_set = set(fill_bars) if fill_bars is not None else set()
 
     # Expand pattern events across all bars if events live within 1 bar; otherwise use absolute step
     max_step = max(ev.step for ev in events)
@@ -212,7 +220,15 @@ def render_step_sequence(
         for ev in events:
             abs_step = rep * steps_per_bar + ev.step
             if abs_step < bars * steps_per_bar:
+                bar_idx = (abs_step // steps_per_bar) + int(bar_offset)
+                if ev.condition is not None and not eval_step_condition(
+                    ev.condition, bar_idx, is_fill=(bar_idx in fill_set)
+                ):
+                    continue
                 expanded.append((abs_step, ev))
+
+    if not expanded:
+        return buf
 
     humanized = humanize_grid(
         [st for st, _ in expanded],
@@ -498,17 +514,639 @@ class HarmonyTrack:
         return self.snap_to_harmony(int(midi_note) + int(semitones), bar=bar, mode=mode)
 
 
+# ---------------------------------------------------------------------------
+# 6. Choke Groups / Mutual-Exclusion Voice Allocation (`render_choke_group`)
+# ---------------------------------------------------------------------------
+
+
+def render_choke_group(
+    events: Sequence[tuple[int, np.ndarray, float] | tuple[int, np.ndarray, float, float]],
+    total_samples: int,
+    choke_fade_ms: float = 4.5,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Render mutually exclusive choke-group hits with smooth anti-click crossfades.
+
+    Each event is `(start_sample, audio_array, gain)` or `(start_sample, audio_array, gain, pan)`.
+    Whenever a new hit triggers while a previous voice is still ringing, the previous voice is
+    cleanly truncated with a smooth cosine ramp of `choke_fade_ms` (default 4.5 ms, 3-6 ms range).
+    """
+    n_tot = max(0, int(total_samples))
+    buf = make_stereo_buffer(n_tot)
+    if not events or n_tot == 0:
+        return buf
+
+    fade_ms = float(np.clip(choke_fade_ms, 1.0, 20.0))
+    fade_n = max(2, int(round(fade_ms * 0.001 * float(sample_rate))))
+
+    # Stable sort by integer start_sample so same-sample events keep caller order
+    normalized: list[tuple[int, np.ndarray, float, float]] = []
+    for ev in events:
+        if len(ev) == 3:
+            st, arr, gain = ev
+            pan = 0.0
+        elif len(ev) == 4:
+            st, arr, gain, pan = ev
+        else:
+            raise ValueError(
+                "Choke group event must be (start_sample, audio, gain[, pan])"
+            )
+        normalized.append((int(st), np.asarray(arr, dtype=np.float32), float(gain), float(pan)))
+    normalized.sort(key=lambda item: item[0])
+
+    num_events = len(normalized)
+    for idx, (start_i, audio_i, gain_i, pan_i) in enumerate(normalized):
+        voice_len = audio_i.shape[0]
+        if voice_len == 0 or gain_i == 0.0 or start_i >= n_tot:
+            continue
+
+        if idx + 1 < num_events:
+            next_start = normalized[idx + 1][0]
+            if next_start <= start_i:
+                # Immediately superseded by a simultaneous later event in the same choke group
+                continue
+            gap = next_start - start_i
+            if gap < voice_len:
+                cut_len = min(voice_len, gap + fade_n)
+                trimmed = audio_i[:cut_len].copy()
+                f_len = cut_len - gap
+                if f_len >= 2:
+                    ramp = (
+                        0.5
+                        * (1.0 + np.cos(np.linspace(0.0, np.pi, f_len, dtype=np.float32)))
+                    )
+                    if trimmed.ndim == 2:
+                        trimmed[gap:cut_len] *= ramp[:, np.newaxis]
+                    else:
+                        trimmed[gap:cut_len] *= ramp
+                elif f_len == 1:
+                    trimmed[gap] = 0.0
+                mix_into(buf, trimmed, start_i, gain=gain_i, pan=pan_i)
+                continue
+
+        mix_into(buf, audio_i, start_i, gain=gain_i, pan=pan_i)
+
+    return buf
+
+
+# ---------------------------------------------------------------------------
+# 7. Velocity-Layered & Round-Robin Sample Kits (`VelocityRoundRobinVoice`)
+# ---------------------------------------------------------------------------
+
+
+def _pitch_shift_resample(audio: np.ndarray, cents: float) -> np.ndarray:
+    """Resample mono or stereo audio by subtle micro-cents using linear interpolation."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n < 4 or abs(cents) < 1e-4:
+        return arr.copy()
+
+    rate = 2.0 ** (float(cents) / 1200.0)
+    out_len = max(4, int(round(n / rate)))
+    positions = np.linspace(0.0, float(n - 1), out_len, dtype=np.float64)
+    src_idx = np.arange(n, dtype=np.float64)
+
+    if arr.ndim == 1:
+        shifted = np.interp(positions, src_idx, arr.astype(np.float64)).astype(np.float32)
+    else:
+        shifted = np.empty((out_len, arr.shape[1]), dtype=np.float32)
+        for ch in range(arr.shape[1]):
+            shifted[:, ch] = np.interp(
+                positions, src_idx, arr[:, ch].astype(np.float64)
+            ).astype(np.float32)
+    return shifted
+
+
+class VelocityRoundRobinVoice:  # pylint: disable=too-many-instance-attributes
+    """Deterministic round-robin & velocity-layered sample/synth wrapper.
+
+    Eliminates robotic 'machine-gun' repeats on fast hi-hat shuffles and ghost snares by
+    cycling through subtle pitch micro-drift (+/- pitch_cents), velocity-coupled low-pass
+    brightness (soft hits darker, hard hits brighter), and velocity-scaled transient snap.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        source: np.ndarray | Callable[..., np.ndarray],
+        *,
+        layers: int = 4,
+        pitch_cents: float = 10.0,
+        lpf_min_hz: float = 2400.0,
+        lpf_max_hz: float = 16500.0,
+        transient_snap: float = 0.25,
+        scale_amplitude: bool = False,
+        seed: int = 3001,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.source = source
+        self.layers = max(2, int(layers))
+        self.pitch_cents = float(np.clip(pitch_cents, 0.0, 50.0))
+        self.lpf_min_hz = max(120.0, float(lpf_min_hz))
+        self.lpf_max_hz = max(self.lpf_min_hz + 200.0, float(lpf_max_hz))
+        self.transient_snap = float(np.clip(transient_snap, 0.0, 1.0))
+        self.scale_amplitude = bool(scale_amplitude)
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+        rng = np.random.default_rng(self.seed)
+        # Spread round-robin cents evenly across [-pitch_cents, +pitch_cents] and shuffle
+        spread = np.linspace(-self.pitch_cents, self.pitch_cents, self.layers, dtype=np.float64)
+        jitter = rng.uniform(-0.18 * self.pitch_cents, 0.18 * self.pitch_cents, size=self.layers)
+        cents_pool = np.clip(spread + jitter, -self.pitch_cents, self.pitch_cents)
+        perm = rng.permutation(self.layers)
+        self._slot_cents: tuple[float, ...] = tuple(float(cents_pool[i]) for i in perm)
+        self._slot_gains: tuple[float, ...] = tuple(
+            float(1.0 + rng.uniform(-0.035, 0.035)) for _ in range(self.layers)
+        )
+        self._counter: int = 0
+        self._static_cache: dict[tuple[int, int, bool], np.ndarray] = {}
+
+    def reset(self) -> None:
+        """Reset round-robin cycle counter to slot 0."""
+        self._counter = 0
+
+    def _resolve_base(self, duration_s: Optional[float], velocity: float) -> np.ndarray:
+        if isinstance(self.source, np.ndarray):
+            return self.source
+        if callable(self.source):
+            if duration_s is not None:
+                try:
+                    return np.asarray(self.source(duration_s, velocity), dtype=np.float32)
+                except TypeError:
+                    pass
+            try:
+                return np.asarray(self.source(velocity), dtype=np.float32)
+            except TypeError:
+                return np.asarray(self.source(), dtype=np.float32)
+        raise TypeError("VelocityRoundRobinVoice source must be an ndarray or callable")
+
+    def hit(
+        self,
+        velocity: float = 1.0,
+        duration_s: Optional[float] = None,
+        *,
+        scale_amplitude: Optional[bool] = None,
+    ) -> np.ndarray:
+        """Render the next round-robin hit shaped by velocity brightness & transient snap."""
+        slot = self._counter % self.layers
+        self._counter += 1
+
+        vel = float(np.clip(velocity, 0.05, 1.35))
+        apply_amp = self.scale_amplitude if scale_amplitude is None else bool(scale_amplitude)
+
+        is_static = isinstance(self.source, np.ndarray)
+        vel_bucket = int(round(vel * 40.0))
+        cache_key = (slot, vel_bucket, apply_amp)
+        if is_static and cache_key in self._static_cache:
+            return self._static_cache[cache_key]
+
+        base = self._resolve_base(duration_s, vel)
+        if base.shape[0] == 0:
+            return base.copy()
+
+        # 1) Subtle round-robin pitch micro-drift (+/- pitch_cents)
+        shifted = _pitch_shift_resample(base, self._slot_cents[slot])
+
+        # 2) Velocity-coupled low-pass brightness (soft hits darker, hard hits bright)
+        v_norm = float(np.clip((vel - 0.15) / 0.85, 0.0, 1.0))
+        cutoff = self.lpf_min_hz * ((self.lpf_max_hz / self.lpf_min_hz) ** v_norm)
+        if cutoff < float(self.sample_rate) * 0.44:
+            shaped = lowpass_filter(shifted, cutoff_hz=cutoff, order=2, sample_rate=self.sample_rate)
+        else:
+            shaped = shifted
+
+        # 3) Velocity-coupled transient snap (crisp on hard hits, gentle soft-stick on ghosts)
+        n = shaped.shape[0]
+        t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+        if v_norm > 0.50 and self.transient_snap > 0.0:
+            snap_amt = (v_norm - 0.50) * 2.0 * self.transient_snap
+            env_mod = (1.0 + snap_amt * np.exp(-t / 0.0045)).astype(np.float32)
+            shaped = shaped * (env_mod[:, np.newaxis] if shaped.ndim == 2 else env_mod)
+            shaped = soft_clip(shaped, drive=1.0 + 0.18 * snap_amt)
+        elif v_norm < 0.45:
+            soft_att = 0.001 + (0.45 - v_norm) * 0.0045
+            env_mod = np.minimum(1.0, t / soft_att).astype(np.float32)
+            shaped = shaped * (env_mod[:, np.newaxis] if shaped.ndim == 2 else env_mod)
+
+        gain_scale = self._slot_gains[slot] * (vel if apply_amp else 1.0)
+        out = (shaped * np.float32(gain_scale)).astype(np.float32)
+        if is_static:
+            self._static_cache[cache_key] = out
+        return out
+
+    def __call__(
+        self,
+        duration_s: Optional[float] = None,
+        velocity: float = 1.0,
+    ) -> np.ndarray:
+        """StepEvent-compatible callable signature `(duration_s, velocity) -> np.ndarray`."""
+        return self.hit(velocity=velocity, duration_s=duration_s)
+
+
+# ---------------------------------------------------------------------------
+# 8. Euclidean Rhythm & Polyrhythmic Generator (`euclidean_pattern`)
+# ---------------------------------------------------------------------------
+
+
+def _bjorklund_bits(pulses: int, steps: int) -> list[int]:
+    """Compute a maximally-even binary pulse pattern via Bjorklund's algorithm."""
+    if steps <= 0 or pulses <= 0:
+        return [0] * max(0, steps)
+    if pulses >= steps:
+        return [1] * steps
+
+    groups: list[list[int]] = [[1] for _ in range(pulses)]
+    remainder: list[list[int]] = [[0] for _ in range(steps - pulses)]
+
+    while len(remainder) > 1:
+        pair_count = min(len(groups), len(remainder))
+        new_groups = [groups[i] + remainder[i] for i in range(pair_count)]
+        new_rem = groups[pair_count:] + remainder[pair_count:]
+        groups = new_groups
+        remainder = new_rem
+
+    flat: list[int] = []
+    for chunk in groups + remainder:
+        flat.extend(chunk)
+    return flat
+
+
+def euclidean_pattern(  # pylint: disable=too-many-arguments
+    pulses: int,
+    steps: int = 16,
+    rotation: int = 0,
+    *,
+    note_or_fn: Any = None,
+    velocity: float = 1.0,
+    accent_first: float = 1.0,
+    prob: float = 1.0,
+    ratchet: int = 1,
+    pan: float = 0.0,
+    duration_steps: float = 1.0,
+    condition: Optional[str] = None,
+) -> list[int] | list[StepEvent]:
+    """Generate Bjorklund Euclidean step indices or StepEvent lists for polyrhythms.
+
+    Examples: `euclidean_pattern(3, 8)` -> `[0, 3, 6]`, `euclidean_pattern(5, 16)` ->
+    `[0, 3, 6, 9, 12]`, `euclidean_pattern(7, 16)` -> `[0, 3, 5, 7, 10, 12, 14]`.
+    """
+    n_steps = max(0, int(steps))
+    n_pulses = max(0, min(n_steps, int(pulses)))
+    if n_steps == 0 or n_pulses == 0:
+        return []
+
+    bits = _bjorklund_bits(n_pulses, n_steps)
+    rot = int(rotation) % n_steps
+    indices = sorted((idx + rot) % n_steps for idx, b in enumerate(bits) if b == 1)
+
+    if note_or_fn is None:
+        return indices
+
+    return [
+        StepEvent(
+            step=st,
+            note_or_fn=note_or_fn,
+            velocity=float(velocity * (accent_first if i == 0 else 1.0)),
+            prob=prob,
+            ratchet=ratchet,
+            pan=pan,
+            duration_steps=duration_steps,
+            condition=condition,
+        )
+        for i, st in enumerate(indices)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 9. Conditional Triggers & Pattern Mutation Engine (`eval_step_condition`, `PatternMutator`)
+# ---------------------------------------------------------------------------
+
+
+def eval_step_condition(
+    condition: Optional[str],
+    bar_index: int,
+    is_fill: bool = False,
+) -> bool:
+    """Evaluate Elektron/Maschine-style bar trigger conditions on a 0-based bar_index.
+
+    Supported conditions:
+    - `None`, `""`, `"always"`: always True
+    - `"fill"` / `"not_fill"` / `"!fill"`: fill-bar gating
+    - `"A:B"` (1 <= A <= B, e.g. `"1:2"`, `"2:2"`, `"4:4"`): True when `(bar_index % B) == A - 1`
+    - `"!A:B"`: negated cycle condition
+    """
+    if condition is None:
+        return True
+    cond = condition.strip().lower()
+    if cond in ("", "always"):
+        return True
+    if cond == "fill":
+        return bool(is_fill)
+    if cond in ("not_fill", "!fill"):
+        return not bool(is_fill)
+
+    negated = cond.startswith("!")
+    body = cond[1:] if negated else cond
+    if ":" in body:
+        parts = body.split(":")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            a_val = int(parts[0])
+            b_val = int(parts[1])
+            if 1 <= a_val <= b_val:
+                matched = (int(bar_index) % b_val) == (a_val - 1)
+                return (not matched) if negated else matched
+
+    raise ValueError(
+        f"Invalid step condition {condition!r}; expected 'A:B', '!A:B', 'fill', or 'not_fill'"
+    )
+
+
+class PatternMutator:
+    """Deterministic motif mutation engine turning 1-2 bar riffs into evolving phrases."""
+
+    def __init__(
+        self,
+        *,
+        steps_per_bar: int = 16,
+        harmony: Optional[HarmonyTrack] = None,
+        seed: int = 4001,
+    ) -> None:
+        self.steps_per_bar = max(1, int(steps_per_bar))
+        self.harmony = harmony
+        self.seed = int(seed)
+
+    def _infer_pattern_steps(
+        self,
+        events: Sequence[StepEvent],
+        pattern_steps: Optional[int],
+    ) -> int:
+        if pattern_steps is not None:
+            return max(self.steps_per_bar, int(pattern_steps))
+        if not events:
+            return self.steps_per_bar
+        max_st = max(ev.step for ev in events)
+        bars = (max_st // self.steps_per_bar) + 1
+        return bars * self.steps_per_bar
+
+    def invert_tail(
+        self,
+        events: Sequence[StepEvent],
+        *,
+        tail_steps: int = 4,
+        pattern_steps: Optional[int] = None,
+        bar_number: Optional[int] = None,
+    ) -> list[StepEvent]:
+        """Invert melodic contour and mirror rhythm in the final `tail_steps` of a pattern."""
+        if not events:
+            return []
+        total_st = self._infer_pattern_steps(events, pattern_steps)
+        t_len = max(2, min(total_st, int(tail_steps)))
+        tail_start = total_st - t_len
+
+        midi_notes = [ev.note_or_fn for ev in events if isinstance(ev.note_or_fn, int)]
+        pivot = int(round(float(np.median(midi_notes)))) if midi_notes else None
+
+        mutated: list[StepEvent] = []
+        for ev in events:
+            if ev.step < tail_start:
+                mutated.append(ev)
+                continue
+
+            offset = ev.step - tail_start
+            mirrored_step = tail_start + (t_len - 1 - offset)
+            payload = ev.note_or_fn
+            new_ratchet = ev.ratchet
+            new_vel = ev.velocity
+
+            if isinstance(payload, int) and pivot is not None:
+                inv_note = int(np.clip(2 * pivot - payload, 24, 96))
+                if self.harmony is not None and bar_number is not None:
+                    inv_note = self.harmony.snap_to_harmony(
+                        inv_note, bar=bar_number, mode="chord_or_scale"
+                    )
+                payload = inv_note
+            else:
+                # For percussion tails, lift energy & add crisp turnaround ratchet on last 2 steps
+                new_vel = min(1.12, ev.velocity * 1.08)
+                if mirrored_step >= total_st - 2 and ev.ratchet == 1:
+                    new_ratchet = 2
+
+            mutated.append(
+                StepEvent(
+                    step=mirrored_step,
+                    note_or_fn=payload,
+                    velocity=new_vel,
+                    prob=ev.prob,
+                    ratchet=new_ratchet,
+                    pan=ev.pan,
+                    duration_steps=ev.duration_steps,
+                    condition=ev.condition,
+                )
+            )
+
+        mutated.sort(key=lambda e: e.step)
+        return mutated
+
+    def octave_scatter(
+        self,
+        events: Sequence[StepEvent],
+        *,
+        prob: float = 0.45,
+        shifts: Sequence[int] = (-12, 12),
+        bar_number: Optional[int] = None,
+        rng: Optional[np.random.Generator] = None,
+    ) -> list[StepEvent]:
+        """Deterministically scatter MIDI pitches by octaves (or pan/accents for perc)."""
+        if not events:
+            return []
+        gen = rng if rng is not None else np.random.default_rng(self.seed + 17)
+        shift_pool = tuple(int(s) for s in shifts) or (12,)
+        p = float(np.clip(prob, 0.0, 1.0))
+
+        mutated: list[StepEvent] = []
+        for ev in events:
+            if float(gen.random()) > p:
+                mutated.append(ev)
+                continue
+
+            payload = ev.note_or_fn
+            new_pan = ev.pan
+            new_vel = ev.velocity
+            if isinstance(payload, int):
+                delta = shift_pool[int(gen.integers(0, len(shift_pool)))]
+                cand = int(np.clip(payload + delta, 24, 96))
+                if self.harmony is not None and bar_number is not None:
+                    cand = self.harmony.snap_to_harmony(
+                        cand, bar=bar_number, mode="chord_or_scale"
+                    )
+                payload = cand
+            else:
+                new_pan = float(np.clip(ev.pan + float(gen.uniform(-0.22, 0.22)), -0.85, 0.85))
+                new_vel = float(np.clip(ev.velocity * float(gen.uniform(0.86, 1.12)), 0.2, 1.15))
+
+            mutated.append(
+                StepEvent(
+                    step=ev.step,
+                    note_or_fn=payload,
+                    velocity=new_vel,
+                    prob=ev.prob,
+                    ratchet=ev.ratchet,
+                    pan=new_pan,
+                    duration_steps=ev.duration_steps,
+                    condition=ev.condition,
+                )
+            )
+        return mutated
+
+    def syncopate_shift(
+        self,
+        events: Sequence[StepEvent],
+        *,
+        shift_steps: int = -1,
+        min_step: int = 2,
+        pattern_steps: Optional[int] = None,
+    ) -> list[StepEvent]:
+        """Anticipate or delay off-downbeat hits to introduce syncopated drive."""
+        if not events or shift_steps == 0:
+            return list(events)
+        total_st = self._infer_pattern_steps(events, pattern_steps)
+        occupied: set[int] = set()
+        mutated: list[StepEvent] = []
+
+        for ev in events:
+            step_in_bar = ev.step % self.steps_per_bar
+            if step_in_bar >= min_step:
+                cand = int(np.clip(ev.step + int(shift_steps), 0, total_st - 1))
+                new_step = cand if cand not in occupied else ev.step
+            else:
+                new_step = ev.step
+            occupied.add(new_step)
+            mutated.append(
+                StepEvent(
+                    step=new_step,
+                    note_or_fn=ev.note_or_fn,
+                    velocity=ev.velocity,
+                    prob=ev.prob,
+                    ratchet=ev.ratchet,
+                    pan=ev.pan,
+                    duration_steps=ev.duration_steps,
+                    condition=ev.condition,
+                )
+            )
+
+        mutated.sort(key=lambda e: e.step)
+        return mutated
+
+    def evolve_pattern(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        base_events: Sequence[StepEvent],
+        total_bars: int,
+        *,
+        fill_every: int = 4,
+        mutations: Sequence[str] = ("syncopate_shift", "invert_tail"),
+        turnaround_bars: Optional[Sequence[int]] = None,
+        start_bar_global: int = 1,
+    ) -> list[StepEvent]:
+        """Expand a 1-2 bar riff across `total_bars` with conditional fills & mutations."""
+        if not base_events or total_bars <= 0:
+            return []
+
+        rng = np.random.default_rng(self.seed)
+        max_step = max(ev.step for ev in base_events)
+        pattern_bars = (max_step // self.steps_per_bar) + 1
+        pattern_steps = pattern_bars * self.steps_per_bar
+        turnaround_set = set(turnaround_bars) if turnaround_bars is not None else set()
+        f_every = max(1, int(fill_every))
+
+        expanded: list[StepEvent] = []
+        for rep_start in range(0, int(total_bars), pattern_bars):
+            rep_end_bar = min(int(total_bars) - 1, rep_start + pattern_bars - 1)
+            cycle_has_fill = any(
+                (((b + 1) % f_every == 0) or (b in turnaround_set))
+                for b in range(rep_start, rep_end_bar + 1)
+            )
+
+            # 1) Filter base events by Elektron/Maschine bar conditions
+            active_chunk: list[StepEvent] = []
+            for ev in base_events:
+                abs_bar = rep_start + (ev.step // self.steps_per_bar)
+                if abs_bar >= total_bars:
+                    continue
+                is_bar_fill = ((abs_bar + 1) % f_every == 0) or (abs_bar in turnaround_set)
+                if eval_step_condition(ev.condition, abs_bar, is_fill=is_bar_fill):
+                    active_chunk.append(ev)
+
+            # 2) Apply deterministic motif mutations on turnaround cycles (e.g., 4th/8th bar)
+            if cycle_has_fill and active_chunk:
+                global_bar = int(start_bar_global) + rep_end_bar
+                for mut_name in mutations:
+                    if mut_name == "invert_tail":
+                        active_chunk = self.invert_tail(
+                            active_chunk,
+                            tail_steps=min(6, self.steps_per_bar // 2),
+                            pattern_steps=pattern_steps,
+                            bar_number=global_bar,
+                        )
+                    elif mut_name == "octave_scatter":
+                        active_chunk = self.octave_scatter(
+                            active_chunk,
+                            prob=0.45,
+                            bar_number=global_bar,
+                            rng=rng,
+                        )
+                    elif mut_name == "syncopate_shift":
+                        active_chunk = self.syncopate_shift(
+                            active_chunk,
+                            shift_steps=-1,
+                            min_step=2,
+                            pattern_steps=pattern_steps,
+                        )
+                    else:
+                        raise ValueError(
+                            f"Unknown mutation {mut_name!r}; expected "
+                            "'invert_tail', 'octave_scatter', or 'syncopate_shift'"
+                        )
+
+            # 3) Offset into absolute song steps and clear condition (already evaluated)
+            base_step_offset = rep_start * self.steps_per_bar
+            for ev in active_chunk:
+                abs_step = base_step_offset + ev.step
+                if abs_step < total_bars * self.steps_per_bar:
+                    expanded.append(
+                        StepEvent(
+                            step=abs_step,
+                            note_or_fn=ev.note_or_fn,
+                            velocity=ev.velocity,
+                            prob=ev.prob,
+                            ratchet=ev.ratchet,
+                            pan=ev.pan,
+                            duration_steps=ev.duration_steps,
+                            condition=None,
+                        )
+                    )
+
+        expanded.sort(key=lambda e: e.step)
+        return expanded
+
+
 __all__ = [
     "ChordSpan",
     "DEFAULT_VELOCITY_ACCENTS",
     "HarmonyTrack",
     "LockState",
+    "PatternMutator",
     "StepEvent",
+    "VelocityRoundRobinVoice",
     "apply_state_morph",
     "effect_beat_repeat",
     "effect_speaker_flavor",
     "effect_tape_stop",
+    "euclidean_pattern",
+    "eval_step_condition",
     "humanize_grid",
     "morph_states",
+    "parallel_drum_glue",
+    "render_choke_group",
     "render_step_sequence",
+    "transient_shaper",
 ]

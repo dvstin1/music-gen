@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the resizable `1440x860` (`60 FPS`) Pygame Studio Playback Deck (`player.py`) without re-rendering. |
@@ -93,7 +93,14 @@ Entrypoint: `python3 main.py [flags]`
 - **Layers (7 + combined `stem_bass.ogg`):** `drums_breakbeat`, `perc_fills`, `sub_bass`, `acid_reese_bass`, `string_anthem`, `lead_brass_hook`, `arp_pulse`
 - **Sections (7):** Rising Horizon (1–16), Ignition (17–32), Anthem Drop 1 (33–56), Eye of the Storm (57–72), Relentless Build (73–88), Catharsis Climax (89–112), Afterglow Outro (113–128).
 - **Signature Sound:** Full stress-test of `groovebox.py` — Big Beat breakbeats rendered with `humanize_grid` (`swing=0.55`, `±3.2 ms`), step-probability ghost snares & velocity-decayed ratchets (`render_step_sequence`), growling `acid_reese_bass` + mono `sub_bass` through `bus_soft_clip(..., sub_gain=1.45, mid_gain=0.50, drive=1.48..1.60)` with heavy kick sidechain ducking, sweeping `synth_analog_strings`, bold 8-bar syncopated `synth_80s_polysynth` + `synth_chill_lead` brass/saw anthem hook (5th/m3/4th leaps, Bar 7 sustained `C6` climax, octave-doubled in Climax; intimate `synth_marimba_xylophone` motif in Breakdown), `HarmonyTrack`-locked 16th `arp_pulse`, `LockState` scene morphs (`effect_speaker_flavor("radio")` -> full clarity intro, energized *Eye of the Storm* breakdown with stripped Bars 57–62, driving 16th hi-hats at Bar 63, and Bars 71–72 snare backbeat/fill into Bar 72 `effect_tape_stop`, 16-bar escalating build morph, dissolving afterglow outro), and Bar 56 & Bar 100 `effect_beat_repeat` turnarounds.
-- **Visualizer:** None (use `--play` deck).
+- **Visualizer:** Automatic `visualizer_default.py` (Harmonic Interference Orbs).
+
+### `submerged_signal` — Submerged Signal (174 BPM Liquid-Tech Drum & Bass)
+- **Timing & Key:** `174 BPM` (`SAMPLES_PER_BEAT = 15206`, `SAMPLES_PER_BAR = 60824`) | `174 bars` | `239.99s` (`04:00`) | `D minor / dorian` (`Dm9 -> Bbmaj7 -> Gm9 -> Am7` managed via `groovebox.HarmonyTrack`)
+- **Layers (7 + combined `stem_bass.ogg`):** `drums_dnb`, `perc_breaks`, `sub_bass`, `neuro_bass`, `atmo_pads`, `dub_stabs`, `liquid_arp`
+- **Sections (6):** Deep Current (Atmospheric Intro, 1–24), Tension Roll & Fakeout (25–32), Drop 1 (Two-Step Rolling Drive, 33–80), Submerged Breakdown (81–112), Drop 2 (Neuro Switchup, 113–158), Tide Out (Drum-and-Space Outro, 159–174).
+- **Signature Sound:** Exercises both Batch 1 and Batch 2 `groovebox.py` + `synth.py` features — tight 174 BPM two-step breakbeat (`synth_dnb_kick` + crisp `200 Hz` `synth_dnb_snare`, `VelocityRoundRobinVoice` + `PatternMutator` 4th-bar ghost snare fills, `render_choke_group` open/closed hi-hat shuffles, `transient_shaper` + `parallel_drum_glue`), interlocking Euclidean polyrhythms (`E(5, 16)`, `E(7, 16)`, `E(3, 8)` via `euclidean_pattern` + `humanize_grid`), clean mono `< 105 Hz` `sub_bass` + moving-notch/bandpass-swept `neuro_bass` (`110–1400 Hz`, `PatternMutator` Drop 2 switchups) through `bus_soft_clip(..., sub_gain=1.42, mid_gain=0.48, drive=1.48)` with rapid kick/snare sidechain ducking, lush `synth_analog_strings` + underwater air `atmo_pads`, sparse choked `dub_stabs` through `effect_dotted_delay`, `HarmonyTrack`-locked glassy `liquid_arp`, `LockState` intro (`effect_speaker_flavor("radio")` -> open), Bars 31–32 2-bar DnB fakeout cutout, Bar 64 `effect_beat_repeat`, Bar 112 `effect_tape_stop`, and progressive drum-and-space outro.
+- **Visualizer:** Automatic `visualizer_default.py` (Harmonic Interference Orbs).
 
 ---
 
