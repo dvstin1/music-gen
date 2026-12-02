@@ -57,6 +57,7 @@ from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
+import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 
@@ -1152,6 +1153,7 @@ def test_split_licensing_and_spdx_headers():
         "player.py",
         "synth.py",
         "visualizer_bird_bath.py",
+        "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
         "visualizer_skeleton.py",
         "tests/test_timing.py",
@@ -1365,4 +1367,86 @@ def test_studio_deck_stem_mixer_loop_and_headless_render(monkeypatch):
             app.render_frame()
         finally:
             pygame.quit()
+
+
+def test_default_visualizer_fallback_and_headless_render(monkeypatch):
+    # 1) Dedicated visualizers stay mapped; all other tracks resolve to visualizer_default
+    assert cli_main.resolve_visualizer_module("bird_bath") == "visualizer_bird_bath"
+    assert cli_main.resolve_visualizer_module("evening_bike_ride") == "visualizer_evening_bike_ride"
+    assert cli_main.resolve_visualizer_module("skeleton") == "visualizer_skeleton"
+    for fallback_track in (
+        "sunset",
+        "sunlit_cruise",
+        "baile_phonk",
+        "baile_phonk_slow",
+        "baile_phonk_extended",
+        "crimson_horizon",
+        "skeleton_extended",
+        "future_unregistered_track",
+    ):
+        assert cli_main.resolve_visualizer_module(fallback_track) == "visualizer_default"
+    assert cli_main._load_visualizer("baile_phonk") is default_vis
+
+    # 2) Title choreography: large centered intro -> small corner middle -> large centered outro
+    ix, iy, i_sc, i_a, i_sub = default_vis.compute_title_choreography(2.5, 90.0, 960, 720)
+    mx, my, m_sc, m_a, m_sub = default_vis.compute_title_choreography(45.0, 90.0, 960, 720)
+    ox, oy, o_sc, o_a, o_sub = default_vis.compute_title_choreography(87.5, 90.0, 960, 720)
+    assert i_sc > 0.95 and abs(ix - 480.0) < 5.0 and abs(iy - 360.0) < 5.0
+    assert m_sc < 0.42 and mx < 120.0 and my > 620.0 and m_sub < 0.05
+    assert o_sc > 0.95 and abs(ox - 480.0) < 5.0 and abs(oy - 360.0) < 5.0
+    assert i_a > 0.8 and o_a > 0.8 and i_sub > 0.5 and o_sub > 0.5 and m_a > 0.2
+
+    # 3) Multi-band extraction & headless HarmonicOrbsRenderer frame render under dummy SDL
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    sr = config.SAMPLE_RATE
+    dur_s = 2.0
+    n = int(sr * dur_s)
+    t = np.arange(n, dtype=np.float32) / float(sr)
+    sig_l = 0.5 * np.sin(2.0 * np.pi * 65.0 * t) + 0.25 * np.sin(2.0 * np.pi * 920.0 * t)
+    sig_r = 0.5 * np.sin(2.0 * np.pi * 65.0 * t) + 0.25 * np.sin(2.0 * np.pi * 1380.0 * t + 0.8)
+    stereo = np.column_stack(((sig_l * 24000).astype(np.int16), (sig_r * 24000).astype(np.int16)))
+    mono = stereo.mean(axis=1, dtype=np.float32) / 32768.0
+    amap = {
+        "track_name": "crimson_horizon",
+        "title": "Crimson Horizon (128 BPM Big Beat Electronic)",
+        "bpm": 128,
+        "root_note": "F",
+        "scale": "f_minor_dorian",
+        "sections": [
+            {"name": "Intro", "start_sec": 0.0, "end_sec": 1.0},
+            {"name": "Drop", "start_sec": 1.0, "end_sec": 2.0},
+        ],
+    }
+
+    env = default_vis.extract_audio_envelopes(stereo, mono, sr, amap, fps=30)
+    assert env.total_frames == 60
+    assert env.title_display == "Crimson Horizon"
+    assert "128 BPM" in env.subtitle_display
+    for band in (
+        env.sub_bass,
+        env.low_mid,
+        env.presence,
+        env.air,
+        env.stereo_width,
+        env.onset,
+        env.bass_onset,
+    ):
+        assert band.shape == (60,)
+        assert np.isfinite(band).all()
+        assert float(np.min(band)) >= 0.0 and float(np.max(band)) <= 1.0 + 1e-6
+
+    pygame.init()
+    try:
+        renderer = default_vis.HarmonicOrbsRenderer(pygame, env, width=960, height=720)
+        for frame_i in (0, 20, 45):
+            surf = renderer.render_frame(frame_i)
+            assert surf.get_size() == (960, 720)
+            px_arr = pygame.surfarray.array3d(surf)
+            assert float(np.std(px_arr)) > 5.0
+    finally:
+        pygame.quit()
+
 

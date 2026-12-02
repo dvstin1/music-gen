@@ -106,9 +106,10 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      + stem export, `arrangement_map.json` with `"audio_file": "master.ogg"`, and CLI summary
      table (`song.py`).
    - Register the new `TrackSpec` in `tracks/__init__.py` and add layer colors in `player.py`.
-3. **Visualizer & Video Export (`visualizer_<track_name>.py` + `main.py`):**
-   - Wire into `main.py` `VISUALIZER_MODULES` so `--track <name> --visualize` and
-     `--export-video` work automatically.
+3. **Visualizer & Video Export (`visualizer_<track_name>.py` / `visualizer_default.py` + `main.py`):**
+   - Wire custom track visualizers into `main.py` `VISUALIZER_MODULES` so `--track <name> --visualize` and
+     `--export-video` use them; any track without a dedicated entry automatically falls back via
+     `resolve_visualizer_module()` to `visualizer_default.py` (Harmonic Interference Orbs).
    - Read audio via `audio_io.load_audio_stereo_and_mono()` from `track_master_ogg()` and any
      required stems (e.g., `track_stem_ogg(track_name, "bass")` or
      `track_stem_ogg(track_name, "reese_bass")`).

@@ -15,6 +15,8 @@ from tracks import DEFAULT_TRACK, available_tracks, get_track
 
 SHARED_SOURCES = ("config.py", "audio_io.py", "synth.py", "groovebox.py")
 
+DEFAULT_VISUALIZER_MODULE: str = "visualizer_default"
+
 VISUALIZER_MODULES: dict[str, str] = {
     "bird_bath": "visualizer_bird_bath",
     "evening_bike_ride": "visualizer_evening_bike_ride",
@@ -64,12 +66,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--visualize",
         action="store_true",
-        help="Launch the track's 960x720 3D live visualizer synced to audio",
+        help="Launch the track's 960x720 live visualizer (custom 3D or default Harmonic Orbs)",
     )
     parser.add_argument(
         "--export-video",
         action="store_true",
-        help="Export a 1280x960 30 FPS 3D MP4 video via ffmpeg to output/<track>/<track>.mp4",
+        help="Export a 1280x960 30 FPS MP4 video via ffmpeg to output/<track>/<track>.mp4",
     )
     parser.add_argument(
         "--convert-wavs",
@@ -79,14 +81,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def resolve_visualizer_module(track_name: str) -> str:
+    """Return the dedicated visualizer module for track_name or the default fallback."""
+    return VISUALIZER_MODULES.get(track_name, DEFAULT_VISUALIZER_MODULE)
+
+
 def _load_visualizer(track_name: str):
-    """Import the dedicated visualizer module for track_name."""
-    mod_name = VISUALIZER_MODULES.get(track_name)
-    if mod_name is None:
-        supported = ", ".join(sorted(VISUALIZER_MODULES))
-        raise ValueError(
-            f"No 3D visualizer available for track {track_name!r}. Supported: {supported}"
-        )
+    """Import the dedicated or default fallback visualizer module for track_name."""
+    mod_name = resolve_visualizer_module(track_name)
     return importlib.import_module(mod_name)
 
 
