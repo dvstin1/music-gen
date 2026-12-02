@@ -9,6 +9,8 @@ import numpy as np
 from synth import (
     adsr_envelope,
     bandpass_filter,
+    biquad_bandpass,
+    effect_stereo_chorus,
     highpass_filter,
     lowpass_filter,
     lowpass_sweep,
@@ -18,13 +20,9 @@ from synth import (
     soft_clip,
     synth_atabaque_tom,
     synth_baile_kick,
-    synth_chip_lead,
-    synth_cowbell,
     synth_groovy_mid_bass,
     synth_pancadao_snare,
     synth_phonk_hat,
-    synth_pluck_counter,
-    synth_soft_bell_pluck,
     synth_sub_bass,
     synth_tamborzao_perc,
     synth_warm_minor_pad,
@@ -39,7 +37,7 @@ from tracks.baile_phonk.config import (
 )
 
 # ---------------------------------------------------------------------------
-# Harmonic DNA: Minimal 3-Note Staccato Ostinato (G4, Bb4, D5 + Occasional Eb5)
+# Harmonic DNA: Sparse 5-Note Call-and-Response Hook (G4, Bb4, C5, D5 + Bar-4 Eb5)
 # ---------------------------------------------------------------------------
 
 # Sparse sustained root/fifth/7th (and sus4) chord voicings for sustain_bed
@@ -50,67 +48,52 @@ SUSTAIN_CHORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Dsus4", ("D3", "G3", "A3")),
 )
 
-# Minimal, hypnotic 2-bar rhythmic staccato ostinato built on 3 core notes (G4, Bb4, D5)
-# with an occasional Eb5 turnaround on Bar 4 (55-65% gate length: "Hit -> Silence -> Hit")
+# Sparse, heavy-hitting 4-bar call-and-response riff using only 5 notes total
+# (G4, Bb4, C5, D5, plus a single Eb5 tension strike on Bar 4).
+# Bars 1 & 3 (Call): 4 spaced hits; Bars 2 & 4 (Response): 3 resolved hits + full beats 3-4 rest.
+# Over 60% of the 4-bar phrase is clean negative space so drums & bass hit in open air!
 # Tuple: (bar_in_4, step16, note_name, step_len, velocity)
 MAIN_HOOK_A: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 0 (Ostinato A: G4 -> Bb4 -> D5 -> G4 -> Bb4 + beat-4 silence)
-    (0, 0, "G4", 1.15, 1.00),
-    (0, 3, "Bb4", 1.15, 0.96),
-    (0, 6, "D5", 1.05, 1.00),
-    (0, 8, "G4", 0.62, 0.90),
-    (0, 10, "Bb4", 1.15, 0.96),
-    # Bar 1 (Ostinato B: D5 -> Bb4 -> G4 -> Bb4 -> D5 -> Bb4 with crisp 1/16th & 1/8th gaps)
-    (1, 0, "D5", 1.15, 1.00),
-    (1, 3, "Bb4", 1.15, 0.96),
-    (1, 6, "G4", 1.15, 0.98),
-    (1, 10, "Bb4", 0.62, 0.92),
-    (1, 12, "D5", 0.62, 0.95),
-    (1, 14, "Bb4", 0.62, 0.90),
-    # Bar 2 (Ostinato A exact repeat — locks the head-bobbing hypnotic bounce!)
-    (2, 0, "G4", 1.15, 1.00),
-    (2, 3, "Bb4", 1.15, 0.96),
-    (2, 6, "D5", 1.05, 1.00),
-    (2, 8, "G4", 0.62, 0.90),
-    (2, 10, "Bb4", 1.15, 0.96),
-    # Bar 3 (Ostinato B + crisp occasional Eb5 turnaround flick on step 14!)
-    (3, 0, "D5", 1.15, 1.00),
-    (3, 3, "Bb4", 1.15, 0.96),
-    (3, 6, "G4", 1.15, 0.98),
-    (3, 10, "Bb4", 0.62, 0.92),
-    (3, 12, "D5", 0.62, 0.95),
-    (3, 14, "Eb5", 0.62, 0.98),
+    # Bar 0 (Call 1: 4 bold spaced strikes + beat-4 rest)
+    (0, 0, "G4", 1.6, 1.00),
+    (0, 3, "Bb4", 1.6, 0.96),
+    (0, 6, "D5", 1.8, 1.00),
+    (0, 10, "C5", 1.4, 0.94),
+    # Bar 1 (Response 1: 3 resolved hits -> full half-bar rest on beats 3-4 [steps 8-15])
+    (1, 0, "D5", 1.8, 1.00),
+    (1, 3, "Bb4", 1.6, 0.95),
+    (1, 6, "G4", 1.6, 0.98),
+    # Bar 2 (Call 2: 4 bold spaced strikes + beat-4 rest)
+    (2, 0, "G4", 1.6, 1.00),
+    (2, 3, "Bb4", 1.6, 0.96),
+    (2, 6, "D5", 1.8, 1.00),
+    (2, 10, "C5", 1.4, 0.94),
+    # Bar 3 (Response 2: single Eb5 tension -> D5 -> G4 + full half-bar rest [steps 8-15])
+    (3, 0, "Eb5", 1.8, 1.00),
+    (3, 3, "D5", 1.6, 0.98),
+    (3, 6, "G4", 1.6, 0.98),
 )
 
-# Hook B: Drop variation locking the exact 3-note ostinato + bold Eb5->D5 Bar-4 turnaround
-# (scheduled only when sustain_bed is muted so zero harmonic clash with Dsus4!)
+# Hook B: Drop variation using the same 5 sparse notes with doubled D5 peak on Bar 3 Call
 MAIN_HOOK_B: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 0 (Ostinato A)
-    (0, 0, "G4", 1.15, 1.00),
-    (0, 3, "Bb4", 1.15, 0.96),
-    (0, 6, "D5", 1.05, 1.00),
-    (0, 8, "G4", 0.62, 0.92),
-    (0, 10, "Bb4", 1.15, 0.96),
-    # Bar 1 (Ostinato B)
-    (1, 0, "D5", 1.15, 1.00),
-    (1, 3, "Bb4", 1.15, 0.96),
-    (1, 6, "G4", 1.15, 0.98),
-    (1, 10, "Bb4", 0.62, 0.92),
-    (1, 12, "D5", 0.62, 0.95),
-    (1, 14, "Bb4", 0.62, 0.92),
-    # Bar 2 (Ostinato A exact repeat)
-    (2, 0, "G4", 1.15, 1.00),
-    (2, 3, "Bb4", 1.15, 0.96),
-    (2, 6, "D5", 1.05, 1.00),
-    (2, 8, "G4", 0.62, 0.92),
-    (2, 10, "Bb4", 1.15, 0.96),
-    # Bar 3 (Bold Eb5 -> D5 turnaround back into G4)
-    (3, 0, "Eb5", 1.15, 1.00),
-    (3, 3, "D5", 1.15, 0.98),
-    (3, 6, "Bb4", 1.15, 0.96),
-    (3, 10, "G4", 0.62, 0.94),
-    (3, 12, "Bb4", 0.62, 0.94),
-    (3, 14, "Eb5", 0.62, 0.98),
+    # Bar 0 (Call 1)
+    (0, 0, "G4", 1.6, 1.00),
+    (0, 3, "Bb4", 1.6, 0.96),
+    (0, 6, "D5", 1.8, 1.00),
+    (0, 10, "C5", 1.4, 0.94),
+    # Bar 1 (Response 1 + full half-bar rest on beats 3-4)
+    (1, 0, "D5", 1.8, 1.00),
+    (1, 3, "C5", 1.5, 0.95),
+    (1, 6, "G4", 1.6, 0.98),
+    # Bar 2 (Call 2: stronger D5 peak hang + beat-4 rest)
+    (2, 0, "G4", 1.6, 1.00),
+    (2, 3, "Bb4", 1.6, 0.96),
+    (2, 6, "D5", 1.8, 1.00),
+    (2, 10, "D5", 1.4, 0.96),
+    # Bar 3 (Response 2: single Eb5 tension -> D5 -> G4 + full half-bar rest)
+    (3, 0, "Eb5", 1.8, 1.00),
+    (3, 3, "D5", 1.6, 0.98),
+    (3, 6, "G4", 1.6, 0.98),
 )
 
 # Steady grounded sub-bass (< 115 Hz): root/fifth anchor locked to kick pulse
@@ -167,30 +150,33 @@ MID_BASS_HALFTIME: tuple[tuple[int, int, str, float, float], ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Strict Octave Derivation Helper (+12 st & +24 st Directly From main_melody)
+# Strict Accent Stab Derivation (+12 st on Only the 3 Strongest Phrase Accents)
 # ---------------------------------------------------------------------------
 
 
 def derive_octave_backup_events(
     hook_events: tuple[tuple[int, int, str, float, float], ...],
-    include_two_octaves: bool = True,
+    include_two_octaves: bool = False,
 ) -> tuple[tuple[int, int, str, int, int, float, float], ...]:
-    """Derive +12 st and +24 st staccato hits strictly from main_melody's exact notes.
+    """Derive +12 st contrasting accent stabs strictly from main_melody's 3 key accents.
+
+    Triggers only on the 3 strongest rhythmic peaks across the 4-bar phrase:
+      - Bar 0 step 6 (Call 1 peak)
+      - Bar 2 step 6 (Call 2 peak)
+      - Bar 3 step 0 (Bar-4 tension stab)
 
     Returns tuples of:
       (bar_in_4, step16, source_note, semitone_shift, target_midi, step_len, velocity)
     """
     derived: list[tuple[int, int, str, int, int, float, float]] = []
-    accent_steps = {0, 3, 6, 10, 12, 14}
+    key_accents = {(0, 6), (2, 6), (3, 0)}
     for bar_idx, step16, note_name, step_len, vel in hook_events:
-        if step16 not in accent_steps:
+        if (bar_idx, step16) not in key_accents:
             continue
         base_midi = note_to_midi(note_name)
-        # +1 octave (+12 st) reinforces the exact staccato hit length
-        derived.append((bar_idx, step16, note_name, 12, base_midi + 12, step_len, vel * 0.86))
-        # +2 octaves (+24 st) sparkles on downbeat & syncopated peak hits within sweet bell range
-        if include_two_octaves and step16 in (0, 6) and (base_midi + 24) <= 96:
-            derived.append((bar_idx, step16, note_name, 24, base_midi + 24, step_len, vel * 0.54))
+        derived.append((bar_idx, step16, note_name, 12, base_midi + 12, step_len * 1.2, vel * 0.96))
+        if include_two_octaves and (base_midi + 24) <= 96:
+            derived.append((bar_idx, step16, note_name, 24, base_midi + 24, step_len, vel * 0.42))
     return tuple(derived)
 
 
@@ -672,65 +658,92 @@ def mid_bass_loop(
 
 
 # ---------------------------------------------------------------------------
-# Minimal 3-Note Staccato Lead, Octave Backup & Secondary Ear Candy
+# Upgraded Primary Lead (+14 st Pitch-Drop Cowbell/Body) & Contrasting Formant Stab
 # ---------------------------------------------------------------------------
 
 
-def _synth_bold_baile_lead_note(freq: float, duration: float, drive: float) -> np.ndarray:
-    """Tight staccato cowbell + detuned stereo saw/chip lead with >130 Hz stereo width."""
-    cb = synth_cowbell(freq, duration=duration, drive=drive)
-    chip = synth_chip_lead(freq, duration=duration, vibrato_hz=5.0, vibrato_depth=0.003)
-    n = min(cb.shape[0], chip.shape[0])
+def _synth_baile_primary_lead(freq: float, duration: float, drive: float) -> np.ndarray:
+    """Primary phonk lead: +14 st 18 ms pitch drop + gritty BP 808 cowbell + warm tri/saw."""
+    n = max(16, int(duration * SAMPLE_RATE))
     t = np.arange(n, dtype=np.float64) / float(SAMPLE_RATE)
 
-    saw_l = 2.0 * ((freq * 0.994 * t) % 1.0) - 1.0
-    saw_r = 2.0 * ((freq * 1.006 * t) % 1.0) - 1.0
-    # Crisp staccato gate: fast 2 ms attack, punchy decay, clean cut so rests stay silent
-    gate = adsr_envelope(
-        n,
-        attack_s=0.002,
-        decay_s=min(0.065, duration * 0.42),
-        sustain=0.52,
-        release_s=min(0.018, duration * 0.24),
-        sample_rate=SAMPLE_RATE,
-    )
-    bite_env = np.exp(-t / 0.018).astype(np.float32)
-    center = (cb[:n] * np.float32(0.86) + chip[:n] * np.float32(0.24)) * gate
-    saw_gain = gate * np.float32(0.32) + bite_env * np.float32(0.14)
-
-    stereo = make_stereo_buffer(n)
-    stereo[:, 0] = center + saw_l.astype(np.float32) * saw_gain
-    stereo[:, 1] = center + saw_r.astype(np.float32) * saw_gain
-
-    cleaned = highpass_filter(stereo, cutoff_hz=160.0, order=2, sample_rate=SAMPLE_RATE)
-    return soft_clip(cleaned, drive=1.45)
-
-
-def _synth_pitch_sweep_accent(
-    start_freq: float,
-    end_freq: float,
-    duration: float,
-) -> np.ndarray:
-    """Smooth +/-2 to +/-5 semitone pitch-sweep ear-candy accent for secondary layer."""
-    n = max(16, int(duration * SAMPLE_RATE))
-    u = np.linspace(0.0, 1.0, n, dtype=np.float64)
-    smooth_u = 0.5 * (1.0 - np.cos(np.pi * u))
-    f_curve = float(start_freq) * ((float(end_freq) / max(1.0, float(start_freq))) ** smooth_u)
+    # 1) Crisp transient pitch-drop punch (+14 semitones -> target pitch over 18 ms)
+    drop_s = 0.018
+    start_f = float(freq) * (2.0 ** (14.0 / 12.0))
+    prog = np.clip(t / drop_s, 0.0, 1.0)
+    f_curve = float(freq) + (start_f - float(freq)) * np.exp(-5.2 * prog)
+    f_curve = np.where(t >= drop_s, float(freq), f_curve)
     phase = np.cumsum(f_curve / float(SAMPLE_RATE))
 
-    sine = np.sin(2.0 * np.pi * phase)
-    tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
-    raw = (0.58 * sine + 0.42 * tri).astype(np.float32)
+    # 2) Hollow metallic 808 cowbell dual-square core (1.0x & 1.48x)
+    sq_a = np.sign(np.sin(2.0 * np.pi * phase))
+    sq_b = np.sign(np.sin(2.0 * np.pi * (phase * 1.48)))
+    cb_raw = (0.56 * sq_a + 0.44 * sq_b).astype(np.float32)
+    bp_center = 950.0 if freq <= 560.0 else min(1950.0, 950.0 + (freq - 560.0) * 1.05)
+    cb_body = biquad_bandpass(cb_raw, center_hz=bp_center, q_factor=3.0, sample_rate=SAMPLE_RATE)
+
+    # 3) Warm saturated triangle + sawtooth body for weight and bite
+    frac = phase % 1.0
+    tri = 4.0 * np.abs(frac - 0.5) - 1.0
+    saw = 2.0 * frac - 1.0
+    warm_core = (0.54 * tri + 0.46 * saw).astype(np.float32)
+    warm_bp = bandpass_filter(warm_core, 260.0, 3400.0, order=2, sample_rate=SAMPLE_RATE)
+
+    # Snappy dual-stage percussive envelope so sparse hits pop and leave clean silence
+    amp = (0.50 * np.exp(-t / 0.026) + 0.50 * np.exp(-t / max(0.065, duration * 0.48)))
+    amp *= np.minimum(1.0, t / 0.0012)
+    fade_n = min(n, int(0.014 * SAMPLE_RATE))
+    if fade_n > 0:
+        amp[-fade_n:] *= np.linspace(1.0, 0.0, fade_n)
+
+    mixed = (cb_body * np.float32(0.82) + warm_bp * np.float32(0.54)) * amp.astype(np.float32)
+    driven = soft_clip(mixed * np.float32(1.35), drive=drive)
+    return (highpass_filter(driven, 210.0, order=2, sample_rate=SAMPLE_RATE) * np.float32(0.88)).astype(
+        np.float32
+    )
+
+
+def _synth_dark_formant_stab(
+    freq: float,
+    duration: float,
+    cutoff_hz: float = 2100.0,
+) -> np.ndarray:
+    """Dark, resonant formant/brass synth stab (+12 st accent voice for key phrase hits)."""
+    n = max(16, int(duration * SAMPLE_RATE))
+    t = np.arange(n, dtype=np.float64) / float(SAMPLE_RATE)
+    stereo = make_stereo_buffer(n)
+
+    # Thick detuned brassy saw unison + octave-down dark body
+    for ratio, pan, gain in (
+        (0.993, -0.42, 0.34),
+        (1.000, 0.00, 0.38),
+        (1.007, 0.42, 0.34),
+        (0.500, 0.00, 0.32),
+    ):
+        frac = (float(freq) * ratio * t) % 1.0
+        saw = (2.0 * frac - 1.0).astype(np.float32)
+        mix_into(stereo, saw, 0, gain=gain, pan=pan)
+
+    # Two dark resonant formant/brass bands blended with warm resonant LPF
+    form_lo = biquad_bandpass(stereo, center_hz=640.0, q_factor=2.4, sample_rate=SAMPLE_RATE)
+    form_hi = biquad_bandpass(stereo, center_hz=1480.0, q_factor=2.8, sample_rate=SAMPLE_RATE)
+    lpf_body = resonant_lowpass(stereo, cutoff_hz=cutoff_hz, resonance=0.42, sample_rate=SAMPLE_RATE)
+    voiced = (
+        lpf_body * np.float32(0.46)
+        + form_lo * np.float32(0.52)
+        + form_hi * np.float32(0.44)
+    )
+
     env = adsr_envelope(
         n,
-        attack_s=min(0.018, duration * 0.20),
-        decay_s=min(0.08, duration * 0.35),
-        sustain=0.55,
-        release_s=min(0.05, duration * 0.30),
+        attack_s=0.008,
+        decay_s=min(0.11, duration * 0.42),
+        sustain=0.58,
+        release_s=min(0.065, duration * 0.30),
         sample_rate=SAMPLE_RATE,
     )
-    shaped = highpass_filter(raw * env, cutoff_hz=450.0, order=2, sample_rate=SAMPLE_RATE)
-    return lowpass_filter(shaped, cutoff_hz=3600.0, order=2, sample_rate=SAMPLE_RATE)
+    shaped = highpass_filter(voiced * env[:, np.newaxis], 220.0, order=2, sample_rate=SAMPLE_RATE)
+    return (soft_clip(shaped * np.float32(1.25), drive=2.1) * np.float32(0.86)).astype(np.float32)
 
 
 def main_melody_loop(
@@ -738,10 +751,10 @@ def main_melody_loop(
     variant: str = "a",
     cfg: VariantConfig = REGULAR_CONFIG,
 ) -> np.ndarray:
-    """Minimal 3-note staccato Brazilian phonk ostinato (Hit -> Silence -> Hit)."""
+    """Sparse 5-note call-and-response hook with +14 st pitch-drop lead & subtle chorus."""
     buf = make_stereo_buffer(cfg.samples_per_bar * bars)
     hook = MAIN_HOOK_B if variant == "b" else MAIN_HOOK_A
-    cb_drive = 1.85 if cfg.variant_key == "slow" else 2.15
+    lead_drive = 1.90 if cfg.variant_key == "slow" else 2.20
     note_cache: dict[tuple[str, float], np.ndarray] = {}
 
     for bar_idx in range(bars):
@@ -752,57 +765,19 @@ def main_melody_loop(
                 continue
             key = (note_name, st_len)
             if key not in note_cache:
-                # Strict 55-65% staccato gate duration so rests stay crisp and head-bobbing
-                dur = max(0.085, cfg.step_duration_s(st_len, 16))
-                note_cache[key] = _synth_bold_baile_lead_note(freq_of(note_name), dur, cb_drive)
+                dur = max(0.13, cfg.step_duration_s(st_len, 16))
+                note_cache[key] = _synth_baile_primary_lead(freq_of(note_name), dur, lead_drive)
             pan = -0.10 if idx % 2 == 0 else 0.10
             mix_into(buf, note_cache[key], bar_off + cfg.step_to_sample(st, 16), gain=vel, pan=pan)
 
-    cleaned = highpass_filter(buf, cutoff_hz=180.0, order=2, sample_rate=SAMPLE_RATE)
+    # Subtle stereo chorus above 180 Hz so sparse notes linger naturally into open rests
+    chorused = effect_stereo_chorus(buf, rate=0.55, depth_ms=2.8, mix=0.22, sample_rate=SAMPLE_RATE)
+    cleaned = highpass_filter(chorused, cutoff_hz=185.0, order=2, sample_rate=SAMPLE_RATE)
     if cfg.variant_key == "slow":
         return resonant_lowpass(
             cleaned, cutoff_hz=cfg.melody_lp_hz, resonance=0.34, sample_rate=SAMPLE_RATE
         )
     return lowpass_filter(cleaned, cutoff_hz=cfg.melody_lp_hz, order=2, sample_rate=SAMPLE_RATE)
-
-
-def _add_secondary_stutters_and_sweeps(
-    buf: np.ndarray,
-    bars: int,
-    variant: str,
-    cfg: VariantConfig,
-) -> None:
-    """Inject subtle 1/16th & 1/32nd stutters and +/-3 to -5 st pitch sweeps on backup layer."""
-    stut_d6 = synth_soft_bell_pluck(freq_of("D6"), duration=max(0.07, cfg.step_duration_s(0.65, 16)))
-    end_note = "Eb6" if variant == "b" else "D6"
-    stut_end = synth_soft_bell_pluck(
-        freq_of(end_note), duration=max(0.06, cfg.step_duration_s(0.55, 16))
-    )
-    # Smooth +3 st upward glide (G5 -> Bb5) & -5 st downward sweep (G6 -> D6)
-    up_sweep = _synth_pitch_sweep_accent(
-        freq_of("G5"), freq_of("Bb5"), duration=cfg.step_duration_s(2.4, 16)
-    )
-    dn_sweep = _synth_pitch_sweep_accent(
-        freq_of("G6"), freq_of("D6"), duration=cfg.step_duration_s(2.8, 16)
-    )
-
-    for bar_idx in range(bars):
-        p_bar = bar_idx % 4
-        bar_off = bar_idx * cfg.samples_per_bar
-        if p_bar == 0:
-            # Subtle +3 st upward glide into Bar 1 downbeat during Bar 0 beat-4 rest
-            mix_into(buf, up_sweep, bar_off + cfg.step_to_sample(13, 16), gain=0.36, pan=-0.38)
-        elif p_bar == 1:
-            # Rapid 2-hit 1/32nd micro-stutter on Bar 1 step 12 (24, 25 on 32nd grid)
-            mix_into(buf, stut_d6, bar_off + cfg.step_to_sample(24, 32), gain=0.46, pan=-0.42)
-            mix_into(buf, stut_d6, bar_off + cfg.step_to_sample(25, 32), gain=0.58, pan=0.42)
-        elif p_bar == 3:
-            # Rapid 3-hit 1/32nd crescendo stutter (steps 28, 29, 30) + -5 st downward sweep
-            mix_into(buf, dn_sweep, bar_off + cfg.step_to_sample(11, 16), gain=0.38, pan=0.40)
-            for idx, (st32, gain, pan) in enumerate(
-                ((28, 0.44, -0.44), (29, 0.56, 0.0), (30, 0.68, 0.44))
-            ):
-                mix_into(buf, stut_end, bar_off + cfg.step_to_sample(st32, 32), gain=gain, pan=pan)
 
 
 def octave_backup_loop(
@@ -811,39 +786,27 @@ def octave_backup_loop(
     mode: str = "full",
     cfg: VariantConfig = REGULAR_CONFIG,
 ) -> np.ndarray:
-    """+12/+24 st staccato backup locked to the 3-note hook + subtle stutters & pitch sweeps."""
+    """Contrasting dark formant/brass +12 st stab triggered only on 3 key phrase accents."""
     buf = make_stereo_buffer(cfg.samples_per_bar * bars)
     hook = MAIN_HOOK_B if variant == "b" else MAIN_HOOK_A
-    events = derive_octave_backup_events(hook, include_two_octaves=mode != "oct1_only")
-    use_soft_only = mode == "soft" or cfg.variant_key == "slow"
-    cache: dict[tuple[int, int, float], np.ndarray] = {}
+    events = derive_octave_backup_events(hook, include_two_octaves=False)
+    cutoff = 1550.0 if (mode == "soft" or cfg.variant_key == "slow") else 2150.0
+    cache: dict[tuple[int, float], np.ndarray] = {}
 
     for bar_idx in range(bars):
         p_bar = bar_idx % 4
         bar_off = bar_idx * cfg.samples_per_bar
-        for idx, (ev_bar, st, _src, shift_st, target_midi, st_len, vel) in enumerate(events):
+        for ev_bar, st, _src, _shift, target_midi, st_len, vel in events:
             if ev_bar != p_bar:
                 continue
-            key = (target_midi, shift_st, st_len)
+            key = (target_midi, st_len)
             if key not in cache:
-                dur = max(0.095, cfg.step_duration_s(st_len, 16))
-                f_hz = midi_to_freq(target_midi)
-                if shift_st == 24 or use_soft_only:
-                    cache[key] = synth_soft_bell_pluck(f_hz, duration=dur)
-                else:
-                    cache[key] = synth_pluck_counter(f_hz, duration=dur, fm_ratio=2.0, fm_index=2.4)
-            pan = (
-                (-0.28 if idx % 2 == 0 else 0.28)
-                if shift_st == 12
-                else (0.36 if idx % 2 == 0 else -0.36)
-            )
-            mix_into(buf, cache[key], bar_off + cfg.step_to_sample(st, 16), gain=vel, pan=pan)
+                dur = max(0.18, cfg.step_duration_s(st_len, 16))
+                cache[key] = _synth_dark_formant_stab(midi_to_freq(target_midi), dur, cutoff)
+            mix_into(buf, cache[key], bar_off + cfg.step_to_sample(st, 16), gain=vel)
 
-    # Layer subtle secondary ear candy (1/32nd stutters & +/-3 to -5 st glides)
-    _add_secondary_stutters_and_sweeps(buf, bars=bars, variant=variant, cfg=cfg)
-
-    cleaned = highpass_filter(buf, cutoff_hz=420.0, order=2, sample_rate=SAMPLE_RATE)
-    ceiling = cfg.melody_lp_hz * 1.35 if cfg.variant_key == "slow" else 6800.0
+    cleaned = highpass_filter(buf, cutoff_hz=240.0, order=2, sample_rate=SAMPLE_RATE)
+    ceiling = cfg.melody_lp_hz * 1.25 if cfg.variant_key == "slow" else 4800.0
     return lowpass_filter(cleaned, cutoff_hz=ceiling, order=2, sample_rate=SAMPLE_RATE)
 
 
@@ -852,16 +815,19 @@ def sustain_bed_loop(
     sparse: bool = True,
     cfg: VariantConfig = REGULAR_CONFIG,
 ) -> np.ndarray:
-    """Low-volume sparsely placed sustained root/5th/7th chord pad (Gm7, Ebmaj7, Cm7, Dsus4)."""
+    """Low-volume sparsely placed sustained chord pad (Gm7, Ebmaj7, Cm7, Dsus4)."""
     buf = make_stereo_buffer(cfg.samples_per_bar * bars)
     start_cut = 420.0 if cfg.variant_key == "slow" else 520.0
     end_cut = 920.0 if cfg.variant_key == "slow" else 1320.0
     cache: dict[str, np.ndarray] = {}
 
     for bar_idx in range(bars):
-        chord_name, note_names = SUSTAIN_CHORDS[bar_idx % len(SUSTAIN_CHORDS)]
-        # Keep release cleanly finished before step 14 so Bar-4 Eb5 turnaround has zero clash
-        dur_bars = 0.80 if sparse else 0.86
+        p_bar = bar_idx % 4
+        chord_name, note_names = SUSTAIN_CHORDS[p_bar]
+        # On Bar 3 (Dsus4), enter cleanly on beat 3 (step 8) inside the melody's half-bar rest
+        # so it never clashes with the Bar-4 Eb5 tension strike on step 0!
+        is_bar3 = p_bar == 3
+        dur_bars = 0.48 if is_bar3 else (0.78 if sparse else 0.86)
         if chord_name not in cache:
             chord_freqs = [freq_of(n) for n in note_names]
             cache[chord_name] = synth_warm_minor_pad(
@@ -871,7 +837,7 @@ def sustain_bed_loop(
                 end_cutoff_hz=end_cut,
             )
         bar_off = bar_idx * cfg.samples_per_bar
-        onset_off = cfg.step_to_sample(1, 16) if sparse else 0
+        onset_off = cfg.step_to_sample(8, 16) if is_bar3 else (cfg.step_to_sample(1, 16) if sparse else 0)
         mix_into(buf, cache[chord_name], bar_off + onset_off, gain=0.72)
 
     return highpass_filter(buf, cutoff_hz=185.0, order=2, sample_rate=SAMPLE_RATE)

@@ -615,8 +615,8 @@ TRACK_MIX_GAINS: dict[str, float] = {
     "perc_tamborzao": 0.90,
     "sub_bass": 1.00,
     "mid_bass": 1.00,
-    "main_melody": 0.88,
-    "octave_backup": 0.56,
+    "main_melody": 0.90,
+    "octave_backup": 0.68,
     "sustain_bed": 0.36,
 }
 
@@ -1349,23 +1349,23 @@ def render_variant(
     # 1-beat 8-bar turnaround fills/dropouts & stereo percussion ear candy
     _apply_turnarounds_and_ear_candy(tracks, cfg)
 
-    # Dotted-eighth stereo delay on harmonized melodic hook & octave backup
+    # Dotted-eighth stereo delay at low wet mix so sparse notes linger cleanly into rests
     if not quiet:
         print("  Applying dotted-8th delay, kick sidechain, bus_soft_clip & knob automations...")
     tracks["main_melody"] = effect_dotted_delay(
         tracks["main_melody"],
         bpm=cfg.bpm,
-        mix=cfg.delay_mix,
-        feedback=cfg.delay_feedback,
+        mix=min(0.20, cfg.delay_mix * 0.78),
+        feedback=min(0.36, cfg.delay_feedback * 0.86),
         cutoff_hz=cfg.delay_cutoff_hz,
         sample_rate=SAMPLE_RATE,
     )
     tracks["octave_backup"] = effect_dotted_delay(
         tracks["octave_backup"],
         bpm=cfg.bpm,
-        mix=min(0.42, cfg.delay_mix + 0.08),
-        feedback=min(0.52, cfg.delay_feedback + 0.06),
-        cutoff_hz=cfg.delay_cutoff_hz * 1.15,
+        mix=min(0.26, cfg.delay_mix * 0.90),
+        feedback=min(0.42, cfg.delay_feedback * 0.90),
+        cutoff_hz=cfg.delay_cutoff_hz * 1.05,
         sample_rate=SAMPLE_RATE,
     )
 

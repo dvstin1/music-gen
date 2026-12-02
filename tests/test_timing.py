@@ -35,6 +35,7 @@ from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
     baile_phonk_v2_melody,
+    baile_phonk_v3_melody,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
 )
@@ -591,6 +592,9 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
     assert baile_phonk_v2_melody.ROOT_NOTE == "G"
     assert len(baile_phonk_v2_melody.MAIN_HOOK_V2_A) >= 20
     assert len(baile_phonk_v2_melody.MAIN_HOOK_V2_B) >= 20
+    assert baile_phonk_v3_melody.ROOT_NOTE == "G"
+    assert len(baile_phonk_v3_melody.MAIN_HOOK_V3_A) >= 20
+    assert len(baile_phonk_v3_melody.MAIN_HOOK_V3_B) >= 20
 
     bk = synth.synth_baile_kick(duration=0.28, drive=2.2)
     ps = synth.synth_pancadao_snare(duration=0.22, drive=2.0)
@@ -608,16 +612,24 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
         assert float(np.max(np.abs(arr))) > 0.08
     assert ph_o.shape[0] > ph_c.shape[0]
 
-    # Verify minimal 3-note staccato ostinato: Bars 0-2 strictly {G4, Bb4, D5}, Bar 3 adds Eb5
-    core_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i in (0, 1, 2)}
-    assert core_notes == {"G4", "Bb4", "D5"}
-    bar3_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i == 3}
-    assert "Eb5" in bar3_notes and bar3_notes <= {"G4", "Bb4", "D5", "Eb5"}
-    for _, _, _, st_len, _ in baile_patterns.MAIN_HOOK_A:
-        assert 0.50 <= st_len <= 1.25
-    for bar_i in (0, 2):
-        bar_steps = {st for b_i, st, _, _, _ in baile_patterns.MAIN_HOOK_A if b_i == bar_i}
-        assert not (bar_steps & {12, 13, 14, 15})
+    # Verify sparse 5-note call-and-response hook: {G4, Bb4, C5, D5} + single Eb5 on Bar 4,
+    # Bars 1 & 3 (Call) have 3-4 hits, Bars 2 & 4 (Response) have 2-3 hits + full beats 3-4 rest,
+    # and >= 45% of the 64-step 4-bar phrase is free of melody notes.
+    for hook in (baile_patterns.MAIN_HOOK_A, baile_patterns.MAIN_HOOK_B):
+        all_notes = {note for _, _, note, _, _ in hook}
+        assert all_notes == {"G4", "Bb4", "C5", "D5", "Eb5"}
+        eb5_bars = [bar_i for bar_i, _, note, _, _ in hook if note == "Eb5"]
+        assert eb5_bars == [3]
+        for call_bar in (0, 2):
+            hits = [ev for ev in hook if ev[0] == call_bar]
+            assert 3 <= len(hits) <= 4
+        for resp_bar in (1, 3):
+            hits = [ev for ev in hook if ev[0] == resp_bar]
+            assert 2 <= len(hits) <= 3
+            assert all(ev[1] < 8 for ev in hits)
+        sounding_steps = sum(ev[3] for ev in hook)
+        free_frac = 1.0 - (sounding_steps / 64.0)
+        assert free_frac >= 0.45
 
     # 1) Exact integer timing & durations for all three registered variants
     reg = baile_cfg.REGULAR_CONFIG
@@ -654,12 +666,13 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
     baile_colors = [player.TRACK_COLORS[name] for name in baile_cfg.TRACK_NAMES]
     assert len(set(baile_colors)) == 7
 
-    # 3) Strictly harmonized melodies: octave_backup derived directly (+12 / +24 st) from main_melody
+    # 3) Strictly harmonized accent stabs: +12 st derived directly from main_melody's 3 key accents
     for hook in (baile_patterns.MAIN_HOOK_A, baile_patterns.MAIN_HOOK_B):
         hook_lookup = {(bar_i, st): note for bar_i, st, note, _, _ in hook}
-        derived = baile_patterns.derive_octave_backup_events(hook, include_two_octaves=True)
+        derived = baile_patterns.derive_octave_backup_events(hook, include_two_octaves=False)
+        assert 2 <= len(derived) <= 3
         shifts = {shift_st for _, _, _, shift_st, _, _, _ in derived}
-        assert shifts == {12, 24}
+        assert shifts == {12}
         for bar_i, st, src_note, shift_st, target_midi, _, _ in derived:
             assert (bar_i, st) in hook_lookup
             assert hook_lookup[(bar_i, st)] == src_note
