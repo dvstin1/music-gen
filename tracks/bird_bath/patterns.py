@@ -413,29 +413,38 @@ def synth_water_tap(
 
 
 # ---------------------------------------------------------------------------
-# 4. Gentle Two-Part Percussion Kit & Strict 1x Punctuation Burst Scheduler
+# 4. Gentle Percussion Kit & Density-Mapped Risset Deceleration Cascade
 # ---------------------------------------------------------------------------
 
 PERC_HAND_DRUM_ATTACK_S: tuple[float, float] = (0.010, 0.014)
 PERC_HAND_DRUM_LPF_HZ: float = 950.0
 PERC_KIT_SEED: int = 7201
-PERC_STREAM_RATE: float = 1.0  # Locked strictly to the primary 1x Risset stream
+PERC_STREAM_RATE: float = 1.0  # Locked strictly to a single decelerating Risset stream
 
-# Two concise 1x bursts per 16-beat (11.47s) Risset cycle -> spaced once every ~5.5-6.0s.
-# At phi=+0.0 (116 BPM) the 2-beat phrase spans ~1.44s; at phi=+9.0 (~83 BPM) the exact
-# same 1x phrase naturally stretches to ~1.85s, leaving ~4.0-4.2s of clean silence between
-# bursts (~28% active duty cycle within active sections, zero speed-switching).
-PERC_BURST_CYCLE_OFFSETS: tuple[float, ...] = (0.0, 9.0)
+# Repeating ~8.75s phrase window: ~6.0s active decelerating cascade + ~2.75s open silence
+PERC_PHRASE_ACTIVE_S: float = 6.0
+PERC_PHRASE_REST_S: float = 2.75
+PERC_PHRASE_PERIOD_S: float = PERC_PHRASE_ACTIVE_S + PERC_PHRASE_REST_S
 
-# Fixed, grounded 4-hit 1x pocket phrase: (beat_offset_1x, voice_kind, gain, pan)
-PERC_BURST_PATTERN: tuple[tuple[float, str, float, float], ...] = (
-    (0.00, "drum_lo", 1.00, 0.00),
-    (0.50, "hat_acc", 0.42, 0.16),
-    (1.00, "drum_hi", 0.78, -0.12),
-    (1.00, "hat_soft", 0.28, 0.14),
-    (2.00, "drum_lo", 0.88, 0.00),
-    (2.00, "hat_soft", 0.34, -0.14),
-)
+# Single-stream exponential Risset deceleration across each 6.0s phrase:
+# rate(t) = r0 * 2^(-octaves * t / T_active) -> dt widens smoothly from ~0.14s to ~0.60s
+PERC_CASCADE_START_HZ: float = 7.2
+PERC_CASCADE_OCTAVES: float = 2.2
+
+# Timbre-by-spacing thresholds (seconds between consecutive hits):
+#   dt < 0.185s        -> metallic wind-chime / high bell (~2.4-4.2 kHz)
+#   0.185 <= dt < 0.275 -> restrained brushed closed hi-hat
+#   0.275 <= dt < 0.420 -> warm soft muted hand-drum / low tom (~110-145 Hz)
+#   dt >= 0.420s       -> pillowy soft low kick (~65-85 Hz) + subtle double-kick finish
+PERC_DT_CHIME_MAX: float = 0.185
+PERC_DT_HAT_MAX: float = 0.275
+PERC_DT_TOM_MAX: float = 0.420
+
+# Shimmering consonant wind-chime frequencies (~2.4-4.2 kHz)
+PERC_CHIME_FREQS_HZ: tuple[float, ...] = (2489.0, 2793.8, 3136.0, 3520.0, 3951.1)
+
+# Warm descending muted hand-drum / low tom pitches (~110-145 Hz)
+PERC_TOM_FREQS_HZ: tuple[float, ...] = (142.0, 134.0, 126.0, 118.0, 112.0)
 
 # Restrained velocity-accent curve kept for humanized micro-feel compatibility
 PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
@@ -458,10 +467,204 @@ PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
 )
 
 
-def percussion_burst_starts_for_cycle(cycle_idx: int, cycle_beats: float = 16.0) -> tuple[float, ...]:
-    """Return exact 1x phase start beats for the two brief bursts in cycle_idx."""
-    base_phi = float(cycle_idx) * float(cycle_beats)
-    return tuple(base_phi + off for off in PERC_BURST_CYCLE_OFFSETS)
+@dataclass(frozen=True)
+class CascadeHit:
+    """Single percussion hit in a 6-second density-mapped decelerating Risset phrase."""
+
+    offset_s: float
+    dt_s: float
+    instrument: str  # "chime", "hat", "tom", or "kick"
+    velocity: float
+    pan: float
+    pitch_hz: float
+
+
+def classify_cascade_instrument(dt_sec: float) -> str:
+    """Select percussion timbre directly from instantaneous inter-hit spacing dt_sec."""
+    if dt_sec < PERC_DT_CHIME_MAX:
+        return "chime"
+    if dt_sec < PERC_DT_HAT_MAX:
+        return "hat"
+    if dt_sec < PERC_DT_TOM_MAX:
+        return "tom"
+    return "kick"
+
+
+def cascade_time_for_step(
+    step_idx: float,
+    active_s: float = PERC_PHRASE_ACTIVE_S,
+    start_hz: float = PERC_CASCADE_START_HZ,
+    octaves: float = PERC_CASCADE_OCTAVES,
+) -> Optional[float]:
+    """Analytical inverse time t(k) for single-stream exponential Risset deceleration."""
+    ln2_oct = float(octaves) * math.log(2.0)
+    max_steps = (float(start_hz) * float(active_s) / ln2_oct) * (1.0 - (2.0 ** (-float(octaves))))
+    if step_idx < 0.0 or step_idx >= max_steps:
+        return None
+    arg = 1.0 - (float(step_idx) * ln2_oct) / (float(start_hz) * float(active_s))
+    if arg <= 1e-9:
+        return None
+    return float(-(float(active_s) / float(octaves)) * math.log2(arg))
+
+
+def generate_cascade_phrase_hits(
+    phrase_idx: int = 0,
+    active_s: float = PERC_PHRASE_ACTIVE_S,
+) -> list[CascadeHit]:
+    """Generate one ~6.0s density-mapped decelerating cascade ending in a soft double-kick.
+
+    Hits decelerate continuously along a single exponential Risset curve so inter-hit
+    spacing widens monotonically from ~0.14s to ~0.60s:
+      chime (~2.4-4.2 kHz) -> brushed hat -> low tom (~110-145 Hz) -> 2-3 soft kicks
+      (~65-85 Hz) finishing cleanly with a subtle double-kick before the ~2.75s rest.
+    """
+    times: list[float] = []
+    k = 0
+    while True:
+        t_val = cascade_time_for_step(float(k), active_s=active_s)
+        if t_val is None or t_val > active_s - 0.30:
+            break
+        times.append(t_val)
+        k += 1
+
+    if len(times) < 4:
+        return []
+
+    hits: list[CascadeHit] = []
+    chime_i = 0
+    tom_i = 0
+    kick_i = 0
+    for idx, t_cur in enumerate(times):
+        if idx + 1 < len(times):
+            dt_val = times[idx + 1] - t_cur
+        else:
+            dt_val = t_cur - times[idx - 1]
+        inst = classify_cascade_instrument(dt_val)
+
+        if inst == "chime":
+            # Soft shimmer ramp at very start of phrase
+            vel = 0.24 + 0.14 * min(1.0, idx / 4.0)
+            pan = -0.28 + 0.56 * ((chime_i % 4) / 3.0)
+            pitch = PERC_CHIME_FREQS_HZ[(chime_i + phrase_idx) % len(PERC_CHIME_FREQS_HZ)]
+            chime_i += 1
+        elif inst == "hat":
+            vel = 0.34 if idx % 2 == 0 else 0.24
+            pan = 0.18 if idx % 2 == 0 else -0.14
+            pitch = 0.0
+        elif inst == "tom":
+            vel = 0.72 + 0.04 * min(3, tom_i)
+            pan = -0.12 if tom_i % 2 == 0 else 0.12
+            pitch = PERC_TOM_FREQS_HZ[min(tom_i, len(PERC_TOM_FREQS_HZ) - 1)]
+            tom_i += 1
+        else:
+            vel = 0.88 if kick_i == 0 else 0.96
+            pan = 0.0
+            pitch = 78.0 if kick_i == 0 else 72.0
+            kick_i += 1
+
+        hits.append(
+            CascadeHit(
+                offset_s=t_cur,
+                dt_s=dt_val,
+                instrument=inst,
+                velocity=vel,
+                pan=pan,
+                pitch_hz=pitch,
+            )
+        )
+
+    # Finish the 6-second phrase cleanly with a subtle double-kick right before the rest
+    last_t = times[-1]
+    double_t = min(active_s - 0.08, last_t + 0.22)
+    hits.append(
+        CascadeHit(
+            offset_s=double_t,
+            dt_s=double_t - last_t,
+            instrument="kick",
+            velocity=0.82,
+            pan=0.0,
+            pitch_hz=68.0,
+        )
+    )
+    return hits
+
+
+def synth_wind_chime(
+    freq: float = 3136.0,
+    duration: float = 0.26,
+    seed: int = 7401,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a delicate metallic wind-chime / high bell transient (~2.4-4.2 kHz)."""
+    n = max(1, int(round(duration * sample_rate)))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    f0 = float(np.clip(freq, 2350.0, 4250.0))
+    # Pure high bell fundamental + gentle metallic overtone ratios
+    partials = (
+        0.64 * np.sin(2.0 * np.pi * f0 * t)
+        + 0.24 * np.sin(2.0 * np.pi * (f0 * 1.498) * t) * np.exp(-t / 0.065)
+        + 0.12 * np.sin(2.0 * np.pi * (f0 * 2.008) * t) * np.exp(-t / 0.032)
+    )
+    air_spark = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32),
+        2400.0,
+        4600.0,
+        order=2,
+        sample_rate=sample_rate,
+    ) * np.exp(-t / 0.014).astype(np.float32)
+
+    att_n = max(1, min(n // 3, int(round(0.006 * sample_rate))))
+    attack = np.ones(n, dtype=np.float64)
+    attack[:att_n] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
+    decay = 0.45 * np.exp(-t / 0.045) + 0.55 * np.exp(-t / max(0.085, duration * 0.42))
+    env = (attack * decay).astype(np.float32)
+    fade_len = min(n // 4, int(round(0.020 * sample_rate)))
+    if fade_len > 1:
+        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+
+    raw = partials.astype(np.float32) * env + air_spark * np.float32(0.08)
+    shaped = bandpass_filter(raw, 2200.0, 4800.0, order=2, sample_rate=sample_rate)
+    return (shaped * np.float32(0.42)).astype(np.float32)
+
+
+def synth_soft_low_kick(
+    body_hz: float = 74.0,
+    duration: float = 0.40,
+    attack_s: float = 0.010,
+    cutoff_hz: float = 260.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a warm, pillowy soft low kick drum (~65-85 Hz, gentle 10 ms attack)."""
+    n = max(1, int(round(duration * sample_rate)))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    base_f = float(np.clip(body_hz, 62.0, 88.0))
+    f_curve = base_f * (1.0 + 0.72 * np.exp(-t / 0.028))
+    phase = 2.0 * np.pi * np.cumsum(f_curve) / float(sample_rate)
+
+    core = (0.84 * np.sin(phase) + 0.16 * np.sin(2.0 * phase) * np.exp(-t / 0.045)).astype(
+        np.float32
+    )
+    att_s = float(np.clip(attack_s, 0.008, 0.016))
+    att_n = max(1, min(n // 3, int(round(att_s * sample_rate))))
+    attack = np.ones(n, dtype=np.float64)
+    attack[:att_n] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
+
+    decay = 0.36 * np.exp(-t / 0.090) + 0.64 * np.exp(-t / max(0.15, duration * 0.56))
+    env = (attack * decay).astype(np.float32)
+    fade_len = min(n // 4, int(round(0.032 * sample_rate)))
+    if fade_len > 1:
+        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+
+    warm = lowpass_filter(
+        core * env,
+        cutoff_hz=min(float(cutoff_hz), 280.0),
+        order=4,
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(warm * np.float32(1.18), drive=1.45) * np.float32(0.92)).astype(np.float32)
 
 
 def synth_mild_hand_drum(
@@ -481,7 +684,7 @@ def synth_mild_hand_drum(
     t = np.arange(n, dtype=np.float64) / float(sample_rate)
     rng = np.random.default_rng(seed)
 
-    base_f = float(np.clip(body_hz, 70.0, 130.0))
+    base_f = float(np.clip(body_hz, 70.0, 155.0))
     f_curve = base_f * (1.0 + 0.36 * np.exp(-t / 0.022))
     phase = 2.0 * np.pi * np.cumsum(f_curve) / float(sample_rate)
 
@@ -562,34 +765,47 @@ __all__ = [
     "BASS_PROGRESSION",
     "CHORD_PROGRESSION",
     "CHORD_TRIAD_SPECS",
+    "CascadeHit",
     "LEAD_CALM_A",
     "LEAD_CALM_B",
     "LEAD_CALM_BREAKDOWN",
     "LEAD_CALM_OUTRO",
-    "PERC_BURST_CYCLE_OFFSETS",
-    "PERC_BURST_PATTERN",
+    "PERC_CASCADE_OCTAVES",
+    "PERC_CASCADE_START_HZ",
+    "PERC_CHIME_FREQS_HZ",
+    "PERC_DT_CHIME_MAX",
+    "PERC_DT_HAT_MAX",
+    "PERC_DT_TOM_MAX",
     "PERC_HAND_DRUM_ATTACK_S",
     "PERC_HAND_DRUM_LPF_HZ",
     "PERC_HAT_VELOCITY_ACCENTS",
     "PERC_KIT_SEED",
     "PERC_PATTERN_STEPS",
+    "PERC_PHRASE_ACTIVE_S",
+    "PERC_PHRASE_PERIOD_S",
+    "PERC_PHRASE_REST_S",
     "PERC_RELATIVE_DB",
     "PERC_STREAM_RATE",
+    "PERC_TOM_FREQS_HZ",
     "RAINDROP_REST_PROB",
     "RAINDROP_SEED",
     "RISSET_4X_GAIN_SCALE",
     "RISSET_ATTACK_RANGE_S",
     "RISSET_LPF_HZ",
     "RaindropEvent",
+    "cascade_time_for_step",
+    "classify_cascade_instrument",
+    "generate_cascade_phrase_hits",
     "generate_raindrop_events",
     "map_raindrop_n_to_midi",
-    "percussion_burst_starts_for_cycle",
     "percussion_step_beats",
     "synth_mild_hand_drum",
     "synth_raindrop_bell",
     "synth_soft_brushed_hat",
+    "synth_soft_low_kick",
     "synth_water_droplet_voice",
     "synth_water_tap",
     "synth_whole_note_bass",
+    "synth_wind_chime",
     "risset_layer_phase_gate",
 ]

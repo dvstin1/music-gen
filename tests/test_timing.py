@@ -320,25 +320,38 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
         assert float(np.max(np.abs(h_arr))) > 0.02
     assert float(np.sqrt(np.mean(hat_acc**2))) > float(np.sqrt(np.mean(hat_soft**2)))
 
-    # Strict 1x tempo-locked brief punctuation bursts (1-2s bursts every ~6s, naturally stretching)
-    assert bath_patterns.PERC_STREAM_RATE == 1.0
-    assert len(bath_patterns.PERC_BURST_CYCLE_OFFSETS) == 2
-    assert len(bath_patterns.PERC_BURST_PATTERN) >= 4
-    c0_starts = bath_patterns.percussion_burst_starts_for_cycle(0, bath_cfg.CYCLE_BEATS)
-    t_b0 = bath_cfg.time_for_phase(c0_starts[0])
-    t_b1 = bath_cfg.time_for_phase(c0_starts[1])
-    t_next = bath_cfg.time_for_phase(bath_patterns.percussion_burst_starts_for_cycle(1, bath_cfg.CYCLE_BEATS)[0])
-    # Spaced roughly once every ~6 seconds (5.0-6.5s)
-    assert 5.0 <= (t_b1 - t_b0) <= 6.5
-    assert 5.0 <= (t_next - t_b1) <= 6.5
-    # Exact same 1x phrase stretches wider in time as the Risset curve slows down (both 1.0-2.0s)
-    end_off = max(off for off, _, _, _ in bath_patterns.PERC_BURST_PATTERN)
-    dur_fast = (bath_cfg.time_for_phase(c0_starts[0] + end_off) - t_b0) + 0.35
-    dur_slow = (bath_cfg.time_for_phase(c0_starts[1] + end_off) - t_b1) + 0.35
-    assert 1.0 <= dur_fast < dur_slow <= 2.0
-    # Clean ~4s silent gap between bursts (~25-30% active within cycle)
-    assert (t_b1 - (t_b0 + dur_fast)) >= 3.5
-    assert 0.24 <= (dur_fast + dur_slow) / bath_cfg.T_CYCLE <= 0.32
+    # Density-mapped single-stream Risset percussion cascade (~6s active / ~2.75s rest)
+    assert math.isclose(bath_patterns.PERC_PHRASE_ACTIVE_S, 6.0, abs_tol=1e-6)
+    assert 2.5 <= bath_patterns.PERC_PHRASE_REST_S <= 3.0
+    assert 8.5 <= bath_patterns.PERC_PHRASE_PERIOD_S <= 9.0
+
+    chime = bath_patterns.synth_wind_chime(freq=3136.0, duration=0.26)
+    low_kick = bath_patterns.synth_soft_low_kick(body_hz=74.0, duration=0.40, attack_s=0.010)
+    for arr in (chime, low_kick):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all()
+        assert 0.05 < float(np.max(np.abs(arr))) <= 1.0
+    # Soft low kick has pillowy 10 ms attack and clean low-pass body (< 280 Hz)
+    pk_lk = float(np.max(np.abs(low_kick)))
+    assert float(np.max(np.abs(low_kick[: int(0.002 * config.SAMPLE_RATE)]))) < pk_lk * 0.25
+    spec_lk = np.abs(np.fft.rfft(low_kick))
+    freqs_lk = np.fft.rfftfreq(low_kick.size, d=1.0 / config.SAMPLE_RATE)
+    assert float(np.mean(spec_lk[freqs_lk > 500.0] ** 2)) < float(np.mean(spec_lk[freqs_lk <= 260.0] ** 2)) * 0.01
+
+    cascade = bath_patterns.generate_cascade_phrase_hits(phrase_idx=0)
+    assert len(cascade) >= 16
+    assert cascade[0].offset_s >= 0.0 and cascade[-1].offset_s < bath_patterns.PERC_PHRASE_ACTIVE_S
+    # Decelerating spacing widens monotonically before the final double-kick hit
+    main_hits = cascade[:-1]
+    for prev_h, next_h in zip(main_hits, main_hits[1:]):
+        assert next_h.offset_s > prev_h.offset_s
+        assert next_h.dt_s >= prev_h.dt_s - 1e-6
+    # Ordered timbre cascade: chime -> hat -> tom -> kick, ending in a double-kick
+    stage_order = {"chime": 0, "hat": 1, "tom": 2, "kick": 3}
+    stages = [stage_order[h.instrument] for h in cascade]
+    assert stages == sorted(stages)
+    assert set(stages) == {0, 1, 2, 3}
+    assert cascade[-1].instrument == "kick" and cascade[-2].instrument == "kick"
+    assert 0.15 <= (cascade[-1].offset_s - cascade[-2].offset_s) <= 0.30
 
 
 def test_knob_automation_processors():
@@ -1442,6 +1455,16 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     pygame.init()
     try:
         renderer = default_vis.HarmonicOrbsRenderer(pygame, env, width=960, height=720)
+        # 4) Physics invariants: strict max_speed cap & framed viewport bounds across all frames
+        speeds = np.hypot(renderer.physics.velocities[:, :, 0], renderer.physics.velocities[:, :, 1])
+        assert float(np.max(speeds)) <= renderer.physics.max_speed + 1e-3
+        for f_i in range(env.total_frames):
+            for o_i in range(default_vis.NUM_ORBS):
+                ox, oy = float(renderer.physics.positions[f_i, o_i, 0]), float(renderer.physics.positions[f_i, o_i, 1])
+                rad = float(renderer.physics.radii[f_i, o_i])
+                assert rad <= ox <= 960.0 - rad
+                assert rad <= oy <= 720.0 - rad
+
         for frame_i in (0, 20, 45):
             surf = renderer.render_frame(frame_i)
             assert surf.get_size() == (960, 720)
@@ -1449,5 +1472,17 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
             assert float(np.std(px_arr)) > 5.0
     finally:
         pygame.quit()
+
+    # 5) Direct elastic circle-to-circle collision separation, momentum conservation & speed cap
+    a = default_vis.OrbBody(x=200.0, y=200.0, vx=180.0, vy=0.0, radius=24.0, mass=2.0)
+    b = default_vis.OrbBody(x=230.0, y=200.0, vx=-120.0, vy=0.0, radius=24.0, mass=1.0)
+    p_before = a.mass * a.vx + b.mass * b.vx
+    n_hits = default_vis.resolve_orb_collisions([a, b], restitution=0.78, max_speed=240.0, clearance=1.5)
+    assert n_hits == 1
+    assert math.hypot(b.x - a.x, b.y - a.y) >= a.radius + b.radius + 1.5 - 1e-4
+    assert a.vx < 180.0 and b.vx > 0.0
+    assert math.isclose(a.mass * a.vx + b.mass * b.vx, p_before, rel_tol=1e-3)
+    assert a.collision_glow > 0.3 and b.collision_glow > 0.3
+    assert math.hypot(a.vx, a.vy) <= 240.0 + 1e-5 and math.hypot(b.vx, b.vy) <= 240.0 + 1e-5
 
 

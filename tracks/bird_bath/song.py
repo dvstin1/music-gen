@@ -63,17 +63,20 @@ from tracks.bird_bath.patterns import (
     LEAD_CALM_B,
     LEAD_CALM_BREAKDOWN,
     LEAD_CALM_OUTRO,
-    PERC_BURST_PATTERN,
     PERC_KIT_SEED,
+    PERC_PHRASE_ACTIVE_S,
+    PERC_PHRASE_PERIOD_S,
     RISSET_LPF_HZ,
+    generate_cascade_phrase_hits,
     generate_raindrop_events,
-    percussion_burst_starts_for_cycle,
     risset_layer_phase_gate,
     synth_mild_hand_drum,
     synth_raindrop_bell,
     synth_soft_brushed_hat,
+    synth_soft_low_kick,
     synth_water_droplet_voice,
     synth_whole_note_bass,
+    synth_wind_chime,
 )
 
 
@@ -426,12 +429,12 @@ def _render_risset_drums() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 2. Strict 1x-Locked Brief Punctuation Bursts (1-2s Every ~6s)
+# 2. Density-Mapped Single-Stream Risset Percussion Cascade (~6s on / ~2.75s rest)
 # ---------------------------------------------------------------------------
 
 
 def _render_bass_drum() -> np.ndarray:
-    """Render concise 1x-locked 1-2s hand-drum + brushed hat bursts every ~6 seconds."""
+    """Render ~6s density-mapped chime->hat->tom->soft-kick cascades every ~8.75s."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     active_sections = (
         "Bass & Glitch Lock",
@@ -439,39 +442,74 @@ def _render_bass_drum() -> np.ndarray:
         "Climax / Wistful Overdrive",
     )
 
-    drum_lo = synth_mild_hand_drum(body_hz=86.0, duration=0.38, attack_s=0.012, seed=PERC_KIT_SEED)
-    drum_hi = synth_mild_hand_drum(
-        body_hz=118.0, duration=0.30, attack_s=0.011, cutoff_hz=920.0, seed=PERC_KIT_SEED + 7
-    )
-    hat_accent = synth_soft_brushed_hat(duration=0.072, velocity=1.00, is_accent=True, seed=7301)
-    hat_soft = synth_soft_brushed_hat(duration=0.064, velocity=0.76, is_accent=False, seed=7319)
+    chime_cache: dict[int, np.ndarray] = {}
+    tom_cache: dict[int, np.ndarray] = {}
+    kick_cache: dict[int, np.ndarray] = {}
+    hat_acc = synth_soft_brushed_hat(duration=0.072, velocity=1.00, is_accent=True, seed=7301)
+    hat_soft = synth_soft_brushed_hat(duration=0.062, velocity=0.72, is_accent=False, seed=7319)
 
-    voices: dict[str, np.ndarray] = {
-        "drum_lo": drum_lo,
-        "drum_hi": drum_hi,
-        "hat_acc": hat_accent,
-        "hat_soft": hat_soft,
-    }
-    phrase_end_beats = max(off for off, _, _, _ in PERC_BURST_PATTERN)
+    # Anchor each ~8.75s phrase cleanly to the nearest primary 1x Risset beat
+    t_cursor = 30.0
+    phrase_idx = 0
+    while t_cursor + PERC_PHRASE_ACTIVE_S < TOTAL_DURATION_SECONDS:
+        phi_anchor = math.ceil(phase_at(t_cursor))
+        t_start = time_for_phase(float(phi_anchor))
+        t_end = t_start + PERC_PHRASE_ACTIVE_S
+        if t_end >= TOTAL_DURATION_SECONDS:
+            break
 
-    for cycle_idx in range(TOTAL_CYCLES):
-        for burst_phi0 in percussion_burst_starts_for_cycle(cycle_idx, CYCLE_BEATS):
-            t_start = time_for_phase(burst_phi0)
-            t_end = time_for_phase(burst_phi0 + phrase_end_beats) + 0.35
-            if t_start >= TOTAL_DURATION_SECONDS or t_end >= TOTAL_DURATION_SECONDS:
-                continue
-            if (
-                section_at_time(t_start).name not in active_sections
-                or section_at_time(t_end).name not in active_sections
-            ):
-                continue
-
-            # Place the exact same 4-hit 1x pocket pattern — naturally stretches as BPM slows
-            for beat_off, kind, gain, pan in PERC_BURST_PATTERN:
-                t_hit = time_for_phase(burst_phi0 + beat_off)
+        sec_start = section_at_time(t_start).name
+        sec_end = section_at_time(t_end).name
+        if sec_start in active_sections and sec_end in active_sections:
+            phrase_hits = generate_cascade_phrase_hits(
+                phrase_idx=phrase_idx, active_s=PERC_PHRASE_ACTIVE_S
+            )
+            for hit in phrase_hits:
+                t_hit = t_start + hit.offset_s
                 if t_hit >= TOTAL_DURATION_SECONDS:
                     continue
-                mix_into(buf, voices[kind], int(round(t_hit * SAMPLE_RATE)), gain=gain, pan=pan)
+                if hit.instrument == "chime":
+                    p_key = int(round(hit.pitch_hz))
+                    if p_key not in chime_cache:
+                        chime_cache[p_key] = synth_wind_chime(
+                            freq=hit.pitch_hz, duration=0.26, seed=7401 + p_key % 97
+                        )
+                    sample = chime_cache[p_key]
+                elif hit.instrument == "hat":
+                    sample = hat_acc if hit.velocity >= 0.30 else hat_soft
+                elif hit.instrument == "tom":
+                    p_key = int(round(hit.pitch_hz))
+                    if p_key not in tom_cache:
+                        tom_cache[p_key] = synth_mild_hand_drum(
+                            body_hz=hit.pitch_hz,
+                            duration=0.30,
+                            attack_s=0.012,
+                            cutoff_hz=920.0,
+                            seed=PERC_KIT_SEED + p_key % 31,
+                        )
+                    sample = tom_cache[p_key]
+                else:
+                    p_key = int(round(hit.pitch_hz))
+                    if p_key not in kick_cache:
+                        kick_cache[p_key] = synth_soft_low_kick(
+                            body_hz=hit.pitch_hz,
+                            duration=0.40,
+                            attack_s=0.010,
+                            cutoff_hz=260.0,
+                        )
+                    sample = kick_cache[p_key]
+
+                mix_into(
+                    buf,
+                    sample,
+                    int(round(t_hit * SAMPLE_RATE)),
+                    gain=hit.velocity,
+                    pan=hit.pan,
+                )
+            phrase_idx += 1
+            t_cursor = t_start + PERC_PHRASE_PERIOD_S
+        else:
+            t_cursor += 1.0
 
     glued = soft_clip(buf, drive=1.22)
     return _apply_section_automation(glued, "bass_drum")
@@ -910,7 +948,7 @@ def render_track(
     risset_drums = _render_risset_drums()
 
     if not quiet:
-        print("  [2/6] Strict 1x-locked 1-2s hand-drum + brushed hat bursts (bass_drum)...")
+        print("  [2/6] Density-mapped ~6s Risset chime->hat->tom->kick cascade (bass_drum)...")
     bass_drum = _render_bass_drum()
 
     if not quiet:

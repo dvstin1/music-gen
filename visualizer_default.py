@@ -42,11 +42,15 @@ EXPORT_W: int = 1280
 EXPORT_H: int = 960
 EXPORT_FPS: int = 30
 
-# Sculpture & title choreography constants
+# Sculpture, physics & title choreography constants
 NUM_ORBS: int = 14
 NUM_BOKEH: int = 18
 TITLE_INTRO_SEC: float = 6.0
 TITLE_OUTRO_SEC: float = 6.0
+ORB_BASE_MAX_SPEED: float = 240.0
+ORB_DAMPING_60FPS: float = 0.94
+ORB_RESTITUTION: float = 0.78
+ORB_WALL_RESTITUTION: float = 0.74
 
 # Stem name priority hints for optional stem enrichment (graceful fallback to master.ogg)
 _BASS_STEM_HINTS: tuple[str, ...] = (
@@ -663,6 +667,333 @@ def _tint_surface(pygame_mod, base_surf, rgb: tuple[int, int, int], alpha_mult: 
 
 
 # ---------------------------------------------------------------------------
+# Physics-Driven Orb Simulation (Inertia, Speed Cap, Elastic Collisions)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class OrbBody:
+    """Physical state for one floating glass orb."""
+
+    x: float
+    y: float
+    vx: float
+    vy: float
+    radius: float
+    mass: float
+    z: float = 0.55
+    collision_glow: float = 0.0
+
+
+@dataclass
+class OrbPhysicsCache:
+    """Pre-simulated deterministic physics trajectories across all frames."""
+
+    positions: np.ndarray        # (F, N, 2) float32
+    velocities: np.ndarray       # (F, N, 2) float32
+    radii: np.ndarray            # (F, N) float32
+    depths: np.ndarray           # (F, N) float32
+    collision_glow: np.ndarray   # (F, N) float32
+    max_speed: float
+
+
+def clamp_orb_speed(orb: OrbBody, max_speed: float) -> None:
+    """Enforce hard upper speed cap hypot(vx, vy) <= max_speed."""
+    spd = math.hypot(orb.vx, orb.vy)
+    if spd > max_speed and spd > 1e-9:
+        sc = max_speed / spd
+        orb.vx *= sc
+        orb.vy *= sc
+
+
+def resolve_orb_collisions(
+    orbs: list[OrbBody],
+    restitution: float = ORB_RESTITUTION,
+    max_speed: float = ORB_BASE_MAX_SPEED,
+    clearance: float = 1.5,
+) -> int:
+    """Resolve pairwise circle overlaps with momentum-conserving elastic bounce."""
+    hits = 0
+    n = len(orbs)
+    for i in range(n):
+        oi = orbs[i]
+        inv_mi = 1.0 / max(0.1, oi.mass)
+        for j in range(i + 1, n):
+            oj = orbs[j]
+            dx = oj.x - oi.x
+            dy = oj.y - oi.y
+            dist = math.hypot(dx, dy)
+            min_dist = oi.radius + oj.radius + clearance
+            if dist >= min_dist:
+                continue
+
+            hits += 1
+            if dist > 1e-6:
+                nx = dx / dist
+                ny = dy / dist
+            else:
+                nx, ny = 1.0, 0.0
+
+            inv_mj = 1.0 / max(0.1, oj.mass)
+            inv_sum = inv_mi + inv_mj
+            overlap = min_dist - dist
+            oi.x -= nx * overlap * (inv_mi / inv_sum)
+            oi.y -= ny * overlap * (inv_mi / inv_sum)
+            oj.x += nx * overlap * (inv_mj / inv_sum)
+            oj.y += ny * overlap * (inv_mj / inv_sum)
+
+            rvx = oj.vx - oi.vx
+            rvy = oj.vy - oi.vy
+            vn = rvx * nx + rvy * ny
+            if vn < 0.0:
+                j_imp = -(1.0 + restitution) * vn / inv_sum
+                oi.vx -= j_imp * inv_mi * nx
+                oi.vy -= j_imp * inv_mi * ny
+                oj.vx += j_imp * inv_mj * nx
+                oj.vy += j_imp * inv_mj * ny
+
+                pulse = min(1.0, 0.42 + abs(vn) / max(1.0, max_speed))
+                oi.collision_glow = max(oi.collision_glow, pulse)
+                oj.collision_glow = max(oj.collision_glow, pulse)
+                clamp_orb_speed(oi, max_speed)
+                clamp_orb_speed(oj, max_speed)
+    return hits
+
+
+def apply_boundary_cushion(
+    orb: OrbBody,
+    width: float,
+    height: float,
+    dt: float,
+    margin: float,
+    cushion: float,
+    max_speed: float,
+) -> None:
+    """Apply soft wall cushion forces and organic elastic boundary bounce."""
+    lo_x = margin + orb.radius
+    hi_x = max(lo_x, width - margin - orb.radius)
+    lo_y = margin + orb.radius
+    hi_y = max(lo_y, height - margin - orb.radius)
+
+    # Smooth repulsive cushion inside outer margin band
+    k_wall = 9.5
+    if orb.x < lo_x + cushion:
+        orb.vx += (k_wall * (lo_x + cushion - orb.x) / max(0.5, orb.mass)) * dt
+    elif orb.x > hi_x - cushion:
+        orb.vx -= (k_wall * (orb.x - (hi_x - cushion)) / max(0.5, orb.mass)) * dt
+
+    if orb.y < lo_y + cushion:
+        orb.vy += (k_wall * (lo_y + cushion - orb.y) / max(0.5, orb.mass)) * dt
+    elif orb.y > hi_y - cushion:
+        orb.vy -= (k_wall * (orb.y - (hi_y - cushion)) / max(0.5, orb.mass)) * dt
+
+    # Hard framed clamp with gentle elastic bounce so orbs never clip off-screen
+    if orb.x < lo_x:
+        orb.x = lo_x
+        if orb.vx < 0.0:
+            orb.vx = -orb.vx * ORB_WALL_RESTITUTION
+    elif orb.x > hi_x:
+        orb.x = hi_x
+        if orb.vx > 0.0:
+            orb.vx = -orb.vx * ORB_WALL_RESTITUTION
+
+    if orb.y < lo_y:
+        orb.y = lo_y
+        if orb.vy < 0.0:
+            orb.vy = -orb.vy * ORB_WALL_RESTITUTION
+    elif orb.y > hi_y:
+        orb.y = hi_y
+        if orb.vy > 0.0:
+            orb.vy = -orb.vy * ORB_WALL_RESTITUTION
+
+    clamp_orb_speed(orb, max_speed)
+
+
+def build_default_orb_specs() -> list[dict[str, float | int]]:
+    """Build deterministic orbital parameters for the 14 orbiting glass orbs."""
+    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+    harmonic_ratios = (
+        (1.0, 2.0),
+        (2.0, 3.0),
+        (3.0, 2.0),
+        (3.0, 4.0),
+        (2.0, 5.0),
+        (4.0, 3.0),
+        (5.0, 4.0),
+    )
+    specs: list[dict[str, float | int]] = []
+    for idx in range(NUM_ORBS):
+        shell = 0 if idx < 6 else 1
+        fx, fy = harmonic_ratios[idx % len(harmonic_ratios)]
+        base_rad = (0.22 + 0.045 * (idx % 3)) if shell == 0 else (0.34 + 0.055 * (idx % 4))
+        orb_sz = (25.0 - 1.6 * (idx % 3)) if shell == 0 else (18.5 - 1.1 * (idx % 4))
+        specs.append(
+            {
+                "idx": idx,
+                "shell": shell,
+                "base_angle": idx * golden_angle,
+                "base_radius": base_rad,
+                "orb_size": orb_sz,
+                "freq_x": fx,
+                "freq_y": fy,
+                "phase_z": idx * 0.87,
+                "band_role": idx % 3,
+                "color_role": idx % 3,
+            }
+        )
+    return specs
+
+
+def simulate_orb_physics(
+    audio: AudioEnvelopes,
+    orb_specs: list[dict[str, float | int]],
+    width: int,
+    height: int,
+) -> OrbPhysicsCache:
+    """Deterministically integrate force, inertia, damping, speed cap & elastic collisions."""
+    n_frames = audio.total_frames
+    n_orbs = len(orb_specs)
+    dt = 1.0 / float(max(1, audio.fps))
+    scale_ref = min(width, height) / 720.0
+    min_dim = float(min(width, height))
+    max_speed = ORB_BASE_MAX_SPEED * scale_ref
+    damp = ORB_DAMPING_60FPS ** (60.0 * dt)
+    margin = 20.0 * scale_ref
+    cushion = 54.0 * scale_ref
+    tempo_rad = (audio.bpm / 120.0) * 0.36
+
+    orbs: list[OrbBody] = []
+    for spec in orb_specs:
+        ang0 = float(spec["base_angle"])
+        r_orb0 = min_dim * float(spec["base_radius"])
+        r_px = float(spec["orb_size"]) * scale_ref
+        mass = max(1.0, (r_px / max(1.0, 18.0 * scale_ref)) ** 2)
+        orbs.append(
+            OrbBody(
+                x=width * 0.5 + r_orb0 * math.cos(ang0),
+                y=height * 0.5 + r_orb0 * math.sin(ang0),
+                vx=0.0,
+                vy=0.0,
+                radius=r_px,
+                mass=mass,
+                z=0.55,
+                collision_glow=0.0,
+            )
+        )
+
+    positions = np.zeros((n_frames, n_orbs, 2), dtype=np.float32)
+    velocities = np.zeros((n_frames, n_orbs, 2), dtype=np.float32)
+    radii = np.zeros((n_frames, n_orbs), dtype=np.float32)
+    depths = np.zeros((n_frames, n_orbs), dtype=np.float32)
+    glows = np.zeros((n_frames, n_orbs), dtype=np.float32)
+
+    glow_decay = math.exp(-dt / 0.24)
+    rad_lerp = 1.0 - math.exp(-dt / 0.14)
+
+    for f_idx in range(n_frames):
+        t_sec = f_idx * dt
+        sub = float(audio.sub_bass[f_idx])
+        lmid = float(audio.low_mid[f_idx])
+        pres = float(audio.presence[f_idx])
+        air = float(audio.air[f_idx])
+        stereo_w = float(audio.stereo_width[f_idx])
+        bonset = float(audio.bass_onset[f_idx])
+
+        cx = width * 0.5 + math.sin(t_sec * 0.42) * 14.0 * scale_ref * (0.5 + stereo_w)
+        cy = height * 0.5 + math.cos(t_sec * 0.34) * 10.0 * scale_ref
+        core_r = (58.0 + 26.0 * sub + 10.0 * bonset) * scale_ref
+        x_stretch = 1.05 + 0.26 * stereo_w
+
+        for idx, (orb, spec) in enumerate(zip(orbs, orb_specs)):
+            role = int(spec["band_role"])
+            band_v = lmid if role == 0 else (pres if role == 1 else air)
+            shell = int(spec["shell"])
+            ang0 = float(spec["base_angle"])
+            spin = (0.54 if shell == 0 else -0.34) * tempo_rad
+            theta = ang0 + t_sec * spin
+
+            # Smooth target orbital attractor (steering force prevents snapping)
+            r_target_orb = min_dim * float(spec["base_radius"]) * (0.92 + 0.18 * lmid)
+            lobe = 0.12 + 0.12 * pres
+            tx = cx + (
+                r_target_orb * math.cos(theta) * x_stretch
+                + r_target_orb * lobe * math.sin(float(spec["freq_x"]) * theta + t_sec * 0.4)
+            )
+            ty = cy + (
+                r_target_orb * math.sin(theta) * 0.94
+                + r_target_orb * lobe * math.cos(float(spec["freq_y"]) * theta - t_sec * 0.35)
+            )
+
+            # Steering spring + Sub-Bass radial push + Presence/Air tangential swirl
+            dx_c = orb.x - cx
+            dy_c = orb.y - cy
+            dist_c = max(12.0, math.hypot(dx_c, dy_c))
+            rx, ry = dx_c / dist_c, dy_c / dist_c
+            swirl_dir = 1.0 if shell == 0 else -1.0
+            tx_u, ty_u = -ry * swirl_dir, rx * swirl_dir
+
+            radial_imp = (190.0 * sub + 260.0 * bonset) * scale_ref
+            swirl_imp = (165.0 * pres + 135.0 * air) * scale_ref
+            fx = 3.2 * (tx - orb.x) + rx * radial_imp + tx_u * swirl_imp
+            fy = 3.2 * (ty - orb.y) + ry * radial_imp + ty_u * swirl_imp
+
+            orb.vx = (orb.vx + (fx / orb.mass) * dt) * damp
+            orb.vy = (orb.vy + (fy / orb.mass) * dt) * damp
+            clamp_orb_speed(orb, max_speed)
+            orb.x += orb.vx * dt
+            orb.y += orb.vy * dt
+
+            # Smooth inertial depth & radius
+            orb.z = 0.55 + 0.45 * math.sin(theta * 0.8 + float(spec["phase_z"]) + t_sec * 0.32)
+            p_scale = 0.80 + 0.32 * orb.z
+            r_goal = float(spec["orb_size"]) * scale_ref * p_scale * (0.92 + 0.26 * band_v)
+            orb.radius += (r_goal - orb.radius) * rad_lerp
+            orb.mass = max(1.0, (orb.radius / max(1.0, 18.0 * scale_ref)) ** 2)
+            orb.collision_glow *= glow_decay
+
+            # Elastic bounce off central sub-core so orbs orbit gracefully around it
+            dx_k = orb.x - cx
+            dy_k = orb.y - cy
+            d_k = math.hypot(dx_k, dy_k)
+            min_core = core_r + orb.radius + 6.0 * scale_ref
+            if d_k < min_core:
+                nx_k = dx_k / d_k if d_k > 1e-6 else math.cos(theta)
+                ny_k = dy_k / d_k if d_k > 1e-6 else math.sin(theta)
+                orb.x = cx + nx_k * min_core
+                orb.y = cy + ny_k * min_core
+                vn_k = orb.vx * nx_k + orb.vy * ny_k
+                if vn_k < 0.0:
+                    orb.vx -= (1.0 + ORB_RESTITUTION) * vn_k * nx_k
+                    orb.vy -= (1.0 + ORB_RESTITUTION) * vn_k * ny_k
+                    orb.collision_glow = max(orb.collision_glow, 0.55)
+                    clamp_orb_speed(orb, max_speed)
+
+        # Pairwise elastic circle-to-circle collisions (2 passes for crisp separation)
+        clearance = 2.0 * scale_ref
+        resolve_orb_collisions(orbs, ORB_RESTITUTION, max_speed, clearance=clearance)
+        resolve_orb_collisions(orbs, ORB_RESTITUTION, max_speed, clearance=clearance)
+
+        for idx, orb in enumerate(orbs):
+            apply_boundary_cushion(orb, float(width), float(height), dt, margin, cushion, max_speed)
+            positions[f_idx, idx, 0] = orb.x
+            positions[f_idx, idx, 1] = orb.y
+            velocities[f_idx, idx, 0] = orb.vx
+            velocities[f_idx, idx, 1] = orb.vy
+            radii[f_idx, idx] = orb.radius
+            depths[f_idx, idx] = orb.z
+            glows[f_idx, idx] = orb.collision_glow
+
+    return OrbPhysicsCache(
+        positions=positions,
+        velocities=velocities,
+        radii=radii,
+        depths=depths,
+        collision_glow=glows,
+        max_speed=max_speed,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Harmonic Interference Orbs Renderer
 # ---------------------------------------------------------------------------
 
@@ -715,39 +1046,9 @@ class HarmonicOrbsRenderer:
                 )
             )
 
-        # 14 Harmonic Lissajous / phyllotaxis glass orbs
-        golden_angle = math.pi * (3.0 - math.sqrt(5.0))
-        harmonic_ratios = (
-            (1.0, 2.0),
-            (2.0, 3.0),
-            (3.0, 2.0),
-            (3.0, 4.0),
-            (2.0, 5.0),
-            (4.0, 3.0),
-            (5.0, 4.0),
-        )
-        self.orb_specs: list[dict[str, float | int]] = []
-        for idx in range(NUM_ORBS):
-            shell = 0 if idx < 6 else 1
-            fx, fy = harmonic_ratios[idx % len(harmonic_ratios)]
-            base_rad = (
-                (0.21 + 0.045 * (idx % 3)) if shell == 0 else (0.33 + 0.055 * (idx % 4))
-            )
-            orb_sz = (26.0 - 1.8 * (idx % 3)) if shell == 0 else (19.0 - 1.2 * (idx % 4))
-            self.orb_specs.append(
-                {
-                    "idx": idx,
-                    "shell": shell,
-                    "base_angle": idx * golden_angle,
-                    "base_radius": base_rad,
-                    "orb_size": orb_sz,
-                    "freq_x": fx,
-                    "freq_y": fy,
-                    "phase_z": idx * 0.87,
-                    "band_role": idx % 3,  # 0=low_mid, 1=presence, 2=air
-                    "color_role": idx % 3,  # 0=primary, 1=secondary, 2=accent
-                }
-            )
+        # 14 Harmonic Lissajous / phyllotaxis glass orbs driven by physics simulation
+        self.orb_specs = build_default_orb_specs()
+        self.physics = simulate_orb_physics(audio, self.orb_specs, self.width, self.height)
 
         # Clean sans-serif fonts for title choreography (cached by quantized pixel size)
         self._font_cache: dict[tuple[int, bool], object] = {}
@@ -855,60 +1156,29 @@ class HarmonicOrbsRenderer:
                     1,
                 )
 
-    def _compute_orb_positions(
+    def _orb_states_for_frame(
         self,
-        t_sec: float,
-        cx: float,
-        cy: float,
+        frame_idx: int,
         lmid: float,
         pres: float,
         air: float,
-        stereo_w: float,
         pal: OrbPalette,
     ) -> list[dict[str, float | tuple[int, int, int]]]:
-        """Compute 2.5D coordinates, depth, radius & color for all 14 orbiting glass orbs."""
-        min_dim = float(min(self.width, self.height))
-        tempo_rad = (self.audio.bpm / 120.0) * 0.42
+        """Read pre-simulated physics coordinates, radii, depth & collision glow for frame_idx."""
         pal_cols = (pal.primary, pal.secondary, pal.accent)
-        x_stretch = 1.06 + 0.28 * stereo_w
-        y_stretch = 0.92 + 0.08 * lmid
-
         orb_states: list[dict[str, float | tuple[int, int, int]]] = []
-        for spec in self.orb_specs:
+        for idx, spec in enumerate(self.orb_specs):
             role = int(spec["band_role"])
             band_v = lmid if role == 0 else (pres if role == 1 else air)
-            ang0 = float(spec["base_angle"])
-            fx = float(spec["freq_x"])
-            fy = float(spec["freq_y"])
-            shell = int(spec["shell"])
-            spin = (0.58 if shell == 0 else -0.36) * tempo_rad * (1.0 + 0.22 * lmid)
-
-            theta = ang0 + t_sec * spin
-            lobe = 0.14 + 0.18 * pres + 0.08 * air
-            r_orbit = min_dim * float(spec["base_radius"]) * (
-                0.88 + 0.24 * lmid + 0.14 * band_v
-            )
-            ox = cx + (
-                r_orbit * math.cos(theta) * x_stretch
-                + r_orbit * lobe * math.sin(fx * theta + t_sec * 0.45)
-            )
-            oy = cy + (
-                r_orbit * math.sin(theta) * y_stretch
-                + r_orbit * lobe * math.cos(fy * theta - t_sec * 0.38)
-            )
-            z_depth = 0.55 + 0.45 * math.sin(theta * 0.8 + float(spec["phase_z"]) + t_sec * 0.32)
-            p_scale = 0.78 + 0.36 * z_depth
-            rad_px = float(spec["orb_size"]) * self.scale_ref * p_scale * (0.90 + 0.32 * band_v)
-
-            col = pal_cols[int(spec["color_role"])]
             orb_states.append(
                 {
-                    "x": ox,
-                    "y": oy,
-                    "z": z_depth,
-                    "r": rad_px,
+                    "x": float(self.physics.positions[frame_idx, idx, 0]),
+                    "y": float(self.physics.positions[frame_idx, idx, 1]),
+                    "z": float(self.physics.depths[frame_idx, idx]),
+                    "r": float(self.physics.radii[frame_idx, idx]),
                     "band": band_v,
-                    "color": col,
+                    "coll_glow": float(self.physics.collision_glow[frame_idx, idx]),
+                    "color": pal_cols[int(spec["color_role"])],
                 }
             )
         return orb_states
@@ -986,6 +1256,7 @@ class HarmonicOrbsRenderer:
         glow_strength: float,
         onset: float,
         is_core: bool = False,
+        collision_glow: float = 0.0,
     ) -> None:
         """Render one floating 2.5D glass orb: shadow, glow, glass body, border, specular rim."""
         r_i = max(4, int(round(radius)))
@@ -1000,11 +1271,15 @@ class HarmonicOrbsRenderer:
             (int(x - sh_diam * 0.5 + sh_off), int(y - sh_diam * 0.5 + sh_off * 1.15)),
         )
 
-        # 2) Outer atmospheric glow halo
+        # 2) Outer atmospheric glow halo (boosted softly on elastic collision)
         gl_diam = int(round(diam * (2.45 if is_core else 1.85)))
         gl_base = self._get_scaled_template("glow", gl_diam)
-        gl_alpha = min(0.75, (0.28 if is_core else 0.18) + 0.34 * glow_strength)
-        gl_tinted = _tint_surface(self.pg, gl_base, color, alpha_mult=gl_alpha)
+        gl_alpha = min(
+            0.82,
+            (0.28 if is_core else 0.18) + 0.34 * glow_strength + 0.24 * collision_glow,
+        )
+        gl_col = _blend_rgb(color, (255, 255, 255), 0.35 * collision_glow)
+        gl_tinted = _tint_surface(self.pg, gl_base, gl_col, alpha_mult=gl_alpha)
         self.canvas.blit(gl_tinted, (int(x - gl_diam * 0.5), int(y - gl_diam * 0.5)))
 
         # 3) Translucent shaded glass interior
@@ -1014,10 +1289,14 @@ class HarmonicOrbsRenderer:
         )
         self.canvas.blit(glass_tinted, (int(x - r_i), int(y - r_i)))
 
-        # 4) Crisp glowing outer border (double-ring on central sub-core)
-        border_col = _blend_rgb(color, (255, 255, 255), 0.35 + 0.45 * onset)
+        # 4) Crisp glowing outer border (brightens & pulses on transients and collisions)
+        rim_boost = min(1.0, onset + 0.75 * collision_glow)
+        border_col = _blend_rgb(color, (255, 255, 255), 0.35 + 0.55 * rim_boost)
         base_stroke = 2.2 if is_core else 1.5
-        stroke_w = max(1, int(round((base_stroke + 1.8 * onset) * self.scale_ref)))
+        stroke_w = max(
+            1,
+            int(round((base_stroke + 1.6 * onset + 1.4 * collision_glow) * self.scale_ref)),
+        )
         self.pg.draw.circle(self.canvas, border_col, (int(x), int(y)), r_i, stroke_w)
         if is_core:
             outer_r = r_i + max(4, int(round((7.5 + 8.0 * glow_strength) * self.scale_ref)))
@@ -1029,10 +1308,21 @@ class HarmonicOrbsRenderer:
                 outer_r,
                 max(1, int(round(1.6 * self.scale_ref))),
             )
+        elif collision_glow > 0.08:
+            # Subtle brief outer rim-border pulse when two orbs elastically collide
+            ring_r = r_i + max(2, int(round((3.0 + 5.0 * collision_glow) * self.scale_ref)))
+            ring_a = int(max(0, min(220, round(collision_glow * 185))))
+            self.pg.draw.circle(
+                self.fx_layer,
+                (border_col[0], border_col[1], border_col[2], ring_a),
+                (int(x), int(y)),
+                ring_r,
+                max(1, int(round(1.4 * self.scale_ref))),
+            )
 
         # 5) Subtle specular rim highlight
         spec_base = self._get_scaled_template("spec", diam)
-        spec_alpha = min(0.95, 0.46 + 0.38 * onset + 0.16 * glow_strength)
+        spec_alpha = min(0.96, 0.46 + 0.34 * onset + 0.16 * glow_strength + 0.22 * collision_glow)
         spec_tinted = _tint_surface(self.pg, spec_base, (255, 255, 255), alpha_mult=spec_alpha)
         self.canvas.blit(spec_tinted, (int(x - r_i), int(y - r_i)))
 
@@ -1107,20 +1397,19 @@ class HarmonicOrbsRenderer:
         self.fx_layer.fill((0, 0, 0, 0))
         self._draw_shockwaves(f, cx, cy, core_r, pal)
 
-        orb_states = self._compute_orb_positions(t_sec, cx, cy, lmid, pres, air, stereo_w, pal)
+        orb_states = self._orb_states_for_frame(f, lmid, pres, air, pal)
         self._draw_filaments(orb_states, cx, cy, pres, stereo_w, pal)
         self.canvas.blit(self.fx_layer, (0, 0))
 
         # 3) Painter's depth-sorted orbiting glass orbs + central sub-core
         sorted_orbs = sorted(orb_states, key=lambda item: float(item["z"]))
+        self.fx_layer.fill((0, 0, 0, 0))
         core_drawn = False
         for orb in sorted_orbs:
             oz = float(orb["z"])
             if not core_drawn and oz >= 0.55:
-                self.fx_layer.fill((0, 0, 0, 0))
                 core_col = _blend_rgb(pal.primary, pal.accent, 0.25 * bonset)
                 self._draw_glass_orb(cx, cy, core_r, core_col, sub, bonset, is_core=True)
-                self.canvas.blit(self.fx_layer, (0, 0))
                 core_drawn = True
 
             ocol = orb["color"]
@@ -1133,13 +1422,13 @@ class HarmonicOrbsRenderer:
                 float(orb["band"]),
                 max(onset * 0.75, air * 0.45),
                 is_core=False,
+                collision_glow=float(orb["coll_glow"]),
             )
 
         if not core_drawn:
-            self.fx_layer.fill((0, 0, 0, 0))
             core_col = _blend_rgb(pal.primary, pal.accent, 0.25 * bonset)
             self._draw_glass_orb(cx, cy, core_r, core_col, sub, bonset, is_core=True)
-            self.canvas.blit(self.fx_layer, (0, 0))
+        self.canvas.blit(self.fx_layer, (0, 0))
 
         # 4) Clean title choreography (intro hero -> corner watermark -> outro hero)
         self._draw_title(t_sec, pal)
