@@ -57,6 +57,7 @@ TRACKS: dict[str, TrackSpec] = {
         module_path="tracks.bird_bath.song",
         source_files=(
             _TRACKS_DIR / "bird_bath" / "config.py",
+            _TRACKS_DIR / "bird_bath" / "patterns.py",
             _TRACKS_DIR / "bird_bath" / "song.py",
         ),
     ),

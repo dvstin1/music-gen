@@ -28,6 +28,7 @@ from tracks.baile_phonk import song as baile_song  # noqa: E402
 from tracks.baile_phonk import song_extended as baile_ext_song  # noqa: E402
 from tracks.baile_phonk import song_slow as baile_slow_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
+from tracks.bird_bath import patterns as bath_patterns  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.crimson_horizon import config as crimson_cfg  # noqa: E402
 from tracks.crimson_horizon import patterns as crimson_patterns  # noqa: E402
@@ -40,6 +41,7 @@ from tracks.motifs import (  # noqa: E402
     baile_phonk_v1_melody,
     baile_phonk_v2_melody,
     baile_phonk_v3_melody,
+    bird_bath_v1_melody,
     crimson_horizon_v1_hook,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
@@ -230,6 +232,77 @@ def test_bird_bath_instruments_and_map():
     assert len(amap["bars"]) == 210
     assert amap["tracks"] == list(bath_cfg.TRACK_NAMES)
     assert len(amap["knob_automations"]) == 5
+
+
+def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
+    # 0) Archived v1 motif integrity
+    assert bird_bath_v1_melody.ROOT_NOTE == "F"
+    assert len(bird_bath_v1_melody.LEAD_MOTIF_V1_A) >= 8
+    assert len(bird_bath_v1_melody.PLUCK_CALL_RESPONSE_V1) >= 8
+
+    # 1) Phase-offset Risset layer thinning: 4x strictly 0 in faster half (u < 0.5) & <= 0.60 overall
+    for tick in range(24):
+        assert bath_patterns.risset_layer_phase_gate(-1, tick, 0.2) == 1.0
+        assert bath_patterns.risset_layer_phase_gate(0, tick, 0.2) == 1.0
+        assert bath_patterns.risset_layer_phase_gate(2, tick, 0.25) == 0.0
+        assert bath_patterns.risset_layer_phase_gate(2, tick, 0.49) == 0.0
+    gates_4x_slow = [bath_patterns.risset_layer_phase_gate(2, t, 0.85) for t in range(16)]
+    assert any(g == 0.0 for g in gates_4x_slow)
+    assert any(g > 0.0 for g in gates_4x_slow)
+    assert max(gates_4x_slow) <= bath_patterns.RISSET_4X_GAIN_SCALE + 1e-6
+
+    gates_2x = [bath_patterns.risset_layer_phase_gate(1, t, 0.30) for t in range(12)]
+    assert any(g == 0.0 for g in gates_2x) and any(g > 0.0 for g in gates_2x)
+
+    # Soft water-droplet voice: gentle 12-18 ms attack ramp & highs > 3.2 kHz rolled off
+    drop = bath_patterns.synth_water_droplet_voice(freq=587.33, duration=0.26, attack_s=0.015)
+    assert drop.dtype == np.float32 and np.isfinite(drop).all()
+    peak_drop = float(np.max(np.abs(drop)))
+    assert peak_drop > 0.05
+    # First 2 ms must be soft due to 15 ms raised-cosine attack ramp
+    assert float(np.max(np.abs(drop[: int(0.002 * config.SAMPLE_RATE)]))) < peak_drop * 0.20
+    spec_d = np.abs(np.fft.rfft(drop))
+    freqs_d = np.fft.rfftfreq(drop.size, d=1.0 / config.SAMPLE_RATE)
+    hi_energy = float(np.mean(spec_d[freqs_d > 3400.0] ** 2))
+    lo_energy = float(np.mean(spec_d[(freqs_d >= 200.0) & (freqs_d <= 2500.0)] ** 2))
+    assert hi_energy < lo_energy * 0.01
+
+    # 2) Deterministic mod-3 / div-3 sparse raindrop triad generator (~45% rest on 8n steps)
+    events_a = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
+    events_b = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
+    assert events_a == events_b
+    total_8n_steps = 400
+    rest_ratio = 1.0 - (len(events_a) / float(total_8n_steps))
+    assert 0.35 <= rest_ratio <= 0.55
+    for ev in events_a:
+        assert 0 <= ev.n_val <= 11
+        assert math.isclose((ev.phi_beats * 2.0) % 1.0, 0.0, abs_tol=1e-9)
+        bar_idx = int(ev.phi_beats // 4.0)
+        root_name, triad = bath_patterns.CHORD_TRIAD_SPECS[bar_idx % 4]
+        diff = ev.midi_note - config.note_to_midi(root_name)
+        assert (diff % 12) in triad
+        assert (diff // 12) in (0, 1, 2)
+    bell = bath_patterns.synth_raindrop_bell(freq=587.33, duration=0.72)
+    assert bell.dtype == np.float32 and np.isfinite(bell).all() and float(np.max(np.abs(bell))) > 0.05
+
+    # 3) Whole-note (1n) bass anchor (G2 -> D2 -> F2 -> C2, < 240 Hz) & 4-slice soft perc
+    assert bath_patterns.BASS_PROGRESSION == ("G2", "D2", "F2", "C2")
+    bass_g2 = bath_patterns.synth_whole_note_bass(freq=config.note_to_freq("G2"), duration=2.4)
+    assert bass_g2.dtype == np.float32 and np.isfinite(bass_g2).all()
+    spec_b = np.abs(np.fft.rfft(bass_g2))
+    freqs_b = np.fft.rfftfreq(bass_g2.size, d=1.0 / config.SAMPLE_RATE)
+    assert float(np.mean(spec_b[freqs_b > 420.0] ** 2)) < float(np.mean(spec_b[freqs_b <= 240.0] ** 2)) * 0.01
+
+    assert bath_patterns.PERC_PATTERN_STEPS == (0, 2, 4, 5)
+    assert bath_patterns.percussion_step_beats(0, 0.20) == 0.25  # 16n when faster
+    assert bath_patterns.percussion_step_beats(0, 0.70) == 0.50  # 8n during slower half
+    assert bath_patterns.percussion_step_beats(1, 0.20) == 0.50  # 8n via phase-offset threshold
+    for style in ("pulse", "tap", "rim"):
+        hit = bath_patterns.synth_water_tap(style=style)
+        assert hit.dtype == np.float32 and np.isfinite(hit).all() and float(np.max(np.abs(hit))) > 0.03
+    # Quiet ~-12 dB percussion mix gain relative to bass anchor
+    rel_db = 20.0 * math.log10(bath_song.TRACK_MIX_GAINS["bass_drum"] / bath_song.TRACK_MIX_GAINS["synth_bass"])
+    assert -14.0 <= rel_db <= -10.0
 
 
 def test_knob_automation_processors():

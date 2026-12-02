@@ -33,10 +33,10 @@ Entrypoint: `python3 main.py [flags]`
 - **Visualizer:** None (use `--play` deck).
 
 ### `bird_bath` *(Default)* — Bird Bath (Decelerating Risset)
-- **Timing & Key:** `116 → 58 BPM` continuous exponential deceleration (`CYCLE_BEATS = 16`, `T_CYCLE ≈ 11.473s`, exact analytical `phase_at`/`time_for_phase`) | `210.0s` (`03:30`) | `F natural_minor / dorian`
-- **Layers (6):** `risset_drums`, `bass_drum`, `synth_bass`, `lead_synth`, `pluck_counter`, `harmony_pad`
+- **Timing & Key:** `116 → 58 BPM` continuous exponential deceleration (`CYCLE_BEATS = 16`, `T_CYCLE ≈ 11.473s`, exact analytical `phase_at`/`time_for_phase`) | `210.0s` (`03:30`) | `G2 -> D2 -> F2 -> C2` (`Gm7 -> Dm7 -> Fmaj7 -> Cadd9`, metadata `F natural_minor`)
+- **Layers (6 + `stem_bass.ogg`):** `risset_drums`, `bass_drum`, `synth_bass`, `lead_synth`, `pluck_counter`, `harmony_pad` (plus `stem_bass.ogg` exported by `--stems`)
 - **Sections (6):** Awakening Pulse (`00:00–00:30`), Bass & Glitch Lock (`00:30–01:00`), Melodic Convergence - Drop 1 (`01:00–01:45`), Half-Time Glitch Breakdown (`01:45–02:15`), Climax / Wistful Overdrive (`02:15–03:05`), Deconstruction Outro (`03:05–03:30`).
-- **Signature Sound:** 4 octave-spaced Risset drum layers (`0.5x`, `1x`, `2x`, `4x`) with constant-energy inverted raised-cosine window, call-and-response wistful lead & soft bell pluck, warm `Fm7/Dbmaj7/Bbm7/Csus4` pad, and live-looper knob automations (HPF sweep, stereo reverb swell, drive ramp, LPF sweeps).
+- **Signature Sound:** Calm, spacious Fold4Wrap5-inspired refinement in `tracks/bird_bath/patterns.py` — 4 octave-spaced Risset water-droplet layers (`0.5x`, `1x`, `2x`, `4x`) with phase-shifted modulo gating on `2x`/`4x` (`4x` completely faded out during faster half `u < 0.5` and ~40% softer overall), `12–18 ms` gentle attack ramps, and strict `< 3.2 kHz` rolloff; deterministic seeded `n in 0..11` modulo-3 (`0, 3, 7` / `0, 4, 7`) & div-3 (`0, +12, +24`) sparse octave raindrop voice on `8n` steps (`~45%` rest) through `effect_dotted_delay` + stereo reverb tail; sustained low-passed (`< 240 Hz`) whole-note (`1n`) `G2 -> D2 -> F2 -> C2` bass anchor stretching with the curve; quiet (`-12 dB`) minimal 4-slice (`[0, 2, 4, 5]`) soft water-tap/muted rim percussion stepping down from `16n` to `8n` via phase-offset threshold; spacious wistful lead & warm `Gm7/Dm7/Fmaj7/Cadd9` pad; live-looper knob automations (LPF open/close, gentle HPF arch, reverb swell, warm tape glow).
 - **Visualizer:** `visualizer_bird_bath.py`.
 
 ### `evening_bike_ride` — Evening Bike Ride (96 BPM Nocturnal)
@@ -106,6 +106,7 @@ Entrypoint: `python3 main.py [flags]`
 - `tracks/motifs/baile_phonk_v2_melody.py`: G Minor / Phrygian Dominant (`136 / 96 BPM`) archived v2 `MAIN_HOOK_V2_A` and `MAIN_HOOK_V2_B` patterns saved before the `baile_phonk` minimal 3-note staccato ostinato rework.
 - `tracks/motifs/baile_phonk_v3_melody.py`: G Minor / Phrygian Dominant (`136 / 96 BPM`) archived v3 `MAIN_HOOK_V3_A` and `MAIN_HOOK_V3_B` patterns saved before the `baile_phonk` sparse 5-note hook & dark formant stab overhaul.
 - `tracks/motifs/crimson_horizon_v1_hook.py`: F Minor / Dorian (`128 BPM`) archived v1 4-bar `ANTHEM_HOOK_V1` pattern saved before the `crimson_horizon` 8-bar Big Beat anthem hook & energized breakdown rework.
+- `tracks/motifs/bird_bath_v1_melody.py`: F Natural Minor (`116 → 58 BPM` Risset) archived v1 `CHORD_PROGRESSION_V1`, `BASS_PROGRESSION_V1`, `LEAD_MOTIF_V1_A/B`, and `PLUCK_CALL_RESPONSE_V1` patterns saved before the calm Fold4Wrap5-inspired `bird_bath` refinement.
 
 ---
 

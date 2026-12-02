@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Risset Glitch: 3:30 deep decelerating Risset, call-and-response melody & knob automation."""
+"""Bird Bath: 3:30 calm, spacious decelerating Risset with Fold4Wrap5 structural math."""
 
 from __future__ import annotations
 
@@ -14,22 +14,18 @@ from typing import Optional
 import numpy as np
 
 from audio_io import write_ogg
+from config import midi_to_freq, note_to_midi
 from synth import (
     drive_ramp,
+    effect_dotted_delay,
     highpass_sweep,
     lowpass_filter,
     lowpass_sweep,
     make_stereo_buffer,
     mix_into,
-    ping_pong_delay,
     soft_clip,
     stereo_reverb_swell,
-    synth_8bit_click,
-    synth_8bit_kick,
-    synth_glitch_snare_hat,
-    synth_soft_bell_pluck,
     synth_warm_minor_pad,
-    synth_warm_sub_bass,
     synth_wistful_lead,
 )
 from tracks.bird_bath.config import (
@@ -58,6 +54,25 @@ from tracks.bird_bath.config import (
     risset_octave_weight,
     time_for_phase,
 )
+from tracks.bird_bath.patterns import (
+    BASS_LPF_HZ,
+    BASS_PROGRESSION,
+    CHORD_PROGRESSION,
+    CHORD_TRIAD_SPECS,
+    LEAD_CALM_A,
+    LEAD_CALM_B,
+    LEAD_CALM_BREAKDOWN,
+    LEAD_CALM_OUTRO,
+    PERC_PATTERN_STEPS,
+    RISSET_LPF_HZ,
+    generate_raindrop_events,
+    percussion_step_beats,
+    risset_layer_phase_gate,
+    synth_raindrop_bell,
+    synth_water_droplet_voice,
+    synth_water_tap,
+    synth_whole_note_bass,
+)
 
 
 @dataclass(frozen=True)
@@ -81,43 +96,43 @@ class KnobAutomationSpec:
     curve_label: str
 
 
-# Exact 3 min 30 sec (210 s) decelerating arrangement arc
+# Exact 3 min 30 sec (210 s) calm, spacious decelerating arrangement arc
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Awakening Pulse",
         0.0,
         30.0,
-        "Soft Fm7/Dbmaj7 pad + dry 4-layer decelerating 8-bit Risset pulse; quiet bell teaser",
+        "Warm Gm7/Dm7/Fmaj7/Cadd9 pad + thinned Risset water droplets; sparse raindrop teaser",
     ),
     SectionSpec(
         "Bass & Glitch Lock",
         30.0,
         60.0,
-        "8-bit kick & warm F1->Db1->Bb0->C1 bass lock; secondary bell carries understated contour",
+        "Sustained 1n G2->D2->F2->C2 bass (<240 Hz), quiet 4-slice water-tap perc & raindrops",
     ),
     SectionSpec(
         "Melodic Convergence - Drop 1",
         60.0,
         105.0,
-        "Wistful F minor lead hook + call-and-response bell answers over Risset drums & bass",
+        "Spacious wistful lead + mod-3/div-3 raindrop ripples over thinned Risset & 1n bass",
     ),
     SectionSpec(
         "Half-Time Glitch Breakdown",
         105.0,
         135.0,
-        "Kick/bass drop; lead/bell relay + HPF sweep (120->1500->120 Hz) & reverb swell build",
+        "Bass & perc drop; floating lead/raindrops through gentle HPF arch & reverb swell",
     ),
     SectionSpec(
         "Climax / Wistful Overdrive",
         135.0,
         185.0,
-        "Reverb swell resolves into full 6-layer climax + warm saturation drive ramp (2:35-3:00)",
+        "Lush 6-layer calm bloom with phase-gated Risset droplets & subtle warm tape glow",
     ),
     SectionSpec(
         "Deconstruction Outro",
         185.0,
         210.0,
-        "Strip bass; clean lead & fading bell whispers over slowing Risset pulse into LP close",
+        "Strip bass & perc; soft raindrop echoes and slowing droplets fade into LP close",
     ),
 )
 
@@ -128,116 +143,101 @@ KNOB_AUTOMATIONS: tuple[KnobAutomationSpec, ...] = (
         0.0,
         30.0,
         "risset_drums, harmony_pad",
-        "2.2k->14k Hz / 480->1.2k Hz",
+        "1.2k->3.0k Hz / 420->1.0k Hz",
     ),
     KnobAutomationSpec(
         "HPF Sweep",
         105.0,
         135.0,
         "lead_synth, pluck_counter",
-        "120 -> 1500 -> 120 Hz",
+        "90 -> 950 -> 90 Hz",
     ),
     KnobAutomationSpec(
         "Reverb Swell",
         120.0,
         145.0,
         "lead_synth, pluck_counter",
-        "Wet 15% -> 65% -> 15%",
+        "Wet 22% -> 62% -> 22%",
     ),
     KnobAutomationSpec(
-        "Warm Drive Ramp",
+        "Warm Tape Glow",
         155.0,
         180.0,
         "lead_synth, pluck_counter",
-        "Drive 1.0x -> 3.2x -> 1.0x (auto-gain)",
+        "Drive 1.0x -> 1.45x -> 1.0x (auto-gain)",
     ),
     KnobAutomationSpec(
         "LPF Close",
         185.0,
         210.0,
         "risset_drums, lead_synth, harmony_pad",
-        "9k -> 260 Hz / 2.6k -> 240 Hz",
+        "2.8k -> 260 Hz / 1.8k -> 240 Hz",
     ),
 )
 
 # Per-section gain envelopes (gain_start, gain_end, lp_sweep) for all 6 tracks
 SECTION_TRACK_PLAN: dict[str, dict[str, tuple[float, float, Optional[tuple[float, float]]]]] = {
     "Awakening Pulse": {
-        "risset_drums": (0.72, 1.04, (2200.0, 14000.0)),
+        "risset_drums": (0.55, 0.85, (1200.0, 3000.0)),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
         "lead_synth": (0.0, 0.0, None),
-        "pluck_counter": (0.08, 0.58, (900.0, 2200.0)),
-        "harmony_pad": (0.45, 0.90, (480.0, 1200.0)),
+        "pluck_counter": (0.14, 0.60, (1000.0, 2400.0)),
+        "harmony_pad": (0.48, 0.88, (420.0, 1000.0)),
     },
     "Bass & Glitch Lock": {
-        "risset_drums": (1.02, 1.12, None),
-        "bass_drum": (0.94, 1.04, None),
-        "synth_bass": (0.86, 1.02, (360.0, 620.0)),
+        "risset_drums": (0.82, 0.92, None),
+        "bass_drum": (0.85, 0.95, None),
+        "synth_bass": (0.88, 1.00, (175.0, 230.0)),
         "lead_synth": (0.0, 0.0, None),
-        "pluck_counter": (0.68, 0.84, None),
-        "harmony_pad": (0.70, 0.85, None),
+        "pluck_counter": (0.68, 0.82, None),
+        "harmony_pad": (0.78, 0.88, None),
     },
     "Melodic Convergence - Drop 1": {
-        "risset_drums": (1.06, 1.12, None),
-        "bass_drum": (1.02, 1.06, None),
-        "synth_bass": (1.00, 1.04, None),
-        "lead_synth": (0.92, 1.00, None),
-        "pluck_counter": (0.78, 0.88, None),
-        "harmony_pad": (0.75, 0.88, None),
+        "risset_drums": (0.88, 0.94, None),
+        "bass_drum": (0.92, 0.98, None),
+        "synth_bass": (0.98, 1.02, None),
+        "lead_synth": (0.84, 0.94, None),
+        "pluck_counter": (0.76, 0.86, None),
+        "harmony_pad": (0.82, 0.92, None),
     },
     "Half-Time Glitch Breakdown": {
-        "risset_drums": (1.02, 1.12, None),
+        "risset_drums": (0.78, 0.88, None),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
-        "lead_synth": (0.92, 1.00, None),
-        "pluck_counter": (0.82, 0.94, None),
-        "harmony_pad": (0.92, 1.02, (600.0, 1500.0)),
+        "lead_synth": (0.86, 0.94, None),
+        "pluck_counter": (0.82, 0.92, None),
+        "harmony_pad": (0.90, 1.00, (520.0, 1200.0)),
     },
     "Climax / Wistful Overdrive": {
-        "risset_drums": (1.12, 1.20, None),
-        "bass_drum": (1.06, 1.10, None),
-        "synth_bass": (1.04, 1.08, None),
-        "lead_synth": (0.96, 1.04, None),
-        "pluck_counter": (0.84, 0.94, None),
-        "harmony_pad": (0.85, 0.96, (700.0, 1650.0)),
+        "risset_drums": (0.92, 0.98, None),
+        "bass_drum": (0.94, 1.00, None),
+        "synth_bass": (1.00, 1.04, None),
+        "lead_synth": (0.90, 0.96, None),
+        "pluck_counter": (0.84, 0.92, None),
+        "harmony_pad": (0.88, 0.96, (580.0, 1300.0)),
     },
     "Deconstruction Outro": {
-        "risset_drums": (1.06, 0.14, (9000.0, 260.0)),
+        "risset_drums": (0.84, 0.12, (2800.0, 260.0)),
         "bass_drum": (0.0, 0.0, None),
         "synth_bass": (0.0, 0.0, None),
-        "lead_synth": (0.88, 0.06, (2600.0, 240.0)),
-        "pluck_counter": (0.64, 0.04, (2200.0, 320.0)),
-        "harmony_pad": (0.75, 0.0, (1100.0, 240.0)),
+        "lead_synth": (0.80, 0.05, (1800.0, 240.0)),
+        "pluck_counter": (0.68, 0.04, (2000.0, 320.0)),
+        "harmony_pad": (0.82, 0.0, (980.0, 240.0)),
     },
 }
 
-# Rhythm-forward balance: crisp Risset drums & 8-bit kick lead; wistful lead floats clearly;
-# secondary bell melody sits softer than lead; warm pad grounds quietly (~0.15-0.18).
+# Calm, spacious balance: warm 1n bass anchor & harmony pad ground the stereo field;
+# sparse 4-slice percussion (bass_drum) sits quietly ~-12 dB relative to bass/pad;
+# phase-thinned Risset droplets, raindrop triads & wistful lead float gently on top.
 TRACK_MIX_GAINS: dict[str, float] = {
     "risset_drums": 1.28,
-    "bass_drum": 1.05,
+    "bass_drum": 0.23,
     "synth_bass": 0.92,
-    "lead_synth": 0.68,
-    "pluck_counter": 0.46,
-    "harmony_pad": 0.22,
+    "lead_synth": 0.64,
+    "pluck_counter": 1.35,
+    "harmony_pad": 1.45,
 }
-
-# Clean, lush F Natural Minor 4-bar chord cycle: Fm7 -> Dbmaj7 -> Bbm7 -> Csus4
-CHORD_PROGRESSION: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Fm7", ("F2", "C3", "Eb3", "Ab3")),
-    ("Dbmaj7", ("Db2", "Ab2", "C3", "F3")),
-    ("Bbm7", ("Bb2", "F3", "Ab3", "Db4")),
-    ("Csus4", ("C2", "G2", "C3", "F3")),
-)
-
-# Matching bass roots: F1 -> Db1 -> Bb0 -> C1
-BASS_PROGRESSION: tuple[tuple[str, str], ...] = (
-    ("F1", "C2"),
-    ("Db1", "Ab1"),
-    ("Bb0", "F1"),
-    ("C1", "G1"),
-)
 
 
 def section_at_time(t_sec: float) -> SectionSpec:
@@ -276,7 +276,7 @@ def _apply_section_automation(track_buf: np.ndarray, track_name: str) -> np.ndar
             seg *= ramp
         elif abs(g0 - 1.0) > 1e-6:
             seg *= np.float32(g0)
-        edge = min(seg.shape[0] // 4, int(0.005 * SAMPLE_RATE))
+        edge = min(seg.shape[0] // 4, int(0.008 * SAMPLE_RATE))
         if edge > 1:
             fade = np.linspace(0.0, 1.0, edge, dtype=np.float32)[:, np.newaxis]
             seg[:edge] *= fade
@@ -286,19 +286,18 @@ def _apply_section_automation(track_buf: np.ndarray, track_name: str) -> np.ndar
 
 
 def _apply_melody_knob_automations(track_buf: np.ndarray) -> np.ndarray:
-    """Apply the 3 live-looper knob-turn automations to a melody stem cleanly."""
+    """Apply calm live-looper knob automations (HPF arch, reverb swell, gentle glow)."""
     out = track_buf.copy()
 
-    # 1) High-Pass Filter Sweep during Breakdown (1:45 - 2:15): 120 Hz -> 1500 Hz -> 120 Hz
+    # 1) Gentle High-Pass Filter Sweep during Breakdown (1:45 - 2:15): 90 -> 950 -> 90 Hz
     hp_s0 = int(round(105.0 * SAMPLE_RATE))
     hp_s1 = min(TOTAL_SAMPLES, int(round(135.0 * SAMPLE_RATE)))
     hp_len = hp_s1 - hp_s0
     if hp_len > 0:
         u = np.linspace(0.0, 1.0, hp_len, dtype=np.float64)
-        arch = 0.5 * (1.0 - np.cos(2.0 * np.pi * u))  # smooth 0 -> 1 -> 0 arch
-        cutoff_curve = 120.0 * ((1500.0 / 120.0) ** arch)
+        arch = 0.5 * (1.0 - np.cos(2.0 * np.pi * u))
+        cutoff_curve = 90.0 * ((950.0 / 90.0) ** arch)
         swept = highpass_sweep(out[hp_s0:hp_s1], cutoff_curve, order=3, sample_rate=SAMPLE_RATE)
-        # 50 ms boundary crossfade into/out of HPF window so transition is click-free
         xfade = min(hp_len // 4, int(0.050 * SAMPLE_RATE))
         blend = np.ones(hp_len, dtype=np.float32)
         if xfade > 1:
@@ -310,94 +309,77 @@ def _apply_melody_knob_automations(track_buf: np.ndarray) -> np.ndarray:
             + swept * blend[:, np.newaxis]
         )
 
-    # 2) Reverb Wet-Mix Swell across Pre-Climax Transition (2:00 - 2:25): 15% -> 65% -> 15%
-    wet_curve = np.full(TOTAL_SAMPLES, 0.15, dtype=np.float32)
+    # 2) Lush Stereo Reverb Tail Swell (2:00 - 2:25): Wet 22% -> 62% -> 22%
+    wet_curve = np.full(TOTAL_SAMPLES, 0.22, dtype=np.float32)
     rv_s0 = int(round(120.0 * SAMPLE_RATE))
     rv_s1 = min(TOTAL_SAMPLES, int(round(145.0 * SAMPLE_RATE)))
     if rv_s1 > rv_s0:
         u_rv = np.linspace(0.0, 1.0, rv_s1 - rv_s0, dtype=np.float64)
-        # Peak right around 2:14 (just before the 2:15 Climax drop), then ease back to 15%
         arch_rv = 0.5 * (1.0 - np.cos(2.0 * np.pi * u_rv))
-        wet_curve[rv_s0:rv_s1] = (0.15 + 0.50 * arch_rv).astype(np.float32)
+        wet_curve[rv_s0:rv_s1] = (0.22 + 0.40 * arch_rv).astype(np.float32)
     out = stereo_reverb_swell(
         out,
         wet_curve=wet_curve,
-        feedback=0.80,
-        damp=0.42,
+        feedback=0.82,
+        damp=0.48,
         sample_rate=SAMPLE_RATE,
     )
 
-    # 3) Warm Saturation / Drive Ramp during Climax Peak (2:35 - 3:00): 1.0x -> 3.2x -> 1.0x
+    # 3) Subtle Warm Tape Glow during Climax Peak (2:35 - 3:00): 1.0x -> 1.45x -> 1.0x
     dr_s0 = int(round(155.0 * SAMPLE_RATE))
     dr_s1 = min(TOTAL_SAMPLES, int(round(180.0 * SAMPLE_RATE)))
     dr_len = dr_s1 - dr_s0
     if dr_len > 0:
         u_dr = np.linspace(0.0, 1.0, dr_len, dtype=np.float64)
         arch_dr = 0.5 * (1.0 - np.cos(2.0 * np.pi * u_dr))
-        drive_curve = (1.0 + 2.2 * arch_dr).astype(np.float32)
+        drive_curve = (1.0 + 0.45 * arch_dr).astype(np.float32)
         out[dr_s0:dr_s1] = drive_ramp(out[dr_s0:dr_s1], drive_curve, sample_rate=SAMPLE_RATE)
 
     return out
 
 
 # ---------------------------------------------------------------------------
-# 1. Dry, Prominent 4-Octave Decelerating Risset 8-Bit Percussion Stack
+# 1. Phase-Offset Thinned 4-Octave Risset Water-Droplet / Bell Pulse
 # ---------------------------------------------------------------------------
 
 
 def _render_risset_drums() -> np.ndarray:
-    """Render the crisp, dry 4-octave (0.5x, 1x, 2x, 4x) decelerating Risset drum stack."""
+    """Render calm 4-octave Risset water droplets with phase-shifted gating on 2x/4x."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
-    rng = np.random.default_rng(7713)
-
-    click_lo = synth_8bit_click(pitch_hz=580.0, duration=0.048, bits=5, decimate=4)
-    click_mid = synth_8bit_click(pitch_hz=1160.0, duration=0.036, bits=5, decimate=3)
-    click_hi = synth_8bit_click(pitch_hz=2050.0, duration=0.026, bits=4, decimate=2)
-    hat_short = synth_glitch_snare_hat(duration=0.040, style="hat", bits=5, decimate=3, seed=0x19A1)
-    hat_crisp = synth_glitch_snare_hat(duration=0.025, style="hat", bits=4, decimate=2, seed=0x2B43)
-    snare_dry = synth_glitch_snare_hat(duration=0.105, style="snare", bits=5, decimate=3, seed=0x3C85)
-    snare_stut32 = synth_glitch_snare_hat(
-        duration=0.145,
-        style="snare",
-        stutter_rate_hz=46.0,
-        bits=4,
-        decimate=4,
-        sweep_hz=(5600.0, 1200.0),
-        seed=0x4D97,
-    )
-    snare_stut64 = synth_glitch_snare_hat(
-        duration=0.165,
-        style="snare",
-        stutter_rate_hz=88.0,
-        bits=4,
-        decimate=5,
-        sweep_hz=(6800.0, 900.0),
-        seed=0x5EA9,
-    )
-    kick_tick = synth_8bit_kick(
-        duration=0.125, start_freq=165.0, end_freq=62.0, sweep_ms=26.0, bits=5, decimate=4
-    )
-
     max_base_phi = phase_at(TOTAL_DURATION_SECONDS)
 
-    cell = (
-        (0.00, "pulse", 1.00, 0.00),
-        (0.50, "hat", 0.64, -0.24),
-        (0.75, "click", 0.48, 0.30),
-        (1.00, "snare", 0.96, 0.06),
-        (1.50, "hat", 0.66, 0.24),
-        (1.75, "click", 0.54, -0.28),
+    # Sparse 4-hit water-droplet cell per 2 beats: (sub_beat, interval_slot, vel, pan_bias)
+    cell: tuple[tuple[float, int, float, float], ...] = (
+        (0.00, 0, 0.86, 0.00),
+        (0.50, 2, 0.52, -0.22),
+        (1.00, 1, 0.72, 0.16),
+        (1.50, 2, 0.48, 0.24),
     )
+
+    # Octave base offset & gentle 12-18 ms attack ramp per Risset stream
+    octave_profile: dict[int, tuple[int, float, float, float]] = {
+        -1: (-12, 0.28, 0.016, 0.14),  # 0.5x warm low droplet
+        0: (0, 0.24, 0.015, 0.18),     # 1x center water bell
+        1: (12, 0.20, 0.014, 0.20),    # 2x mid-upper ripple
+        2: (12, 0.17, 0.016, 0.16),    # 4x soft upper shimmer (kept smooth, never shrill)
+    }
+
+    voice_cache: dict[tuple[int, int], np.ndarray] = {}
 
     for oct_idx in RISSET_OCTAVE_INDICES:
         rate_mult = 2.0 ** oct_idx
         max_layer_beats = max_base_phi * rate_mult
         num_cells = int(math.ceil(max_layer_beats / 2.0)) + 1
-        layer_pan = oct_idx * 0.13
+        layer_pan = oct_idx * 0.11
+        semi_off, dur_s, att_s, bright = octave_profile[oct_idx]
+        tick_idx = 0
 
         for cell_idx in range(num_cells):
             cell_beat0 = cell_idx * 2.0
-            for sub_off, kind, vel, pan_bias in cell:
+            for sub_off, slot, vel, pan_bias in cell:
+                cur_tick = tick_idx
+                tick_idx += 1
+
                 layer_phi = cell_beat0 + sub_off
                 base_phi = layer_phi / rate_mult
                 t_hit = time_for_phase(base_phi)
@@ -409,132 +391,60 @@ def _render_risset_drums() -> np.ndarray:
                 if w < 0.01:
                     continue
 
-                sec_name = section_at_time(t_hit).name
-                in_intro = sec_name == "Awakening Pulse"
-                in_glitch = sec_name in (
-                    "Bass & Glitch Lock",
-                    "Half-Time Glitch Breakdown",
-                    "Climax / Wistful Overdrive",
-                )
+                gate = risset_layer_phase_gate(oct_idx, cur_tick, u)
+                if gate <= 1e-4:
+                    continue
 
-                if kind == "pulse":
-                    if in_intro:
-                        sample = click_lo if oct_idx <= 0 else click_mid
-                        gain = 0.78
-                    else:
-                        sample = kick_tick if oct_idx <= 0 else click_mid
-                        gain = 0.80
-                elif kind == "hat":
-                    sample = hat_crisp if oct_idx >= 1 else hat_short
-                    gain = 0.62
-                elif kind == "click":
-                    sample = click_hi if oct_idx >= 1 else click_mid
-                    gain = 0.60
-                else:
-                    if in_intro:
-                        sample = click_mid
-                        gain = 0.56
-                    elif in_glitch and rng.random() < (
-                        0.42 if sec_name == "Climax / Wistful Overdrive" else 0.28
-                    ):
-                        sample = snare_stut64 if rng.random() < 0.45 else snare_stut32
-                        gain = 0.88
-                    else:
-                        sample = snare_dry
-                        gain = 0.84
+                bar_idx = int(base_phi // 4.0)
+                root_name, triad = CHORD_TRIAD_SPECS[bar_idx % len(CHORD_TRIAD_SPECS)]
+                midi_note = note_to_midi(root_name) + triad[slot] + semi_off
+                cache_key = (oct_idx, midi_note)
+                if cache_key not in voice_cache:
+                    voice_cache[cache_key] = synth_water_droplet_voice(
+                        freq=midi_to_freq(midi_note),
+                        duration=dur_s,
+                        attack_s=att_s,
+                        brightness=bright,
+                        cutoff_hz=RISSET_LPF_HZ,
+                    )
 
                 start_samp = int(round(t_hit * SAMPLE_RATE))
-                pan = float(np.clip(layer_pan + pan_bias, -0.78, 0.78))
-                mix_into(buf, sample, start_samp, gain=vel * gain * w * 0.66, pan=pan)
+                pan = float(np.clip(layer_pan + pan_bias, -0.68, 0.68))
+                mix_into(
+                    buf,
+                    voice_cache[cache_key],
+                    start_samp,
+                    gain=vel * w * gate * 0.56,
+                    pan=pan,
+                )
 
-    # Bit-crushed micro-stutter transition fills
-    fill_times = (28.4, 58.4, 103.4, 133.4, 152.0, 169.0, 183.4)
-    for ft in fill_times:
-        n_hits = 8
-        cur_bpm = bpm_at(ft)
-        base_step_s = (60.0 / cur_bpm) / 8.0
-        t_cur = ft
-        for i in range(n_hits):
-            if t_cur >= TOTAL_DURATION_SECONDS:
-                break
-            stut = snare_stut64 if i < 4 else snare_stut32
-            pan = -0.60 + 1.20 * (i / float(max(1, n_hits - 1)))
-            ramp = 0.50 + 0.50 * (i / float(n_hits))
-            mix_into(buf, stut, int(round(t_cur * SAMPLE_RATE)), gain=0.66 * ramp, pan=pan)
-            t_cur += base_step_s * (1.0 + 0.08 * i)
-
-    return _apply_section_automation(buf, "risset_drums")
+    # Strict bus rolloff below ~3.2 kHz so harsh highs never accumulate
+    soft_bus = lowpass_filter(buf, cutoff_hz=RISSET_LPF_HZ, order=4, sample_rate=SAMPLE_RATE)
+    return _apply_section_automation(soft_bus, "risset_drums")
 
 
 # ---------------------------------------------------------------------------
-# 2. Primary 1x Decelerating Bit-Crushed 8-Bit Bass Drum
+# 2. Minimal 4-Slice Soft Percussion ([0, 2, 4, 5], 16n -> 8n step-down)
 # ---------------------------------------------------------------------------
 
 
 def _render_bass_drum() -> np.ndarray:
-    """Render punchy bit-crushed 8-bit kick locked to the primary 1x decelerating pulse."""
-    buf = make_stereo_buffer(TOTAL_SAMPLES)
-    kick_main = synth_8bit_kick(
-        duration=0.28, start_freq=175.0, end_freq=40.0, sweep_ms=44.0, bits=5, decimate=4
-    )
-    kick_overdrive = synth_8bit_kick(
-        duration=0.26, start_freq=195.0, end_freq=38.0, sweep_ms=38.0, bits=4, decimate=5
-    )
-    kick_ghost = synth_8bit_kick(
-        duration=0.16, start_freq=155.0, end_freq=46.0, sweep_ms=30.0, bits=5, decimate=4
-    )
-
-    max_phi = phase_at(TOTAL_DURATION_SECONDS)
-    num_beats = int(math.ceil(max_phi))
-
-    for beat_idx in range(num_beats):
-        t_hit = time_for_phase(float(beat_idx))
-        if t_hit >= TOTAL_DURATION_SECONDS:
-            break
-        sec_name = section_at_time(t_hit).name
-        if sec_name not in (
-            "Bass & Glitch Lock",
-            "Melodic Convergence - Drop 1",
-            "Climax / Wistful Overdrive",
-        ):
-            continue
-
-        kick = kick_overdrive if sec_name == "Climax / Wistful Overdrive" else kick_main
-        vel = 1.0 if beat_idx % 4 == 0 else 0.90
-        mix_into(buf, kick, int(round(t_hit * SAMPLE_RATE)), gain=vel, pan=0.0)
-
-        if sec_name in ("Melodic Convergence - Drop 1", "Climax / Wistful Overdrive") and beat_idx % 4 == 2:
-            t_sync = time_for_phase(float(beat_idx) + 0.5)
-            if t_sync < TOTAL_DURATION_SECONDS:
-                mix_into(buf, kick_ghost, int(round(t_sync * SAMPLE_RATE)), gain=0.70, pan=0.0)
-        if sec_name == "Climax / Wistful Overdrive" and beat_idx % 4 == 3:
-            t_push = time_for_phase(float(beat_idx) + 0.75)
-            if t_push < TOTAL_DURATION_SECONDS:
-                mix_into(buf, kick_ghost, int(round(t_push * SAMPLE_RATE)), gain=0.62, pan=0.0)
-
-    return _apply_section_automation(buf, "bass_drum")
-
-
-# ---------------------------------------------------------------------------
-# 3. Warm F Minor Sub/Mid Synth Bass (F1 -> Db1 -> Bb0 -> C1)
-# ---------------------------------------------------------------------------
-
-
-def _render_synth_bass() -> np.ndarray:
-    """Render warm, gently saturated F1 -> Db1 -> Bb0 -> C1 bass locked to 1x pulse."""
+    """Render quiet (-12 dB) sparse 4-slice water-tap / muted rim percussion."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
     num_bars = int(math.ceil(max_phi / 4.0))
 
-    pattern_main = (
-        (0.0, 0, 2.5),
-        (2.5, 0, 1.3),
-    )
-    pattern_climax = (
-        (0.0, 0, 1.8),
-        (2.0, 0, 1.0),
-        (3.0, 1, 0.9),
-    )
+    pulse_hit = synth_water_tap(style="pulse", pitch_hz=88.0, duration=0.14)
+    tap_lo = synth_water_tap(style="tap", pitch_hz=310.0, duration=0.085)
+    rim_muted = synth_water_tap(style="rim", pitch_hz=480.0, duration=0.075, seed=9102)
+    tap_hi = synth_water_tap(style="tap", pitch_hz=420.0, duration=0.070)
+
+    slice_voices: dict[int, tuple[np.ndarray, float, float]] = {
+        0: (pulse_hit, 0.92, 0.00),
+        2: (tap_lo, 0.68, -0.18),
+        4: (rim_muted, 0.64, 0.20),
+        5: (tap_hi, 0.54, -0.14),
+    }
 
     for bar_idx in range(num_bars):
         bar_phi0 = bar_idx * 4.0
@@ -549,84 +459,69 @@ def _render_synth_bass() -> np.ndarray:
         ):
             continue
 
-        pattern = pattern_climax if sec_name == "Climax / Wistful Overdrive" else pattern_main
-        cutoff = 540.0 if sec_name == "Climax / Wistful Overdrive" else 440.0
-        chord_roots = BASS_PROGRESSION[bar_idx % len(BASS_PROGRESSION)]
+        _, u = cycle_progress(t_bar)
+        step_beats = percussion_step_beats(bar_idx, u)
 
-        for off, slot, beat_len in pattern:
-            t0 = time_for_phase(bar_phi0 + off)
-            t1 = time_for_phase(bar_phi0 + off + beat_len)
-            if t0 >= TOTAL_DURATION_SECONDS:
+        for step_idx in PERC_PATTERN_STEPS:
+            hit_phi = bar_phi0 + step_idx * step_beats
+            t_hit = time_for_phase(hit_phi)
+            if t_hit >= TOTAL_DURATION_SECONDS:
                 continue
+            sample, vel, pan = slice_voices[step_idx]
+            mix_into(buf, sample, int(round(t_hit * SAMPLE_RATE)), gain=vel, pan=pan)
 
-            dur = max(0.20, min(2.8, t1 - t0))
-            tone = synth_warm_sub_bass(
-                freq=freq_of(chord_roots[slot]),
-                duration=dur,
-                cutoff_hz=cutoff,
-            )
-            vel = 1.0 if off == 0.0 else 0.86
-            mix_into(buf, tone, int(round(t0 * SAMPLE_RATE)), gain=vel, pan=0.0)
-
-    return _apply_section_automation(buf, "synth_bass")
+    return _apply_section_automation(buf, "bass_drum")
 
 
 # ---------------------------------------------------------------------------
-# 4. Synth Layer 1: Gentle, Wistful F Minor Lead (Call Phrase)
+# 3. Sustained Whole-Note (1n) Bass Anchor (G2 -> D2 -> F2 -> C2, < 240 Hz)
+# ---------------------------------------------------------------------------
+
+
+def _render_synth_bass() -> np.ndarray:
+    """Render warm, low-passed (< 240 Hz) whole-note 1n bass stretching with the curve."""
+    buf = make_stereo_buffer(TOTAL_SAMPLES)
+    max_phi = phase_at(TOTAL_DURATION_SECONDS)
+    num_bars = int(math.ceil(max_phi / 4.0))
+
+    for bar_idx in range(num_bars):
+        bar_phi0 = bar_idx * 4.0
+        t0 = time_for_phase(bar_phi0)
+        t1 = time_for_phase(bar_phi0 + 4.0)
+        if t0 >= TOTAL_DURATION_SECONDS:
+            break
+        sec_name = section_at_time(t0).name
+        if sec_name not in (
+            "Bass & Glitch Lock",
+            "Melodic Convergence - Drop 1",
+            "Climax / Wistful Overdrive",
+        ):
+            continue
+
+        note_name = BASS_PROGRESSION[bar_idx % len(BASS_PROGRESSION)]
+        # Full whole-note (1n) duration stretches naturally with the decelerating curve
+        dur = max(0.35, t1 - t0)
+        tone = synth_whole_note_bass(
+            freq=freq_of(note_name),
+            duration=dur,
+            cutoff_hz=BASS_LPF_HZ,
+        )
+        mix_into(buf, tone, int(round(t0 * SAMPLE_RATE)), gain=0.95, pan=0.0)
+
+    automated = _apply_section_automation(buf, "synth_bass")
+    return lowpass_filter(automated, cutoff_hz=235.0, order=4, sample_rate=SAMPLE_RATE)
+
+
+# ---------------------------------------------------------------------------
+# 4. Spacious Calm Lead Voice (Harmonized with Gm7 -> Dm7 -> Fmaj7 -> Cadd9)
 # ---------------------------------------------------------------------------
 
 
 def _render_lead_synth() -> np.ndarray:
-    """Render wistful 4-bar F minor lead hook with clean rests for call-and-response."""
+    """Render spacious, unhurried wistful lead phrases with generous open silences."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
     num_phrases = int(math.ceil(max_phi / 16.0))
-
-    # Call phrases leaving generous breathing rests for pluck_counter to answer:
-    motif_a = (
-        # Bar 1 (Fm7): call -> rest 3.5..4.0
-        (0.0, "C5", 1.4, None),
-        (1.5, "Ab4", 0.9, None),
-        (2.5, "Bb4", 0.9, None),
-        # Bar 2 (Dbmaj7): call -> rest 6.5..8.0 (bell answers!)
-        (4.0, "Ab4", 1.3, "Bb4"),
-        (5.5, "F4", 1.1, None),
-        # Bar 3 (Bbm7): call -> rest 11.2..12.0
-        (8.0, "Bb4", 0.9, None),
-        (9.0, "C5", 1.3, None),
-        (10.5, "Eb5", 0.8, None),
-        # Bar 4 (Csus4): call -> rest 14.2..16.0 (bell answers!)
-        (12.0, "C5", 1.8, "Eb5"),
-    )
-
-    motif_b = (
-        # Bar 1 (Fm7)
-        (0.0, "C5", 1.4, None),
-        (1.5, "Eb5", 0.9, None),
-        (2.5, "F5", 1.0, "Eb5"),
-        # Bar 2 (Dbmaj7) -> rest 6.5..8.0
-        (4.0, "Eb5", 1.3, None),
-        (5.5, "C5", 1.1, None),
-        # Bar 3 (Bbm7)
-        (8.0, "Bb4", 1.3, None),
-        (9.5, "Ab4", 0.9, None),
-        (10.5, "G4", 0.8, None),
-        # Bar 4 (Csus4) -> rest 14.2..16.0
-        (12.0, "F4", 2.0, "G4"),
-    )
-
-    # Breakdown relay: lead sings first half (beats 0..7.5), rests beats 8..16 for bell relay!
-    motif_breakdown_call = (
-        (0.0, "C5", 2.0, None),
-        (2.5, "Eb5", 1.2, None),
-        (4.0, "Ab4", 2.2, "Bb4"),
-    )
-
-    motif_outro = (
-        (0.0, "C5", 2.4, None),
-        (4.0, "Ab4", 2.4, "Bb4"),
-        (8.0, "Eb5", 2.2, "C5"),
-    )
 
     for phrase_idx in range(num_phrases):
         p_phi0 = phrase_idx * 16.0
@@ -638,11 +533,11 @@ def _render_lead_synth() -> np.ndarray:
             continue
 
         if sec_name == "Half-Time Glitch Breakdown":
-            motif = motif_breakdown_call
+            motif = LEAD_CALM_BREAKDOWN
         elif sec_name == "Deconstruction Outro":
-            motif = motif_outro
+            motif = LEAD_CALM_OUTRO
         else:
-            motif = motif_a if phrase_idx % 2 == 0 else motif_b
+            motif = LEAD_CALM_A if phrase_idx % 2 == 0 else LEAD_CALM_B
 
         for off, note_name, beat_len, slide_from in motif:
             t0 = time_for_phase(p_phi0 + off)
@@ -650,148 +545,80 @@ def _render_lead_synth() -> np.ndarray:
             if t0 >= TOTAL_DURATION_SECONDS:
                 continue
 
-            dur = max(0.30, min(2.6, t1 - t0))
+            dur = max(0.45, min(3.2, t1 - t0))
             f0 = freq_of(note_name)
             sf = freq_of(slide_from) if slide_from is not None else None
             voice = synth_wistful_lead(
                 f0,
                 duration=dur,
                 slide_from_freq=sf,
-                vibrato_hz=4.8,
-                vibrato_depth=0.0055,
-                cutoff_hz=1800.0,
+                vibrato_hz=4.2,
+                vibrato_depth=0.0042,
+                cutoff_hz=1500.0,
             )
-            mix_into(buf, voice, int(round(t0 * SAMPLE_RATE)), gain=0.90, pan=-0.08)
+            mix_into(buf, voice, int(round(t0 * SAMPLE_RATE)), gain=0.82, pan=-0.06)
 
-            # Warm octave shimmer in Climax
-            if sec_name == "Climax / Wistful Overdrive" and t0 >= 152.0:
-                hi_voice = synth_wistful_lead(
-                    f0 * 2.0,
-                    duration=dur * 0.92,
-                    slide_from_freq=(sf * 2.0 if sf is not None else None),
-                    vibrato_hz=4.8,
-                    vibrato_depth=0.0045,
-                    cutoff_hz=2200.0,
-                )
-                mix_into(buf, hi_voice, int(round(t0 * SAMPLE_RATE)), gain=0.26, pan=0.18)
-
-    delayed = ping_pong_delay(
+    delayed = effect_dotted_delay(
         buf,
-        delay_samples=int(0.38 * SAMPLE_RATE),
-        feedback=0.34,
+        bpm=82.0,
         mix=0.24,
-        damp_hz=2400.0,
+        feedback=0.34,
+        cutoff_hz=1900.0,
+        sample_rate=SAMPLE_RATE,
     )
     automated = _apply_section_automation(delayed, "lead_synth")
     return _apply_melody_knob_automations(automated)
 
 
 # ---------------------------------------------------------------------------
-# 5. Synth Layer 2: Call-and-Response Answering Secondary Melody (pluck_counter)
+# 5. Modulo-3 / Div-3 Sparse Octave Raindrop Voice (pluck_counter)
 # ---------------------------------------------------------------------------
 
 
 def _render_pluck_counter() -> np.ndarray:
-    """Render subdued secondary bell melody: answers lead in rests, carries contour solo."""
+    """Render Fold4Wrap5-style sparse mod-3/div-3 raindrop triads with gentle delay/reverb."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
-    num_phrases = int(math.ceil(max_phi / 16.0))
+    events = generate_raindrop_events(max_phi_beats=max_phi)
 
-    # A) Answering phrases tucked cleanly into lead_synth's rests (Drop 1 & Climax)
-    # (beat_offset_in_16, note_name, duration_s, vel, pan)
-    call_response_answers = (
-        # Answers end of Bar 1 (Fm7)
-        (3.25, "F5", 0.42, 0.72, 0.36),
-        (3.75, "Eb5", 0.38, 0.64, -0.32),
-        # Answers Bar 2 rest (Dbmaj7)
-        (6.75, "C5", 0.44, 0.78, 0.40),
-        (7.25, "Ab4", 0.44, 0.70, -0.38),
-        (7.75, "Bb4", 0.36, 0.66, 0.28),
-        # Answers end of Bar 3 (Bbm7)
-        (11.25, "F5", 0.42, 0.74, -0.40),
-        (11.75, "C5", 0.38, 0.68, 0.34),
-        # Answers Bar 4 rest (Csus4 -> leads back to Fm7)
-        (14.50, "G4", 0.46, 0.76, -0.36),
-        (15.00, "Bb4", 0.44, 0.72, 0.38),
-        (15.50, "C5", 0.48, 0.78, -0.26),
-    )
+    bell_cache: dict[tuple[int, int], np.ndarray] = {}
+    for ev in events:
+        t0 = time_for_phase(ev.phi_beats)
+        if t0 >= TOTAL_DURATION_SECONDS:
+            continue
+        # Keep first 12 seconds of Awakening Pulse bare Risset droplets + pad
+        if t0 < 12.0:
+            continue
 
-    # B) Understated solo contour when lead_synth is muted (Awakening Pulse & Bass Lock)
-    understated_contour = (
-        (0.0, "C5", 0.55, 0.74, 0.22),
-        (2.0, "Ab4", 0.50, 0.66, -0.26),
-        (4.0, "Ab4", 0.55, 0.70, 0.26),
-        (6.0, "F4", 0.55, 0.64, -0.22),
-        (8.0, "Bb4", 0.52, 0.72, 0.28),
-        (10.0, "Eb5", 0.56, 0.76, -0.30),
-        (12.0, "C5", 0.60, 0.74, 0.24),
-        (14.5, "G4", 0.52, 0.66, -0.24),
-    )
+        dur_bucket = int(round(ev.duration_s * 20))
+        key = (ev.midi_note, dur_bucket)
+        if key not in bell_cache:
+            bell_cache[key] = synth_raindrop_bell(
+                freq=ev.freq_hz,
+                duration=dur_bucket / 20.0,
+                attack_s=0.015,
+            )
+        mix_into(buf, bell_cache[key], int(round(t0 * SAMPLE_RATE)), gain=ev.velocity, pan=ev.pan)
 
-    # C) Breakdown relay: answers across beats 8..16 while lead_synth rests!
-    breakdown_relay_answer = (
-        (6.75, "F5", 0.46, 0.68, 0.38),
-        (8.00, "Bb4", 0.58, 0.80, -0.28),
-        (9.50, "C5", 0.54, 0.78, 0.30),
-        (11.00, "Eb5", 0.62, 0.84, -0.34),
-        (12.50, "C5", 0.60, 0.78, 0.32),
-        (14.50, "G4", 0.58, 0.72, -0.26),
-    )
-
-    # D) Outro whisper echoes
-    outro_whisper = (
-        (6.75, "F5", 0.52, 0.66, 0.36),
-        (11.50, "C5", 0.60, 0.62, -0.36),
-        (14.50, "Ab4", 0.64, 0.56, 0.28),
-    )
-
-    bell_cache: dict[tuple[str, float], np.ndarray] = {}
-    for phrase_idx in range(num_phrases):
-        p_phi0 = phrase_idx * 16.0
-        t_phrase = time_for_phase(p_phi0)
-        if t_phrase >= TOTAL_DURATION_SECONDS:
-            break
-        sec_name = section_at_time(t_phrase).name
-
-        if sec_name in ("Awakening Pulse", "Bass & Glitch Lock"):
-            events = understated_contour
-        elif sec_name == "Half-Time Glitch Breakdown":
-            events = breakdown_relay_answer
-        elif sec_name == "Deconstruction Outro":
-            events = outro_whisper
-        else:
-            events = call_response_answers
-
-        for off, note_name, dur_s, vel, pan in events:
-            t0 = time_for_phase(p_phi0 + off)
-            if t0 >= TOTAL_DURATION_SECONDS:
-                continue
-            # Keep first 12 seconds of Awakening Pulse bare Risset + pad before bell teaser
-            if t0 < 12.0:
-                continue
-            key = (note_name, dur_s)
-            if key not in bell_cache:
-                bell_cache[key] = synth_soft_bell_pluck(freq_of(note_name), duration=dur_s)
-            mix_into(buf, bell_cache[key], int(round(t0 * SAMPLE_RATE)), gain=vel, pan=pan)
-
-    delayed = ping_pong_delay(
+    delayed = effect_dotted_delay(
         buf,
-        delay_samples=int(0.32 * SAMPLE_RATE),
-        feedback=0.30,
-        mix=0.22,
-        damp_hz=2500.0,
+        bpm=82.0,
+        mix=0.28,
+        feedback=0.38,
+        cutoff_hz=2000.0,
+        sample_rate=SAMPLE_RATE,
     )
     automated = _apply_section_automation(delayed, "pluck_counter")
     return _apply_melody_knob_automations(automated)
 
 
 # ---------------------------------------------------------------------------
-# 6. Synth Layer 3: Warm Grounding Minor 7th / Sus4 Pad
+# 6. Warm Grounding Harmony Pad (Gm7 -> Dm7 -> Fmaj7 -> Cadd9)
 # ---------------------------------------------------------------------------
 
 
 def _render_harmony_pad() -> np.ndarray:
-    """Render warm Fm7 -> Dbmaj7 -> Bbm7 -> Csus4 pad locked cleanly to each 4-beat bar."""
+    """Render warm Gm7 -> Dm7 -> Fmaj7 -> Cadd9 pad locked cleanly to each 4-beat bar."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     max_phi = phase_at(TOTAL_DURATION_SECONDS)
     num_bars = int(math.ceil(max_phi / 4.0))
@@ -804,42 +631,42 @@ def _render_harmony_pad() -> np.ndarray:
             break
 
         chord_name, note_names = CHORD_PROGRESSION[bar_idx % len(CHORD_PROGRESSION)]
-        dur = max(0.9, (t1 - t0) + 0.65)
+        dur = max(1.0, (t1 - t0) + 0.75)
         dur_bucket = int(round(dur * 20))
         rising = (bar_idx % 2) == 0
         key = (chord_name, dur_bucket, rising)
 
         if key not in pad_cache:
-            f_start, f_end = (520.0, 1280.0) if rising else (1220.0, 500.0)
+            f_start, f_end = (440.0, 980.0) if rising else (940.0, 420.0)
             pad_cache[key] = synth_warm_minor_pad(
                 [freq_of(n) for n in note_names],
                 duration=dur_bucket / 20.0,
                 start_cutoff_hz=f_start,
                 end_cutoff_hz=f_end,
             )
-        mix_into(buf, pad_cache[key], int(round(t0 * SAMPLE_RATE)), gain=0.90)
+        mix_into(buf, pad_cache[key], int(round(t0 * SAMPLE_RATE)), gain=0.88)
 
     return _apply_section_automation(buf, "harmony_pad")
 
 
 # ---------------------------------------------------------------------------
-# Sidechain Ducking, Master Bus, WAV Export, & Arrangement Map
+# Gentle Sidechain, Master Bus, OGG Export, & Arrangement Map
 # ---------------------------------------------------------------------------
 
 
 def compute_sidechain_envelope(
     kick_track: np.ndarray,
-    duck_depth: float = 0.52,
-    release_ms: float = 130.0,
+    duck_depth: float = 0.08,
+    release_ms: float = 160.0,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
-    """Generate a gain envelope from kick transients on bass_drum."""
+    """Generate a subtle gain envelope from soft percussion transients on bass_drum."""
     n = kick_track.shape[0]
     if n == 0:
         return np.ones(0, dtype=np.float32)
 
     mono = 0.5 * (kick_track[:, 0] + kick_track[:, 1])
-    sub = lowpass_filter(mono, 130.0, order=4, sample_rate=sample_rate)
+    sub = lowpass_filter(mono, 140.0, order=4, sample_rate=sample_rate)
 
     block_size = max(1, int(0.002 * sample_rate))
     num_blocks = n // block_size
@@ -851,8 +678,8 @@ def compute_sidechain_envelope(
     if max_lvl < 1e-4:
         return np.ones(n, dtype=np.float32)
 
-    threshold = max_lvl * 0.22
-    min_gap = max(1, int(0.070 * sample_rate / block_size))
+    threshold = max_lvl * 0.25
+    min_gap = max(1, int(0.090 * sample_rate / block_size))
     onsets: list[int] = []
     last_blk = -min_gap
     for blk in np.flatnonzero(peaks >= threshold):
@@ -862,13 +689,13 @@ def compute_sidechain_envelope(
             last_blk = blk_i
 
     env = np.ones(n, dtype=np.float32)
-    attack_len = max(1, int(0.0025 * sample_rate))
+    attack_len = max(1, int(0.005 * sample_rate))
     release_len = max(1, int((release_ms / 1000.0) * sample_rate))
     depth = float(np.clip(duck_depth, 0.0, 0.95))
 
     attack_curve = np.linspace(1.0, 1.0 - depth, attack_len, dtype=np.float32)
     t_rel = np.linspace(0.0, 1.0, release_len, dtype=np.float32)
-    release_curve = (1.0 - depth * np.exp(-3.8 * t_rel)).astype(np.float32)
+    release_curve = (1.0 - depth * np.exp(-3.6 * t_rel)).astype(np.float32)
     release_curve[-1] = 1.0
     duck_shape = np.concatenate((attack_curve, release_curve))
     shape_len = duck_shape.shape[0]
@@ -884,20 +711,19 @@ def apply_master_bus(
     tracks: dict[str, np.ndarray],
     target_dbfs: float = -1.0,
 ) -> tuple[np.ndarray, float]:
-    """Sum all 6 tracks with headroom, glue compression, soft-clipping, & -1 dBFS norm."""
+    """Sum all 6 tracks with headroom, gentle glue compression, soft-clip, & -1 dBFS norm."""
     mix = make_stereo_buffer(TOTAL_SAMPLES)
     for name in TRACK_NAMES:
         mix += tracks[name] * np.float32(TRACK_MIX_GAINS[name])
 
-    # Generous headroom before glue/limiter so drive & reverb swells never clip
-    headroom = mix * np.float32(0.52)
+    headroom = mix * np.float32(0.55)
 
     block = 1024
     num_blocks = max(1, headroom.shape[0] // block)
     trimmed = headroom[: num_blocks * block].reshape(num_blocks, block, 2)
     rms = np.sqrt(np.mean(trimmed * trimmed, axis=(1, 2)) + 1e-9)
-    threshold = 0.26
-    ratio = 2.2
+    threshold = 0.28
+    ratio = 1.8
     comp_gain = np.where(
         rms > threshold,
         (threshold + (rms - threshold) / ratio) / rms,
@@ -908,7 +734,7 @@ def apply_master_bus(
         pad = headroom.shape[0] - gain_curve.shape[0]
         gain_curve = np.concatenate((gain_curve, np.full(pad, comp_gain[-1], dtype=np.float32)))
 
-    glued = soft_clip(headroom * gain_curve[:, np.newaxis], drive=1.25)
+    glued = soft_clip(headroom * gain_curve[:, np.newaxis], drive=1.15)
     target_peak = 10.0 ** (target_dbfs / 20.0)
     peak = float(np.max(np.abs(glued)))
     norm_scale = target_peak / peak if peak > 1e-9 else 1.0
@@ -920,12 +746,13 @@ def _active_knobs_for_span(start_sec: float, end_sec: float) -> list[str]:
     labels: list[str] = []
     for k in KNOB_AUTOMATIONS:
         if k.start_sec < end_sec and k.end_sec > start_sec:
-            labels.append(f"{k.name} ({format_timestamp(k.start_sec)}-{format_timestamp(k.end_sec)})")
+            t_range = f"{format_timestamp(k.start_sec)}-{format_timestamp(k.end_sec)}"
+            labels.append(f"{k.name} ({t_range})")
     return labels
 
 
 def build_arrangement_map() -> dict:
-    """Build time-, cycle-, section-, and knob-indexed arrangement_map.json for player.py."""
+    """Build time-, cycle-, section-, and knob-indexed arrangement_map.json."""
     sections_meta = []
     for sec in SECTIONS:
         c0, _ = cycle_progress(sec.start_sec)
@@ -1009,7 +836,7 @@ def build_arrangement_map() -> dict:
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "CYCLE",
-        "bpm_display": f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM (Deep Risset Decel)",
+        "bpm_display": f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM (Calm Risset Decel)",
         "sample_rate": SAMPLE_RATE,
         "bpm_high": BPM_HIGH,
         "bpm_low": BPM_LOW,
@@ -1035,8 +862,9 @@ def print_summary_table(arrangement_map: dict) -> None:
     print("=" * 108)
     print(
         f"  BIRD BATH RENDER COMPLETE  |  "
-        f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM Deep Decelerating Risset ({T_CYCLE:.2f}s / {int(CYCLE_BEATS)}-beat cycle)  |  "
-        f"{ROOT_NOTE} Natural Minor  |  {arrangement_map['duration_formatted']}"
+        f"{int(BPM_HIGH)}->{int(BPM_LOW)} BPM Calm Decelerating Risset "
+        f"({T_CYCLE:.2f}s / {int(CYCLE_BEATS)}-beat cycle)  |  "
+        f"G2->D2->F2->C2  |  {arrangement_map['duration_formatted']}"
     )
     print("=" * 108)
     print(f"  {'Time':<13} {'Cycles':<8} {'Section':<30} {'Active Tracks / Knob Automations'}")
@@ -1048,8 +876,9 @@ def print_summary_table(arrangement_map: dict) -> None:
         cyc_span = f"{sec['start_cycle']:02d}-{sec['end_cycle']:02d}"
         knobs = sec.get("knob_automations", [])
         knob_suffix = f"  |  KNOBS: {'; '.join(knobs)}" if knobs else ""
+        active_str = ", ".join(active_set)
         print(
-            f"  {time_span:<13} {cyc_span:<8} {sec['name']:<30} {', '.join(active_set)}{knob_suffix}"
+            f"  {time_span:<13} {cyc_span:<8} {sec['name']:<30} {active_str}{knob_suffix}"
         )
     print("-" * 108)
     print("  LIVE-LOOPER KNOB AUTOMATIONS:")
@@ -1065,7 +894,7 @@ def render_track(
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 3:30 deep decelerating Risset Glitch track + map."""
+    """Render the full 3:30 calm, spacious decelerating Risset Bird Bath track + map."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not quiet:
@@ -1073,34 +902,32 @@ def render_track(
             f"Rendering {TRACK_TITLE} ({TOTAL_DURATION_SECONDS:.0f}s, "
             f"{TOTAL_CYCLES} Risset cycles @ {BPM_HIGH:.0f}->{BPM_LOW:.0f} BPM)..."
         )
-        print("  [1/6] Dry 4-octave deep decelerating Risset 8-bit drums (risset_drums)...")
+        print("  [1/6] Phase-thinned 4-octave Risset water droplets (risset_drums)...")
     risset_drums = _render_risset_drums()
 
     if not quiet:
-        print("  [2/6] Bit-crushed 8-bit bass drum (bass_drum)...")
+        print("  [2/6] Minimal 4-slice soft percussion [-12 dB, 16n->8n] (bass_drum)...")
     bass_drum = _render_bass_drum()
 
     if not quiet:
-        print("  [3/6] Warm F1->Db1->Bb0->C1 minor synth bass (synth_bass)...")
+        print("  [3/6] Sustained 1n G2->D2->F2->C2 bass anchor <240 Hz (synth_bass)...")
     synth_bass = _render_synth_bass()
 
     if not quiet:
-        print("  [4/6] Layer 1: Wistful F minor lead + HPF/Reverb/Drive knobs (lead_synth)...")
+        print("  [4/6] Spacious wistful lead + dotted delay/reverb (lead_synth)...")
     lead_synth = _render_lead_synth()
 
     if not quiet:
-        print("  [5/6] Layer 2: Call-and-response secondary bell + knobs (pluck_counter)...")
+        print("  [5/6] Mod-3/div-3 sparse octave raindrop triads (pluck_counter)...")
     pluck_counter = _render_pluck_counter()
 
     if not quiet:
-        print("  [6/6] Layer 3: Warm Fm7/Dbmaj7/Bbm7/Csus4 grounding pad (harmony_pad)...")
+        print("  [6/6] Warm Gm7/Dm7/Fmaj7/Cadd9 grounding pad (harmony_pad)...")
     harmony_pad = _render_harmony_pad()
 
     if not quiet:
-        print("Applying 8-bit kick sidechain ducking to synth_bass & harmony_pad...")
-    sc_bass = compute_sidechain_envelope(bass_drum, duck_depth=0.52, release_ms=130.0)
-    sc_pad = compute_sidechain_envelope(bass_drum, duck_depth=0.22, release_ms=150.0)
-    synth_bass *= sc_bass[:, np.newaxis]
+        print("Applying subtle pad breathing around soft percussion (un-agitated 1n bass)...")
+    sc_pad = compute_sidechain_envelope(bass_drum, duck_depth=0.08, release_ms=160.0)
     harmony_pad *= sc_pad[:, np.newaxis]
 
     tracks: dict[str, np.ndarray] = {
@@ -1113,7 +940,7 @@ def render_track(
     }
 
     if not quiet:
-        print("Mixing master bus (glue compression + -1.0 dBFS normalization)...")
+        print("Mixing master bus (gentle glue + -1.0 dBFS normalization)...")
     master_audio, norm_scale = apply_master_bus(tracks, target_dbfs=-1.0)
 
     master_path = output_dir / MASTER_OGG_PATH.name
@@ -1123,7 +950,7 @@ def render_track(
         print(f"Wrote master OGG: {master_path}")
 
     if export_stems:
-        stem_scale = np.float32(0.52 * norm_scale)
+        stem_scale = np.float32(0.55 * norm_scale)
         for t_name in TRACK_NAMES:
             stem_path = output_dir / f"stem_{t_name}.ogg"
             stem_audio = (
@@ -1134,6 +961,15 @@ def render_track(
             write_ogg(stem_path, stem_audio, sample_rate=SAMPLE_RATE)
             if not quiet:
                 print(f"Wrote stem OGG:   {stem_path}")
+
+        # Export dedicated stem_bass.ogg alias for visualizer / bass-RMS compatibility
+        bass_stem_path = output_dir / "stem_bass.ogg"
+        bass_stem = tracks["synth_bass"] * np.float32(TRACK_MIX_GAINS["synth_bass"]) * stem_scale
+        if float(np.max(np.abs(bass_stem))) > 0.98:
+            bass_stem = soft_clip(bass_stem, drive=1.1) * np.float32(0.95)
+        write_ogg(bass_stem_path, bass_stem, sample_rate=SAMPLE_RATE)
+        if not quiet:
+            print(f"Wrote stem OGG:   {bass_stem_path}")
 
     arrangement_map = build_arrangement_map()
     with map_path.open("w", encoding="utf-8") as fh:
@@ -1147,12 +983,12 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 3:30 Bird Bath decelerating Risset track."
+        description="Render the 3:30 Bird Bath calm decelerating Risset track."
     )
     parser.add_argument(
         "--stems",
         action="store_true",
-        help="Also export individual stem OGGs (output/bird_bath/stem_*.ogg).",
+        help="Also export individual stem OGGs including output/bird_bath/stem_bass.ogg.",
     )
     return parser.parse_args()
 
