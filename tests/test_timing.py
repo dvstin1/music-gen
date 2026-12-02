@@ -21,6 +21,11 @@ import main as cli_main  # noqa: E402
 import player  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
+from tracks.baile_phonk import config as baile_cfg  # noqa: E402
+from tracks.baile_phonk import patterns as baile_patterns  # noqa: E402
+from tracks.baile_phonk import song as baile_song  # noqa: E402
+from tracks.baile_phonk import song_extended as baile_ext_song  # noqa: E402
+from tracks.baile_phonk import song_slow as baile_slow_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
@@ -52,6 +57,9 @@ def test_registry_and_cli_defaults():
         "evening_bike_ride",
         "skeleton",
         "sunlit_cruise",
+        "baile_phonk",
+        "baile_phonk_slow",
+        "baile_phonk_extended",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -59,6 +67,9 @@ def test_registry_and_cli_defaults():
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
     assert get_track("skeleton").name == "skeleton"
     assert get_track("sunlit_cruise").name == "sunlit_cruise"
+    assert get_track("baile_phonk").name == "baile_phonk"
+    assert get_track("baile_phonk_slow").name == "baile_phonk_slow"
+    assert get_track("baile_phonk_extended").name == "baile_phonk_extended"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -76,6 +87,11 @@ def test_registry_and_cli_defaults():
     assert args_sunlit.track == "sunlit_cruise"
     assert args_sunlit.render is True
     assert args_sunlit.stems is True
+    for baile_id in ("baile_phonk", "baile_phonk_slow", "baile_phonk_extended"):
+        args_b = cli_main.parse_args(["--track", baile_id, "--render", "--stems"])
+        assert args_b.track == baile_id
+        assert args_b.render is True
+        assert args_b.stems is True
     args_vis = cli_main.parse_args(["--track", "bird_bath", "--visualize", "--export-video"])
     assert args_vis.visualize is True
     assert args_vis.export_video is True
@@ -563,6 +579,144 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
         active_melodic = sum(1 for m in melodic_layers if b_entry["tracks"][m]["active"])
         if not (97 <= b_entry["bar"] <= 120):
             assert active_melodic < 5, f"All 5 melodic layers active on non-chorus bar {b_entry['bar']}"
+
+
+def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
+    # 1) Exact integer timing & durations for all three registered variants
+    reg = baile_cfg.REGULAR_CONFIG
+    slow = baile_cfg.SLOW_CONFIG
+    ext = baile_cfg.EXTENDED_CONFIG
+
+    assert reg.track_id == "baile_phonk"
+    assert reg.bpm == 136
+    assert reg.total_bars == 48
+    assert reg.samples_per_beat == 19455
+    assert reg.samples_per_bar == 77820
+    assert reg.total_samples == 77820 * 48
+    assert 84.65 <= reg.total_duration_seconds <= 84.75
+
+    assert slow.track_id == "baile_phonk_slow"
+    assert slow.bpm == 96
+    assert slow.total_bars == 45
+    assert slow.samples_per_bar == 110250
+    assert slow.total_samples == 110250 * 45
+    assert math.isclose(slow.total_duration_seconds, 112.5, abs_tol=1e-4)
+    assert slow.melody_lp_hz < reg.melody_lp_hz
+    assert slow.sub_weight_mult > reg.sub_weight_mult
+    assert slow.reverb_base_wet > reg.reverb_base_wet
+
+    assert ext.track_id == "baile_phonk_extended"
+    assert ext.bpm == 136
+    assert ext.total_bars == 156
+    assert ext.samples_per_beat == 19455
+    assert ext.samples_per_bar == 77820
+    assert ext.total_samples == 77820 * 156
+    assert 275.20 <= ext.total_duration_seconds <= 275.35
+
+    # 2) Distinct player.py TRACK_COLORS for all 7 layers
+    baile_colors = [player.TRACK_COLORS[name] for name in baile_cfg.TRACK_NAMES]
+    assert len(set(baile_colors)) == 7
+
+    # 3) Strictly harmonized melodies: octave_backup derived directly (+12 / +24 st) from main_melody
+    for hook in (baile_patterns.MAIN_HOOK_A, baile_patterns.MAIN_HOOK_B):
+        hook_lookup = {(bar_i, st): note for bar_i, st, note, _, _ in hook}
+        derived = baile_patterns.derive_octave_backup_events(hook, include_two_octaves=True)
+        shifts = {shift_st for _, _, _, shift_st, _, _, _ in derived}
+        assert shifts == {12, 24}
+        for bar_i, st, src_note, shift_st, target_midi, _, _ in derived:
+            assert (bar_i, st) in hook_lookup
+            assert hook_lookup[(bar_i, st)] == src_note
+            assert target_midi == config.note_to_midi(src_note) + shift_st
+            assert (target_midi % 12) == (config.note_to_midi(src_note) % 12)
+
+    # Verify sustain chords match Gm7 -> Ebmaj7 -> Cm7 -> Dsus4
+    assert [name for name, _ in baile_patterns.SUSTAIN_CHORDS] == [
+        "Gm7",
+        "Ebmaj7",
+        "Cm7",
+        "Dsus4",
+    ]
+
+    # 4) Verify reusable 4-bar clips and 1-beat turnaround generators for regular & slow configs
+    for cfg in (reg, slow):
+        for clip in (
+            baile_patterns.drums_baile_intro(4, cfg=cfg),
+            baile_patterns.drums_baile_main(4, climax=False, cfg=cfg),
+            baile_patterns.drums_baile_main(4, climax=True, cfg=cfg),
+            baile_patterns.drums_baile_halftime(4, cfg=cfg),
+            baile_patterns.drums_baile_build(4, cfg=cfg),
+            baile_patterns.perc_tamborzao_groove(4, spotlight=False, cfg=cfg),
+            baile_patterns.perc_tamborzao_groove(4, spotlight=True, cfg=cfg),
+            baile_patterns.sub_bass_loop(4, mode="steady", cfg=cfg),
+            baile_patterns.mid_bass_loop(4, mode="steady", cfg=cfg),
+            baile_patterns.main_melody_loop(4, variant="a", cfg=cfg),
+            baile_patterns.main_melody_loop(4, variant="b", cfg=cfg),
+            baile_patterns.octave_backup_loop(4, variant="a", mode="full", cfg=cfg),
+            baile_patterns.sustain_bed_loop(4, sparse=True, cfg=cfg),
+        ):
+            assert clip.dtype == np.float32
+            assert clip.shape == (cfg.samples_per_bar * 4, 2)
+            assert np.isfinite(clip).all()
+            assert float(np.max(np.abs(clip))) > 0.02
+
+        # Verify sub_bass is strictly mono (<115 Hz core)
+        sub_clip = baile_patterns.sub_bass_loop(4, mode="steady", cfg=cfg)
+        assert np.allclose(sub_clip[:, 0], sub_clip[:, 1], atol=1e-6)
+
+        t_fill = baile_patterns.make_tamborzao_turnaround_1beat(cfg=cfg)
+        t_rise = baile_patterns.make_hat_roll_riser_1beat(cfg=cfg)
+        assert t_fill.shape == (cfg.samples_per_beat, 2) and np.isfinite(t_fill).all()
+        assert t_rise.shape == (cfg.samples_per_beat, 2) and np.isfinite(t_rise).all()
+
+    # 5) Verify bass bus_soft_clip drive curves stay within [1.3, 1.6] and arrangement maps have zero clashes
+    maps_and_specs = (
+        (baile_song.build_arrangement_map(reg), reg, 3),
+        (baile_slow_song.build_arrangement_map(), slow, 3),
+        (baile_ext_song.build_arrangement_map(), ext, 8),
+    )
+    for amap, cfg, expected_sections in maps_and_specs:
+        drive_curve = baile_song.build_bass_drive_curve(cfg)
+        assert drive_curve.shape == (cfg.total_samples,)
+        assert float(np.min(drive_curve)) >= 1.30 - 1e-5
+        assert float(np.max(drive_curve)) <= 1.60 + 1e-5
+        assert float(np.max(drive_curve)) >= 1.58
+
+        assert amap["track_name"] == cfg.track_id
+        assert amap["audio_file"] == "master.ogg"
+        assert amap["bpm"] == cfg.bpm
+        assert amap["total_bars"] == cfg.total_bars
+        assert len(amap["bars"]) == cfg.total_bars
+        assert len(amap["sections"]) == expected_sections
+        assert len(amap["knob_automations"]) >= 5
+        assert len(amap["turnarounds"]) >= 5
+
+        # Zero harmonic clashes: Phrygian Hook B never coincides with Dsus4 sustain_bed,
+        # and octave_backup always matches main_melody's exact hook variant (a vs b).
+        for bar_entry in amap["bars"]:
+            tr = bar_entry["tracks"]
+            mel_clip = tr["main_melody"]["clip"]
+            oct_clip = tr["octave_backup"]["clip"]
+            if tr["sustain_bed"]["active"]:
+                assert mel_clip != "main_melody_b", f"Clash on bar {bar_entry['bar']} of {cfg.track_id}"
+                assert oct_clip not in ("octave_backup_b", "octave_backup_b_soft")
+            if tr["main_melody"]["active"] and tr["octave_backup"]["active"]:
+                is_b_mel = mel_clip == "main_melody_b"
+                is_b_oct = oct_clip in ("octave_backup_b", "octave_backup_b_soft")
+                assert is_b_mel == is_b_oct
+
+    # Verify extended 8-section journey names & formatted duration (04:35)
+    ext_map = baile_ext_song.build_arrangement_map()
+    assert ext_map["duration_formatted"] == "04:35"
+    assert [sec["name"] for sec in ext_map["sections"]] == [
+        "Intro Sweep",
+        "Groove Lock",
+        "Main Drop",
+        "Tamborzao Perc & HPF Breakdown",
+        "Half-Time Sub Bridge",
+        "Knob-Twist Riser",
+        "Climax Drop",
+        "Progressive Mute-Out Outro",
+    ]
 
 
 def test_skill_package_in_sync():

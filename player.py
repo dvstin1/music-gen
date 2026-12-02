@@ -62,6 +62,12 @@ TRACK_COLORS = {
     "lead_melody": (255, 95, 175),
     "bell_counter": (125, 240, 145),
     "string_swell": (145, 175, 255),
+    # Baile Phonk family (regular, slow, extended; shares sub_bass & mid_bass above)
+    "drums_baile": (255, 85, 70),
+    "perc_tamborzao": (255, 195, 55),
+    "main_melody": (55, 235, 165),
+    "octave_backup": (75, 215, 255),
+    "sustain_bed": (255, 120, 210),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

@@ -90,6 +90,38 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "sunlit_cruise" / "song.py",
         ),
     ),
+    "baile_phonk": TrackSpec(
+        name="baile_phonk",
+        title="Baile Phonk (136 BPM Brazilian Phonk)",
+        module_path="tracks.baile_phonk.song",
+        source_files=(
+            _TRACKS_DIR / "baile_phonk" / "config.py",
+            _TRACKS_DIR / "baile_phonk" / "patterns.py",
+            _TRACKS_DIR / "baile_phonk" / "song.py",
+        ),
+    ),
+    "baile_phonk_slow": TrackSpec(
+        name="baile_phonk_slow",
+        title="Baile Phonk Slow (96 BPM Super Slowed)",
+        module_path="tracks.baile_phonk.song_slow",
+        source_files=(
+            _TRACKS_DIR / "baile_phonk" / "config.py",
+            _TRACKS_DIR / "baile_phonk" / "patterns.py",
+            _TRACKS_DIR / "baile_phonk" / "song.py",
+            _TRACKS_DIR / "baile_phonk" / "song_slow.py",
+        ),
+    ),
+    "baile_phonk_extended": TrackSpec(
+        name="baile_phonk_extended",
+        title="Baile Phonk Extended (136 BPM 8-Section Journey)",
+        module_path="tracks.baile_phonk.song_extended",
+        source_files=(
+            _TRACKS_DIR / "baile_phonk" / "config.py",
+            _TRACKS_DIR / "baile_phonk" / "patterns.py",
+            _TRACKS_DIR / "baile_phonk" / "song.py",
+            _TRACKS_DIR / "baile_phonk" / "song_extended.py",
+        ),
+    ),
 }
 
 

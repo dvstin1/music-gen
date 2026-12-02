@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
@@ -62,6 +62,15 @@ Entrypoint: `python3 main.py [flags]`
 - **Layers (7):** `drums_synthwave`, `synth_bass`, `poly_chords`, `arp_runner`, `lead_melody`, `bell_counter`, `string_swell`
 - **Sections (8):** Sunlit Launch (1–16), Coastal Cruise (17–36), Horizon Lift (37–56), Percussion & Arp Groove (57–76), Golden Hour Bridge (77–96), Peak Daylight Chorus (97–120), Live-Looper Relay (121–136), Breezy Outro (137–152).
 - **Signature Sound:** Immediate Bar 1 upbeat synthwave launch, `synth_gated_snare()` + tight kick + driving 16th hats + syncopated shakers + melodic 80s tom fills (with alternating 8-bar micro-dropouts, 2-beat 80s tom turnarounds, and filtered noise risers, half-time beat-3 reverb snare in Bars 77–84, full beat return at Bar 89, and a clean Bar 96 descending 80s tom cascade), 3-articulation `bus_soft_clip()` octave bass (syncopated 8th pocket in verses, rolling 16ths in choruses, staccato stabs in knob-twist/relay) with kick/snare sidechain ducking, 5 unified melodic layers locked around one soulful `D4–D5` 4-bar core hook (`CORE_MOTIF_A`/`CORE_MOTIF_B` with mellow `~2.8 kHz` chorus LP ceiling, stereo brassy poly-stabs & lead tail flourishes, strictly rest-aligned 2–3 note `bell_counter` answers & predictable bridge ostinato, `root–5th–octave–3rd` chord-locked `arp_runner`, sustained `poly_chords` & warm mid-register `string_swell`), and continuous knob-twisting automations (`lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, `drive_ramp`, chorus shimmer).
+- **Visualizer:** None (use `--play` deck).
+
+### `baile_phonk` / `baile_phonk_slow` / `baile_phonk_extended` — Baile Phonk Family (`tracks/baile_phonk/`)
+- **Shared Key & Layers (7 + combined `stem_bass.ogg`):** `G Minor / Phrygian Dominant` (`G, A/Ab, Bb, C, D, Eb, F`) | `drums_baile`, `perc_tamborzao`, `sub_bass`, `mid_bass`, `main_melody`, `octave_backup`, `sustain_bed`
+- **Three Registered Variants:**
+  1. **`baile_phonk` (Regular):** `136 BPM` (`SAMPLES_PER_BEAT = 19455`, `SAMPLES_PER_BAR = 77820`) | `48 bars` (`3 × 16-bar`: Baile Lock-In, Phrygian Switch & Sweep, Max Bailao Climax) | `84.70s` (`01:24`).
+  2. **`baile_phonk_slow` (Super Slowed):** `96 BPM` (`SAMPLES_PER_BEAT = 27562`, `SAMPLES_PER_BAR = 110250`) | `45 bars` (Slowed Intro & Deep Lock, Hypnotic Drop & Wash, Heavy Sub Climax & Fade) | `112.50s` (`01:52`), lower resonant LP ceiling (`2150 Hz`), heavier sub weight, and lush `stereo_reverb_swell` tails.
+  3. **`baile_phonk_extended` (Extended 8-Section Journey):** `136 BPM` (`SAMPLES_PER_BEAT = 19455`, `SAMPLES_PER_BAR = 77820`) | `156 bars` (Intro Sweep, Groove Lock, Main Drop, Tamborzao Perc & HPF Breakdown, Half-Time Sub Bridge, Knob-Twist Riser, Climax Drop, Progressive Mute-Out Outro) | `275.28s` (`04:35`).
+- **Signature Sound:** Driving kick/rim/swung-hat `drums_baile` + G-minor-tuned Afro-Brazilian `perc_tamborzao` toms & woodblocks with 1-beat 8-bar turnaround fills/dropouts, steady grounded root/fifth `sub_bass` (`< 115 Hz` mono) + `mid_bass` (`120–550 Hz`) routed through `bus_soft_clip(..., sub_gain=1.45, mid_gain=0.45, drive=1.30..1.60)` with kick sidechain ducking, strictly harmonized `main_melody` (`synth_cowbell` + subtle `synth_chip_lead`), `octave_backup` derived directly at `+12 st` and `+24 st` (`synth_pluck_counter` / `synth_soft_bell_pluck`), sparse `sustain_bed` (`Gm7`, `Ebmaj7`, `Cm7`, `Dsus4` via `synth_warm_minor_pad`, strictly muted during Phrygian `Ab` drop bars), and continuous `lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, and `effect_dotted_delay` knob-twisting.
 - **Visualizer:** None (use `--play` deck).
 
 ---
