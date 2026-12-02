@@ -40,6 +40,7 @@ from tracks.motifs import (  # noqa: E402
     baile_phonk_v1_melody,
     baile_phonk_v2_melody,
     baile_phonk_v3_melody,
+    crimson_horizon_v1_hook,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
 )
@@ -834,7 +835,16 @@ def test_groovebox_primitives_perform_fx_and_crimson_horizon():
     snapped_chord = harm.snap_to_harmony(66, bar=1, mode="chord")
     assert (snapped_chord % 12) in harm.chord_at(1).chord_tones
 
-    # 6) Crimson Horizon exact timing, colors, clips & arrangement map
+    # 6) Crimson Horizon archived v1 hook, 8-bar anthem hook, storm re-entry & timing
+    assert crimson_horizon_v1_hook.ROOT_NOTE == "F"
+    assert len(crimson_horizon_v1_hook.ANTHEM_HOOK_V1) == 16
+    assert {ev[0] for ev in crimson_patterns.ANTHEM_HOOK_8BAR} == set(range(8))
+    # Opening call (Bar 0) repeats identically on Bar 4, and Bar 6 holds sustained C6 climax
+    bar0_call = [(st, n, l) for b, st, n, l, _ in crimson_patterns.ANTHEM_HOOK_8BAR if b == 0]
+    bar4_call = [(st, n, l) for b, st, n, l, _ in crimson_patterns.ANTHEM_HOOK_8BAR if b == 4]
+    assert bar0_call == bar4_call
+    assert any(b == 6 and n == "C6" and l >= 6.0 for b, _, n, l, _ in crimson_patterns.ANTHEM_HOOK_8BAR)
+
     assert crimson_cfg.BPM == 128
     assert crimson_cfg.TOTAL_BARS == 128
     assert crimson_cfg.SAMPLES_PER_BEAT == 20671
@@ -848,10 +858,11 @@ def test_groovebox_primitives_perform_fx_and_crimson_horizon():
     for clip, bars in (
         (crimson_patterns.drums_breakbeat_loop(4), 4),
         (crimson_patterns.perc_fills_groove(4), 4),
+        (crimson_patterns.perc_storm_reentry_10bars(), 10),
         (crimson_patterns.sub_bass_loop(4, prog="a"), 4),
         (crimson_patterns.acid_reese_bass_loop(4, prog="a"), 4),
         (crimson_patterns.string_anthem_loop(4, prog="a"), 4),
-        (crimson_patterns.lead_brass_hook_loop(4, start_bar_global=33), 4),
+        (crimson_patterns.lead_brass_hook_loop(8, start_bar_global=33), 8),
         (crimson_patterns.breakdown_piano_bell_motif(4, start_bar_global=57), 4),
         (crimson_patterns.arp_pulse_loop(4, start_bar_global=17), 4),
     ):
@@ -868,6 +879,12 @@ def test_groovebox_primitives_perform_fx_and_crimson_horizon():
     assert len(cmap["sections"]) == 7
     assert len(cmap["lock_states"]) >= 6
     assert len(cmap["perform_fx"]) >= 5
+    # Eye of the Storm: Bars 57-62 percussion strictly stripped; Bar 63-72 re-entry active
+    for b_num in range(57, 63):
+        assert cmap["bars"][b_num - 1]["tracks"]["perc_fills"]["active"] is False
+    for b_num in range(63, 73):
+        assert cmap["bars"][b_num - 1]["tracks"]["perc_fills"]["active"] is True
+        assert cmap["bars"][b_num - 1]["tracks"]["perc_fills"]["clip"] == "perc_storm_reentry"
     assert set(crimson_song.ARRANGEMENT_GRID) == set(crimson_cfg.TRACK_NAMES)
 
 

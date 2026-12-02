@@ -15,7 +15,6 @@ from synth import (
     lowpass_sweep,
     make_stereo_buffer,
     mix_into,
-    resonant_lowpass,
     soft_clip,
     synth_80s_polysynth,
     synth_agro_reese_bass,
@@ -204,6 +203,70 @@ def perc_relentless_build_16bars(seed: int = 7301) -> np.ndarray:
     return raw
 
 
+def perc_storm_reentry_10bars(seed: int = 7281) -> np.ndarray:
+    """10-bar Eye-of-the-Storm re-entry (Bars 63-72): 16th hats Bar 63+, snare Bars 71-72."""
+    hat_c = synth_phonk_hat(duration=0.058, open_hat=False, seed=seed)
+    hat_o = synth_phonk_hat(duration=0.20, open_hat=True, seed=seed + 1)
+    shaker = synth_shaker(duration=0.055, velocity=0.80, seed=seed + 2)
+    snare_gate = synth_gated_snare(duration=0.24, body_hz=195.0, gate_ms=155.0, seed=seed + 3)
+    snare_punch = synth_pancadao_snare(duration=0.19, drive=2.05, seed=seed + 4)
+    ghost_sn = synth_pancadao_snare(duration=0.11, drive=1.55, seed=seed + 5)
+
+    events: list[StepEvent] = []
+    for bar_idx in range(10):
+        off = bar_idx * 16
+        # Smooth energy rise across Bars 63-70, locking into snare bars 71-72
+        prog = bar_idx / 9.0
+        hat_scale = 0.58 + 0.40 * prog
+
+        # Crisp driving 16th-note hi-hat groove with velocity accents & probability ghost hits
+        for st in range(16):
+            if st in (2, 10) and bar_idx % 2 == 1 and bar_idx < 9:
+                events.append(StepEvent(off + st, hat_o, velocity=0.52 * hat_scale, pan=0.22))
+            else:
+                is_strong = st % 2 == 0
+                vel = (0.76 if is_strong else 0.44) * hat_scale
+                prob = 1.0 if is_strong else (0.72 + 0.22 * prog)
+                pan = -0.18 if st % 4 < 2 else 0.18
+                events.append(StepEvent(off + st, hat_c, velocity=vel, prob=prob, pan=pan))
+            if st in (1, 5, 9, 13):
+                events.append(
+                    StepEvent(
+                        off + st,
+                        shaker,
+                        velocity=0.42 * hat_scale,
+                        prob=0.70,
+                        pan=0.28 if st % 4 == 1 else -0.28,
+                    )
+                )
+
+        # Bar 71 (bar_idx == 8): tight Big Beat snare backbeat locks in before final fill
+        if bar_idx == 8:
+            for st in (4, 12):
+                events.append(StepEvent(off + st, snare_gate, velocity=0.84))
+                events.append(StepEvent(off + st, snare_punch, velocity=0.76))
+            events.append(StepEvent(off + 15, ghost_sn, velocity=0.52, prob=0.85, pan=-0.12))
+
+        # Bar 72 (bar_idx == 9): rising snare fill launching into Bar 72 effect_tape_stop!
+        if bar_idx == 9:
+            for idx, (st, vel, ratch) in enumerate(
+                ((0, 0.70, 1), (2, 0.76, 1), (4, 0.84, 1), (6, 0.90, 2), (8, 0.98, 2), (10, 1.00, 3))
+            ):
+                pan = -0.16 if idx % 2 == 0 else 0.16
+                events.append(StepEvent(off + st, snare_punch, velocity=vel, ratchet=ratch, pan=pan))
+            events.append(StepEvent(off + 4, snare_gate, velocity=0.80))
+            events.append(StepEvent(off + 8, snare_gate, velocity=0.92))
+
+    return render_step_sequence(
+        events,
+        samples_per_bar=SAMPLES_PER_BAR,
+        bars=10,
+        swing=0.55,
+        jitter_ms=2.4,
+        seed=seed + 44,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 2. Dual-Band Big Beat Bass (`sub_bass` < 115 Hz + `acid_reese_bass`)
 # ---------------------------------------------------------------------------
@@ -314,28 +377,54 @@ def string_anthem_loop(bars: int = 4, prog: str = "a") -> np.ndarray:
     return highpass_filter(buf, cutoff_hz=185.0, order=2, sample_rate=SAMPLE_RATE)
 
 
-# Passionate soaring 4-bar Big Beat anthem hook (bar_in_4, step16, note_name, step_len, vel)
-ANTHEM_HOOK_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 0 (Fm9): bold rising cry C5 -> Eb5 -> G5!
-    (0, 0, "C5", 2.8, 1.00),
-    (0, 3, "Eb5", 2.6, 0.96),
-    (0, 6, "G5", 4.2, 1.00),
-    (0, 12, "F5", 3.4, 0.94),
-    # Bar 1 (Dbmaj7): emotional soaring descent Eb5 -> C5 -> Ab4 -> C5
-    (1, 0, "Eb5", 2.8, 0.98),
-    (1, 3, "C5", 2.6, 0.94),
-    (1, 6, "Ab4", 4.0, 0.92),
-    (1, 12, "C5", 3.2, 0.94),
-    # Bar 2 (Abmaj7): passionate leap up to Ab5 -> G5 -> Eb5!
-    (2, 0, "Eb5", 2.6, 0.98),
-    (2, 3, "G5", 2.6, 1.00),
-    (2, 6, "Ab5", 4.4, 1.00),
-    (2, 12, "G5", 3.4, 0.96),
-    # Bar 3 (Eb6 / Csus4): cathartic landing F5 -> Eb5 -> C5 (snapped via HarmonyTrack!)
-    (3, 0, "F5", 2.6, 0.98),
-    (3, 3, "Eb5", 2.6, 0.96),
-    (3, 6, "C5", 5.2, 0.98),
-    (3, 14, "Bb4", 1.8, 0.90),
+# Bold, expressive 8-bar Big Beat anthem hook locked to HarmonyTrack:
+# - Bars 0-1: Syncopated Call with expressive 5th/m3 leaps + punchy beats 3-4 pause on Bar 1
+# - Bars 2-3: Contrasting rhythmic answer with double-hit 4th leap & 5th drop
+# - Bars 4-5: Unmistakable Call repeat lifting upward via Ab5 launchpad
+# - Bars 6-7: Soaring sustained high-register C6 climax on Bar 7 -> clean resolution on Bar 8
+# Tuple: (bar_in_8, step16, note_name, step_len, velocity)
+ANTHEM_HOOK_8BAR: tuple[tuple[int, int, str, float, float], ...] = (
+    # Bar 0 (Fm9 — Call 1: bold syncopated 5th + m3 + 5th leap)
+    (0, 0, "F4", 1.5, 1.00),
+    (0, 3, "C5", 1.8, 1.00),
+    (0, 6, "Eb5", 1.6, 0.98),
+    (0, 8, "C5", 1.4, 0.94),
+    (0, 10, "G5", 2.6, 1.00),
+    # Bar 1 (Dbmaj7 — Call 2: singing landing + punchy beats 3-4 rhythmic pause)
+    (1, 0, "F5", 2.8, 1.00),
+    (1, 4, "C5", 2.0, 0.94),
+    (1, 6, "Ab4", 2.8, 0.92),
+    # Bar 2 (Abmaj7 — Contrasting Answer 1: syncopated double-hit + soaring 4th leap)
+    (2, 0, "Eb5", 1.6, 0.98),
+    (2, 2, "Eb5", 1.0, 0.90),
+    (2, 3, "Ab5", 2.6, 1.00),
+    (2, 6, "G5", 2.0, 0.98),
+    (2, 10, "Eb5", 2.2, 0.94),
+    # Bar 3 (Eb6 / Csus4 — Contrasting Answer 2: expressive 5th drop + pickup)
+    (3, 0, "G5", 2.4, 0.98),
+    (3, 3, "C5", 2.2, 0.95),
+    (3, 6, "Bb4", 3.2, 0.94),
+    (3, 14, "C5", 1.6, 0.92),
+    # Bar 4 (Fm9 — Opening Call repeat for instant catchiness)
+    (4, 0, "F4", 1.5, 1.00),
+    (4, 3, "C5", 1.8, 1.00),
+    (4, 6, "Eb5", 1.6, 0.98),
+    (4, 8, "C5", 1.4, 0.94),
+    (4, 10, "G5", 2.6, 1.00),
+    # Bar 5 (Dbmaj7 — Upward tension lift launching into Climax Bar 7)
+    (5, 0, "F5", 2.8, 1.00),
+    (5, 4, "C5", 2.0, 0.94),
+    (5, 6, "F5", 2.6, 0.98),
+    (5, 12, "Ab5", 3.2, 1.00),
+    # Bar 6 (Abmaj7 — Bar 7 Passionate High-Register Sustained Climax!)
+    (6, 0, "C6", 6.8, 1.04),
+    (6, 8, "Ab5", 2.6, 0.98),
+    (6, 11, "G5", 2.2, 0.96),
+    (6, 14, "Eb5", 1.8, 0.94),
+    # Bar 7 (Eb6 / Csus4 — Bar 8 Clean Cathartic Resolution + beat-4 breath)
+    (7, 0, "G5", 2.4, 1.00),
+    (7, 3, "F5", 2.2, 0.96),
+    (7, 6, "C5", 4.4, 0.98),
 )
 
 
@@ -347,7 +436,8 @@ def _synth_anthem_brass_note(
     """Passionate analog brass/saw lead: synth_80s_polysynth + synth_chill_lead unison stack."""
     f_main = midi_to_freq(midi_note)
     chord_fs = [f_main, f_main * 0.5]
-    if octave_double:
+    # Keep high climax C6 sweet when octave-doubling by reinforcing lower octave + fifth warmth
+    if octave_double and midi_note <= 81:
         chord_fs.append(f_main * 2.0)
 
     brass = synth_80s_polysynth(chord_fs, duration=duration_s, velocity=0.94)
@@ -355,7 +445,8 @@ def _synth_anthem_brass_note(
     n = min(brass.shape[0], lead.shape[0])
     out = brass[:n] * np.float32(0.76) + np.column_stack((lead[:n], lead[:n])) * np.float32(0.54)
     if octave_double:
-        hi = synth_chill_lead(f_main * 2.0, duration=duration_s, vibrato_hz=5.4, vibrato_depth=0.005)
+        hi_f = f_main * 2.0 if midi_note <= 81 else f_main * 0.5
+        hi = synth_chill_lead(hi_f, duration=duration_s, vibrato_hz=5.4, vibrato_depth=0.005)
         nh = min(n, hi.shape[0])
         out[:nh] += np.column_stack((hi[:nh], hi[:nh])) * np.float32(0.28)
     cleaned = highpass_filter(out, cutoff_hz=190.0, order=2, sample_rate=SAMPLE_RATE)
@@ -363,19 +454,19 @@ def _synth_anthem_brass_note(
 
 
 def lead_brass_hook_loop(
-    bars: int = 4,
+    bars: int = 8,
     start_bar_global: int = 33,
     octave_double: bool = False,
 ) -> np.ndarray:
-    """Soaring passionate analog brass/saw anthem hook locked to HarmonyTrack."""
+    """Soaring passionate 8-bar analog brass/saw anthem hook locked to HarmonyTrack."""
     buf = make_stereo_buffer(SAMPLES_PER_BAR * bars)
     cache: dict[tuple[int, float, bool], np.ndarray] = {}
 
     for bar_idx in range(bars):
-        p_bar = bar_idx % 4
+        p_bar = bar_idx % 8
         global_bar = start_bar_global + bar_idx
         bar_off = bar_idx * SAMPLES_PER_BAR
-        for ev_bar, st, note_name, st_len, vel in ANTHEM_HOOK_NOTES:
+        for ev_bar, st, note_name, st_len, vel in ANTHEM_HOOK_8BAR:
             if ev_bar != p_bar:
                 continue
             snapped = HARMONY_TRACK.snap_to_harmony(
