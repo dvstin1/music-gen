@@ -34,6 +34,7 @@ from tracks.evening_bike_ride import song as ride_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
+    baile_phonk_v2_melody,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
 )
@@ -583,10 +584,13 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
 
 
 def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
-    # 0) Verify archived v1 melody motif & 4 new genre-authentic Brazilian phonk drum voices
+    # 0) Verify archived v1 & v2 melody motifs + 4 genre-authentic Brazilian phonk drum voices
     assert baile_phonk_v1_melody.ROOT_NOTE == "G"
     assert len(baile_phonk_v1_melody.MAIN_HOOK_V1_A) >= 20
     assert len(baile_phonk_v1_melody.MAIN_HOOK_V1_B) >= 20
+    assert baile_phonk_v2_melody.ROOT_NOTE == "G"
+    assert len(baile_phonk_v2_melody.MAIN_HOOK_V2_A) >= 20
+    assert len(baile_phonk_v2_melody.MAIN_HOOK_V2_B) >= 20
 
     bk = synth.synth_baile_kick(duration=0.28, drive=2.2)
     ps = synth.synth_pancadao_snare(duration=0.22, drive=2.0)
@@ -594,16 +598,23 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
     at_mid = synth.synth_atabaque_tom(pitch_hz=142.0, duration=0.22, drive=1.6)
     ph_c = synth.synth_phonk_hat(duration=0.07, open_hat=False)
     ph_o = synth.synth_phonk_hat(duration=0.07, open_hat=True)
-    for arr in (bk, ps, at_lo, at_mid, ph_c, ph_o):
+    sub_punch = synth.synth_sub_bass(
+        49.0, duration=0.35, attack_s=0.004, punch_start_hz=95.0, punch_ms=22.0
+    )
+    for arr in (bk, ps, at_lo, at_mid, ph_c, ph_o, sub_punch):
         assert arr.dtype == np.float32
         assert arr.ndim == 1 and arr.size > 0
         assert np.isfinite(arr).all()
         assert float(np.max(np.abs(arr))) > 0.08
     assert ph_o.shape[0] > ph_c.shape[0]
 
-    # Verify new 2-bar Call uses G4, Bb4, C5, D5, Eb5 with deliberate beat-4 rest on Bar 0 & Bar 2
-    call_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i in (0, 1)}
-    assert call_notes == {"G4", "Bb4", "C5", "D5", "Eb5"}
+    # Verify minimal 3-note staccato ostinato: Bars 0-2 strictly {G4, Bb4, D5}, Bar 3 adds Eb5
+    core_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i in (0, 1, 2)}
+    assert core_notes == {"G4", "Bb4", "D5"}
+    bar3_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i == 3}
+    assert "Eb5" in bar3_notes and bar3_notes <= {"G4", "Bb4", "D5", "Eb5"}
+    for _, _, _, st_len, _ in baile_patterns.MAIN_HOOK_A:
+        assert 0.50 <= st_len <= 1.25
     for bar_i in (0, 2):
         bar_steps = {st for b_i, st, _, _, _ in baile_patterns.MAIN_HOOK_A if b_i == bar_i}
         assert not (bar_steps & {12, 13, 14, 15})
@@ -685,14 +696,21 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
             assert np.isfinite(clip).all()
             assert float(np.max(np.abs(clip))) > 0.02
 
-        # Verify sub_bass is strictly mono (<115 Hz core)
+        # Verify sub_bass is strictly mono (<115 Hz core) & drives bus_soft_clip to ~1.35-1.60 pre-tanh
         sub_clip = baile_patterns.sub_bass_loop(4, mode="steady", cfg=cfg)
+        mid_clip = baile_patterns.mid_bass_loop(4, mode="steady", cfg=cfg)
         assert np.allclose(sub_clip[:, 0], sub_clip[:, 1], atol=1e-6)
+        pre_clip_pk = float(np.max(np.abs(sub_clip * cfg.sub_weight_mult * 1.50 + mid_clip * 0.52)))
+        assert 1.35 <= pre_clip_pk <= 1.65
 
         t_fill = baile_patterns.make_tamborzao_turnaround_1beat(cfg=cfg)
         t_rise = baile_patterns.make_hat_roll_riser_1beat(cfg=cfg)
+        ts_1b = baile_patterns.make_timestretch_fill_1bar(cfg=cfg)
+        ts_2b = baile_patterns.make_timestretch_fill_2bar(cfg=cfg)
         assert t_fill.shape == (cfg.samples_per_beat, 2) and np.isfinite(t_fill).all()
         assert t_rise.shape == (cfg.samples_per_beat, 2) and np.isfinite(t_rise).all()
+        assert ts_1b.shape == (cfg.samples_per_bar, 2) and np.isfinite(ts_1b).all()
+        assert ts_2b.shape == (2 * cfg.samples_per_bar, 2) and np.isfinite(ts_2b).all()
 
     # 5) Verify bass bus_soft_clip drive curves stay within [1.3, 1.6] and arrangement maps have zero clashes
     maps_and_specs = (
@@ -714,7 +732,8 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
         assert len(amap["bars"]) == cfg.total_bars
         assert len(amap["sections"]) == expected_sections
         assert len(amap["knob_automations"]) >= 5
-        assert len(amap["turnarounds"]) >= 5
+        assert len(amap["cutouts"]) >= 2
+        assert len(amap["turnarounds"]) >= 3
 
         # Zero harmonic clashes: Phrygian Hook B never coincides with Dsus4 sustain_bed,
         # and octave_backup always matches main_melody's exact hook variant (a vs b).

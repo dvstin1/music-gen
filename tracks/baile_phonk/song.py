@@ -46,6 +46,8 @@ from tracks.baile_phonk.patterns import (
     make_hat_roll_riser_1beat,
     make_stereo_fx_accent_loop,
     make_tamborzao_turnaround_1beat,
+    make_timestretch_fill_1bar,
+    make_timestretch_fill_2bar,
     mid_bass_loop,
     octave_backup_loop,
     perc_tamborzao_groove,
@@ -152,7 +154,7 @@ SECTIONS_EXTENDED: tuple[SectionSpec, ...] = (
         36,
         (1.36, 1.46),
         "Steady Bass + Pre-Drop HPF",
-        "Grounded root/fifth bass locks to kick, octave backup joins Bar 25, pre-drop HPF Bar 35-36",
+        "Grounded root/fifth bass locks to kick, octave backup Bar 25, 2-bar cutout Bars 35-36",
     ),
     SectionSpec(
         "Main Drop",
@@ -160,7 +162,7 @@ SECTIONS_EXTENDED: tuple[SectionSpec, ...] = (
         60,
         (1.46, 1.56),
         "Phrygian Drop + Drive",
-        "Full Brazilian phonk drop with Phrygian Hook B, 32nd hat rolls & harmonic sustain lift",
+        "Full Brazilian phonk drop with Eb5 turnaround, 32nd hat rolls & Bar 60 cutout break",
     ),
     SectionSpec(
         "Tamborzao Perc & HPF Breakdown",
@@ -168,7 +170,7 @@ SECTIONS_EXTENDED: tuple[SectionSpec, ...] = (
         80,
         (1.30, 1.42),
         "HPF 70->1300->70 Hz + Rev",
-        "Bass drops out for Afro-Brazilian tamborzao spotlight over HPF arch & stereo reverb swell",
+        "Bass drops out for atabaque spotlight over HPF arch, reverb swell & Bar 80 stretched fill",
     ),
     SectionSpec(
         "Half-Time Sub Bridge",
@@ -176,15 +178,15 @@ SECTIONS_EXTENDED: tuple[SectionSpec, ...] = (
         96,
         (1.32, 1.42),
         "Half-Time Sub + Lush Pad",
-        "Seismic sustained half-time sub, sparse rim groove, warm sustain bed & delayed bell echoes",
+        "Seismic sustained half-time sub, sparse groove, warm sustain bed & stutter bell echoes",
     ),
     SectionSpec(
         "Knob-Twist Riser",
         97,
         112,
         (1.40, 1.52),
-        "HPF Build + Reverb Snap",
-        "Continuous filter climb, snare acceleration, stereo reverb swell snapping dry at Bar 112",
+        "HPF Build + 2-Bar Cutout",
+        "Continuous filter climb & 2-bar kick/bass cutout Bars 111-112 with time-stretched burst",
     ),
     SectionSpec(
         "Climax Drop",
@@ -211,40 +213,49 @@ SECTIONS_BY_VARIANT: dict[str, tuple[SectionSpec, ...]] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# 1-Beat Turnaround Plans (Every 8 Bars)
-# ---------------------------------------------------------------------------
+# 1-Bar & 2-Bar Structural Kick/Bass Cutouts + Strategic Time-Stretched Fills
+# Tuple: (start_bar_1based, end_bar_1based_inclusive, kind)
+CUTOUTS_BY_VARIANT: dict[str, tuple[tuple[int, int, str], ...]] = {
+    "regular": (
+        (15, 16, "timestretch_2bar"),
+        (32, 32, "timestretch_1bar"),
+    ),
+    "slow": (
+        (15, 16, "timestretch_2bar"),
+        (32, 32, "timestretch_1bar"),
+    ),
+    "extended": (
+        (15, 16, "timestretch_2bar"),
+        (35, 36, "timestretch_2bar"),
+        (60, 60, "timestretch_1bar"),
+        (80, 80, "timestretch_1bar"),
+        (111, 112, "timestretch_2bar"),
+    ),
+}
 
+# 1-Beat Turnaround Plans (Every 8 Bars — excluding bars owned by full 1/2-bar cutouts)
 TURNAROUNDS_BY_VARIANT: dict[str, tuple[tuple[int, str], ...]] = {
     "regular": (
         (8, "tamborzao_fill"),
-        (16, "dropout"),
         (24, "dropout"),
-        (32, "hat_roll_riser"),
         (40, "tamborzao_fill"),
     ),
     "slow": (
         (8, "tamborzao_fill"),
-        (16, "dropout"),
         (24, "dropout"),
-        (32, "hat_roll_riser"),
         (40, "tamborzao_fill"),
     ),
     "extended": (
         (8, "tamborzao_fill"),
-        (16, "hat_roll_riser"),
         (24, "tamborzao_fill"),
         (32, "dropout"),
-        (36, "hat_roll_riser"),
         (44, "tamborzao_fill"),
         (52, "dropout"),
-        (60, "dropout"),
         (68, "tamborzao_fill"),
         (76, "hat_roll_riser"),
         (88, "tamborzao_fill"),
         (96, "dropout"),
         (104, "tamborzao_fill"),
-        (112, "dropout"),
         (120, "tamborzao_fill"),
         (128, "dropout"),
         (136, "hat_roll_riser"),
@@ -421,7 +432,12 @@ def _grid_slow() -> dict[str, tuple[TrackBlock, ...]]:
             TrackBlock(33, 36, "octave_backup_b_soft", gain_start=0.88, gain_end=0.96),
             TrackBlock(37, 40, "octave_backup_a_soft", gain_start=0.90, gain_end=0.94),
             TrackBlock(
-                41, 44, "octave_backup_a_soft", gain_start=0.72, gain_end=0.08, lp_sweep=(2400.0, 620.0)
+                41,
+                44,
+                "octave_backup_a_soft",
+                gain_start=0.72,
+                gain_end=0.08,
+                lp_sweep=(2400.0, 620.0),
             ),
         ),
         "sustain_bed": (
@@ -593,15 +609,15 @@ ARRANGEMENT_GRIDS: dict[str, dict[str, tuple[TrackBlock, ...]]] = {
     "extended": _grid_extended(),
 }
 
-# Mix balance gains (forward punchy drums/atabaque, steady bass, bold lead & subtle sustain)
+# Mix balance gains (heavy forward bass bus, punchy drums/atabaque, tight 3-note staccato hook)
 TRACK_MIX_GAINS: dict[str, float] = {
     "drums_baile": 1.04,
     "perc_tamborzao": 0.90,
-    "sub_bass": 0.92,
-    "mid_bass": 0.84,
-    "main_melody": 0.96,
-    "octave_backup": 0.58,
-    "sustain_bed": 0.40,
+    "sub_bass": 1.00,
+    "mid_bass": 1.00,
+    "main_melody": 0.88,
+    "octave_backup": 0.56,
+    "sustain_bed": 0.36,
 }
 
 
@@ -644,7 +660,7 @@ def _knob_automations_for(variant_key: str) -> tuple[dict[str, object], ...]:
                 "target": "sub_bass + mid_bass",
                 "start_bar": 1,
                 "end_bar": 45,
-                "range": "sub_gain=1.45, mid_gain=0.45, drive 1.34 -> 1.60",
+                "range": "sub_gain=1.50, mid_gain=0.52, drive 1.34 -> 1.60 (pre-clip ~1.4-1.55)",
             },
             {
                 "name": "Slowed Closing LPF & Reverb Tail Fade",
@@ -695,7 +711,7 @@ def _knob_automations_for(variant_key: str) -> tuple[dict[str, object], ...]:
                 "target": "sub_bass + mid_bass",
                 "start_bar": 1,
                 "end_bar": 156,
-                "range": "sub_gain=1.45, mid_gain=0.45, drive 1.30 -> 1.60",
+                "range": "sub_gain=1.50, mid_gain=0.52, drive 1.30 -> 1.60 (pre-clip ~1.4-1.55)",
             },
             {
                 "name": "Progressive Mute-Out Closing LPF & Reverb Tail",
@@ -737,7 +753,7 @@ def _knob_automations_for(variant_key: str) -> tuple[dict[str, object], ...]:
             "target": "sub_bass + mid_bass",
             "start_bar": 1,
             "end_bar": 48,
-            "range": "sub_gain=1.45, mid_gain=0.45, drive 1.32 -> 1.60",
+            "range": "sub_gain=1.50, mid_gain=0.52, drive 1.32 -> 1.60 (pre-clip ~1.4-1.55)",
         },
         {
             "name": "Max Bailao Closing LPF Sweep",
@@ -860,6 +876,56 @@ def _crossfade_replace(
     dest[s0:s1] = out
 
 
+def _mute_window(buf: np.ndarray, s0: int, s1: int, fade_n: int) -> None:
+    """Zero out buf[s0:s1] with click-free edge ramps."""
+    n = buf.shape[0]
+    s0_c = max(0, min(n, s0))
+    s1_c = max(s0_c, min(n, s1))
+    if s1_c <= s0_c:
+        return
+    fo0 = max(0, s0_c - fade_n)
+    if s0_c > fo0:
+        ramp_dn = np.linspace(1.0, 0.0, s0_c - fo0, dtype=np.float32)[:, np.newaxis]
+        buf[fo0:s0_c] *= ramp_dn
+    buf[s0_c:s1_c] = 0.0
+    fi1 = min(n, s1_c + fade_n)
+    if fi1 > s1_c:
+        ramp_up = np.linspace(0.0, 1.0, fi1 - s1_c, dtype=np.float32)[:, np.newaxis]
+        buf[s1_c:fi1] *= ramp_up
+
+
+def _apply_cutouts_and_timestretch_fills(
+    tracks: dict[str, np.ndarray],
+    cfg: VariantConfig,
+) -> None:
+    """Carve 1- and 2-bar kick/bass cutouts with strategic time-stretched percussion breaks."""
+    drums = tracks["drums_baile"]
+    perc = tracks["perc_tamborzao"]
+    sub = tracks["sub_bass"]
+    mid = tracks["mid_bass"]
+
+    fill_1bar = make_timestretch_fill_1bar(cfg, seed=5601)
+    fill_2bar = make_timestretch_fill_2bar(cfg, seed=5701)
+    fade_n = max(4, int(0.005 * SAMPLE_RATE))
+
+    for start_bar, end_bar, kind in CUTOUTS_BY_VARIANT[cfg.variant_key]:
+        s0 = cfg.bar_to_sample(start_bar - 1)
+        s1 = min(cfg.total_samples, cfg.bar_to_sample(end_bar))
+        span = s1 - s0
+        if span <= 0:
+            continue
+
+        # Completely mute kick & bass for the entire 1- or 2-bar structural cutout window
+        for buf in (drums, sub, mid):
+            _mute_window(buf, s0, s1, fade_n)
+
+        # Isolate solo time-stretched atabaque / accelerating pancadao break on perc_tamborzao
+        _mute_window(perc, s0, s1, fade_n)
+        fill_src = fill_2bar if kind == "timestretch_2bar" else fill_1bar
+        copy_n = min(span, fill_src.shape[0])
+        perc[s0 : s0 + copy_n] += fill_src[:copy_n] * np.float32(1.02)
+
+
 def _apply_turnarounds_and_ear_candy(
     tracks: dict[str, np.ndarray],
     cfg: VariantConfig,
@@ -883,17 +949,8 @@ def _apply_turnarounds_and_ear_candy(
             continue
 
         if kind == "dropout":
-            # Crisp 1-beat drum + bass silence dropout on beat 4 so next bar slams in
             for buf in (drums, sub, mid):
-                fo0 = max(bar_s0, beat4_s0 - fade_n)
-                if beat4_s0 > fo0:
-                    ramp_dn = np.linspace(1.0, 0.0, beat4_s0 - fo0, dtype=np.float32)[:, np.newaxis]
-                    buf[fo0:beat4_s0] *= ramp_dn
-                buf[beat4_s0:bar_s1] = 0.0
-                fi1 = min(cfg.total_samples, bar_s1 + fade_n)
-                if fi1 > bar_s1:
-                    ramp_up = np.linspace(0.0, 1.0, fi1 - bar_s1, dtype=np.float32)[:, np.newaxis]
-                    buf[bar_s1:fi1] *= ramp_up
+                _mute_window(buf, beat4_s0, bar_s1, fade_n)
         elif kind == "tamborzao_fill":
             drums[beat4_s0:bar_s1] *= np.float32(0.35)
             perc[beat4_s0:bar_s1] *= np.float32(0.45)
@@ -912,12 +969,15 @@ def _apply_turnarounds_and_ear_candy(
         if cfg.variant_key == "regular"
         else ((17, 24), (33, 40))
         if cfg.variant_key == "slow"
-        else ((37, 60), (61, 80), (113, 140))
+        else ((37, 59), (61, 79), (113, 140))
     )
     for sb, eb in accent_spans:
         s0 = cfg.bar_to_sample(sb - 1)
         s1 = min(cfg.total_samples, cfg.bar_to_sample(eb))
         perc[s0:s1] += _tile_clip(fx_clip, s1 - s0) * np.float32(0.42)
+
+    # Apply structural 1-bar & 2-bar kick/bass cutouts + time-stretched percussion breaks last
+    _apply_cutouts_and_timestretch_fills(tracks, cfg)
 
 
 def _apply_hpf_window(
@@ -1047,12 +1107,12 @@ def apply_master_bus(
     bass_bus: np.ndarray,
     target_dbfs: float = -0.8,
 ) -> tuple[np.ndarray, float]:
-    """Mix drums, tamborzao, sidechained bass bus & melodic bus with warm glue & norm."""
+    """Mix heavy bass bus, punchy drums/atabaque & staccato melodic bus with glue & norm."""
     mix = (
         tracks["drums_baile"] * np.float32(TRACK_MIX_GAINS["drums_baile"])
         + tracks["perc_tamborzao"] * np.float32(TRACK_MIX_GAINS["perc_tamborzao"])
-        + bass_bus * np.float32(0.92)
-        + melodic_bus
+        + bass_bus * np.float32(1.18)
+        + melodic_bus * np.float32(0.88)
     )
     headroom = mix * np.float32(0.54)
 
@@ -1180,6 +1240,10 @@ def build_arrangement_map(cfg: VariantConfig = REGULAR_CONFIG) -> dict:
         "scale": SCALE,
         "tracks": list(TRACK_NAMES),
         "knob_automations": list(_knob_automations_for(cfg.variant_key)),
+        "cutouts": [
+            {"start_bar": sb, "end_bar": eb, "kind": kind}
+            for sb, eb, kind in CUTOUTS_BY_VARIANT[cfg.variant_key]
+        ],
         "turnarounds": [
             {"bar": bar_num, "kind": kind}
             for bar_num, kind in TURNAROUNDS_BY_VARIANT[cfg.variant_key]
@@ -1244,7 +1308,7 @@ def _export_track_stems(
             print(f"Wrote stem OGG:   {stem_path}")
 
     bass_stem_path = output_dir / "stem_bass.ogg"
-    bass_stem = bass_bus * np.float32(0.92) * stem_scale
+    bass_stem = bass_bus * np.float32(1.18) * stem_scale
     if float(np.max(np.abs(bass_stem))) > 0.98:
         bass_stem = soft_clip(bass_stem, drive=1.1) * np.float32(0.95)
     write_ogg(bass_stem_path, bass_stem, sample_rate=SAMPLE_RATE)
@@ -1322,15 +1386,16 @@ def render_variant(
     )
     tracks["sustain_bed"] *= sc_pad[:, np.newaxis]
 
-    # Route steady sub_bass (<115 Hz) + mid_bass (120-550 Hz) through bus_soft_clip
+    # Route full-level sub_bass (<115 Hz) + mid_bass (120-550 Hz) directly into bus_soft_clip
+    # without pre-attenuation so pre-tanh peaks genuinely hit ~1.35-1.55!
     drive_curve = build_bass_drive_curve(cfg)
-    sub_feed = tracks["sub_bass"] * np.float32(TRACK_MIX_GAINS["sub_bass"] * cfg.sub_weight_mult)
-    mid_feed = tracks["mid_bass"] * np.float32(TRACK_MIX_GAINS["mid_bass"])
+    sub_feed = tracks["sub_bass"] * np.float32(cfg.sub_weight_mult)
+    mid_feed = tracks["mid_bass"]
     bass_bus = bus_soft_clip(
         sub_feed,
         mid_feed,
-        sub_gain=1.45,
-        mid_gain=0.45,
+        sub_gain=1.50,
+        mid_gain=0.52,
         drive=drive_curve,
     )
     bass_bus *= sc_bass[:, np.newaxis]
@@ -1401,6 +1466,7 @@ if __name__ == "__main__":
 
 __all__ = [
     "ARRANGEMENT_GRIDS",
+    "CUTOUTS_BY_VARIANT",
     "EXTENDED_CONFIG",
     "REGULAR_CONFIG",
     "SECTIONS_BY_VARIANT",

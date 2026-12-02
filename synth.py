@@ -2095,9 +2095,12 @@ def synth_sub_bass(
     freq: float,
     duration: float,
     slide_to_freq: Optional[float] = None,
+    attack_s: float = 0.010,
+    punch_start_hz: Optional[float] = None,
+    punch_ms: float = 22.0,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
-    """Deep sine/triangle sub-bass fundamental (D1-A1) with smooth portamento glide."""
+    """Deep sine/triangle sub-bass fundamental (D1-A1) with optional punch pitch-drop & glide."""
     n = max(1, int(duration * sample_rate))
     t = np.arange(n, dtype=np.float64) / float(sample_rate)
 
@@ -2108,6 +2111,13 @@ def synth_sub_bass(
     else:
         f_curve = np.full(n, float(freq), dtype=np.float64)
 
+    # Optional initial physical pitch drop (e.g. 95 Hz -> root over 22 ms)
+    if punch_start_hz is not None and punch_start_hz > freq:
+        p_s = max(0.004, float(punch_ms) / 1000.0)
+        p_prog = np.clip(t / p_s, 0.0, 1.0)
+        pitch_bump = (float(punch_start_hz) - float(freq)) * np.exp(-5.0 * p_prog)
+        f_curve = f_curve + np.where(t < p_s, pitch_bump, 0.0)
+
     phase = np.cumsum(f_curve) / float(sample_rate)
     sine = np.sin(2.0 * np.pi * phase)
     tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
@@ -2116,7 +2126,7 @@ def synth_sub_bass(
 
     env = adsr_envelope(
         n,
-        attack_s=0.010,
+        attack_s=max(0.001, float(attack_s)),
         decay_s=min(0.14, duration * 0.25),
         sustain=0.84,
         release_s=min(0.055, duration * 0.22),
