@@ -295,45 +295,92 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
         end_rms = float(np.sqrt(np.mean(arr[-800:] ** 2)))
         assert end_rms < mid_rms * 0.25
 
-    # 3) 2x descending phase mod-3/div-3 raindrop plucks (generous rests + proportional spans)
+    # 3) Ultra-sparse 2x descending phase mod-3/div-3 raindrop plucks & 2-3 note lead calls
+    assert 2 <= len(bath_patterns.LEAD_CALL_A) <= 3
+    assert 2 <= len(bath_patterns.LEAD_CALL_B) <= 3
+    assert 2 <= len(bath_patterns.LEAD_CALL_BREAKDOWN) <= 3
+    assert 2 <= len(bath_patterns.LEAD_CALL_OUTRO) <= 3
+
     events_a = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
     events_b = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
     assert events_a == events_b
     rest_ratio = 1.0 - (len(events_a) / 400.0)
-    assert 0.40 <= rest_ratio <= 0.62
+    assert rest_ratio >= 0.75
+    for idx in range(1, len(events_a)):
+        assert events_a[idx].phi_beats - events_a[idx - 1].phi_beats >= bath_patterns.RAINDROP_MIN_GAP_BEATS - 1e-9
     for ev in events_a:
         assert 0 <= ev.n_val <= 11
-        assert ev.span_beats > 0.5
+        assert 0.40 <= ev.span_beats <= 0.85
         assert math.isclose((ev.phi_beats * 2.0) % 1.0, 0.0, abs_tol=1e-9)
         bar_idx = int(ev.phi_beats // 4.0)
         root_name, triad = bath_patterns.CHORD_TRIAD_SPECS[bar_idx % 4]
         diff = ev.midi_note - config.note_to_midi(root_name)
         assert (diff % 12) in triad
         assert (diff // 12) in (0, 1, 2)
-    bell = bath_patterns.synth_raindrop_bell(freq=587.33, duration=0.72)
+    bell = bath_patterns.synth_raindrop_bell(freq=587.33, duration=0.62)
     assert bell.dtype == np.float32 and np.isfinite(bell).all() and float(np.max(np.abs(bell))) > 0.05
 
-    # 4) 5-Voice G-minor percussion ensemble & syncopated multi-bar phase groove
+    # 4) Clean 4-voice G-minor percussion (zero shaker/scratching), 4/8-tick hats & macro waves
+    assert not hasattr(bath_patterns, "synth_brush_shaker_swell")
     assert bath_patterns.TOM_TUNING_HZ == {"G2": 98.0, "D3": 146.8, "F3": 174.6}
     assert len(bath_patterns.PERC_SYNCOPATED_BARS) == 4
-    # Bar 3 stays open (only optional light breath swell, no kick/tom/rim clutter)
-    assert all(v_id == "swell" for _, v_id, _, _, _ in bath_patterns.PERC_SYNCOPATED_BARS[3])
-    assert any(not bath_patterns.percussion_cycle_is_active(c) for c in range(8))
+    # Bar 3 stays completely open; no bar stacks multiple voices on the same step
+    assert len(bath_patterns.PERC_SYNCOPATED_BARS[3]) == 0
+    for bar_spec in bath_patterns.PERC_SYNCOPATED_BARS:
+        steps = [ev[0] for ev in bar_spec]
+        assert len(steps) == len(set(steps))
 
-    v1_kick = bath_patterns.synth_soft_low_kick(body_hz=72.0, duration=0.40, attack_s=0.010)
-    v2_tom = bath_patterns.synth_tuned_hand_tom(body_hz=98.0, duration=0.34)
-    v3_rim = bath_patterns.synth_muted_rim_clave(pitch_hz=1180.0, duration=0.046)
-    v4_hat = bath_patterns.synth_soft_brushed_hat(duration=0.068, velocity=0.95, is_accent=True)
-    v5_swell = bath_patterns.synth_brush_shaker_swell(duration=0.60)
-    for arr in (v1_kick, v2_tom, v3_rim, v4_hat, v5_swell):
+    # Varying 14-24 s macro waves separated by 4-7 s quiet recovery windows
+    assert len(bath_patterns.MACRO_WAVES) >= 4
+    wave_durs = [w.duration_sec for w in bath_patterns.MACRO_WAVES]
+    assert all(14.0 <= d <= 24.0 for d in wave_durs)
+    assert len(set(round(d, 1) for d in wave_durs)) >= 3
+    for w in bath_patterns.MACRO_WAVES:
+        assert w.entry_ticks in (4, 8) and w.exit_ticks in (4, 8)
+    for w0, w1 in bath_patterns.RECOVERY_WINDOWS:
+        assert 4.0 <= (w1 - w0) <= 7.0
+
+    # Smooth 4- and 8-tick closed hi-hat phrase velocity tapers
+    v4 = bath_patterns.hat_phrase_velocities(4, shape="fade_out")
+    v8 = bath_patterns.hat_phrase_velocities(8, shape="fade_out")
+    assert len(v4) == 4 and len(v8) == 8
+    assert v4[0] > v4[-1] and v8[0] > v8[-1]
+
+    # Strictly non-overlapping percussion schedule & silent inside recovery windows
+    sched = bath_song.build_percussion_schedule()
+    assert len(sched) >= 40
+    for idx in range(1, len(sched)):
+        assert sched[idx].t_start >= sched[idx - 1].t_end
+    for hit in sched:
+        for w0, w1 in bath_patterns.RECOVERY_WINDOWS:
+            assert not (w0 <= hit.t_start < w1)
+
+    v1_kick = bath_patterns.synth_soft_low_kick(body_hz=72.0, duration=0.26, attack_s=0.010)
+    v2_tom = bath_patterns.synth_tuned_hand_tom(body_hz=98.0, duration=0.135)
+    v3_rim = bath_patterns.synth_muted_rim_clave(pitch_hz=1180.0, duration=0.042)
+    v4_hat = bath_patterns.synth_gentle_closed_hat(duration=0.044, velocity=1.0)
+    assert v2_tom.size <= int(round(0.141 * config.SAMPLE_RATE))
+    assert v3_rim.size <= int(round(0.056 * config.SAMPLE_RATE))
+    assert int(round(0.035 * config.SAMPLE_RATE)) <= v4_hat.size <= int(round(0.056 * config.SAMPLE_RATE))
+    for arr in (v1_kick, v2_tom, v3_rim, v4_hat):
         assert arr.dtype == np.float32 and np.isfinite(arr).all()
         assert 0.02 < float(np.max(np.abs(arr))) <= 1.0
-    # Pillowy 10 ms kick attack & clean < 280 Hz low-pass body
+    # Pillowy 10 ms kick attack & clean < 265 Hz low-pass body
     pk_lk = float(np.max(np.abs(v1_kick)))
     assert float(np.max(np.abs(v1_kick[: int(0.002 * config.SAMPLE_RATE)]))) < pk_lk * 0.25
     spec_lk = np.abs(np.fft.rfft(v1_kick))
     freqs_lk = np.fft.rfftfreq(v1_kick.size, d=1.0 / config.SAMPLE_RATE)
     assert float(np.mean(spec_lk[freqs_lk > 500.0] ** 2)) < float(np.mean(spec_lk[freqs_lk <= 260.0] ** 2)) * 0.01
+
+    # 5) Smooth penultimate boundary transition (181-185 s raised-cosine fade, no abrupt drop)
+    assert bath_song.PENULTIMATE_FADE_SEC >= 3.0
+    for layer in ("risset_drums", "lead_synth", "pluck_counter", "harmony_pad"):
+        g_end_climax = bath_song.SECTION_TRACK_PLAN["Climax / Wistful Overdrive"][layer][1]
+        g_start_outro = bath_song.SECTION_TRACK_PLAN["Deconstruction Outro"][layer][0]
+        assert math.isclose(g_end_climax, g_start_outro, abs_tol=1e-6)
+    assert bath_song._track_gain_at("synth_bass", 181.0) > 0.85
+    assert 0.25 < bath_song._track_gain_at("synth_bass", 183.0) < 0.70
+    assert bath_song._track_gain_at("synth_bass", 184.95) < 0.02
 
 
 def test_knob_automation_processors():
