@@ -975,3 +975,200 @@ def test_split_licensing_and_spdx_headers():
             assert "# SPDX-License-Identifier: CC-BY-SA-4.0" in top_lines, (
                 f"Expected CC-BY-SA-4.0 SPDX header in {rel}"
             )
+
+
+def test_studio_deck_layout_and_resize():
+    # Default 1440x860, minimum floor 1024x640, below-floor clamp, and large 1920x1080
+    for req_w, req_h, exp_w, exp_h in (
+        (1440, 860, 1440, 860),
+        (1024, 640, 1024, 640),
+        (720, 400, player.MIN_WIDTH, player.MIN_HEIGHT),
+        (1920, 1080, 1920, 1080),
+    ):
+        lay = player.compute_layout(req_w, req_h)
+        assert lay.window.size == (exp_w, exp_h)
+        # Non-overlapping 4-band vertical stacking
+        assert lay.header.bottom < lay.middle.top
+        assert lay.middle.bottom < lay.analyzer_strip.top
+        assert lay.analyzer_strip.bottom < lay.footer_band.top
+        assert lay.footer_band.bottom <= lay.window.bottom
+        # Matrix and DAW roll share exact horizontal split and vertical lane alignment
+        assert lay.layer_matrix.right < lay.arrangement_roll.left
+        assert lay.matrix_lanes.y == lay.roll_lanes.y
+        assert lay.matrix_lanes.height == lay.roll_lanes.height
+        # Analyzer sub-panels sit strictly inside analyzer_strip without overlapping
+        assert lay.spectrum.right < lay.oscilloscope.left
+        assert lay.oscilloscope.right < lay.goniometer.left
+        assert lay.goniometer.right < lay.master_meters.left
+        assert lay.master_meters.right <= lay.analyzer_strip.right + 1
+        # 7-layer row geometry fits cleanly inside matrix_lanes
+        top_y, step, row_h = lay.layer_row_geometry(7)
+        assert top_y == lay.matrix_lanes.y
+        assert row_h >= 14 and step >= row_h
+        assert top_y + 6 * step + row_h <= lay.matrix_lanes.bottom + 8
+
+
+def test_studio_deck_dsp_analyzers():
+    sr = config.SAMPLE_RATE
+    n = sr  # 1 second
+    t = np.arange(n, dtype=np.float32) / float(sr)
+
+    # 1 kHz mono sine at ~-1 dBFS
+    sine_1k = (np.sin(2.0 * np.pi * 1000.0 * t) * 0.9 * 32767.0).astype(np.int16)
+    stereo_1k = np.column_stack((sine_1k, sine_1k))
+
+    # 80 Hz mono sub sine
+    sine_80 = (np.sin(2.0 * np.pi * 80.0 * t) * 0.9 * 32767.0).astype(np.int16)
+    stereo_80 = np.column_stack((sine_80, sine_80))
+
+    # Inverted stereo (L = -R)
+    stereo_inv = np.column_stack((sine_1k, -sine_1k))
+    silence = np.zeros((n, 2), dtype=np.int16)
+
+    # 48-band log FFT
+    bands_1k, freqs = player.compute_fft_bands(stereo_1k, n // 2, sample_rate=sr)
+    bands_80, _ = player.compute_fft_bands(stereo_80, n // 2, sample_rate=sr)
+    bands_sil, _ = player.compute_fft_bands(silence, n // 2, sample_rate=sr)
+    assert bands_1k.shape == (player.FFT_BANDS,)
+    assert freqs.shape == (player.FFT_BANDS,)
+    assert np.all(np.diff(freqs) > 0.0)
+    assert np.all((bands_1k >= 0.0) & (bands_1k <= 1.0))
+    assert 700.0 <= float(freqs[int(np.argmax(bands_1k))]) <= 1400.0
+    assert float(freqs[int(np.argmax(bands_80))]) <= 120.0
+    assert float(np.max(bands_sil)) == 0.0
+
+    # Zero-crossing oscilloscope
+    osc = player.compute_oscilloscope(stereo_80, n // 2, sample_rate=sr, window_ms=25.0, n_points=180)
+    assert osc.shape == (180,)
+    assert np.all((osc >= -1.0) & (osc <= 1.0))
+    assert float(np.max(np.abs(osc))) > 0.7
+    assert osc[0] <= 0.15 and osc[3] > osc[0]
+
+    # Stereo goniometer & phase correlation
+    pts_mono, corr_mono = player.compute_stereo_analysis(stereo_1k, n // 2, n_samples=512)
+    pts_inv, corr_inv = player.compute_stereo_analysis(stereo_inv, n // 2, n_samples=512)
+    assert pts_mono.shape == (512, 2)
+    assert corr_mono > 0.99
+    assert float(np.max(np.abs(pts_mono[:, 0]))) < 1e-4  # zero side energy for mono
+    assert corr_inv < -0.99
+    assert float(np.max(np.abs(pts_inv[:, 1]))) < 1e-4  # zero mid energy for L=-R
+
+    # Calibrated dBFS meters
+    rms_l, rms_r, peak_l, peak_r = player.compute_master_dbfs(stereo_1k, n // 2, sample_rate=sr)
+    assert -1.5 <= peak_l <= -0.5 and -1.5 <= peak_r <= -0.5
+    assert -4.5 <= rms_l <= -3.0 and -4.5 <= rms_r <= -3.0
+    s_rl, s_rr, s_pl, s_pr = player.compute_master_dbfs(silence, n // 2, sample_rate=sr)
+    assert s_rl == -60.0 and s_rr == -60.0 and s_pl == -60.0 and s_pr == -60.0
+
+
+def test_studio_deck_waveform_buckets_and_stem_envelopes():
+    sr = config.SAMPLE_RATE
+    n = sr  # 1 second
+    t = np.arange(n, dtype=np.float32) / float(sr)
+
+    # First half quiet, second half loud
+    sig = np.sin(2.0 * np.pi * 220.0 * t)
+    env = np.where(t < 0.5, 0.15, 0.85)
+    pcm = (sig * env * 32767.0).astype(np.int16)
+    stereo = np.column_stack((pcm, pcm))
+
+    p_pos, p_neg, rms = player.compute_waveform_buckets(stereo, n_buckets=400)
+    assert p_pos.shape == (400,) and p_neg.shape == (400,) and rms.shape == (400,)
+    assert np.all(p_pos >= -1e-6) and np.all(p_neg <= 1e-6)
+    assert np.all(rms >= 0.0)
+    assert float(np.mean(rms[220:])) > 4.0 * float(np.mean(rms[:180]))
+
+    # 60 Hz stem RMS envelopes
+    quiet_pcm = (sig * 0.05 * 32767.0).astype(np.int16)
+    loud_pcm = (sig * 0.70 * 32767.0).astype(np.int16)
+    stems = {
+        "drums": np.column_stack((loud_pcm, loud_pcm)),
+        "pad": np.column_stack((quiet_pcm, quiet_pcm)),
+        "silent": np.zeros((n, 2), dtype=np.int16),
+    }
+    envs = player.compute_stem_envelopes(stems, sample_rate=sr, rate_hz=60.0)
+    assert set(envs.keys()) == {"drums", "pad", "silent"}
+    for arr in envs.values():
+        assert arr.shape == (60,)
+        assert np.all((arr >= 0.0) & (arr <= 1.0))
+    assert float(np.mean(envs["drums"])) > float(np.mean(envs["pad"])) > 0.05
+    assert float(np.max(envs["silent"])) == 0.0
+
+
+def test_studio_deck_stem_mixer_loop_and_headless_render(monkeypatch):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    sr = config.SAMPLE_RATE
+    n = sr // 2
+    t = np.arange(n, dtype=np.float32) / float(sr)
+    stem_a = np.column_stack(
+        ((np.sin(2.0 * np.pi * 110.0 * t) * 8000).astype(np.int16),) * 2
+    )
+    stem_b = np.column_stack(
+        ((np.sin(2.0 * np.pi * 440.0 * t) * 8000).astype(np.int16),) * 2
+    )
+    master = (stem_a.astype(np.int32) + stem_b.astype(np.int32)).astype(np.int16)
+
+    pygame.mixer.pre_init(sr, -16, 2, 1024)
+    pygame.init()
+    try:
+        deck = player.Deck(
+            pygame,
+            master,
+            sample_rate=sr,
+            frame_starts=[0, n // 2],
+            stems={"bass": stem_a, "lead": stem_b},
+        )
+        assert deck.has_stems
+        assert np.array_equal(deck.active_audio, master)
+
+        # Mute bass -> only lead remains
+        assert deck.toggle_mute("bass")
+        assert not deck.is_layer_audible("bass") and deck.is_layer_audible("lead")
+        assert np.array_equal(deck.active_audio, stem_b)
+
+        # Solo bass -> unmutes bass and isolates it
+        assert deck.toggle_solo("bass")
+        assert deck.is_layer_audible("bass") and not deck.is_layer_audible("lead")
+        assert np.array_equal(deck.active_audio, stem_a)
+
+        # Clear returns to original master buffer
+        deck.clear_stem_mix()
+        assert np.array_equal(deck.active_audio, master)
+
+        # Section loop & backwards-compatible helpers
+        deck.set_loop_range(1000, 8000, enabled=True)
+        assert deck.loop_enabled and deck.loop_start == 1000 and deck.loop_end == 8000
+        deck.seek_bar(2)
+        assert deck.current_frame_index() == 1
+        lvl_l, lvl_r = deck.levels()
+        assert 0.0 <= lvl_l <= 1.0 and 0.0 <= lvl_r <= 1.0
+        deck.clear_loop()
+        assert not deck.loop_enabled
+    finally:
+        pygame.quit()
+
+    # Full headless StudioDeckApp render + VIDEORESIZE smoke test on rendered track(s)
+    rendered = player.list_rendered_tracks()
+    assert rendered, "Expected at least one rendered track in output/"
+    test_tracks = [t_name for t_name in ("bird_bath", "baile_phonk") if t_name in rendered]
+    if not test_tracks:
+        test_tracks = [rendered[0]]
+
+    for trk in test_tracks:
+        app = player.StudioDeckApp(pygame, trk)
+        try:
+            app.render_frame()
+            # Trigger VIDEORESIZE and confirm layout & cached timeline surface update
+            resize_ev = pygame.event.Event(pygame.VIDEORESIZE, {"w": 1280, "h": 760})
+            app._handle_event(resize_ev)
+            assert app.layout.window.size == (1280, 760)
+            assert app._timeline_surface.get_size() == app.layout.timeline.size
+            app._toggle_section_loop()
+            assert app.deck.loop_enabled
+            app.render_frame()
+        finally:
+            pygame.quit()
+

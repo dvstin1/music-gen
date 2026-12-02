@@ -13,7 +13,7 @@ Entrypoint: `python3 main.py [flags]`
 | `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
-| `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
+| `--play` | boolean | Launches the resizable `1440x860` (`60 FPS`) Pygame Studio Playback Deck (`player.py`) without re-rendering. |
 | `--visualize` | boolean | Launches the track's `960x720` live 3D visualizer synced to `master.ogg`. |
 | `--export-video` | boolean | Deterministically renders `1280x960` @ `30 FPS` H.264/AAC MP4 to `output/<track>/<track>.mp4` via `ffmpeg`. |
 | `--convert-wavs` | boolean | Runs `audio_io.convert_wavs_to_ogg()` to convert any legacy `.wav` files under `output/*/` to `.ogg` and remove redundant `.wav`s. |
@@ -94,11 +94,15 @@ Entrypoint: `python3 main.py [flags]`
 
 ---
 
-## 4. Pygame Live-Looper Deck (`player.py`)
+## 4. Pygame Studio Playback Deck (`player.py`)
 
-- Window: `1000x500` displaying track matrix, L/R RMS meters, section timeline, and bar/cycle readout.
-- Loads `master.ogg` via `audio_io.load_audio_stereo_int16()` into `Deck` (`pygame.mixer.Sound` PCM buffer) for exact sample-position tracking and scrubbing.
-- Controls: `Space` (play/pause), `Left`/`Right` (±4 units), `Down`/`Up` (±16 units), mouse drag timeline scrub, `R` (re-render & hot-reload), `Esc`/`Q` (quit).
+- **Resizable 4-Band Studio Layout (`1440x860` default, clamped to desktop bounds, `1024x640` floor, `60 FPS`):** Computed via `compute_layout(width, height)` returning named `pygame.Rect` regions (`DeckLayout`) and updating live on `VIDEORESIZE`.
+  1. **Header Bar:** Live `BAR XXX/YYY` (or `CYCLE XX/YY` + live decelerating BPM for `bird_bath`), 4-beat pulse LEDs + 16th-note ticker, active section title + story `description`, `"NEXT (in N bars): <Section>"` preview badge, `MM:SS / MM:SS` clock, BPM/key badge, and `PLAYING / PAUSED / LOOPING` status pill.
+  2. **Middle Split — Live Layer Matrix (left ~45%) & Scrolling DAW Arrangement Roll (right ~55%):** Aligned row-for-row. Layer rows show status LED, color-coded layer name (`TRACK_COLORS`), active `clip` pill, gain ramp (`↗`/`↘`/`—`), visual LPF cutoff bar, interactive `[M]`/`[S]` stem buttons (when `stem_*.ogg` exist), and live activity meters (60 Hz precomputed stem RMS envelopes via `compute_stem_envelopes()`, falling back to scheduled bar gain). The centered `±16`-bar DAW roll renders gain-ramped clip blocks, bar gridlines, cutout/turnaround markers, and a bottom **FX / Events Strip** displaying active/upcoming `knob_automations`, `turnarounds`, `cutouts`, `knob_focus`, `scene_morph`, and `drive_range` badges with live progress bars.
+  3. **Signal Analyzer & Master Meter Strip:** Pure-NumPy 48-band log-spaced FFT spectrum (`20 Hz–18 kHz`, `compute_fft_bands()`, Hann 2048, falling peak caps, `SUB <120Hz` mono guide), 25 ms rising zero-crossing oscilloscope (`compute_oscilloscope()`), rotated stereo goniometer + `-1..+1` phase correlation meter (`compute_stereo_analysis()`), and calibrated dual L/R dBFS output meters (`-48..0 dBFS`, `compute_master_dbfs()`, peak-hold ticks, clip LEDs `> -0.1 dBFS`, numeric Peak/RMS readout).
+  4. **Full-Song Waveform Timeline & Compact Transport Footer:** Cached offscreen `pygame.Surface` (rebuilt only on load, resize, or `R` reload) showing clickable section pills, tinted section blocks, FX/cutout ticks, full-song stereo/mono waveform silhouette (`compute_waveform_buckets()`), section loop highlight, and playhead cursor.
+- **Audio Engine (`Deck`):** Loads `master.ogg` via `audio_io.load_audio_stereo_int16()` (plus parallel per-layer `stem_<layer>.ogg` when present on disk) into `pygame.mixer.Sound` for sample-accurate scrubbing, section looping, and live stem mute/solo remixing without losing playhead position.
+- **Controls:** `Space` (play/pause), `Left`/`Right` (±4 units), `Down`/`Up` (±16 units), `1–9` (jump to section), `L` (toggle section loop), `[` / `]` (switch rendered track in `output/`), clickable `[M]`/`[S]` or `Shift+1–9` / `Ctrl+1–9` (stem mute/solo), `0` (clear stem mix), click section pills or drag waveform timeline to scrub, `R` (re-render & hot-reload), `Esc`/`Q` (quit).
 
 ---
 
