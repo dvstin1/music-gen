@@ -33,6 +33,7 @@ from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
+    baile_phonk_v1_melody,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
 )
@@ -582,6 +583,31 @@ def test_sunlit_cruise_timing_gated_snare_patterns_and_map():
 
 
 def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
+    # 0) Verify archived v1 melody motif & 4 new genre-authentic Brazilian phonk drum voices
+    assert baile_phonk_v1_melody.ROOT_NOTE == "G"
+    assert len(baile_phonk_v1_melody.MAIN_HOOK_V1_A) >= 20
+    assert len(baile_phonk_v1_melody.MAIN_HOOK_V1_B) >= 20
+
+    bk = synth.synth_baile_kick(duration=0.28, drive=2.2)
+    ps = synth.synth_pancadao_snare(duration=0.22, drive=2.0)
+    at_lo = synth.synth_atabaque_tom(pitch_hz=98.0, duration=0.26, drive=1.6)
+    at_mid = synth.synth_atabaque_tom(pitch_hz=142.0, duration=0.22, drive=1.6)
+    ph_c = synth.synth_phonk_hat(duration=0.07, open_hat=False)
+    ph_o = synth.synth_phonk_hat(duration=0.07, open_hat=True)
+    for arr in (bk, ps, at_lo, at_mid, ph_c, ph_o):
+        assert arr.dtype == np.float32
+        assert arr.ndim == 1 and arr.size > 0
+        assert np.isfinite(arr).all()
+        assert float(np.max(np.abs(arr))) > 0.08
+    assert ph_o.shape[0] > ph_c.shape[0]
+
+    # Verify new 2-bar Call uses G4, Bb4, C5, D5, Eb5 with deliberate beat-4 rest on Bar 0 & Bar 2
+    call_notes = {note for bar_i, _, note, _, _ in baile_patterns.MAIN_HOOK_A if bar_i in (0, 1)}
+    assert call_notes == {"G4", "Bb4", "C5", "D5", "Eb5"}
+    for bar_i in (0, 2):
+        bar_steps = {st for b_i, st, _, _, _ in baile_patterns.MAIN_HOOK_A if b_i == bar_i}
+        assert not (bar_steps & {12, 13, 14, 15})
+
     # 1) Exact integer timing & durations for all three registered variants
     reg = baile_cfg.REGULAR_CONFIG
     slow = baile_cfg.SLOW_CONFIG

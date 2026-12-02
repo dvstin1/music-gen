@@ -593,15 +593,15 @@ ARRANGEMENT_GRIDS: dict[str, dict[str, tuple[TrackBlock, ...]]] = {
     "extended": _grid_extended(),
 }
 
-# Mix balance gains (driving drums/tamborzao, present steady bass, clear hook & subtle sustain)
+# Mix balance gains (forward punchy drums/atabaque, steady bass, bold lead & subtle sustain)
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_baile": 0.96,
-    "perc_tamborzao": 0.78,
+    "drums_baile": 1.04,
+    "perc_tamborzao": 0.90,
     "sub_bass": 0.92,
     "mid_bass": 0.84,
-    "main_melody": 0.88,
-    "octave_backup": 0.56,
-    "sustain_bed": 0.42,
+    "main_melody": 0.96,
+    "octave_backup": 0.58,
+    "sustain_bed": 0.40,
 }
 
 

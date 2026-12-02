@@ -2944,3 +2944,169 @@ def compute_sidechain_envelope(
         seg = duck_shape[: end - start]
         env[start:end] = np.minimum(env[start:end], seg)
     return env
+
+
+# =============================================================================
+# Genre-Authentic Brazilian Phonk Drums (Baile Kick, Pancadao Snare, Atabaque, Hat)
+# =============================================================================
+
+
+def synth_baile_kick(
+    duration: float = 0.28,
+    drive: float = 2.2,
+    seed: int = 5101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Tight, punchy Brazilian phonk kick: 165->44 Hz drop over 35 ms + asymmetric tanh."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Fast exponential pitch drop 165 Hz -> 44 Hz over 35 ms into clean sub sustain
+    sweep_s = 0.035
+    prog = np.clip(t / sweep_s, 0.0, 1.0)
+    f_env = 44.0 + (165.0 - 44.0) * np.exp(-5.4 * prog)
+    f_env = np.where(t >= sweep_s, 44.0, f_env)
+    phase = 2.0 * np.pi * np.cumsum(f_env) / float(sample_rate)
+    body = np.sin(phase)
+
+    # Crisp punchy beater transient (sine click + micro noise snap)
+    click = np.sin(2.0 * np.pi * 1950.0 * t) * np.exp(-t / 0.0026) * 0.30
+    snap_noise = highpass_filter(
+        rng.standard_normal(n).astype(np.float32), 2100.0, order=2, sample_rate=sample_rate
+    )
+    snap = snap_noise * (np.exp(-t / 0.0022).astype(np.float32)) * np.float32(0.16)
+
+    # Tight punchy decay so sub sustain hits cleanly without muddying sub-bass
+    amp_env = np.exp(-t / 0.105) * np.minimum(1.0, t / 0.0012)
+    fade_len = min(n, int(0.014 * sample_rate))
+    if fade_len > 0:
+        amp_env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+
+    raw = ((body * 0.96 + click) * amp_env).astype(np.float32) + snap
+    # Asymmetric tanh soft-clipping for warm 2nd-harmonic knock
+    safe_drive = max(0.2, float(drive))
+    bias = 0.12
+    driven = np.tanh(raw * np.float32(safe_drive) + np.float32(bias)) - np.float32(math.tanh(bias))
+    norm = max(0.25, float(math.tanh(safe_drive + bias) - math.tanh(bias)))
+    return np.clip((driven / np.float32(norm)) * np.float32(0.95), -0.98, 0.98).astype(np.float32)
+
+
+def synth_pancadao_snare(
+    duration: float = 0.22,
+    drive: float = 2.0,
+    seed: int = 5201,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Heavy Brazilian pancadao snare/clap: 215->145 Hz body, 0/11/23 ms clap taps & BP noise."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Snappy pitched body dropping 215 Hz -> 145 Hz
+    f_body = 145.0 + (215.0 - 145.0) * np.exp(-t / 0.016)
+    body_phase = 2.0 * np.pi * np.cumsum(f_body) / float(sample_rate)
+    body = (
+        np.sin(body_phase) * np.exp(-t / 0.048)
+        + 0.22 * np.sin(2.0 * body_phase) * np.exp(-t / 0.018)
+    ).astype(np.float32)
+
+    # Layered multi-tap clap transients at 0 ms, 11 ms, and 23 ms
+    clap_env = np.zeros(n, dtype=np.float64)
+    for delay_ms, amp_w, tau_s in ((0.0, 0.95, 0.009), (11.0, 0.85, 0.010), (23.0, 1.00, 0.016)):
+        dt = t - (delay_ms / 1000.0)
+        clap_env += np.where(dt >= 0.0, amp_w * np.exp(-np.maximum(0.0, dt) / tau_s), 0.0)
+
+    noise = rng.standard_normal(n).astype(np.float32)
+    bp_noise = bandpass_filter(noise, 1100.0, 4500.0, order=2, sample_rate=sample_rate)
+    air_noise = bandpass_filter(noise, 4500.0, 9200.0, order=2, sample_rate=sample_rate)
+
+    tail_env = np.exp(-t / 0.068).astype(np.float32)
+    clap_burst = bp_noise * clap_env.astype(np.float32)
+    snare_body = body * np.float32(0.76)
+    snare_tail = bp_noise * tail_env * np.float32(0.62) + air_noise * tail_env * np.float32(0.20)
+
+    combined = snare_body + clap_burst * np.float32(0.72) + snare_tail
+    attack = np.minimum(1.0, t / 0.0007).astype(np.float32)
+    fade_len = min(n, int(0.012 * sample_rate))
+    if fade_len > 0:
+        attack[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+
+    out = soft_clip(combined * attack, drive=drive)
+    return (out * np.float32(0.90)).astype(np.float32)
+
+
+def synth_atabaque_tom(
+    pitch_hz: float = 115.0,
+    duration: float = 0.26,
+    drive: float = 1.6,
+    seed: int = 5301,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Deep Afro-Brazilian tamborzao/atabaque drum: 1.9x->1.0x skin sweep over 28 ms."""
+    n = max(1, int(duration * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Pitch-swept resonant skin attack (1.9x pitch_hz -> pitch_hz over 28 ms)
+    base_f = max(45.0, float(pitch_hz))
+    sweep_s = 0.028
+    prog = np.clip(t / sweep_s, 0.0, 1.0)
+    f_env = base_f * (1.0 + 0.90 * np.exp(-4.8 * prog))
+    f_env = np.where(t >= sweep_s, base_f, f_env)
+    phase = 2.0 * np.pi * np.cumsum(f_env) / float(sample_rate)
+
+    # Resonant drumhead fundamental + warm woody harmonic overtones
+    fund = np.sin(phase)
+    membrane = np.sin(phase * 1.58) * np.exp(-t / 0.036) * 0.28
+    woody = np.sin(phase * 2.15) * np.exp(-t / 0.020) * 0.16
+
+    # Crisp hand-slap transient on drumhead impact
+    slap_raw = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32), 680.0, 2900.0, order=2, sample_rate=sample_rate
+    )
+    slap = slap_raw * (np.exp(-t / 0.0045).astype(np.float32)) * np.float32(0.24)
+
+    amp_env = np.exp(-t / max(0.055, duration * 0.38)) * np.minimum(1.0, t / 0.0012)
+    fade_len = min(n, int(0.015 * sample_rate))
+    if fade_len > 0:
+        amp_env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+
+    raw = ((fund + membrane + woody) * amp_env).astype(np.float32) + slap
+    return (soft_clip(raw, drive=drive) * np.float32(0.92)).astype(np.float32)
+
+
+def synth_phonk_hat(
+    duration: float = 0.07,
+    open_hat: bool = False,
+    seed: int = 5401,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Crisp metallic high-passed phonk hat/shaker (> 6.5 kHz) with tight roll envelope."""
+    actual_dur = max(duration, 0.20) if open_hat else max(0.025, duration)
+    n = max(1, int(actual_dur * sample_rate))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    # Sharp 6-oscillator inharmonic metallic cluster + crisp noise
+    metal = np.zeros(n, dtype=np.float64)
+    for mf in (298.5, 442.0, 586.3, 795.4, 1054.0, 1412.7):
+        metal += np.sign(np.sin(2.0 * np.pi * mf * t))
+    metal /= 6.0
+
+    noise = rng.standard_normal(n)
+    raw = (0.48 * metal + 0.52 * noise).astype(np.float32)
+
+    # Strictly high-passed above 6.5 kHz so 16th/32nd rolls cut sharply without wash
+    crisp = highpass_filter(raw, 6500.0, order=3, sample_rate=sample_rate)
+    crisp = lowpass_filter(crisp, 16200.0, order=2, sample_rate=sample_rate)
+
+    tau = 0.085 if open_hat else min(0.024, actual_dur * 0.34)
+    env = np.exp(-t / tau) * np.minimum(1.0, t / 0.0006)
+    fade_len = min(n, int(0.006 * sample_rate))
+    if fade_len > 0:
+        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+
+    return (soft_clip(crisp * env.astype(np.float32), drive=1.35) * np.float32(0.62)).astype(
+        np.float32
+    )

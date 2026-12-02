@@ -74,6 +74,12 @@ All audio arrays use `np.float32` (`(N,)` mono or `(N, 2)` stereo).
 ### Sunlit Cruise (80s Synthwave)
 - `synth_gated_snare(duration: float = 0.28, body_hz: float = 195.0, gate_ms: float = 180.0, seed: int = 1984, sample_rate: int = 44100) -> np.ndarray` — Classic 80s synthwave stereo gated snare combining a punchy `195 Hz` body with a bright `180 ms` gated noise burst cut cleanly at the gate threshold and subtle `effect_12bit_sampler` sheen.
 
+### Baile Phonk (Genre-Authentic Brazilian Phonk Drums)
+- `synth_baile_kick(duration: float = 0.28, drive: float = 2.2, seed: int = 5101, sample_rate: int = 44100) -> np.ndarray` — Tight, punchy phonk kick with fast `165 Hz -> 44 Hz` exponential drop over `35 ms`, clean sub sustain, beater snap, and asymmetric `tanh` soft-clipping.
+- `synth_pancadao_snare(duration: float = 0.22, drive: float = 2.0, seed: int = 5201, sample_rate: int = 44100) -> np.ndarray` — Heavy Brazilian *pancadão* snare/clap combining a `215 Hz -> 145 Hz` pitched shell body, layered multi-tap clap transients (`0 ms`, `11 ms`, `23 ms`), bandpass noise (`1.1–4.5 kHz`), and warm saturation.
+- `synth_atabaque_tom(pitch_hz: float = 115.0, duration: float = 0.26, drive: float = 1.6, seed: int = 5301, sample_rate: int = 44100) -> np.ndarray` — Deep resonant Afro-Brazilian *tamborzão* / *atabaque* drum voice with `1.9x -> 1.0x` skin pitch sweep over `28 ms`, woody harmonic overtones, hand-slap transient, and warm saturation.
+- `synth_phonk_hat(duration: float = 0.07, open_hat: bool = False, seed: int = 5401, sample_rate: int = 44100) -> np.ndarray` — Crisp metallic high-passed hat/shaker (`> 6.5 kHz`) with tight envelope control for clean 16th/32nd rolls and optional open-hat shimmer.
+
 ---
 
 ## 5. Bass Voices (`synth.py`)
