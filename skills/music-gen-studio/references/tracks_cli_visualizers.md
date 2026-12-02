@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the resizable `1440x860` (`60 FPS`) Pygame Studio Playback Deck (`player.py`) without re-rendering. |
@@ -56,6 +56,21 @@ Entrypoint: `python3 main.py [flags]`
   3. **Block 3: Max Drive Return** (Bars 33–48, `00:54–01:22`) — Max-drive Reese bass slams back in with 8 `175–245 ms` micro-cutouts + all 4 melodic/hook layers + Chorus III (Bars 45–48).
 - **Signature Sound:** Continuous heavily saturated 808/Reese bass, bold 2-bar syncopated C# Phrygian `grunge_cowbell` hook, call-and-response `beepy_glitch` answering motifs with `+7/+12st` upward chirps, expressive octave/fifth `buzzy_porta` glides, `+4 st` / `1.260x` resampled chorus hook repeating every 16 bars, and aggressive kick/snare sidechain pumping.
 - **Visualizer:** `visualizer_skeleton.py` (reads `master.ogg` + `stem_reese_bass.ogg`).
+
+### `skeleton_extended` — Skeleton Extended (`tracks/skeleton/song_extended.py`, 140 BPM 8-Section Aggressive Phonk)
+- **Timing & Key:** `140 BPM` (`SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`) | `192 bars` (`12 × 16-bar` blocks) | `329.14s` (`05:29`) | `C# phrygian`
+- **Layers (6):** `drums_phonk`, `reese_bass`, `grunge_cowbell`, `beepy_glitch`, `buzzy_porta`, `chorus_hook` (shared package variant reusing `tracks/skeleton/config.py` and `patterns.py`)
+- **Sections (8):**
+  1. **Crypt Awakening** (Bars 1–16, `00:00–00:27`) — `effect_speaker_flavor("radio")` filtered cowbell & crisp trap hats morphing open via `LockState` into Bar 9 `reese_bass` & full kick slam + Chorus I (`Bars 13–16`).
+  2. **Heavy Assault (Double Block)** (Bars 17–48, `00:27–01:22`) — Sustained `reese_bass` w/ `165–240 ms` pre-impact micro-cutouts and call-and-response across cowbell, glitch & porta + Chorus II & III.
+  3. **Bass Dropout I** (Bars 49–64, `01:22–01:50`) — Complete 16-bar `0.0` bass silence, 32nd-note trap hat rolls, `buzzy_porta` glides, Chorus IV (`Bars 61–64`) & Bars 63–64 snare riser.
+  4. **Overload & Beat-Repeat Drop** (Bars 65–96, `01:50–02:45`) — Max-drive `reese_bass` slam, Bar 80 `effect_beat_repeat` (`1/8`-beat stutter × 16 w/ rising filter) turnaround into Bars 81–96 + Chorus V & VI.
+  5. **Half-Time Abyss & Tape-Stop Breakdown** (Bars 97–128, `02:45–03:39`) — Heavy half-time stomp & wide `stereo_reverb_swell` on `buzzy_porta`/`beepy_glitch` ending Bar 112 with `effect_tape_stop` vinyl brake, followed by a 16-bar exponential LPF build (`Bars 113–128`) + Chorus VII & VIII.
+  6. **Relentless Overdrive (Peak Climax)** (Bars 129–160, `03:39–04:34`) — Maximum drive (`6.4–6.5`) and full multi-layer melodic density w/ micro-cutouts + Chorus IX & X.
+  7. **Bass Dropout II** (Bars 161–176, `04:34–05:02`) — Second complete 16-bar `0.0` bass silence with stripped percussion, glitch chirp spotlight, Chorus XI (`Bars 173–176`) & snare riser.
+  8. **Bone Dust Outro** (Bars 177–192, `05:02–05:29`) — Final 8-bar max-drive slam (`Bars 177–184`) -> progressive live-looper mute-out & closing LPF sweep (`14.5 kHz -> 380 Hz`) into Chorus XII (`Bars 189–192`).
+- **Signature Sound:** Preserves `skeleton`'s 16-bar `+4 st` / `1.260x` `chorus_hook` cadence across all 12 blocks (`Bars 13–16` .. `189–192`), `165–240 ms` pre-impact Reese cutouts, and exact `0.0` 16-bar bass dropouts while adding `groovebox.py` `LockState` scene morphs, `effect_speaker_flavor`, `effect_beat_repeat`, and `effect_tape_stop`.
+- **Visualizer:** None (use `--play` deck; `visualizer_skeleton.py` remains mapped exclusively to `skeleton`).
 
 ### `sunlit_cruise` — Sunlit Cruise (112 BPM Synthwave)
 - **Timing & Key:** `112 BPM` (`SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`) | `152 bars` | `325.71s` (`05:26`) | `F major / D minor` (`Fmaj9 -> Am7 -> Dm9 -> Bbmaj7` and `Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4`)

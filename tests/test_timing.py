@@ -47,6 +47,7 @@ from tracks.motifs import (  # noqa: E402
 from tracks.skeleton import config as skel_cfg  # noqa: E402
 from tracks.skeleton import patterns as skel_patterns  # noqa: E402
 from tracks.skeleton import song as skel_song  # noqa: E402
+from tracks.skeleton import song_extended as skel_ext_song  # noqa: E402
 from tracks.sunlit_cruise import config as sunlit_cfg  # noqa: E402
 from tracks.sunlit_cruise import patterns as sunlit_patterns  # noqa: E402
 from tracks.sunlit_cruise import song as sunlit_song  # noqa: E402
@@ -64,6 +65,7 @@ def test_registry_and_cli_defaults():
         "bird_bath",
         "evening_bike_ride",
         "skeleton",
+        "skeleton_extended",
         "sunlit_cruise",
         "baile_phonk",
         "baile_phonk_slow",
@@ -75,11 +77,14 @@ def test_registry_and_cli_defaults():
     assert get_track("bird_bath").name == "bird_bath"
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
     assert get_track("skeleton").name == "skeleton"
+    assert get_track("skeleton_extended").name == "skeleton_extended"
     assert get_track("sunlit_cruise").name == "sunlit_cruise"
     assert get_track("baile_phonk").name == "baile_phonk"
     assert get_track("baile_phonk_slow").name == "baile_phonk_slow"
     assert get_track("baile_phonk_extended").name == "baile_phonk_extended"
     assert get_track("crimson_horizon").name == "crimson_horizon"
+    assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
+    assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -93,6 +98,10 @@ def test_registry_and_cli_defaults():
     assert args_skel.stems is True
     assert args_skel.visualize is True
     assert args_skel.export_video is True
+    args_skel_ext = cli_main.parse_args(["--track", "skeleton_extended", "--render", "--stems"])
+    assert args_skel_ext.track == "skeleton_extended"
+    assert args_skel_ext.render is True
+    assert args_skel_ext.stems is True
     args_sunlit = cli_main.parse_args(["--track", "sunlit_cruise", "--render", "--stems"])
     assert args_sunlit.track == "sunlit_cruise"
     assert args_sunlit.render is True
@@ -470,6 +479,84 @@ def test_skeleton_structure_motifs_bass_dropout_and_visualizer():
     f_b3 = int(64.0 * skel_vis.FPS)
     assert float(fsim.fire_power[f_drop]) < float(fsim.fire_power[f_b1]) * 0.55
     assert float(fsim.fire_power[f_b3]) > float(fsim.fire_power[f_b1])
+
+
+def test_skeleton_extended_timing_chorus_cadence_and_bass_dropouts():
+    # Exact 140 BPM integer timing & 192-bar (329.14s / 05:29) duration
+    assert skel_ext_song.TRACK_ID == "skeleton_extended"
+    assert skel_ext_song.BPM == 140
+    assert skel_ext_song.ROOT_NOTE == "C#"
+    assert skel_ext_song.SCALE == "phrygian"
+    assert skel_ext_song.SAMPLES_PER_BEAT == 18900
+    assert skel_ext_song.SAMPLES_PER_BAR == 75600
+    assert skel_ext_song.TOTAL_BARS == 192
+    assert skel_ext_song.TOTAL_SAMPLES == 75600 * 192
+    assert math.isclose(skel_ext_song.TOTAL_DURATION_SECONDS, 329.142857, abs_tol=1e-4)
+
+    # All 6 layers have distinct colors in player.TRACK_COLORS
+    ext_colors = [player.TRACK_COLORS[name] for name in skel_ext_song.TRACK_NAMES]
+    assert len(set(ext_colors)) == 6
+
+    # Arrangement map, 8 sections, LockStates, Perform FX & 16-bar chorus cadence
+    amap = skel_ext_song.build_arrangement_map()
+    assert amap["track_name"] == "skeleton_extended"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 192
+    assert amap["duration_formatted"] == "05:29"
+    assert math.isclose(amap["duration_seconds"], 329.1429, abs_tol=1e-3)
+    assert len(amap["bars"]) == 192
+    assert len(amap["sections"]) == 8
+    assert [sec["name"] for sec in amap["sections"]] == [
+        "Crypt Awakening",
+        "Heavy Assault (Double Block)",
+        "Bass Dropout I",
+        "Overload & Beat-Repeat Drop",
+        "Half-Time Abyss & Tape-Stop Breakdown",
+        "Relentless Overdrive (Peak Climax)",
+        "Bass Dropout II",
+        "Bone Dust Outro",
+    ]
+    assert len(amap["lock_states"]) >= 6
+    assert len(amap["perform_fx"]) >= 5
+    assert set(skel_ext_song.ARRANGEMENT_GRID) == set(skel_ext_song.TRACK_NAMES)
+
+    # Chorus hook repeats at the end of every 16-bar block (Bars 13-16, 29-32, ..., 189-192)
+    expected_chorus_bars = [
+        bar
+        for block_idx in range(12)
+        for bar in range(block_idx * 16 + 13, block_idx * 16 + 17)
+    ]
+    chorus_bars = [b["bar"] for b in amap["bars"] if b["tracks"]["chorus_hook"]["active"]]
+    assert chorus_bars == expected_chorus_bars
+    assert len(chorus_bars) == 48
+
+    # Both 16-bar bass dropouts (Bars 49-64 & Bars 161-176) and intro (1-8) strictly inactive in map
+    for bar_num in list(range(1, 9)) + list(range(49, 65)) + list(range(161, 177)):
+        assert amap["bars"][bar_num - 1]["tracks"]["reese_bass"]["active"] is False
+    for bar_num in (9, 17, 33, 65, 97, 113, 129, 145, 177):
+        assert amap["bars"][bar_num - 1]["tracks"]["reese_bass"]["active"] is True
+
+    # Verify rendered Reese bass audio: exact 0.0 silence in both 16-bar dropouts, strong RMS
+    # in active assault/overload/climax blocks, and 165-240 ms micro-cutouts drop to ~0
+    bass = skel_ext_song.render_extended_reese_track(skel_ext_song.TOTAL_SAMPLES)
+    assert bass.shape == (skel_ext_song.TOTAL_SAMPLES, 2)
+    assert bass.dtype == np.float32 and np.isfinite(bass).all()
+    for drop_start, drop_end in skel_ext_song.BASS_DROPOUT_RANGES:
+        s0 = skel_cfg.bar_to_sample(drop_start - 1)
+        s1 = skel_cfg.bar_to_sample(drop_end)
+        assert float(np.max(np.abs(bass[s0:s1]))) == 0.0
+    assert float(np.max(np.abs(bass[: skel_cfg.bar_to_sample(8)]))) == 0.0
+    assert float(np.sqrt(np.mean(bass[skel_cfg.bar_to_sample(16) : skel_cfg.bar_to_sample(32)] ** 2))) > 0.25
+    assert float(np.sqrt(np.mean(bass[skel_cfg.bar_to_sample(128) : skel_cfg.bar_to_sample(160)] ** 2))) > 0.28
+
+    cutouts = skel_ext_song.build_extended_bass_cutouts()
+    assert len(cutouts) >= 50
+    for c0, c1 in cutouts:
+        dur_ms = (c1 - c0) * 1000.0 / float(skel_cfg.SAMPLE_RATE)
+        assert 165.0 <= dur_ms <= 240.0
+        mid_a = c0 + int(0.015 * skel_cfg.SAMPLE_RATE)
+        mid_b = c1 - int(0.015 * skel_cfg.SAMPLE_RATE)
+        assert float(np.max(np.abs(bass[mid_a:mid_b]))) < 1e-4
 
 
 def test_sunlit_cruise_timing_gated_snare_patterns_and_map():

@@ -80,6 +80,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "skeleton" / "song.py",
         ),
     ),
+    "skeleton_extended": TrackSpec(
+        name="skeleton_extended",
+        title="Skeleton Extended (140 BPM 8-Section Aggressive Phonk)",
+        module_path="tracks.skeleton.song_extended",
+        source_files=(
+            _TRACKS_DIR / "skeleton" / "config.py",
+            _TRACKS_DIR / "skeleton" / "patterns.py",
+            _TRACKS_DIR / "skeleton" / "song_extended.py",
+        ),
+    ),
     "sunlit_cruise": TrackSpec(
         name="sunlit_cruise",
         title="Sunlit Cruise (112 BPM Synthwave)",
