@@ -413,14 +413,31 @@ def synth_water_tap(
 
 
 # ---------------------------------------------------------------------------
-# 4. Gentle Two-Part Percussion Kit & Stream-Locked Intermittent Scheduler
+# 4. Gentle Two-Part Percussion Kit & Strict 1x Punctuation Burst Scheduler
 # ---------------------------------------------------------------------------
 
 PERC_HAND_DRUM_ATTACK_S: tuple[float, float] = (0.010, 0.014)
 PERC_HAND_DRUM_LPF_HZ: float = 950.0
 PERC_KIT_SEED: int = 7201
+PERC_STREAM_RATE: float = 1.0  # Locked strictly to the primary 1x Risset stream
 
-# Restrained velocity-accent curve for humanize_grid brushed hi-hat & hand-drum pocket
+# Two concise 1x bursts per 16-beat (11.47s) Risset cycle -> spaced once every ~5.5-6.0s.
+# At phi=+0.0 (116 BPM) the 2-beat phrase spans ~1.44s; at phi=+9.0 (~83 BPM) the exact
+# same 1x phrase naturally stretches to ~1.85s, leaving ~4.0-4.2s of clean silence between
+# bursts (~28% active duty cycle within active sections, zero speed-switching).
+PERC_BURST_CYCLE_OFFSETS: tuple[float, ...] = (0.0, 9.0)
+
+# Fixed, grounded 4-hit 1x pocket phrase: (beat_offset_1x, voice_kind, gain, pan)
+PERC_BURST_PATTERN: tuple[tuple[float, str, float, float], ...] = (
+    (0.00, "drum_lo", 1.00, 0.00),
+    (0.50, "hat_acc", 0.42, 0.16),
+    (1.00, "drum_hi", 0.78, -0.12),
+    (1.00, "hat_soft", 0.28, 0.14),
+    (2.00, "drum_lo", 0.88, 0.00),
+    (2.00, "hat_soft", 0.34, -0.14),
+)
+
+# Restrained velocity-accent curve kept for humanized micro-feel compatibility
 PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
     0.82,
     0.46,
@@ -440,31 +457,11 @@ PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
     0.50,
 )
 
-# Intermittent 2-to-4 cycle active bursts separated by 1-to-3 cycle silent gaps.
-# Each active cycle locks strictly to ONE Risset stream (1.0 = 1x, 2.0 = 2x):
-#   Gap 1:   cycles 0..2  (3 cycles silent — Awakening Pulse & calm bass entry)
-#   Burst 1: cycles 3..4  (2 cycles on 1x — Bass & Glitch Lock)
-#   Gap 2:   cycle  5     (1 cycle silent — spacious Drop 1 lead arrival)
-#   Burst 2: cycles 6..8  (3 cycles: 1x -> 2x swell -> 1x — Drop 1)
-#   Gap 3:   cycles 9..11 (3 cycles silent — Half-Time Breakdown breath)
-#   Burst 3: cycles 12..15 (4 cycles: 1x -> 2x swell -> 1x -> 1x — Climax)
-#   Gap 4:   cycles 16..18 (silent — Deconstruction Outro)
-PERC_CYCLE_STREAMS: dict[int, float] = {
-    3: 1.0,
-    4: 1.0,
-    6: 1.0,
-    7: 2.0,
-    8: 1.0,
-    12: 1.0,
-    13: 2.0,
-    14: 1.0,
-    15: 1.0,
-}
 
-
-def percussion_stream_for_cycle(cycle_idx: int) -> Optional[float]:
-    """Return the single active Risset stream rate (1.0 or 2.0) for cycle_idx, or None."""
-    return PERC_CYCLE_STREAMS.get(int(cycle_idx), None)
+def percussion_burst_starts_for_cycle(cycle_idx: int, cycle_beats: float = 16.0) -> tuple[float, ...]:
+    """Return exact 1x phase start beats for the two brief bursts in cycle_idx."""
+    base_phi = float(cycle_idx) * float(cycle_beats)
+    return tuple(base_phi + off for off in PERC_BURST_CYCLE_OFFSETS)
 
 
 def synth_mild_hand_drum(
@@ -569,13 +566,15 @@ __all__ = [
     "LEAD_CALM_B",
     "LEAD_CALM_BREAKDOWN",
     "LEAD_CALM_OUTRO",
-    "PERC_CYCLE_STREAMS",
+    "PERC_BURST_CYCLE_OFFSETS",
+    "PERC_BURST_PATTERN",
     "PERC_HAND_DRUM_ATTACK_S",
     "PERC_HAND_DRUM_LPF_HZ",
     "PERC_HAT_VELOCITY_ACCENTS",
     "PERC_KIT_SEED",
     "PERC_PATTERN_STEPS",
     "PERC_RELATIVE_DB",
+    "PERC_STREAM_RATE",
     "RAINDROP_REST_PROB",
     "RAINDROP_SEED",
     "RISSET_4X_GAIN_SCALE",
@@ -584,8 +583,8 @@ __all__ = [
     "RaindropEvent",
     "generate_raindrop_events",
     "map_raindrop_n_to_midi",
+    "percussion_burst_starts_for_cycle",
     "percussion_step_beats",
-    "percussion_stream_for_cycle",
     "synth_mild_hand_drum",
     "synth_raindrop_bell",
     "synth_soft_brushed_hat",

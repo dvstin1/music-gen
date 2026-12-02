@@ -320,24 +320,25 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
         assert float(np.max(np.abs(h_arr))) > 0.02
     assert float(np.sqrt(np.mean(hat_acc**2))) > float(np.sqrt(np.mean(hat_soft**2)))
 
-    # Stream-locked intermittent schedule: 2-to-4 cycle bursts, 1-to-3 cycle gaps, ~40-55% silent
-    rates = [bath_patterns.percussion_stream_for_cycle(c) for c in range(bath_cfg.TOTAL_CYCLES)]
-    assert all(r in (None, 1.0, 2.0) for r in rates)
-    assert 1.0 in rates and 2.0 in rates
-    silent_frac = sum(1 for r in rates if r is None) / float(len(rates))
-    assert 0.40 <= silent_frac <= 0.58
-    runs: list[tuple[bool, int]] = []
-    for r in rates:
-        is_act = r is not None
-        if runs and runs[-1][0] == is_act:
-            runs[-1] = (is_act, runs[-1][1] + 1)
-        else:
-            runs.append((is_act, 1))
-    for is_act, length in runs:
-        if is_act:
-            assert 2 <= length <= 4
-        else:
-            assert 1 <= length <= 3
+    # Strict 1x tempo-locked brief punctuation bursts (1-2s bursts every ~6s, naturally stretching)
+    assert bath_patterns.PERC_STREAM_RATE == 1.0
+    assert len(bath_patterns.PERC_BURST_CYCLE_OFFSETS) == 2
+    assert len(bath_patterns.PERC_BURST_PATTERN) >= 4
+    c0_starts = bath_patterns.percussion_burst_starts_for_cycle(0, bath_cfg.CYCLE_BEATS)
+    t_b0 = bath_cfg.time_for_phase(c0_starts[0])
+    t_b1 = bath_cfg.time_for_phase(c0_starts[1])
+    t_next = bath_cfg.time_for_phase(bath_patterns.percussion_burst_starts_for_cycle(1, bath_cfg.CYCLE_BEATS)[0])
+    # Spaced roughly once every ~6 seconds (5.0-6.5s)
+    assert 5.0 <= (t_b1 - t_b0) <= 6.5
+    assert 5.0 <= (t_next - t_b1) <= 6.5
+    # Exact same 1x phrase stretches wider in time as the Risset curve slows down (both 1.0-2.0s)
+    end_off = max(off for off, _, _, _ in bath_patterns.PERC_BURST_PATTERN)
+    dur_fast = (bath_cfg.time_for_phase(c0_starts[0] + end_off) - t_b0) + 0.35
+    dur_slow = (bath_cfg.time_for_phase(c0_starts[1] + end_off) - t_b1) + 0.35
+    assert 1.0 <= dur_fast < dur_slow <= 2.0
+    # Clean ~4s silent gap between bursts (~25-30% active within cycle)
+    assert (t_b1 - (t_b0 + dur_fast)) >= 3.5
+    assert 0.24 <= (dur_fast + dur_slow) / bath_cfg.T_CYCLE <= 0.32
 
 
 def test_knob_automation_processors():
