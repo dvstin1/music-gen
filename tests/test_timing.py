@@ -42,6 +42,7 @@ from tracks.motifs import (  # noqa: E402
     baile_phonk_v2_melody,
     baile_phonk_v3_melody,
     bird_bath_v1_melody,
+    bird_bath_v2_sustained,
     crimson_horizon_v1_hook,
     sunlit_cruise_v1_melody,
     upbeat_chiptune_lead,
@@ -236,10 +237,13 @@ def test_bird_bath_instruments_and_map():
 
 
 def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
-    # 0) Archived v1 motif integrity
+    # 0) Archived v1 & v2 sustained-chord motifs integrity
     assert bird_bath_v1_melody.ROOT_NOTE == "F"
     assert len(bird_bath_v1_melody.LEAD_MOTIF_V1_A) >= 8
     assert len(bird_bath_v1_melody.PLUCK_CALL_RESPONSE_V1) >= 8
+    assert bird_bath_v2_sustained.BASS_PROGRESSION_V2 == ("G2", "D2", "F2", "C2")
+    assert len(bird_bath_v2_sustained.CHORD_PROGRESSION_V2) == 4
+    assert len(bird_bath_v2_sustained.LEAD_CALM_V2_A) >= 4
 
     # 1) Phase-offset Risset layer thinning: 4x strictly 0 in faster half (u < 0.5) & <= 0.60 overall
     for tick in range(24):
@@ -260,7 +264,6 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     assert drop.dtype == np.float32 and np.isfinite(drop).all()
     peak_drop = float(np.max(np.abs(drop)))
     assert peak_drop > 0.05
-    # First 2 ms must be soft due to 15 ms raised-cosine attack ramp
     assert float(np.max(np.abs(drop[: int(0.002 * config.SAMPLE_RATE)]))) < peak_drop * 0.20
     spec_d = np.abs(np.fft.rfft(drop))
     freqs_d = np.fft.rfftfreq(drop.size, d=1.0 / config.SAMPLE_RATE)
@@ -268,15 +271,39 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     lo_energy = float(np.mean(spec_d[(freqs_d >= 200.0) & (freqs_d <= 2500.0)] ** 2))
     assert hi_energy < lo_energy * 0.01
 
-    # 2) Deterministic mod-3 / div-3 sparse raindrop triad generator (~45% rest on 8n steps)
+    # 2) Phase-locked 1x breathing bass (<240 Hz) & 0.5x phase-pulsed chord swells
+    assert bath_patterns.BASS_PROGRESSION == ("G2", "D2", "F2", "C2")
+    bass_g2 = bath_patterns.synth_phase_breathing_bass(freq=config.note_to_freq("G2"), duration=1.4)
+    assert bass_g2.dtype == np.float32 and np.isfinite(bass_g2).all()
+    pk_b = float(np.max(np.abs(bass_g2)))
+    assert pk_b > 0.15
+    # Breathing envelope starts & finishes cleanly near zero
+    assert float(np.max(np.abs(bass_g2[:64]))) < pk_b * 0.15
+    assert float(np.max(np.abs(bass_g2[-64:]))) < pk_b * 0.15
+    spec_b = np.abs(np.fft.rfft(bass_g2))
+    freqs_b = np.fft.rfftfreq(bass_g2.size, d=1.0 / config.SAMPLE_RATE)
+    assert float(np.mean(spec_b[freqs_b > 420.0] ** 2)) < float(np.mean(spec_b[freqs_b <= 240.0] ** 2)) * 0.01
+
+    gm7_freqs = [config.note_to_freq(n) for n in ("G2", "D3", "F3", "Bb3")]
+    swell = bath_patterns.synth_phase_chord_swell(gm7_freqs, duration=1.2)
+    broken = bath_patterns.synth_phase_chord_swell(gm7_freqs[1:], duration=1.2, broken_stagger_s=0.06)
+    for arr in (swell, broken):
+        assert arr.dtype == np.float32 and arr.ndim == 2 and arr.shape[1] == 2
+        assert np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.05
+        # Phase-pulsed bell envelope blooms in middle and fades cleanly at edges
+        mid_rms = float(np.sqrt(np.mean(arr[arr.shape[0] // 3 : 2 * arr.shape[0] // 3] ** 2)))
+        end_rms = float(np.sqrt(np.mean(arr[-800:] ** 2)))
+        assert end_rms < mid_rms * 0.25
+
+    # 3) 2x descending phase mod-3/div-3 raindrop plucks (generous rests + proportional spans)
     events_a = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
     events_b = bath_patterns.generate_raindrop_events(max_phi_beats=200.0)
     assert events_a == events_b
-    total_8n_steps = 400
-    rest_ratio = 1.0 - (len(events_a) / float(total_8n_steps))
-    assert 0.35 <= rest_ratio <= 0.55
+    rest_ratio = 1.0 - (len(events_a) / 400.0)
+    assert 0.40 <= rest_ratio <= 0.62
     for ev in events_a:
         assert 0 <= ev.n_val <= 11
+        assert ev.span_beats > 0.5
         assert math.isclose((ev.phi_beats * 2.0) % 1.0, 0.0, abs_tol=1e-9)
         bar_idx = int(ev.phi_beats // 4.0)
         root_name, triad = bath_patterns.CHORD_TRIAD_SPECS[bar_idx % 4]
@@ -286,118 +313,27 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     bell = bath_patterns.synth_raindrop_bell(freq=587.33, duration=0.72)
     assert bell.dtype == np.float32 and np.isfinite(bell).all() and float(np.max(np.abs(bell))) > 0.05
 
-    # 3) Whole-note (1n) bass anchor (G2 -> D2 -> F2 -> C2, < 240 Hz) & 4-slice soft perc
-    assert bath_patterns.BASS_PROGRESSION == ("G2", "D2", "F2", "C2")
-    bass_g2 = bath_patterns.synth_whole_note_bass(freq=config.note_to_freq("G2"), duration=2.4)
-    assert bass_g2.dtype == np.float32 and np.isfinite(bass_g2).all()
-    spec_b = np.abs(np.fft.rfft(bass_g2))
-    freqs_b = np.fft.rfftfreq(bass_g2.size, d=1.0 / config.SAMPLE_RATE)
-    assert float(np.mean(spec_b[freqs_b > 420.0] ** 2)) < float(np.mean(spec_b[freqs_b <= 240.0] ** 2)) * 0.01
+    # 4) 5-Voice G-minor percussion ensemble & syncopated multi-bar phase groove
+    assert bath_patterns.TOM_TUNING_HZ == {"G2": 98.0, "D3": 146.8, "F3": 174.6}
+    assert len(bath_patterns.PERC_SYNCOPATED_BARS) == 4
+    # Bar 3 stays open (only optional light breath swell, no kick/tom/rim clutter)
+    assert all(v_id == "swell" for _, v_id, _, _, _ in bath_patterns.PERC_SYNCOPATED_BARS[3])
+    assert any(not bath_patterns.percussion_cycle_is_active(c) for c in range(8))
 
-    assert bath_patterns.PERC_PATTERN_STEPS == (0, 2, 4, 5)
-    assert bath_patterns.percussion_step_beats(0, 0.20) == 0.25  # 16n when faster
-    assert bath_patterns.percussion_step_beats(0, 0.70) == 0.50  # 8n during slower half
-    assert bath_patterns.percussion_step_beats(1, 0.20) == 0.50  # 8n via phase-offset threshold
-    for style in ("pulse", "tap", "rim"):
-        hit = bath_patterns.synth_water_tap(style=style)
-        assert hit.dtype == np.float32 and np.isfinite(hit).all() and float(np.max(np.abs(hit))) > 0.03
-
-    # 4) Enriched two-part gentle percussion kit & stream-locked intermittent scheduling
-    hand_drum = bath_patterns.synth_mild_hand_drum(body_hz=86.0, duration=0.34, attack_s=0.012)
-    assert hand_drum.dtype == np.float32 and np.isfinite(hand_drum).all()
-    pk_hd = float(np.max(np.abs(hand_drum)))
-    assert pk_hd > 0.15
-    # Gentle 10-14 ms attack ramp keeps first 2 ms smooth & round
-    assert float(np.max(np.abs(hand_drum[: int(0.002 * config.SAMPLE_RATE)]))) < pk_hd * 0.20
-    spec_hd = np.abs(np.fft.rfft(hand_drum))
-    freqs_hd = np.fft.rfftfreq(hand_drum.size, d=1.0 / config.SAMPLE_RATE)
-    assert float(np.mean(spec_hd[freqs_hd > 1500.0] ** 2)) < float(np.mean(spec_hd[freqs_hd <= 950.0] ** 2)) * 0.01
-
-    hat_acc = bath_patterns.synth_soft_brushed_hat(velocity=1.0, is_accent=True)
-    hat_soft = bath_patterns.synth_soft_brushed_hat(velocity=0.7, is_accent=False)
-    for h_arr in (hat_acc, hat_soft):
-        assert h_arr.dtype == np.float32 and np.isfinite(h_arr).all()
-        assert float(np.max(np.abs(h_arr))) > 0.02
-    assert float(np.sqrt(np.mean(hat_acc**2))) > float(np.sqrt(np.mean(hat_soft**2)))
-
-    # Smooth continuous crossfade single-stream Risset cascade (hat -> hand-drum -> soft kick)
-    assert not hasattr(bath_patterns, "synth_wind_chime")
-    assert math.isclose(bath_patterns.PERC_PHRASE_ACTIVE_S, 6.0, abs_tol=1e-6)
-    assert 2.5 <= bath_patterns.PERC_PHRASE_REST_S <= 3.0
-    assert 8.5 <= bath_patterns.PERC_PHRASE_PERIOD_S <= 9.0
-
-    low_kick = bath_patterns.synth_soft_low_kick(body_hz=74.0, duration=0.40, attack_s=0.010)
-    assert low_kick.dtype == np.float32 and np.isfinite(low_kick).all()
-    assert 0.05 < float(np.max(np.abs(low_kick))) <= 1.0
-    # Soft low kick has pillowy 10 ms attack and clean low-pass body (< 280 Hz)
-    pk_lk = float(np.max(np.abs(low_kick)))
-    assert float(np.max(np.abs(low_kick[: int(0.002 * config.SAMPLE_RATE)]))) < pk_lk * 0.25
-    spec_lk = np.abs(np.fft.rfft(low_kick))
-    freqs_lk = np.fft.rfftfreq(low_kick.size, d=1.0 / config.SAMPLE_RATE)
-    assert float(np.mean(spec_lk[freqs_lk > 500.0] ** 2)) < float(np.mean(spec_lk[freqs_lk <= 260.0] ** 2)) * 0.01
-
-    # Verify continuous overlapping crossfade weights (w_hat, w_hand, w_kick)
-    wh0, wd0, wk0 = bath_patterns.cascade_blend_weights(0.0)
-    assert wh0 > 0.3 and wd0 == 0.0 and wk0 == 0.0
-    # Hand-drum overlaps hi-hat around u=0.35
-    wh35, wd35, wk35 = bath_patterns.cascade_blend_weights(0.35)
-    assert wh35 > 0.3 and wd35 > 0.3 and wk35 == 0.0
-    # Low kick is already clearly audible when hi-hat finishes dying off at u=0.55
-    wh55, wd55, wk55 = bath_patterns.cascade_blend_weights(0.55)
-    assert wh55 <= 1e-6 and wd55 > 0.8 and wk55 >= 0.25
-    # Tail end (u >= 0.85) is carried purely by the low kick
-    wh90, wd90, wk90 = bath_patterns.cascade_blend_weights(0.90)
-    assert wh90 == 0.0 and wd90 == 0.0 and wk90 >= 0.99
-
-    cascade = bath_patterns.generate_cascade_phrase_hits(phrase_idx=0)
-    assert len(cascade) >= 16
-    assert cascade[0].offset_s >= 0.0 and cascade[-1].offset_s < bath_patterns.PERC_PHRASE_ACTIVE_S
-    # Decelerating spacing widens monotonically on the single stream before the double-kick
-    main_hits = cascade[:-1]
-    for prev_h, next_h in zip(main_hits, main_hits[1:]):
-        assert next_h.offset_s > prev_h.offset_s
-        assert next_h.dt_s >= prev_h.dt_s - 1e-6
-    # Ends cleanly with a subtle double-kick
-    assert cascade[-1].w_kick > 0.5 and cascade[-2].w_kick > 0.5
-    assert cascade[-1].w_hat == 0.0 and cascade[-1].w_hand == 0.0
-    assert 0.15 <= (cascade[-1].offset_s - cascade[-2].offset_s) <= 0.30
-
-    # Stream B phase-separated bridge inside ~3.0s gap (~0.6s lead/trail silence, skip every 3rd)
-    assert bath_patterns.PERC_BRIDGE_STREAM_RATE == 2.0
-    assert bath_patterns.should_play_stream_b_bridge(0) is True
-    assert bath_patterns.should_play_stream_b_bridge(1) is True
-    assert bath_patterns.should_play_stream_b_bridge(2) is False
-    assert bath_patterns.should_play_stream_b_bridge(5) is False
-
-    w_click = bath_patterns.synth_woody_click(style="click")
-    w_rim = bath_patterns.synth_woody_click(style="rim")
-    for arr in (w_click, w_rim):
+    v1_kick = bath_patterns.synth_soft_low_kick(body_hz=72.0, duration=0.40, attack_s=0.010)
+    v2_tom = bath_patterns.synth_tuned_hand_tom(body_hz=98.0, duration=0.34)
+    v3_rim = bath_patterns.synth_muted_rim_clave(pitch_hz=1180.0, duration=0.046)
+    v4_hat = bath_patterns.synth_soft_brushed_hat(duration=0.068, velocity=0.95, is_accent=True)
+    v5_swell = bath_patterns.synth_brush_shaker_swell(duration=0.60)
+    for arr in (v1_kick, v2_tom, v3_rim, v4_hat, v5_swell):
         assert arr.dtype == np.float32 and np.isfinite(arr).all()
-        assert 0.02 < float(np.max(np.abs(arr))) < 0.65
-
-    b_hits = bath_patterns.generate_stream_b_bridge_hits(
-        gap_start_s=36.0,
-        gap_end_s=39.2,
-        phase_at_fn=bath_cfg.phase_at,
-        time_for_phase_fn=bath_cfg.time_for_phase,
-        phrase_idx=0,
-    )
-    assert 3 <= len(b_hits) <= 10
-    assert b_hits[0].time_s >= 36.0 + bath_patterns.PERC_BRIDGE_LEAD_SILENCE_S - 1e-6
-    assert b_hits[-1].time_s <= 39.2 - bath_patterns.PERC_BRIDGE_TRAIL_SILENCE_S + 1e-6
-    assert (b_hits[-1].time_s - b_hits[0].time_s) <= 1.90
-    assert max(h.velocity for h in b_hits) <= 0.35  # Quiet (~6-8 dB softer than Stream A)
-    # Every 3rd gap returns empty list (macro breathing room)
-    assert (
-        bath_patterns.generate_stream_b_bridge_hits(
-            gap_start_s=36.0,
-            gap_end_s=39.2,
-            phase_at_fn=bath_cfg.phase_at,
-            time_for_phase_fn=bath_cfg.time_for_phase,
-            phrase_idx=2,
-        )
-        == []
-    )
+        assert 0.02 < float(np.max(np.abs(arr))) <= 1.0
+    # Pillowy 10 ms kick attack & clean < 280 Hz low-pass body
+    pk_lk = float(np.max(np.abs(v1_kick)))
+    assert float(np.max(np.abs(v1_kick[: int(0.002 * config.SAMPLE_RATE)]))) < pk_lk * 0.25
+    spec_lk = np.abs(np.fft.rfft(v1_kick))
+    freqs_lk = np.fft.rfftfreq(v1_kick.size, d=1.0 / config.SAMPLE_RATE)
+    assert float(np.mean(spec_lk[freqs_lk > 500.0] ** 2)) < float(np.mean(spec_lk[freqs_lk <= 260.0] ** 2)) * 0.01
 
 
 def test_knob_automation_processors():
