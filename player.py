@@ -68,6 +68,13 @@ TRACK_COLORS = {
     "main_melody": (55, 235, 165),
     "octave_backup": (75, 215, 255),
     "sustain_bed": (255, 120, 210),
+    # Crimson Horizon (128 BPM Big Beat Electronic; shares sub_bass above)
+    "drums_breakbeat": (255, 70, 95),
+    "perc_fills": (255, 165, 60),
+    "acid_reese_bass": (195, 75, 255),
+    "string_anthem": (110, 185, 255),
+    "lead_brass_hook": (255, 215, 75),
+    "arp_pulse": (65, 235, 195),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

@@ -122,6 +122,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "baile_phonk" / "song_extended.py",
         ),
     ),
+    "crimson_horizon": TrackSpec(
+        name="crimson_horizon",
+        title="Crimson Horizon (128 BPM Big Beat Electronic)",
+        module_path="tracks.crimson_horizon.song",
+        source_files=(
+            _TRACKS_DIR / "crimson_horizon" / "config.py",
+            _TRACKS_DIR / "crimson_horizon" / "patterns.py",
+            _TRACKS_DIR / "crimson_horizon" / "song.py",
+        ),
+    ),
 }
 
 

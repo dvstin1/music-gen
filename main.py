@@ -13,7 +13,7 @@ from audio_io import convert_wavs_to_ogg
 from config import PROJECT_ROOT, track_map_path, track_master_ogg
 from tracks import DEFAULT_TRACK, available_tracks, get_track
 
-SHARED_SOURCES = ("config.py", "audio_io.py", "synth.py")
+SHARED_SOURCES = ("config.py", "audio_io.py", "synth.py", "groovebox.py")
 
 VISUALIZER_MODULES: dict[str, str] = {
     "bird_bath": "visualizer_bird_bath",

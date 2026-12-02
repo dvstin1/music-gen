@@ -169,8 +169,8 @@ SECTIONS_EXTENDED: tuple[SectionSpec, ...] = (
         61,
         80,
         (1.30, 1.42),
-        "HPF 70->1300->70 Hz + Rev",
-        "Bass drops out for atabaque spotlight over HPF arch, reverb swell & Bar 80 stretched fill",
+        "1-Bar HPF Entry -> 190 Hz",
+        "Bass drops out for atabaque spotlight: 1-bar HPF spike relaxing to warm 190 Hz + Bar 80 fill",
     ),
     SectionSpec(
         "Half-Time Sub Bridge",
@@ -690,12 +690,12 @@ def _knob_automations_for(variant_key: str) -> tuple[dict[str, object], ...]:
                 "range": "80 Hz -> 1050 Hz",
             },
             {
-                "name": "Tamborzao Breakdown HPF Arch & Reverb Wash",
+                "name": "Tamborzao Breakdown 1-Bar HPF Entry & Warm Body",
                 "effect": "highpass_sweep",
                 "target": "melodic_bus",
                 "start_bar": 61,
                 "end_bar": 80,
-                "range": "HPF 70->1300->70 Hz, reverb wet 0.16 -> 0.54",
+                "range": "Bar 61 entry spike 180->1150->195 Hz (1.76s), then warm 195->165 Hz",
             },
             {
                 "name": "Knob-Twist Riser HPF & Reverb Snap",
@@ -1047,9 +1047,20 @@ def _apply_knob_automations(
     _apply_hpf_window(out, s35, s36, low_hz=80.0, peak_hz=1050.0, arch=False)
     _apply_hpf_window(perc_bus, s35, s36, low_hz=90.0, peak_hz=760.0, arch=False)
 
-    # 2) Tamborzao Breakdown HPF arch across Bars 61-80
-    s61, s80 = cfg.bar_to_sample(60), cfg.bar_to_sample(80)
-    _apply_hpf_window(out, s61, s80, low_hz=70.0, peak_hz=1300.0, arch=True)
+    # 2) Tamborzao Breakdown HPF: brief 1-bar (1.76s) entry spike relaxing smoothly to warm ~185 Hz
+    s61, s62, s80 = cfg.bar_to_sample(60), cfg.bar_to_sample(61), cfg.bar_to_sample(80)
+    bd_n = s80 - s61
+    entry_n = min(bd_n, s62 - s61)
+    bd_hpf = np.empty(bd_n, dtype=np.float64)
+    # Bar 61 (1.76s): smooth entry spike up to 1150 Hz and relaxing cleanly down to 195 Hz
+    u_entry = np.linspace(0.0, 1.0, entry_n, dtype=np.float64)
+    spike = np.sin(np.pi * u_entry) ** 1.4
+    bd_hpf[:entry_n] = 195.0 * ((1150.0 / 195.0) ** spike)
+    # Bars 62-80: warm, full-bodied 195 -> 165 Hz groove (never thin or jarring)
+    if bd_n > entry_n:
+        bd_hpf[entry_n:] = np.geomspace(195.0, 165.0, bd_n - entry_n)
+    bd_proc = highpass_sweep(out[s61:s80], bd_hpf, order=3, sample_rate=SAMPLE_RATE)
+    _crossfade_replace(out, s61, s80, bd_proc, xf_ms=26.0)
 
     # 3) Knob-Twist Riser thinning HPF climb across Bars 105-112
     s105, s112 = cfg.bar_to_sample(104), cfg.bar_to_sample(112)

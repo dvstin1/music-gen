@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import audio_io  # noqa: E402
 import config  # noqa: E402
+import groovebox  # noqa: E402
 import main as cli_main  # noqa: E402
 import player  # noqa: E402
 import synth  # noqa: E402
@@ -28,6 +29,9 @@ from tracks.baile_phonk import song_extended as baile_ext_song  # noqa: E402
 from tracks.baile_phonk import song_slow as baile_slow_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
+from tracks.crimson_horizon import config as crimson_cfg  # noqa: E402
+from tracks.crimson_horizon import patterns as crimson_patterns  # noqa: E402
+from tracks.crimson_horizon import song as crimson_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
@@ -63,6 +67,7 @@ def test_registry_and_cli_defaults():
         "baile_phonk",
         "baile_phonk_slow",
         "baile_phonk_extended",
+        "crimson_horizon",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -73,6 +78,7 @@ def test_registry_and_cli_defaults():
     assert get_track("baile_phonk").name == "baile_phonk"
     assert get_track("baile_phonk_slow").name == "baile_phonk_slow"
     assert get_track("baile_phonk_extended").name == "baile_phonk_extended"
+    assert get_track("crimson_horizon").name == "crimson_horizon"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -777,6 +783,94 @@ def test_baile_phonk_variants_timing_harmony_patterns_and_maps():
     ]
 
 
+def test_groovebox_primitives_perform_fx_and_crimson_horizon():
+    sr = config.SAMPLE_RATE
+    spb = crimson_cfg.SAMPLES_PER_BAR
+
+    # 1) Groove quantize, MPC swing, micro-timing jitter & velocity accents
+    straight = groovebox.humanize_grid([0, 1, 2, 3], spb, swing=0.50, jitter_ms=0.0, seed=1)
+    swung = groovebox.humanize_grid([0, 1, 2, 3], spb, swing=0.58, jitter_ms=0.0, seed=1)
+    assert swung[1][0] > straight[1][0]
+    assert swung[3][0] > straight[3][0]
+    assert swung[0][1] > swung[1][1]
+
+    # 2) Step probability (0.0 vs 1.0) & ratcheting with smooth decay
+    hit = synth.synth_phonk_hat(duration=0.05)
+    ev_never = [groovebox.StepEvent(0, hit, velocity=1.0, prob=0.0, ratchet=1)]
+    ev_ratchet = [groovebox.StepEvent(0, hit, velocity=1.0, prob=1.0, ratchet=4)]
+    buf_never = groovebox.render_step_sequence(ev_never, spb, bars=1, seed=9)
+    buf_ratch = groovebox.render_step_sequence(ev_ratchet, spb, bars=1, seed=9)
+    assert float(np.max(np.abs(buf_never))) == 0.0
+    assert buf_ratch.shape == (spb, 2) and np.isfinite(buf_ratch).all()
+    assert float(np.max(np.abs(buf_ratch))) > 0.1
+
+    # 3) Perform FX in synth.py: effect_tape_stop, effect_beat_repeat, effect_speaker_flavor
+    t = np.arange(sr, dtype=np.float32) / float(sr)
+    tone = synth.to_stereo(0.45 * np.sin(2.0 * np.pi * 440.0 * t))
+    stopped = synth.effect_tape_stop(tone, stop_beats=1.0, bpm=128.0, curve=2.2)
+    repeated = synth.effect_beat_repeat(tone, repeat_samples=sr // 8, num_repeats=4, filter_rise=True)
+    for mode in ("radio", "boombox", "cassette"):
+        flavored = synth.effect_speaker_flavor(tone, mode=mode)
+        assert flavored.shape == tone.shape and np.isfinite(flavored).all()
+    assert stopped.shape == tone.shape and np.isfinite(stopped).all()
+    assert float(np.max(np.abs(stopped[-64:]))) < 0.02
+    assert repeated.shape == tone.shape and np.isfinite(repeated).all()
+
+    # 4) LockStates & morph_states
+    sa = groovebox.LockState("A", {"drums": 0.0, "pad": 1.0}, lpf_hz=800.0, drive=1.0, reverb_wet=0.5)
+    sb = groovebox.LockState("B", {"drums": 1.0, "pad": 0.2}, lpf_hz=12000.0, drive=2.0, reverb_wet=0.1)
+    m = groovebox.morph_states(sa, sb, 1000, curve="cosine")
+    assert math.isclose(float(m["track_gains"]["drums"][0]), 0.0, abs_tol=1e-5)
+    assert math.isclose(float(m["track_gains"]["drums"][-1]), 1.0, abs_tol=1e-5)
+    assert math.isclose(float(m["lpf_hz"][0]), 800.0, rel_tol=1e-4)
+    assert math.isclose(float(m["lpf_hz"][-1]), 12000.0, rel_tol=1e-4)
+
+    # 5) HarmonyTrack chord/scale lock snapping
+    harm = crimson_cfg.HARMONY_TRACK
+    assert harm.chord_at(1).name == "Fm9"
+    assert harm.chord_at(4).name == "Eb6"
+    assert harm.chord_at(60).name == "Csus4"
+    # F#4 (MIDI 66) is outside Fm9; must snap cleanly to F4 (65) or G4 (67)
+    snapped_chord = harm.snap_to_harmony(66, bar=1, mode="chord")
+    assert (snapped_chord % 12) in harm.chord_at(1).chord_tones
+
+    # 6) Crimson Horizon exact timing, colors, clips & arrangement map
+    assert crimson_cfg.BPM == 128
+    assert crimson_cfg.TOTAL_BARS == 128
+    assert crimson_cfg.SAMPLES_PER_BEAT == 20671
+    assert crimson_cfg.SAMPLES_PER_BAR == 82684
+    assert crimson_cfg.TOTAL_SAMPLES == 82684 * 128
+    assert 239.95 <= crimson_cfg.TOTAL_DURATION_SECONDS <= 240.05
+
+    crimson_colors = [player.TRACK_COLORS[name] for name in crimson_cfg.TRACK_NAMES]
+    assert len(set(crimson_colors)) == 7
+
+    for clip, bars in (
+        (crimson_patterns.drums_breakbeat_loop(4), 4),
+        (crimson_patterns.perc_fills_groove(4), 4),
+        (crimson_patterns.sub_bass_loop(4, prog="a"), 4),
+        (crimson_patterns.acid_reese_bass_loop(4, prog="a"), 4),
+        (crimson_patterns.string_anthem_loop(4, prog="a"), 4),
+        (crimson_patterns.lead_brass_hook_loop(4, start_bar_global=33), 4),
+        (crimson_patterns.breakdown_piano_bell_motif(4, start_bar_global=57), 4),
+        (crimson_patterns.arp_pulse_loop(4, start_bar_global=17), 4),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (crimson_cfg.SAMPLES_PER_BAR * bars, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    cmap = crimson_song.build_arrangement_map()
+    assert cmap["track_name"] == "crimson_horizon"
+    assert cmap["audio_file"] == "master.ogg"
+    assert cmap["duration_formatted"] == "04:00"
+    assert len(cmap["bars"]) == 128
+    assert len(cmap["sections"]) == 7
+    assert len(cmap["lock_states"]) >= 6
+    assert len(cmap["perform_fx"]) >= 5
+    assert set(crimson_song.ARRANGEMENT_GRID) == set(crimson_cfg.TRACK_NAMES)
+
+
 def test_skill_package_in_sync():
     root = config.PROJECT_ROOT
     agents_md = root / "AGENTS.md"
@@ -842,6 +936,7 @@ def test_split_licensing_and_spdx_headers():
     gpl_engine_files = {
         "audio_io.py",
         "config.py",
+        "groovebox.py",
         "main.py",
         "player.py",
         "synth.py",

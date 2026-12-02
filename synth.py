@@ -3120,3 +3120,169 @@ def synth_phonk_hat(
     return (soft_clip(crisp * env.astype(np.float32), drive=1.35) * np.float32(0.62)).astype(
         np.float32
     )
+
+
+# =============================================================================
+# Groovebox Perform FX & Transition Macros (Tape Stop, Beat Repeat, Speaker Flavor)
+# =============================================================================
+
+
+def _catmull_rom_resample(src: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Evaluate 1D float64 signal at fractional sample positions using Catmull-Rom cubic."""
+    n = src.shape[0]
+    pos = np.clip(positions, 0.0, float(max(0, n - 1)))
+    i1 = np.floor(pos).astype(np.int64)
+    frac = pos - i1
+    i0 = np.clip(i1 - 1, 0, n - 1)
+    i2 = np.clip(i1 + 1, 0, n - 1)
+    i3 = np.clip(i1 + 2, 0, n - 1)
+
+    p0 = src[i0]
+    p1 = src[i1]
+    p2 = src[i2]
+    p3 = src[i3]
+    f2 = frac * frac
+    f3 = f2 * frac
+    out = 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * frac
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * f3
+    )
+    return out.astype(np.float32)
+
+
+def effect_tape_stop(
+    audio: np.ndarray,
+    stop_beats: float,
+    bpm: float,
+    curve: float = 2.2,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Decelerate playback to a vinyl/tape halt over the final stop_beats with clean fade."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n < 8 or stop_beats <= 0.0 or bpm <= 0.0:
+        return arr.copy()
+
+    stop_n = min(n, max(16, int(round(float(stop_beats) * (60.0 / float(bpm)) * sample_rate))))
+    stop_start = n - stop_n
+    safe_curve = max(0.5, float(curve))
+
+    u = np.linspace(0.0, 1.0, stop_n, dtype=np.float64)
+    speed = np.power(np.maximum(0.0, 1.0 - u), safe_curve)
+    offsets = np.cumsum(speed) - speed[0]
+    read_pos = float(stop_start) + offsets
+
+    # Smooth fade-out over the final 18% as tape speed reaches zero (zero DC click)
+    fade_len = max(8, int(stop_n * 0.18))
+    tail_env = np.ones(stop_n, dtype=np.float32)
+    tail_env[-fade_len:] = (
+        0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_len, dtype=np.float32)))
+    )
+
+    out = arr.copy()
+    if arr.ndim == 1:
+        stopped = _catmull_rom_resample(arr.astype(np.float64), read_pos)
+        out[stop_start:] = stopped * tail_env
+        return out
+
+    for ch in range(arr.shape[1]):
+        stopped = _catmull_rom_resample(arr[:, ch].astype(np.float64), read_pos)
+        out[stop_start:, ch] = stopped * tail_env
+    return out
+
+
+def effect_beat_repeat(
+    audio: np.ndarray,
+    repeat_samples: int,
+    num_repeats: int = 4,
+    filter_rise: bool = True,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Capture a click-free Hann-windowed slice and repeat it with optional rising filter."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    r_len = max(16, min(n, int(repeat_samples)))
+    reps = max(1, int(num_repeats))
+    if n == 0:
+        return arr.copy()
+
+    total_rep = min(n, r_len * reps)
+    win_start = max(0, n - total_rep)
+    chunk = arr[win_start : win_start + r_len].copy()
+
+    # Apply 3 ms Hann fade edges on captured slice so every repeat boundary is 100% click-free
+    xf = min(r_len // 4, max(2, int(round(0.003 * sample_rate))))
+    if xf > 1:
+        edge = (0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, xf, dtype=np.float32))))
+        if arr.ndim == 2:
+            chunk[:xf] *= edge[:, np.newaxis]
+            chunk[-xf:] *= edge[::-1, np.newaxis]
+        else:
+            chunk[:xf] *= edge
+            chunk[-xf:] *= edge[::-1]
+
+    repeated = np.tile(chunk, (reps, 1)) if arr.ndim == 2 else np.tile(chunk, reps)
+    repeated = repeated[:total_rep].astype(np.float32, copy=True)
+
+    if filter_rise and total_rep >= 32:
+        # Rising resonant filter sweep + subtle HPF lift across the repeat stutter
+        repeated = lowpass_sweep(
+            repeated, start_hz=950.0, end_hz=10500.0, order=3, sample_rate=sample_rate
+        )
+        hp_curve = np.geomspace(110.0, 780.0, total_rep)
+        repeated = highpass_sweep(repeated, hp_curve, order=2, sample_rate=sample_rate)
+
+    out = arr.copy()
+    out[win_start : win_start + total_rep] = repeated
+    return out
+
+
+def effect_speaker_flavor(
+    audio: np.ndarray,
+    mode: str = "radio",
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Vintage speaker coloration ('radio', 'boombox', or 'cassette') for breakdowns/intros."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return arr.copy()
+
+    flavor = mode.strip().lower()
+    if flavor == "radio":
+        colored = bandpass_filter(arr, 520.0, 3200.0, order=3, sample_rate=sample_rate)
+        colored = biquad_bandpass(colored, center_hz=1550.0, q_factor=0.95, sample_rate=sample_rate)
+        # Narrow stereo field slightly for authentic vintage radio speaker focus
+        if colored.ndim == 2:
+            mid = 0.5 * (colored[:, 0] + colored[:, 1])
+            side = 0.5 * (colored[:, 0] - colored[:, 1]) * np.float32(0.35)
+            colored = np.column_stack((mid + side, mid - side)).astype(np.float32)
+        return (soft_clip(colored * np.float32(1.45), drive=2.1) * np.float32(0.92)).astype(
+            np.float32
+        )
+
+    if flavor == "boombox":
+        colored = bandpass_filter(arr, 135.0, 7600.0, order=2, sample_rate=sample_rate)
+        bump = biquad_bandpass(colored, center_hz=240.0, q_factor=1.2, sample_rate=sample_rate)
+        mixed = colored * np.float32(0.84) + bump * np.float32(0.30)
+        return (soft_clip(mixed * np.float32(1.25), drive=1.8) * np.float32(0.94)).astype(
+            np.float32
+        )
+
+    if flavor == "cassette":
+        colored = highpass_filter(arr, 85.0, order=2, sample_rate=sample_rate)
+        colored = lowpass_filter(colored, 6200.0, order=3, sample_rate=sample_rate)
+        wobbled = effect_tape_wobble(
+            colored,
+            wow_rate=0.55,
+            wow_depth=0.0022,
+            flutter_rate=6.2,
+            flutter_depth=0.0007,
+            sample_rate=sample_rate,
+        )
+        return (soft_clip(wobbled * np.float32(1.20), drive=1.65) * np.float32(0.94)).astype(
+            np.float32
+        )
+
+    raise ValueError(f"Unknown speaker flavor {mode!r}; expected 'radio', 'boombox', or 'cassette'")

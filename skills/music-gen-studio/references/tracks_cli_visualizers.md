@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the `1000x500` Pygame live-looper deck (`player.py`) without re-rendering. |
@@ -18,7 +18,7 @@ Entrypoint: `python3 main.py [flags]`
 | `--export-video` | boolean | Deterministically renders `1280x960` @ `30 FPS` H.264/AAC MP4 to `output/<track>/<track>.mp4` via `ffmpeg`. |
 | `--convert-wavs` | boolean | Runs `audio_io.convert_wavs_to_ogg()` to convert any legacy `.wav` files under `output/*/` to `.ogg` and remove redundant `.wav`s. |
 
-- **Auto-render staleness check (`output_is_stale`):** Watches `config.py`, `audio_io.py`, `synth.py`, plus the track's `source_files`; re-renders automatically when `master.ogg` or `arrangement_map.json` is missing or older than sources (unless `--play` alone is passed).
+- **Auto-render staleness check (`output_is_stale`):** Watches `config.py`, `audio_io.py`, `synth.py`, `groovebox.py`, plus the track's `source_files`; re-renders automatically when `master.ogg` or `arrangement_map.json` is missing or older than sources (unless `--play` alone is passed).
 - **Registered visualizers (`VISUALIZER_MODULES`):** `bird_bath` → `visualizer_bird_bath`, `evening_bike_ride` → `visualizer_evening_bike_ride`, `skeleton` → `visualizer_skeleton`.
 
 ---
@@ -71,6 +71,13 @@ Entrypoint: `python3 main.py [flags]`
   2. **`baile_phonk_slow` (Super Slowed):** `96 BPM` (`SAMPLES_PER_BEAT = 27562`, `SAMPLES_PER_BAR = 110250`) | `45 bars` (Slowed Intro & Deep Lock, Hypnotic Drop & Wash, Heavy Sub Climax & Fade) | `112.50s` (`01:52`), lower resonant LP ceiling (`2150 Hz`), heavier sub weight, and lush `stereo_reverb_swell` tails.
   3. **`baile_phonk_extended` (Extended 8-Section Journey):** `136 BPM` (`SAMPLES_PER_BEAT = 19455`, `SAMPLES_PER_BAR = 77820`) | `156 bars` (Intro Sweep, Groove Lock, Main Drop, Tamborzao Perc & HPF Breakdown, Half-Time Sub Bridge, Knob-Twist Riser, Climax Drop, Progressive Mute-Out Outro) | `275.28s` (`04:35`).
 - **Signature Sound:** Genre-authentic Brazilian phonk drums (`synth_baile_kick`, `synth_pancadao_snare`, `synth_phonk_hat`) + Afro-Brazilian *atabaque* toms (`synth_atabaque_tom` at `98 Hz` low & `142 Hz` mid locked to `1`, `1-and-a`, `2-and`, `3`, `4` syncopation), full-level punchy `sub_bass` (`4 ms` attack, `95 Hz -> root` `22 ms` pitch drop, `< 115 Hz` mono) + `mid_bass` (`120–550 Hz`) driving `bus_soft_clip(..., sub_gain=1.50, mid_gain=0.52, drive=1.30..1.60)` at `~1.49–1.58` pre-clip peak with kick sidechain ducking, sparse 5-note call-and-response `main_melody` (`G4, Bb4, C5, D5` + single `Eb5` on Bar 4 with full beats 3–4 rests on Bars 2 & 4, `~64%` rhythmic negative space, `+14 st` 18 ms pitch-drop cowbell + saturated tri/saw core + subtle stereo chorus & low-wet dotted delay), contrasting dark resonant formant/brass `+12 st` accent stabs (`octave_backup`, zero stutters, triggering only on the 3 strongest phrase peaks), sparse `sustain_bed` (`Gm7`, `Ebmaj7`, `Cm7`, `Dsus4`), 1-bar & 2-bar structural kick/bass cutouts with `0.75x` time-stretched *atabaque* / accelerating quarter->8th->16th->32nd *pancadão* fills, and continuous `lowpass_sweep`, `highpass_sweep`, `stereo_reverb_swell`, and `effect_dotted_delay` knob-twisting.
+- **Visualizer:** None (use `--play` deck).
+
+### `crimson_horizon` — Crimson Horizon (128 BPM Big Beat Electronic)
+- **Timing & Key:** `128 BPM` (`SAMPLES_PER_BEAT = 20671`, `SAMPLES_PER_BAR = 82684`) | `128 bars` | `239.99s` (`04:00`) | `F minor / dorian` (`Fm9 -> Dbmaj7 -> Abmaj7 -> Eb6` / `Csus4` managed via `groovebox.HarmonyTrack`)
+- **Layers (7 + combined `stem_bass.ogg`):** `drums_breakbeat`, `perc_fills`, `sub_bass`, `acid_reese_bass`, `string_anthem`, `lead_brass_hook`, `arp_pulse`
+- **Sections (7):** Rising Horizon (1–16), Ignition (17–32), Anthem Drop 1 (33–56), Eye of the Storm (57–72), Relentless Build (73–88), Catharsis Climax (89–112), Afterglow Outro (113–128).
+- **Signature Sound:** Full stress-test of `groovebox.py` — Big Beat breakbeats rendered with `humanize_grid` (`swing=0.55`, `±3.2 ms`), step-probability ghost snares & velocity-decayed ratchets (`render_step_sequence`), growling `acid_reese_bass` + mono `sub_bass` through `bus_soft_clip(..., sub_gain=1.45, mid_gain=0.50, drive=1.48..1.60)` with heavy kick sidechain ducking, sweeping `synth_analog_strings`, passionate `synth_80s_polysynth` + `synth_chill_lead` brass/saw anthem hook (octave-doubled in Climax; intimate `synth_marimba_xylophone` motif in Breakdown), `HarmonyTrack`-locked 16th `arp_pulse`, `LockState` scene morphs (`effect_speaker_flavor("radio")` -> full clarity intro, lush breakdown morph, 16-bar escalating build morph, dissolving afterglow outro), Bar 56 & Bar 100 `effect_beat_repeat` turnarounds, and Bar 72 `effect_tape_stop` drop.
 - **Visualizer:** None (use `--play` deck).
 
 ---

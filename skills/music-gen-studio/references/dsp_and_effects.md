@@ -45,6 +45,9 @@ All audio arrays use `np.float32` (`(N,)` mono or `(N, 2)` stereo).
 - `bitcrush(audio: np.ndarray, bits: int = 5, decimate: int = 1) -> np.ndarray` — Bit-depth quantization and sample-rate decimation.
 - `effect_12bit_sampler(audio: np.ndarray, bits: int = 12, downsample: int = 2, sample_rate: int = 44100) -> np.ndarray` — Vintage 12-bit hardware sampler warmth (anti-aliased decimation + quantization).
 - `resample_pitch_time_compress(audio: np.ndarray, speed_factor: float = 1.2599210498948732, sample_rate: int = 44100) -> np.ndarray` — Anti-aliased resampler where `speed_factor = 2**(semitones/12)` simultaneously pitches higher and time-compresses (`1.2599x` = `+4 st`).
+- `effect_tape_stop(audio: np.ndarray, stop_beats: float, bpm: float, curve: float = 2.2, sample_rate: int = 44100) -> np.ndarray` — Smoothly decelerates playback speed to a vinyl/tape halt over the final `stop_beats` using Catmull-Rom cubic fractional interpolation with a clean zero-speed fade.
+- `effect_beat_repeat(audio: np.ndarray, repeat_samples: int, num_repeats: int = 4, filter_rise: bool = True, sample_rate: int = 44100) -> np.ndarray` — Captures a click-free `3 ms` Hann-windowed slice and repeats it `num_repeats` times with an optional rising bandpass/lowpass sweep.
+- `effect_speaker_flavor(audio: np.ndarray, mode: str = 'radio', sample_rate: int = 44100) -> np.ndarray` — Vintage speaker coloration (`'radio'`, `'boombox'`, or `'cassette'`) with bandpass shaping and warm saturation for dramatic intros and breakdowns.
 
 ---
 
@@ -135,3 +138,17 @@ Default quality: `OGG_QUALITY = 6.0` (`ffmpeg -c:a libvorbis -q:a 6`, `44100 Hz`
 - `probe_audio_duration(path: Path) -> float` — Reads duration via `ffprobe` (with decode fallback).
 - `convert_wav_to_ogg(wav_path: Path, ogg_path: Path | None = None, sample_rate: int = 44100, quality: float = 6.0, remove_wav: bool = True) -> tuple[Path, int, int]` — Converts a single WAV to OGG, verifies duration, and optionally removes the WAV.
 - `convert_wavs_to_ogg(output_root: Path = OUTPUT_ROOT, quality: float = 6.0, remove_wav: bool = True, verbose: bool = True) -> dict[str, object]` — Batch-converts `output/*/*.wav` to `.ogg` and updates `arrangement_map.json` `"audio_file"` to `"master.ogg"`.
+
+---
+
+## 8. Groovebox Engine Primitives (`groovebox.py`, GPL-3.0-or-later)
+
+Hardware-style deterministic groovebox sequencer, scene-morphing automation, and harmony lock:
+
+- `StepEvent(step: int, note_or_fn: Any, velocity: float = 1.0, prob: float = 1.0, ratchet: int = 1, pan: float = 0.0, duration_steps: float = 1.0)` — 16th-note step trigger with probability (`0..1`) and clean velocity-decayed ratcheting (`1.0 -> 0.55` with `1.5 ms / 2.5 ms` anti-click micro-fades).
+- `humanize_grid(steps, samples_per_bar, steps_per_bar=16, swing=0.54, jitter_ms=3.5, velocity_accents=None, seed=2001, sample_rate=44100) -> list[tuple[int, float]]` — Applies MPC-style swing (`0.50–0.62`), deterministic `±jitter_ms` micro-timing, and 16th-note velocity accent templates.
+- `render_step_sequence(events, samples_per_bar, bars=1, steps_per_bar=16, *, swing=0.50, jitter_ms=0.0, velocity_accents=None, voice_fn=None, seed=1001, sample_rate=44100) -> np.ndarray` — Renders `StepEvent` patterns into sample-accurate stereo buffers.
+- `LockState(name, track_gains, lpf_hz=18000.0, hpf_hz=25.0, reverb_wet=0.0, drive=1.0, delay_wet=0.0, speaker_mode=None)` — Performance scene snapshot holding per-track gains/mutes and bus FX parameters.
+- `morph_states(state_a: LockState, state_b: LockState, total_samples: int, curve: str = 'cosine') -> dict[str, Any]` — Generates exact per-sample automation curves (`track_gains`, exponential `lpf_hz`/`hpf_hz`, `reverb_wet`, `drive`, `delay_wet`, `weight`).
+- `apply_state_morph(stems, state_a, state_b, start_sample, end_sample, *, curve='cosine', bus_tracks=None, sample_rate=44100) -> np.ndarray` — Applies `LockState` track gain morphs, speaker-flavor crossfade, swept LPF/HPF, drive ramp, and stereo reverb swell across a multi-track section.
+- `ChordSpan` & `HarmonyTrack` (`from_progression`, `chord_at(bar)`, `snap_to_harmony(midi_note, bar, mode='chord_or_scale')`, `harmonize_interval(midi_note, bar, semitones=7)`) — Bar-indexed chord/scale lock engine preventing clashing notes across section and chord boundaries.
