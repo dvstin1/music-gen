@@ -24,7 +24,15 @@ from typing import Optional
 import numpy as np
 
 from config import SAMPLE_RATE, midi_to_freq, note_to_midi
-from synth import adsr_envelope, bandpass_filter, lowpass_filter, soft_clip
+from synth import (
+    adsr_envelope,
+    bandpass_filter,
+    highpass_filter,
+    lowpass_filter,
+    soft_clip,
+    synth_hihat,
+    synth_shaker,
+)
 
 # ---------------------------------------------------------------------------
 # Harmonic Progression: G2 -> D2 -> F2 -> C2 (Gm7 -> Dm7 -> Fmaj7 -> Cadd9)
@@ -404,6 +412,154 @@ def synth_water_tap(
     return (shaped * np.float32(0.62)).astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# 4. Gentle Two-Part Percussion Kit & Stream-Locked Intermittent Scheduler
+# ---------------------------------------------------------------------------
+
+PERC_HAND_DRUM_ATTACK_S: tuple[float, float] = (0.010, 0.014)
+PERC_HAND_DRUM_LPF_HZ: float = 950.0
+PERC_KIT_SEED: int = 7201
+
+# Restrained velocity-accent curve for humanize_grid brushed hi-hat & hand-drum pocket
+PERC_HAT_VELOCITY_ACCENTS: tuple[float, ...] = (
+    0.82,
+    0.46,
+    0.76,
+    0.50,
+    0.78,
+    0.44,
+    0.70,
+    0.52,
+    0.80,
+    0.46,
+    0.76,
+    0.48,
+    0.74,
+    0.44,
+    0.68,
+    0.50,
+)
+
+# Intermittent 2-to-4 cycle active bursts separated by 1-to-3 cycle silent gaps.
+# Each active cycle locks strictly to ONE Risset stream (1.0 = 1x, 2.0 = 2x):
+#   Gap 1:   cycles 0..2  (3 cycles silent — Awakening Pulse & calm bass entry)
+#   Burst 1: cycles 3..4  (2 cycles on 1x — Bass & Glitch Lock)
+#   Gap 2:   cycle  5     (1 cycle silent — spacious Drop 1 lead arrival)
+#   Burst 2: cycles 6..8  (3 cycles: 1x -> 2x swell -> 1x — Drop 1)
+#   Gap 3:   cycles 9..11 (3 cycles silent — Half-Time Breakdown breath)
+#   Burst 3: cycles 12..15 (4 cycles: 1x -> 2x swell -> 1x -> 1x — Climax)
+#   Gap 4:   cycles 16..18 (silent — Deconstruction Outro)
+PERC_CYCLE_STREAMS: dict[int, float] = {
+    3: 1.0,
+    4: 1.0,
+    6: 1.0,
+    7: 2.0,
+    8: 1.0,
+    12: 1.0,
+    13: 2.0,
+    14: 1.0,
+    15: 1.0,
+}
+
+
+def percussion_stream_for_cycle(cycle_idx: int) -> Optional[float]:
+    """Return the single active Risset stream rate (1.0 or 2.0) for cycle_idx, or None."""
+    return PERC_CYCLE_STREAMS.get(int(cycle_idx), None)
+
+
+def synth_mild_hand_drum(
+    body_hz: float = 92.0,
+    duration: float = 0.26,
+    attack_s: float = 0.012,
+    cutoff_hz: float = PERC_HAND_DRUM_LPF_HZ,
+    seed: int = PERC_KIT_SEED,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a soft, resonant muted hand-drum / felt kick (~75-125 Hz body).
+
+    Uses a gentle 10-14 ms raised-cosine attack ramp and a 950 Hz low-pass rolloff
+    so hits feel round, warm, and tactile rather than punchy or aggressive.
+    """
+    n = max(1, int(round(duration * sample_rate)))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    rng = np.random.default_rng(seed)
+
+    base_f = float(np.clip(body_hz, 70.0, 130.0))
+    f_curve = base_f * (1.0 + 0.36 * np.exp(-t / 0.022))
+    phase = 2.0 * np.pi * np.cumsum(f_curve) / float(sample_rate)
+
+    # Warm resonant shell fundamental + soft modal overtone + subtle felt-palm touch
+    shell = (
+        0.76 * np.sin(phase)
+        + 0.16 * np.sin(1.58 * phase) * np.exp(-t / 0.045)
+    ).astype(np.float32)
+    felt_noise = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32),
+        180.0,
+        740.0,
+        order=2,
+        sample_rate=sample_rate,
+    )
+    felt = felt_noise * np.exp(-t / 0.018).astype(np.float32)
+
+    att_s = float(np.clip(attack_s, PERC_HAND_DRUM_ATTACK_S[0], PERC_HAND_DRUM_ATTACK_S[1]))
+    att_n = max(1, min(n // 2, int(round(att_s * sample_rate))))
+    attack = np.ones(n, dtype=np.float64)
+    attack[:att_n] = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, att_n)))
+
+    decay = 0.35 * np.exp(-t / 0.080) + 0.65 * np.exp(-t / max(0.145, duration * 0.62))
+    env = (attack * decay).astype(np.float32)
+    fade_len = min(n // 4, int(round(0.028 * sample_rate)))
+    if fade_len > 1:
+        env[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+
+    raw = (shell + felt * np.float32(0.14)) * env
+    warm = lowpass_filter(
+        raw,
+        cutoff_hz=min(float(cutoff_hz), 960.0),
+        order=4,
+        sample_rate=sample_rate,
+    )
+    return (soft_clip(warm * np.float32(1.25), drive=1.65) * np.float32(0.84)).astype(np.float32)
+
+
+def synth_soft_brushed_hat(
+    duration: float = 0.068,
+    velocity: float = 1.0,
+    is_accent: bool = False,
+    seed: int = 7301,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a restrained brushed closed hi-hat / soft shaker accent."""
+    shaker = synth_shaker(duration=duration, velocity=1.0, seed=seed, sample_rate=sample_rate)
+    hat = synth_hihat(
+        duration=max(0.038, duration * 0.85),
+        is_open=False,
+        velocity=1.0,
+        seed=seed + 17,
+        sample_rate=sample_rate,
+    )
+    n = max(shaker.shape[0], hat.shape[0])
+    mix = np.zeros(n, dtype=np.float32)
+    mix[: shaker.shape[0]] += shaker * np.float32(0.68)
+    mix[: hat.shape[0]] += hat * np.float32(0.32)
+
+    # Clean high-pass air with silky upper rolloff so accents sit gently behind the drum
+    aired = highpass_filter(mix, cutoff_hz=5200.0, order=3, sample_rate=sample_rate)
+    aired = lowpass_filter(aired, cutoff_hz=12200.0, order=2, sample_rate=sample_rate)
+
+    att_ms = 2.5 if is_accent else 6.0
+    att_n = max(1, min(n // 3, int(round((att_ms / 1000.0) * sample_rate))))
+    if att_n > 1:
+        aired[:att_n] *= np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    fade_n = min(n // 4, int(round(0.010 * sample_rate)))
+    if fade_n > 1:
+        aired[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+
+    gain = (0.85 if is_accent else 0.62) * float(np.clip(velocity, 0.1, 1.2))
+    return (aired * np.float32(gain)).astype(np.float32)
+
+
 __all__ = [
     "BASS_LPF_HZ",
     "BASS_PROGRESSION",
@@ -413,6 +569,11 @@ __all__ = [
     "LEAD_CALM_B",
     "LEAD_CALM_BREAKDOWN",
     "LEAD_CALM_OUTRO",
+    "PERC_CYCLE_STREAMS",
+    "PERC_HAND_DRUM_ATTACK_S",
+    "PERC_HAND_DRUM_LPF_HZ",
+    "PERC_HAT_VELOCITY_ACCENTS",
+    "PERC_KIT_SEED",
     "PERC_PATTERN_STEPS",
     "PERC_RELATIVE_DB",
     "RAINDROP_REST_PROB",
@@ -424,7 +585,10 @@ __all__ = [
     "generate_raindrop_events",
     "map_raindrop_n_to_midi",
     "percussion_step_beats",
+    "percussion_stream_for_cycle",
+    "synth_mild_hand_drum",
     "synth_raindrop_bell",
+    "synth_soft_brushed_hat",
     "synth_water_droplet_voice",
     "synth_water_tap",
     "synth_whole_note_bass",

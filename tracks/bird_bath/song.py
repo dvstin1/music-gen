@@ -15,6 +15,7 @@ import numpy as np
 
 from audio_io import write_ogg
 from config import midi_to_freq, note_to_midi
+from groovebox import humanize_grid
 from synth import (
     drive_ramp,
     effect_dotted_delay,
@@ -63,14 +64,16 @@ from tracks.bird_bath.patterns import (
     LEAD_CALM_B,
     LEAD_CALM_BREAKDOWN,
     LEAD_CALM_OUTRO,
-    PERC_PATTERN_STEPS,
+    PERC_HAT_VELOCITY_ACCENTS,
+    PERC_KIT_SEED,
     RISSET_LPF_HZ,
     generate_raindrop_events,
-    percussion_step_beats,
+    percussion_stream_for_cycle,
     risset_layer_phase_gate,
+    synth_mild_hand_drum,
     synth_raindrop_bell,
+    synth_soft_brushed_hat,
     synth_water_droplet_voice,
-    synth_water_tap,
     synth_whole_note_bass,
 )
 
@@ -108,7 +111,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Bass & Glitch Lock",
         30.0,
         60.0,
-        "Sustained 1n G2->D2->F2->C2 bass (<240 Hz), quiet 4-slice water-tap perc & raindrops",
+        "Sustained 1n G2->D2->F2->C2 bass (<240 Hz), 1x warm hand-drum/brushed hat & raindrops",
     ),
     SectionSpec(
         "Melodic Convergence - Drop 1",
@@ -228,11 +231,11 @@ SECTION_TRACK_PLAN: dict[str, dict[str, tuple[float, float, Optional[tuple[float
 }
 
 # Calm, spacious balance: warm 1n bass anchor & harmony pad ground the stereo field;
-# sparse 4-slice percussion (bass_drum) sits quietly ~-12 dB relative to bass/pad;
-# phase-thinned Risset droplets, raindrop triads & wistful lead float gently on top.
+# intermittent stream-locked mild hand-drum + brushed hi-hat (bass_drum) sits in a
+# warm -28..-24 dBFS pocket; phase-thinned droplets, raindrops & lead float gently on top.
 TRACK_MIX_GAINS: dict[str, float] = {
     "risset_drums": 1.28,
-    "bass_drum": 0.23,
+    "bass_drum": 1.15,
     "synth_bass": 0.92,
     "lead_synth": 0.64,
     "pluck_counter": 1.35,
@@ -424,51 +427,113 @@ def _render_risset_drums() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 2. Minimal 4-Slice Soft Percussion ([0, 2, 4, 5], 16n -> 8n step-down)
+# 2. Stream-Locked Intermittent Gentle Percussion (Mild Hand-Drum + Brushed Hat)
 # ---------------------------------------------------------------------------
 
 
 def _render_bass_drum() -> np.ndarray:
-    """Render quiet (-12 dB) sparse 4-slice water-tap / muted rim percussion."""
+    """Render intermittent stream-locked mild hand-drum & swung brushed hi-hat."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
-    max_phi = phase_at(TOTAL_DURATION_SECONDS)
-    num_bars = int(math.ceil(max_phi / 4.0))
+    rng = np.random.default_rng(PERC_KIT_SEED + 19)
 
-    pulse_hit = synth_water_tap(style="pulse", pitch_hz=88.0, duration=0.14)
-    tap_lo = synth_water_tap(style="tap", pitch_hz=310.0, duration=0.085)
-    rim_muted = synth_water_tap(style="rim", pitch_hz=480.0, duration=0.075, seed=9102)
-    tap_hi = synth_water_tap(style="tap", pitch_hz=420.0, duration=0.070)
+    drum_lo = synth_mild_hand_drum(body_hz=86.0, duration=0.34, attack_s=0.012, seed=PERC_KIT_SEED)
+    drum_hi = synth_mild_hand_drum(
+        body_hz=118.0, duration=0.26, attack_s=0.011, cutoff_hz=920.0, seed=PERC_KIT_SEED + 7
+    )
+    hat_accent = synth_soft_brushed_hat(duration=0.072, velocity=1.00, is_accent=True, seed=7301)
+    hat_soft = synth_soft_brushed_hat(duration=0.064, velocity=0.76, is_accent=False, seed=7319)
 
-    slice_voices: dict[int, tuple[np.ndarray, float, float]] = {
-        0: (pulse_hit, 0.92, 0.00),
-        2: (tap_lo, 0.68, -0.18),
-        4: (rim_muted, 0.64, 0.20),
-        5: (tap_hi, 0.54, -0.14),
-    }
-
-    for bar_idx in range(num_bars):
-        bar_phi0 = bar_idx * 4.0
-        t_bar = time_for_phase(bar_phi0)
-        if t_bar >= TOTAL_DURATION_SECONDS:
-            break
-        sec_name = section_at_time(t_bar).name
-        if sec_name not in (
-            "Bass & Glitch Lock",
-            "Melodic Convergence - Drop 1",
-            "Climax / Wistful Overdrive",
-        ):
+    for cycle_idx in range(TOTAL_CYCLES):
+        stream_rate = percussion_stream_for_cycle(cycle_idx)
+        if stream_rate is None:
             continue
 
-        _, u = cycle_progress(t_bar)
-        step_beats = percussion_step_beats(bar_idx, u)
+        is_2x = stream_rate > 1.5
+        bars_in_cycle = int(round((CYCLE_BEATS * stream_rate) / 4.0))
+        stream_phi_start = cycle_idx * CYCLE_BEATS * stream_rate
+        fade_in_burst = percussion_stream_for_cycle(cycle_idx - 1) is None
+        fade_out_burst = percussion_stream_for_cycle(cycle_idx + 1) is None
 
-        for step_idx in PERC_PATTERN_STEPS:
-            hit_phi = bar_phi0 + step_idx * step_beats
-            t_hit = time_for_phase(hit_phi)
-            if t_hit >= TOTAL_DURATION_SECONDS:
-                continue
-            sample, vel, pan = slice_voices[step_idx]
-            mix_into(buf, sample, int(round(t_hit * SAMPLE_RATE)), gain=vel, pan=pan)
+        for local_bar in range(bars_in_cycle):
+            bar_stream_phi0 = stream_phi_start + local_bar * 4.0
+            t_bar0 = time_for_phase(bar_stream_phi0 / stream_rate)
+            t_bar1 = time_for_phase((bar_stream_phi0 + 4.0) / stream_rate)
+            if t_bar0 >= TOTAL_DURATION_SECONDS:
+                break
+
+            bar_samples = max(16, int(round((t_bar1 - t_bar0) * SAMPLE_RATE)))
+            even_bar = (local_bar % 2) == 0
+
+            # Gentle burst edge breath (smooth fade on first/last bar of each active burst)
+            edge_gain = 1.0
+            if fade_in_burst and local_bar == 0:
+                edge_gain *= 0.72
+            if fade_out_burst and local_bar == bars_in_cycle - 1:
+                edge_gain *= 0.72
+
+            # Build non-mechanical two-part kit hits: (step, kind, base_vel, prob, pan)
+            if is_2x:
+                bar_spec: list[tuple[int, str, float, float, float]] = [
+                    (0, "drum_lo", 0.90, 1.00, 0.00),
+                    (2, "hat_acc", 0.34, 0.74, 0.16),
+                    (6, "hat_soft", 0.28, 0.52, -0.14),
+                    (10, "hat_acc", 0.34, 0.76, 0.18),
+                    (12, "drum_hi", 0.56, 0.58, -0.12),
+                    (14, "hat_soft", 0.26, 0.58, 0.12),
+                ]
+                if even_bar:
+                    bar_spec.append((10, "drum_lo", 0.74, 0.86, 0.00))
+            else:
+                bar_spec = [
+                    (0, "drum_lo", 1.00, 1.00, 0.00),
+                    (2, "hat_acc", 0.38, 0.88, 0.16),
+                    (4, "drum_hi", 0.58, 0.48, -0.14),
+                    (4, "hat_soft", 0.28, 0.54, 0.12),
+                    (7, "hat_soft", 0.30, 0.62, -0.16),
+                    (10, "drum_lo", 0.82, 0.92, 0.00),
+                    (10, "hat_acc", 0.38, 0.88, 0.20),
+                    (12, "drum_hi", 0.68, 0.80, -0.12),
+                    (14, "hat_soft", 0.30, 0.72, 0.14),
+                ]
+                if even_bar:
+                    bar_spec.append((6, "drum_lo", 0.72, 0.84, 0.00))
+
+            steps_only = [ev[0] for ev in bar_spec]
+            humanized = humanize_grid(
+                steps_only,
+                samples_per_bar=bar_samples,
+                steps_per_bar=16,
+                swing=0.56 if is_2x else 0.57,
+                jitter_ms=3.0 if is_2x else 3.5,
+                velocity_accents=PERC_HAT_VELOCITY_ACCENTS,
+                seed=PERC_KIT_SEED + cycle_idx * 31 + local_bar,
+                sample_rate=SAMPLE_RATE,
+            )
+
+            for (pos_in_bar, vel_mult), (_, kind, base_vel, prob, pan) in zip(humanized, bar_spec):
+                if prob < 1.0 and float(rng.random()) > prob:
+                    continue
+                beat_frac = 4.0 * (pos_in_bar / float(bar_samples))
+                t_hit = time_for_phase((bar_stream_phi0 + beat_frac) / stream_rate)
+                if t_hit >= TOTAL_DURATION_SECONDS:
+                    continue
+
+                if kind == "drum_lo":
+                    sample = drum_lo
+                elif kind == "drum_hi":
+                    sample = drum_hi
+                elif kind == "hat_acc":
+                    sample = hat_accent
+                else:
+                    sample = hat_soft
+
+                mix_into(
+                    buf,
+                    sample,
+                    int(round(t_hit * SAMPLE_RATE)),
+                    gain=base_vel * vel_mult * edge_gain,
+                    pan=pan,
+                )
 
     return _apply_section_automation(buf, "bass_drum")
 
@@ -906,7 +971,7 @@ def render_track(
     risset_drums = _render_risset_drums()
 
     if not quiet:
-        print("  [2/6] Minimal 4-slice soft percussion [-12 dB, 16n->8n] (bass_drum)...")
+        print("  [2/6] Stream-locked intermittent mild hand-drum + brushed hat (bass_drum)...")
     bass_drum = _render_bass_drum()
 
     if not quiet:

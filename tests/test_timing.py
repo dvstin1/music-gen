@@ -300,9 +300,43 @@ def test_bird_bath_calm_fold4wrap5_patterns_and_voices():
     for style in ("pulse", "tap", "rim"):
         hit = bath_patterns.synth_water_tap(style=style)
         assert hit.dtype == np.float32 and np.isfinite(hit).all() and float(np.max(np.abs(hit))) > 0.03
-    # Quiet ~-12 dB percussion mix gain relative to bass anchor
-    rel_db = 20.0 * math.log10(bath_song.TRACK_MIX_GAINS["bass_drum"] / bath_song.TRACK_MIX_GAINS["synth_bass"])
-    assert -14.0 <= rel_db <= -10.0
+
+    # 4) Enriched two-part gentle percussion kit & stream-locked intermittent scheduling
+    hand_drum = bath_patterns.synth_mild_hand_drum(body_hz=86.0, duration=0.34, attack_s=0.012)
+    assert hand_drum.dtype == np.float32 and np.isfinite(hand_drum).all()
+    pk_hd = float(np.max(np.abs(hand_drum)))
+    assert pk_hd > 0.15
+    # Gentle 10-14 ms attack ramp keeps first 2 ms smooth & round
+    assert float(np.max(np.abs(hand_drum[: int(0.002 * config.SAMPLE_RATE)]))) < pk_hd * 0.20
+    spec_hd = np.abs(np.fft.rfft(hand_drum))
+    freqs_hd = np.fft.rfftfreq(hand_drum.size, d=1.0 / config.SAMPLE_RATE)
+    assert float(np.mean(spec_hd[freqs_hd > 1500.0] ** 2)) < float(np.mean(spec_hd[freqs_hd <= 950.0] ** 2)) * 0.01
+
+    hat_acc = bath_patterns.synth_soft_brushed_hat(velocity=1.0, is_accent=True)
+    hat_soft = bath_patterns.synth_soft_brushed_hat(velocity=0.7, is_accent=False)
+    for h_arr in (hat_acc, hat_soft):
+        assert h_arr.dtype == np.float32 and np.isfinite(h_arr).all()
+        assert float(np.max(np.abs(h_arr))) > 0.02
+    assert float(np.sqrt(np.mean(hat_acc**2))) > float(np.sqrt(np.mean(hat_soft**2)))
+
+    # Stream-locked intermittent schedule: 2-to-4 cycle bursts, 1-to-3 cycle gaps, ~40-55% silent
+    rates = [bath_patterns.percussion_stream_for_cycle(c) for c in range(bath_cfg.TOTAL_CYCLES)]
+    assert all(r in (None, 1.0, 2.0) for r in rates)
+    assert 1.0 in rates and 2.0 in rates
+    silent_frac = sum(1 for r in rates if r is None) / float(len(rates))
+    assert 0.40 <= silent_frac <= 0.58
+    runs: list[tuple[bool, int]] = []
+    for r in rates:
+        is_act = r is not None
+        if runs and runs[-1][0] == is_act:
+            runs[-1] = (is_act, runs[-1][1] + 1)
+        else:
+            runs.append((is_act, 1))
+    for is_act, length in runs:
+        if is_act:
+            assert 2 <= length <= 4
+        else:
+            assert 1 <= length <= 3
 
 
 def test_knob_automation_processors():
