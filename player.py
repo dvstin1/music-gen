@@ -108,6 +108,20 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "fm_growl_stab": (255, 168, 58),
     "sparse_motif": (72, 236, 212),
     "atmo_pad": (78, 158, 255),
+    # Hearthvale Village (Act I - 108 BPM G Major/Mixolydian RPG Town Theme)
+    "flute_lead": (255, 224, 92),
+    "lute_harp": (245, 162, 74),
+    "village_bass": (132, 108, 248),
+    "strings_horn": (98, 208, 148),
+    "town_perc": (250, 118, 96),
+    "chime_bells": (118, 232, 255),
+    # Hearthvale Ashes (Act II - 74 BPM G Minor/Phrygian Ruined Village Theme)
+    "music_box_lead": (182, 218, 255),
+    "mournful_woodwind": (142, 168, 238),
+    "ash_strings": (176, 118, 218),
+    "ember_bass": (196, 86, 78),
+    "ruin_timpani": (224, 134, 68),
+    "wind_embers": (146, 178, 172),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

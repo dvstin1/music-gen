@@ -173,6 +173,26 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "abyssal_pulse" / "song.py",
         ),
     ),
+    "hearthvale_village": TrackSpec(
+        name="hearthvale_village",
+        title="Hearthvale Village (Act I - 108 BPM RPG Town Theme)",
+        module_path="tracks.hearthvale_village.song",
+        source_files=(
+            _TRACKS_DIR / "hearthvale_village" / "config.py",
+            _TRACKS_DIR / "hearthvale_village" / "patterns.py",
+            _TRACKS_DIR / "hearthvale_village" / "song.py",
+        ),
+    ),
+    "hearthvale_ashes": TrackSpec(
+        name="hearthvale_ashes",
+        title="Hearthvale Ashes (Act II - 74 BPM Ruined Village Theme)",
+        module_path="tracks.hearthvale_ashes.song",
+        source_files=(
+            _TRACKS_DIR / "hearthvale_ashes" / "config.py",
+            _TRACKS_DIR / "hearthvale_ashes" / "patterns.py",
+            _TRACKS_DIR / "hearthvale_ashes" / "song.py",
+        ),
+    ),
 }
 
 

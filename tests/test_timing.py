@@ -39,6 +39,12 @@ from tracks.crimson_horizon import song as crimson_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
+from tracks.hearthvale_ashes import config as hv_ashes_cfg  # noqa: E402
+from tracks.hearthvale_ashes import patterns as hv_ashes_patterns  # noqa: E402
+from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
+from tracks.hearthvale_village import config as hv_village_cfg  # noqa: E402
+from tracks.hearthvale_village import patterns as hv_village_patterns  # noqa: E402
+from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -88,6 +94,8 @@ def test_registry_and_cli_defaults():
         "crimson_horizon",
         "submerged_signal",
         "abyssal_pulse",
+        "hearthvale_village",
+        "hearthvale_ashes",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -103,6 +111,8 @@ def test_registry_and_cli_defaults():
     assert get_track("crimson_horizon").name == "crimson_horizon"
     assert get_track("submerged_signal").name == "submerged_signal"
     assert get_track("abyssal_pulse").name == "abyssal_pulse"
+    assert get_track("hearthvale_village").name == "hearthvale_village"
+    assert get_track("hearthvale_ashes").name == "hearthvale_ashes"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -2186,3 +2196,157 @@ def test_batch3_groovebox_dsp_and_abyssal_pulse(monkeypatch):
 
     events_ap = player.extract_timeline_events(amap)
     assert {ev.kind for ev in events_ap} == {"automation", "cutout", "turnaround"}
+
+
+def test_hearthvale_companion_tracks_timing_harmony_and_motif_link():
+    sr = config.SAMPLE_RATE
+
+    # 1) Hearthvale Village (Act I): 108 BPM, 55 bars, 122.22s / 02:02
+    assert hv_village_cfg.TRACK_ID == "hearthvale_village"
+    assert hv_village_cfg.BPM == 108
+    assert hv_village_cfg.BEATS_PER_BAR == 4
+    assert hv_village_cfg.TOTAL_BARS == 55
+    assert hv_village_cfg.ROOT_NOTE == "G"
+    assert hv_village_cfg.SAMPLES_PER_BEAT == 24500
+    assert hv_village_cfg.SAMPLES_PER_BAR == 98000
+    assert hv_village_cfg.TOTAL_SAMPLES == 5_390_000
+    assert math.isclose(hv_village_cfg.TOTAL_DURATION_SECONDS, 122.2222, abs_tol=1e-3)
+
+    # 2) Hearthvale Ashes (Act II): 74 BPM, 38 bars, 123.24s / 02:03
+    assert hv_ashes_cfg.TRACK_ID == "hearthvale_ashes"
+    assert hv_ashes_cfg.BPM == 74
+    assert hv_ashes_cfg.BEATS_PER_BAR == 4
+    assert hv_ashes_cfg.TOTAL_BARS == 38
+    assert hv_ashes_cfg.ROOT_NOTE == "G"
+    assert hv_ashes_cfg.SCALE == "phrygian"
+    assert hv_ashes_cfg.SAMPLES_PER_BEAT == 35756
+    assert hv_ashes_cfg.SAMPLES_PER_BAR == 143024
+    assert hv_ashes_cfg.TOTAL_SAMPLES == 5_434_912
+    assert math.isclose(hv_ashes_cfg.TOTAL_DURATION_SECONDS, 123.2406, abs_tol=1e-3)
+
+    # 3) Distinct player.py TRACK_COLORS for all 12 layers across both tracks + default visualizer
+    v_colors = [player.TRACK_COLORS[name] for name in hv_village_cfg.TRACK_NAMES]
+    a_colors = [player.TRACK_COLORS[name] for name in hv_ashes_cfg.TRACK_NAMES]
+    assert len(set(v_colors)) == 6
+    assert len(set(a_colors)) == 6
+    assert len(set(v_colors + a_colors)) == 12
+    assert cli_main.resolve_visualizer_module("hearthvale_village") == "visualizer_default"
+    assert cli_main.resolve_visualizer_module("hearthvale_ashes") == "visualizer_default"
+
+    # 4) HarmonyTrack progressions & snapping
+    village_chords = [hv_village_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 8)]
+    assert village_chords == ["G", "D/F#", "Em7", "Cmaj7", "Am7", "Dsus4", "G"]
+    ashes_chords = [hv_ashes_cfg.HARMONY_TRACK.chord_at(b).name for b in (1, 3, 4, 5, 6, 7)]
+    assert ashes_chords == ["Gm9", "Ebmaj7", "Cm7", "Abmaj7", "D7sus4", "Gm"]
+    # Non-scale note (e.g. C#5=73) snaps cleanly into each track's HarmonyTrack
+    snap_v = hv_village_cfg.HARMONY_TRACK.snap_to_harmony(73, bar=1, mode="chord_or_scale")
+    snap_a = hv_ashes_cfg.HARMONY_TRACK.snap_to_harmony(73, bar=5, mode="chord_or_scale")
+    assert (snap_v % 12) in hv_village_cfg.HARMONY_TRACK.chord_at(1).scale_tones
+    assert (snap_a % 12) in hv_ashes_cfg.HARMONY_TRACK.chord_at(5).scale_tones
+
+    # 5) Shared 8-bar Hearthvale motif link (G Major -> G Minor/Phrygian B->Bb, E->Eb, Ab)
+    #    and 45-55% negative space in Act II music_box_lead
+    maj_notes = {ev[2] for ev in hv_village_patterns.CORE_MOTIF_MAJOR}
+    min_notes = {ev[2] for ev in hv_ashes_patterns.CORE_MOTIF_MINOR}
+    assert {"B5", "E5", "A5", "F#5"} <= maj_notes
+    assert {"Bb5", "Eb5", "Ab5", "F5"} <= min_notes
+    assert hv_village_patterns.CORE_MOTIF_MAJOR[0][2] == hv_ashes_patterns.CORE_MOTIF_MINOR[0][2] == "D5"
+    assert hv_village_patterns.CORE_MOTIF_MAJOR[1][2] == hv_ashes_patterns.CORE_MOTIF_MINOR[1][2] == "G5"
+    assert hv_village_patterns.CORE_MOTIF_MAJOR[3][2] == "B5"
+    assert hv_ashes_patterns.CORE_MOTIF_MINOR[3][2] == "Bb5"
+    neg_space = hv_ashes_patterns.motif_negative_space_ratio()
+    assert 0.45 <= neg_space <= 0.55
+
+    # 6) Verify Act I (hearthvale_village) pattern generators & centered mono sub-bass
+    v_spb = hv_village_cfg.SAMPLES_PER_BAR
+    for clip, bars in (
+        (hv_village_patterns.flute_lead_loop(bars=8, mode="core"), 8),
+        (hv_village_patterns.flute_lead_loop(bars=8, mode="festival"), 8),
+        (hv_village_patterns.lute_harp_loop(bars=8, style="rolling"), 8),
+        (hv_village_patterns.village_bass_loop(bars=8, style="walk"), 8),
+        (hv_village_patterns.strings_horn_loop(bars=8, include_horn=True), 8),
+        (hv_village_patterns.town_perc_loop(bars=8, intensity="stroll"), 8),
+        (hv_village_patterns.chime_bells_loop(bars=8, density="phrase_ends"), 8),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (bars * v_spb, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    vb_lo, _, _ = synth.multiband_split(
+        hv_village_patterns.village_bass_loop(bars=4, style="walk"), low_hz=125.0, high_hz=1200.0
+    )
+    assert float(np.sqrt(np.mean((vb_lo[:, 0] - vb_lo[:, 1]) ** 2))) < 1e-4
+
+    # 7) Verify Act II (hearthvale_ashes) pattern generators & CallResponseSequencer clips
+    a_spb = hv_ashes_cfg.SAMPLES_PER_BAR
+    box_cr, wind_cr = hv_ashes_patterns.render_call_response_lament(bars=8, start_bar_global=9)
+    for clip, bars in (
+        (hv_ashes_patterns.music_box_lead_loop(bars=8, mode="solitary"), 8),
+        (hv_ashes_patterns.music_box_lead_loop(bars=5, mode="outro"), 5),
+        (box_cr, 8),
+        (wind_cr, 8),
+        (hv_ashes_patterns.mournful_woodwind_climax_10bars(start_bar_global=17), 10),
+        (hv_ashes_patterns.ash_strings_loop(bars=8, intensity="grieving"), 8),
+        (hv_ashes_patterns.ember_bass_loop(bars=8, intensity="pedal"), 8),
+        (hv_ashes_patterns.ruin_timpani_loop(bars=8, mode="sparse"), 8),
+        (hv_ashes_patterns.wind_embers_loop(bars=8, start_bar_global=1), 8),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (bars * a_spb, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.01
+
+    eb_lo, _, _ = synth.multiband_split(
+        hv_ashes_patterns.ember_bass_loop(bars=4, intensity="pedal"), low_hz=120.0, high_hz=900.0
+    )
+    assert float(np.sqrt(np.mean((eb_lo[:, 0] - eb_lo[:, 1]) ** 2))) < 1e-4
+
+    # 8) Arrangement maps & Studio Deck telemetry for both companion themes
+    v_map = hv_village_song.build_arrangement_map()
+    assert v_map["track_name"] == "hearthvale_village"
+    assert v_map["audio_file"] == "master.ogg"
+    assert v_map["bpm"] == 108
+    assert v_map["total_bars"] == 55
+    assert v_map["duration_formatted"] == "02:02"
+    assert len(v_map["bars"]) == 55
+    assert [sec["name"] for sec in v_map["sections"]] == [
+        "Morning Hearth",
+        "Market Stroll",
+        "Festival Square",
+        "Riverbank Breeze",
+        "Sunset Return",
+    ]
+    assert len(v_map["knob_automations"]) >= 5
+    assert len(v_map["turnarounds"]) >= 5
+    assert set(hv_village_song.ARRANGEMENT_GRID) == set(hv_village_cfg.TRACK_NAMES)
+    assert {ev.kind for ev in player.extract_timeline_events(v_map)} == {"automation", "turnaround"}
+
+    a_map = hv_ashes_song.build_arrangement_map()
+    assert a_map["track_name"] == "hearthvale_ashes"
+    assert a_map["audio_file"] == "master.ogg"
+    assert a_map["bpm"] == 74
+    assert a_map["total_bars"] == 38
+    assert a_map["duration_formatted"] == "02:03"
+    assert len(a_map["bars"]) == 38
+    assert [sec["name"] for sec in a_map["sections"]] == [
+        "Smoldering Gate",
+        "Empty Foundations",
+        "Memory of Harvest",
+        "Cold Wind Over Ruined Crops",
+        "Fading Embers Outro",
+    ]
+    assert len(a_map["knob_automations"]) >= 5
+    assert len(a_map["turnarounds"]) >= 5
+    assert set(hv_ashes_song.ARRANGEMENT_GRID) == set(hv_ashes_cfg.TRACK_NAMES)
+    assert {ev.kind for ev in player.extract_timeline_events(a_map)} == {"automation", "turnaround"}
+
+    # Verify CLI parsing for both new tracks
+    for tid in ("hearthvale_village", "hearthvale_ashes"):
+        parsed = cli_main.parse_args(["--track", tid, "--render", "--stems"])
+        assert parsed.track == tid
+        assert parsed.render is True
+        assert parsed.stems is True
+
+    # Sanity-check sr reference
+    assert sr == 44100
