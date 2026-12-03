@@ -163,6 +163,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "submerged_signal" / "song.py",
         ),
     ),
+    "abyssal_pulse": TrackSpec(
+        name="abyssal_pulse",
+        title="Abyssal Pulse (140 BPM Deep Dubstep)",
+        module_path="tracks.abyssal_pulse.song",
+        source_files=(
+            _TRACKS_DIR / "abyssal_pulse" / "config.py",
+            _TRACKS_DIR / "abyssal_pulse" / "patterns.py",
+            _TRACKS_DIR / "abyssal_pulse" / "song.py",
+        ),
+    ),
 }
 
 

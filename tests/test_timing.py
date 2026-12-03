@@ -22,6 +22,9 @@ import main as cli_main  # noqa: E402
 import player  # noqa: E402
 import synth  # noqa: E402
 from tracks import DEFAULT_TRACK, available_tracks, get_track  # noqa: E402
+from tracks.abyssal_pulse import config as abyss_cfg  # noqa: E402
+from tracks.abyssal_pulse import patterns as abyss_patterns  # noqa: E402
+from tracks.abyssal_pulse import song as abyss_song  # noqa: E402
 from tracks.baile_phonk import config as baile_cfg  # noqa: E402
 from tracks.baile_phonk import patterns as baile_patterns  # noqa: E402
 from tracks.baile_phonk import song as baile_song  # noqa: E402
@@ -84,6 +87,7 @@ def test_registry_and_cli_defaults():
         "baile_phonk_extended",
         "crimson_horizon",
         "submerged_signal",
+        "abyssal_pulse",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -98,6 +102,7 @@ def test_registry_and_cli_defaults():
     assert get_track("baile_phonk_extended").name == "baile_phonk_extended"
     assert get_track("crimson_horizon").name == "crimson_horizon"
     assert get_track("submerged_signal").name == "submerged_signal"
+    assert get_track("abyssal_pulse").name == "abyssal_pulse"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -1441,6 +1446,7 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
         "baile_phonk_extended",
         "crimson_horizon",
         "submerged_signal",
+        "abyssal_pulse",
         "skeleton_extended",
         "future_unregistered_track",
     ):
@@ -1930,3 +1936,253 @@ def test_sunset_remastered_timing_dual_bass_harmony_and_map():
     events = player.extract_timeline_events(amap)
     kinds = {ev.kind for ev in events}
     assert kinds == {"automation", "cutout", "turnaround"}
+
+
+def test_batch3_groovebox_dsp_and_abyssal_pulse(monkeypatch):
+    sr = config.SAMPLE_RATE
+    spb = abyss_cfg.SAMPLES_PER_BAR  # 75600 samples/bar @ 140 BPM
+
+    # 1) Tempo-Synced LFO (`sync_lfo`): shapes, ranges, rate switches & phase continuity
+    sched = ((0.0, "1/4"), (1.0, "1/8T"), (2.0, "1/16"), (3.0, "1/2"))
+    for shape in ("sine", "triangle", "saw_down", "sample_and_hold"):
+        uni = groovebox.sync_lfo(4 * spb, spb, sched, shape=shape, bipolar=False, seed=505)
+        bi = groovebox.sync_lfo(4 * spb, spb, sched, shape=shape, bipolar=True, seed=505)
+        assert uni.shape == (4 * spb,) and uni.dtype == np.float32 and np.isfinite(uni).all()
+        assert bi.shape == (4 * spb,) and bi.dtype == np.float32 and np.isfinite(bi).all()
+        assert float(np.min(uni)) >= -1e-6 and float(np.max(uni)) <= 1.0 + 1e-6
+        assert float(np.min(bi)) >= -1.0 - 1e-6 and float(np.max(bi)) <= 1.0 + 1e-6
+    # Deterministic sample_and_hold replay
+    sh1 = groovebox.sync_lfo(2 * spb, spb, "1/8", shape="sample_and_hold", seed=99)
+    sh2 = groovebox.sync_lfo(2 * spb, spb, "1/8", shape="sample_and_hold", seed=99)
+    assert np.array_equal(sh1, sh2)
+    # Phase continuity across rate switch boundaries for sine & triangle (no discontinuity spike)
+    sine_lfo = groovebox.sync_lfo(4 * spb, spb, sched, shape="sine", bipolar=True)
+    tri_lfo = groovebox.sync_lfo(4 * spb, spb, sched, shape="triangle", bipolar=True)
+    for boundary in (spb, 2 * spb, 3 * spb):
+        assert abs(float(sine_lfo[boundary] - sine_lfo[boundary - 1])) < 0.01
+        assert abs(float(tri_lfo[boundary] - tri_lfo[boundary - 1])) < 0.01
+    # Exact cycle count: 1/8T = 12 cycles/bar -> 12 upward zero crossings in 1 bar of bipolar sine
+    trip_lfo = groovebox.sync_lfo(spb, spb, "1/8T", shape="sine", bipolar=True)
+    up_crossings = int(np.sum((trip_lfo[:-1] <= 0.0) & (trip_lfo[1:] > 0.0)))
+    assert up_crossings == 12
+
+    # 2) MPC Note Repeat Rate-Ramp Engine (`render_note_repeat`)
+    snare_dry = abyss_patterns.synth_dubstep_snare(cavernous=False, seed=9209)
+    ramp = groovebox.render_note_repeat(
+        snare_dry,
+        samples_per_bar=spb,
+        rate_stages=((4.0, "1/4"), (4.0, "1/8"), (4.0, "1/8T"), (2.0, "1/16"), (2.0, "1/32")),
+        velocity_start=0.35,
+        velocity_end=1.0,
+        velocity_curve="exp",
+        pan_spread=0.2,
+    )
+    assert ramp.shape == (4 * spb, 2) and ramp.dtype == np.float32 and np.isfinite(ramp).all()
+    # Accelerating density + rising velocity curve increases RMS cleanly from bar 1 -> bar 4
+    rms_b1 = float(np.sqrt(np.mean(ramp[:spb] ** 2)))
+    rms_b4 = float(np.sqrt(np.mean(ramp[3 * spb :] ** 2)))
+    assert rms_b4 > rms_b1 * 1.4
+    # Decelerating ramp works cleanly too
+    decel = groovebox.render_note_repeat(
+        snare_dry,
+        samples_per_bar=spb,
+        rate_stages=((2.0, "1/16"), (2.0, "1/4")),
+        velocity_start=1.0,
+        velocity_end=0.4,
+        velocity_curve="linear",
+    )
+    assert decel.shape == (spb, 2) and np.isfinite(decel).all()
+
+    # 3) Slice & Reverse + Reverse-Swell Engine (`slice_and_reverse`, `effect_reverse_swell`)
+    t_bar = np.arange(spb, dtype=np.float32) / float(sr)
+    ramp_sig = synth.to_stereo(np.linspace(0.05, 0.95, spb, dtype=np.float32) * np.sin(2.0 * np.pi * 320.0 * t_bar))
+    sliced = synth.slice_and_reverse(ramp_sig, slices=16, reverse_indices=(12, 15), fade_ms=3.0)
+    assert sliced.shape == ramp_sig.shape and sliced.dtype == np.float32 and np.isfinite(sliced).all()
+    # Unreversed slice 0 stays identical; reversed slice 12 interior matches reversed source
+    s0_end = spb // 16
+    assert np.allclose(sliced[:s0_end], ramp_sig[:s0_end], atol=1e-6)
+    s12_a = int(round(12 * spb / 16.0))
+    s12_b = int(round(13 * spb / 16.0))
+    xf = int(round(0.003 * sr)) + 2
+    assert np.allclose(
+        sliced[s12_a + xf : s12_b - xf],
+        ramp_sig[s12_a:s12_b][::-1][xf:-xf],
+        atol=1e-5,
+    )
+
+    swell_st = synth.effect_reverse_swell(snare_dry, duration_samples=spb, curve=2.4)
+    assert swell_st.shape == (spb,) and swell_st.dtype == np.float32 and np.isfinite(swell_st).all()
+    # Exponential suction grows strongly toward the drop impact
+    early_rms = float(np.sqrt(np.mean(swell_st[: spb // 5] ** 2)))
+    late_rms = float(np.sqrt(np.mean(swell_st[4 * spb // 5 :] ** 2)))
+    assert late_rms > early_rms * 5.0
+    swell_stereo = synth.effect_reverse_swell(synth.to_stereo(snare_dry), duration_samples=spb // 2, curve=2.4)
+    assert swell_stereo.shape == (spb // 2, 2) and np.isfinite(swell_stereo).all()
+
+    # 4) Multi-Band Crossover & Stereo Width Sculptor (`multiband_split`, `stereo_width_sculpt`)
+    n_mb = sr // 2
+    t_mb = np.arange(n_mb, dtype=np.float64) / float(sr)
+    # Distinct L/R tones in sub (60 Hz), mid (800 Hz), and high (6000 Hz) bands
+    sub_l = 0.50 * np.sin(2.0 * np.pi * 60.0 * t_mb)
+    sub_r = 0.50 * np.sin(2.0 * np.pi * 60.0 * t_mb + 1.1)
+    mid_l = 0.30 * np.sin(2.0 * np.pi * 800.0 * t_mb)
+    mid_r = 0.22 * np.sin(2.0 * np.pi * 800.0 * t_mb + 0.5)
+    hi_l = 0.20 * np.sin(2.0 * np.pi * 6000.0 * t_mb)
+    hi_r = 0.14 * np.sin(2.0 * np.pi * 6000.0 * t_mb + 0.6)
+    test_st = np.column_stack((sub_l + mid_l + hi_l, sub_r + mid_r + hi_r)).astype(np.float32)
+
+    low, mid, high = synth.multiband_split(test_st, low_hz=120.0, high_hz=2800.0)
+    assert low.shape == mid.shape == high.shape == test_st.shape
+    # Exact phase-coherent reconstruction: low + mid + high == input
+    assert np.allclose(low + mid + high, test_st, atol=1e-5)
+    # Band energy separation check
+    assert float(np.sqrt(np.mean(low ** 2))) > 0.25
+    assert float(np.sqrt(np.mean(mid ** 2))) > 0.12
+    assert float(np.sqrt(np.mean(high ** 2))) > 0.08
+
+    sculpted = synth.stereo_width_sculpt(test_st, sub_mono_hz=120.0, mid_width=1.18, high_width=1.40)
+    assert sculpted.shape == test_st.shape and sculpted.dtype == np.float32 and np.isfinite(sculpted).all()
+    sc_lo, sc_mid, sc_hi = synth.multiband_split(sculpted, low_hz=120.0, high_hz=2800.0)
+    # Pure mono enforced below 120 Hz (L-R side energy collapsed to ~0)
+    sub_side_in = float(np.sqrt(np.mean((low[:, 0] - low[:, 1]) ** 2)))
+    sub_side_out = float(np.sqrt(np.mean((sc_lo[:, 0] - sc_lo[:, 1]) ** 2)))
+    assert sub_side_in > 0.15
+    assert sub_side_out < sub_side_in * 0.05
+    # Mid & high stereo side widened cleanly while preserving mono sum (zero phase cancellation)
+    mid_side_in = float(np.sqrt(np.mean((mid[:, 0] - mid[:, 1]) ** 2)))
+    mid_side_out = float(np.sqrt(np.mean((sc_mid[:, 0] - sc_mid[:, 1]) ** 2)))
+    hi_side_in = float(np.sqrt(np.mean((high[:, 0] - high[:, 1]) ** 2)))
+    hi_side_out = float(np.sqrt(np.mean((sc_hi[:, 0] - sc_hi[:, 1]) ** 2)))
+    assert mid_side_out > mid_side_in * 1.12
+    assert hi_side_out > hi_side_in * 1.32
+    mono_in = 0.5 * (test_st[:, 0] + test_st[:, 1])
+    mono_out = 0.5 * (sculpted[:, 0] + sculpted[:, 1])
+    assert float(np.corrcoef(mono_in, mono_out)[0, 1]) > 0.999
+
+    # Verify NumPy fallback (scipy_signal=None) for multiband_split & stereo_width_sculpt
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    lo_np, mid_np, hi_np = synth.multiband_split(test_st, low_hz=120.0, high_hz=2800.0)
+    sc_np = synth.stereo_width_sculpt(test_st, sub_mono_hz=120.0, mid_width=1.18, high_width=1.40)
+    monkeypatch.undo()
+    assert np.allclose(lo_np + mid_np + hi_np, test_st, atol=1e-5)
+    assert sc_np.shape == test_st.shape and np.isfinite(sc_np).all()
+
+    # 5) Call-and-Response Phrase Alternator (`CallResponseSequencer`)
+    seq = groovebox.CallResponseSequencer(
+        spb,
+        call_beats=3.5,
+        rest_after_call_beats=0.5,
+        response_beats=3.5,
+        rest_after_response_beats=0.5,
+    )
+    slots = seq.build_schedule(bars=4)
+    roles = [s.role for s in slots]
+    assert roles == ["call", "rest", "response", "rest", "call", "rest", "response", "rest"]
+    mask_a, mask_b = seq.build_masks(bars=4)
+    # Strictly non-overlapping everywhere & silent inside explicit rest windows
+    assert float(np.max(mask_a * mask_b)) == 0.0
+    for sl in slots:
+        if sl.role == "rest":
+            assert float(np.max(mask_a[sl.start_sample : sl.end_sample])) == 0.0
+            assert float(np.max(mask_b[sl.start_sample : sl.end_sample])) == 0.0
+
+    ones = np.ones((4 * spb, 2), dtype=np.float32) * 0.5
+    st_a, st_b, comb = seq.render_alternation(ones, ones, bars=4)
+    assert float(np.max(np.abs(st_a) * np.abs(st_b))) == 0.0
+    assert np.allclose(comb, st_a + st_b, atol=1e-6)
+
+    # 6) Abyssal Pulse (140 BPM, 128 bars = 219.43s, F Minor Deep Dubstep)
+    assert abyss_cfg.TRACK_ID == "abyssal_pulse"
+    assert abyss_cfg.BPM == 140
+    assert abyss_cfg.TOTAL_BARS == 128
+    assert abyss_cfg.ROOT_NOTE == "F"
+    assert abyss_cfg.SCALE == "natural_minor"
+    assert abyss_cfg.SAMPLES_PER_BEAT == 18900
+    assert abyss_cfg.SAMPLES_PER_BAR == 75600
+    assert abyss_cfg.TOTAL_SAMPLES == 9_676_800
+    assert math.isclose(abyss_cfg.TOTAL_DURATION_SECONDS, 219.4286, abs_tol=1e-3)
+
+    # 6 distinct player.py TRACK_COLORS
+    assert len(abyss_cfg.TRACK_NAMES) == 6
+    abyss_colors = [player.TRACK_COLORS[name] for name in abyss_cfg.TRACK_NAMES]
+    assert len(set(abyss_colors)) == 6
+
+    # HarmonyTrack locks to F minor
+    assert abyss_cfg.HARMONY_TRACK.chord_at(1).name == "Fm9"
+    assert abyss_cfg.HARMONY_TRACK.chord_at(5).name == "Dbmaj7"
+    assert abyss_cfg.HARMONY_TRACK.chord_at(7).name == "Cm7"
+
+    # Drop 1 & Drop 2 Call-Response stems strictly non-overlapping
+    wob1, grw1 = abyss_patterns.render_bass_call_response_drop1(bars=4)
+    wob2, grw2 = abyss_patterns.render_bass_call_response_drop2(bars=4)
+    assert wob1.shape == grw1.shape == (4 * spb, 2)
+    assert wob2.shape == grw2.shape == (4 * spb, 2)
+    assert float(np.max(np.abs(wob1) * np.abs(grw1))) == 0.0
+    assert float(np.max(np.abs(wob2) * np.abs(grw2))) == 0.0
+
+    # Tension build Bar 24 (bar index 7) strictly silent for pre-drop suction breath
+    t_build = abyss_patterns.drums_tension_build_8bars()
+    assert t_build.shape == (8 * spb, 2)
+    assert float(np.sqrt(np.mean(t_build[: 7 * spb] ** 2))) > 0.05
+    assert float(np.max(np.abs(t_build[7 * spb :]))) == 0.0
+
+    # Pure mono (< 115 Hz) sub-bass
+    sub_d1 = abyss_patterns.sub_bass_loop(4, style="drop1")
+    assert np.allclose(sub_d1[:, 0], sub_d1[:, 1], atol=1e-6)
+    spec_s = np.abs(np.fft.rfft(sub_d1[:, 0])) ** 2
+    freqs_s = np.fft.rfftfreq(sub_d1.shape[0], d=1.0 / sr)
+    assert float(np.sum(spec_s[freqs_s >= 240.0])) < float(np.sum(spec_s[freqs_s <= 115.0])) * 0.01
+
+    # Verify all remaining clips
+    for clip, bars in (
+        (abyss_patterns.drums_intro_halftime_loop(4), 4),
+        (abyss_patterns.drums_dubstep_halftime_loop(4, heavy=False), 4),
+        (abyss_patterns.drums_dubstep_halftime_loop(4, heavy=True), 4),
+        (abyss_patterns.sub_bass_pre_drop_1bar(), 1),
+        (abyss_patterns.sub_bass_loop(4, style="outro"), 4),
+        (abyss_patterns.sparse_motif_loop(4, start_bar_global=1), 4),
+        (abyss_patterns.atmo_pad_loop(4, lush=True), 4),
+        (abyss_patterns.atmo_reverse_suction_1bar(), 1),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (bars * spb, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    # Bass drive curve in [1.45, 1.60] peaking at 1.60 in Drop 2
+    drv = abyss_song.build_bass_drive_curve()
+    assert drv.shape == (abyss_cfg.TOTAL_SAMPLES,)
+    assert float(np.min(drv)) >= 1.45 - 1e-5
+    assert float(np.max(drv)) <= 1.60 + 1e-5
+    assert float(np.max(drv[abyss_cfg.bar_to_sample(72) : abyss_cfg.bar_to_sample(112)])) >= 1.595
+
+    # Arrangement map, sparse_motif strictly muted in Drops/Tension, & full player.py telemetry
+    amap = abyss_song.build_arrangement_map()
+    assert amap["track_name"] == "abyssal_pulse"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 140
+    assert amap["total_bars"] == 128
+    assert amap["duration_formatted"] == "03:39"
+    assert len(amap["bars"]) == 128
+    assert len(amap["sections"]) == 6
+    assert len(amap["knob_automations"]) >= 6
+    assert len(amap["turnarounds"]) >= 5
+    assert len(amap["cutouts"]) >= 2
+    assert set(abyss_song.ARRANGEMENT_GRID) == set(abyss_cfg.TRACK_NAMES)
+
+    # Zero melody overkill: sparse_motif ONLY active in Intro (1-16), Breakdown (57-72), Outro (113-128)
+    motif_bars = [b["bar"] for b in amap["bars"] if b["tracks"]["sparse_motif"]["active"]]
+    expected_motif_bars = list(range(1, 17)) + list(range(57, 73)) + list(range(113, 129))
+    assert motif_bars == expected_motif_bars
+    # Breakdown strips bass & drums cleanly
+    for b_num in (57, 64, 72):
+        tr = amap["bars"][b_num - 1]["tracks"]
+        assert tr["drums_dubstep"]["active"] is False
+        assert tr["sub_bass"]["active"] is False
+        assert tr["wobble_bass"]["active"] is False
+        assert tr["fm_growl_stab"]["active"] is False
+        assert tr["sparse_motif"]["active"] is True
+        assert tr["atmo_pad"]["active"] is True
+
+    events_ap = player.extract_timeline_events(amap)
+    assert {ev.kind for ev in events_ap} == {"automation", "cutout", "turnaround"}

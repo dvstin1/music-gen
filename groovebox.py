@@ -13,6 +13,7 @@ from config import SAMPLE_RATE, note_to_midi
 from synth import (
     drive_ramp,
     effect_beat_repeat,
+    effect_reverse_swell,
     effect_speaker_flavor,
     effect_tape_stop,
     highpass_sweep,
@@ -20,9 +21,12 @@ from synth import (
     lowpass_sweep,
     make_stereo_buffer,
     mix_into,
+    multiband_split,
     parallel_drum_glue,
+    slice_and_reverse,
     soft_clip,
     stereo_reverb_swell,
+    stereo_width_sculpt,
     transient_shaper,
 )
 
@@ -1129,24 +1133,479 @@ class PatternMutator:
         return expanded
 
 
+# ---------------------------------------------------------------------------
+# 10. Tempo-Synced LFO & Modulation Matrix (`sync_lfo`)
+# ---------------------------------------------------------------------------
+
+_MUSICAL_RATE_CYCLES_PER_BAR: dict[str, float] = {
+    "2/1": 0.5,
+    "1/1": 1.0,
+    "1/2": 2.0,
+    "1/2.": 4.0 / 3.0,
+    "1/2T": 3.0,
+    "1/4": 4.0,
+    "1/4.": 8.0 / 3.0,
+    "1/4T": 6.0,
+    "1/8": 8.0,
+    "1/8.": 16.0 / 3.0,
+    "1/8T": 12.0,
+    "1/16": 16.0,
+    "1/16.": 32.0 / 3.0,
+    "1/16T": 24.0,
+    "1/32": 32.0,
+    "1/32T": 48.0,
+}
+
+
+def _parse_musical_rate(rate: str | float | int) -> float:
+    """Convert a musical division ('1/4', '1/8T', '1/16', ...) to cycles per 4/4 bar."""
+    if isinstance(rate, (int, float)):
+        val = float(rate)
+        if val <= 0.0:
+            raise ValueError(f"Numeric LFO rate must be positive, got {rate!r}")
+        return val
+    key = str(rate).strip().upper()
+    if key in _MUSICAL_RATE_CYCLES_PER_BAR:
+        return _MUSICAL_RATE_CYCLES_PER_BAR[key]
+    valid = ", ".join(sorted(_MUSICAL_RATE_CYCLES_PER_BAR))
+    raise ValueError(f"Unknown musical rate {rate!r}; supported rates: {valid}")
+
+
+def sync_lfo(  # pylint: disable=too-many-arguments,too-many-locals
+    total_samples: int,
+    samples_per_bar: int,
+    rate_schedule: str | Sequence[tuple[float, str]] | Sequence[tuple[float, float, str]] = "1/8",
+    *,
+    shape: str = "sine",
+    bipolar: bool = False,
+    phase_offset: float = 0.0,
+    seed: int = 5001,
+) -> np.ndarray:
+    """Generate a sample-accurate, phase-continuous tempo-synced LFO modulation curve.
+
+    Parameters
+    ----------
+    total_samples:
+        Exact output array length in samples.
+    samples_per_bar:
+        Exact integer sample length of one 4/4 bar.
+    rate_schedule:
+        Either a single musical rate string (e.g. ``"1/8T"``), a sequence of
+        ``(start_bar, rate_str)`` 0-based bar-boundary switches (fractional bars allowed,
+        e.g. ``0.5`` = beat 3), or ``(start_bar, end_bar, rate_str)`` spans.
+    shape:
+        One of ``"sine"``, ``"triangle"``, ``"saw_down"``, or ``"sample_and_hold"``.
+    bipolar:
+        If ``False`` (default), returns values in ``[0.0, 1.0]``; if ``True``, ``[-1.0, 1.0]``.
+    phase_offset:
+        Initial LFO cycle phase offset in ``[0.0, 1.0)`` (e.g. ``-0.25`` starts sine at 0).
+    """
+    n = max(0, int(total_samples))
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+
+    spb = max(1, int(samples_per_bar))
+    cycles_per_bar = np.empty(n, dtype=np.float64)
+
+    if isinstance(rate_schedule, (str, int, float)):
+        cycles_per_bar.fill(_parse_musical_rate(rate_schedule))
+    else:
+        entries = list(rate_schedule)
+        if not entries:
+            cycles_per_bar.fill(_parse_musical_rate("1/8"))
+        elif len(entries[0]) == 2:
+            sorted_pairs = sorted(
+                ((float(bar_pos), _parse_musical_rate(r_val)) for bar_pos, r_val in entries),
+                key=lambda item: item[0],
+            )
+            cycles_per_bar.fill(sorted_pairs[0][1])
+            for idx, (bar_pos, rate_cpb) in enumerate(sorted_pairs):
+                s0 = max(0, min(n, int(round(bar_pos * spb))))
+                if idx + 1 < len(sorted_pairs):
+                    s1 = max(s0, min(n, int(round(sorted_pairs[idx + 1][0] * spb))))
+                else:
+                    s1 = n
+                if s1 > s0:
+                    cycles_per_bar[s0:s1] = rate_cpb
+        elif len(entries[0]) == 3:
+            first_rate = _parse_musical_rate(entries[0][2])
+            cycles_per_bar.fill(first_rate)
+            for start_b, end_b, r_val in entries:
+                s0 = max(0, min(n, int(round(float(start_b) * spb))))
+                s1 = max(s0, min(n, int(round(float(end_b) * spb))))
+                if s1 > s0:
+                    cycles_per_bar[s0:s1] = _parse_musical_rate(r_val)
+        else:
+            raise ValueError(
+                "rate_schedule entries must be (start_bar, rate) or (start_bar, end_bar, rate)"
+            )
+
+    # Exact phase integration: guaranteed phase-continuous across rate switches & locked to BPM
+    inst_inc = cycles_per_bar / float(spb)
+    phase = float(phase_offset) + np.cumsum(inst_inc) - inst_inc[0]
+    frac = np.mod(phase, 1.0)
+
+    sh = shape.strip().lower()
+    if sh == "sine":
+        uni = 0.5 * (1.0 + np.sin(2.0 * np.pi * phase))
+    elif sh == "triangle":
+        uni = 1.0 - 2.0 * np.abs(frac - 0.5)
+    elif sh == "saw_down":
+        uni = 1.0 - frac
+    elif sh == "sample_and_hold":
+        step_idx = np.floor(phase).astype(np.int64)
+        min_idx = int(step_idx.min())
+        max_idx = int(step_idx.max())
+        rng = np.random.default_rng(int(seed))
+        held_vals = rng.uniform(0.0, 1.0, size=(max_idx - min_idx + 1))
+        uni = held_vals[step_idx - min_idx]
+    else:
+        raise ValueError(
+            f"Unknown LFO shape {shape!r}; expected 'sine', 'triangle', 'saw_down', or 'sample_and_hold'"
+        )
+
+    if bipolar:
+        out = np.clip(2.0 * uni - 1.0, -1.0, 1.0)
+    else:
+        out = np.clip(uni, 0.0, 1.0)
+    return out.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 11. MPC Note Repeat Rate-Ramp Engine (`render_note_repeat`)
+# ---------------------------------------------------------------------------
+
+
+def _eval_velocity_curve(
+    u: np.ndarray,
+    velocity_curve: str | float | Callable[[np.ndarray], np.ndarray],
+) -> np.ndarray:
+    """Evaluate a normalized velocity swell curve over u in [0, 1]."""
+    if callable(velocity_curve):
+        return np.clip(np.asarray(velocity_curve(u), dtype=np.float64), 0.0, 1.0)
+    if isinstance(velocity_curve, (int, float)):
+        return np.power(u, max(0.1, float(velocity_curve)))
+    mode = str(velocity_curve).strip().lower()
+    if mode == "linear":
+        return u
+    if mode == "exp":
+        return np.power(u, 1.8)
+    if mode == "cosine":
+        return 0.5 * (1.0 - np.cos(np.pi * u))
+    if mode == "log":
+        return np.sqrt(u)
+    raise ValueError(
+        f"Unknown velocity_curve {velocity_curve!r}; expected 'linear', 'exp', 'cosine', 'log', "
+        "a numeric exponent, or a callable"
+    )
+
+
+def render_note_repeat(  # pylint: disable=too-many-arguments,too-many-locals
+    source: Any,
+    samples_per_bar: int,
+    rate_stages: Sequence[tuple[float, str]] = (
+        (4.0, "1/4"),
+        (4.0, "1/8"),
+        (4.0, "1/8T"),
+        (2.0, "1/16"),
+        (2.0, "1/32"),
+    ),
+    *,
+    velocity_start: float = 0.48,
+    velocity_end: float = 1.0,
+    velocity_curve: str | float | Callable[[np.ndarray], np.ndarray] = "exp",
+    pan: float = 0.0,
+    pan_spread: float = 0.0,
+    fade_in_ms: float = 1.2,
+    fade_out_ms: float = 2.5,
+    voice_fn: Optional[Callable[[Any, float, float], np.ndarray]] = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Render accelerating or decelerating MPC note-repeat bursts across multi-beat spans.
+
+    Parameters
+    ----------
+    source:
+        Audio ndarray, callable / ``VelocityRoundRobinVoice``, or note paired with ``voice_fn``.
+    samples_per_bar:
+        Exact integer sample length of one 4/4 bar.
+    rate_stages:
+        Ordered sequence of ``(span_beats, rate_str)`` tuples, e.g.
+        ``[(4.0, "1/4"), (4.0, "1/8"), (4.0, "1/8T"), (2.0, "1/16"), (2.0, "1/32")]``.
+    velocity_start / velocity_end / velocity_curve:
+        Velocity swell endpoints and curve shape (``"exp"``, ``"linear"``, ``"cosine"``,
+        ``"log"``, numeric exponent, or callable).
+    """
+    stages = [(max(0.0, float(beats)), str(rate)) for beats, rate in rate_stages if float(beats) > 0.0]
+    total_beats = sum(beats for beats, _ in stages)
+    spb = max(1, int(samples_per_bar))
+    total_samples = int(round(total_beats * spb / 4.0))
+    buf = make_stereo_buffer(total_samples)
+    if not stages or total_samples == 0:
+        return buf
+
+    # Collect exact integer trigger positions and inter-hit spans across all stages
+    triggers: list[tuple[int, int]] = []
+    cur_beat = 0.0
+    for stage_beats, rate_str in stages:
+        cpb = _parse_musical_rate(rate_str)
+        hits_per_beat = cpb / 4.0
+        n_hits = max(1, int(round(stage_beats * hits_per_beat)))
+        hit_span = max(8, int(round(spb / cpb)))
+        for k in range(n_hits):
+            beat_pos = cur_beat + (k / hits_per_beat)
+            if beat_pos >= cur_beat + stage_beats - 1e-6:
+                break
+            pos = int(round(beat_pos * spb / 4.0))
+            if pos < total_samples:
+                triggers.append((pos, hit_span))
+        cur_beat += stage_beats
+
+    if not triggers:
+        return buf
+
+    norm_pos = np.array([pos / max(1.0, float(total_samples)) for pos, _ in triggers], dtype=np.float64)
+    curve_w = _eval_velocity_curve(norm_pos, velocity_curve)
+    spread = float(np.clip(pan_spread, -1.0, 1.0))
+
+    for hit_idx, ((pos, hit_span), w_val) in enumerate(zip(triggers, curve_w)):
+        vel = float(velocity_start + (velocity_end - velocity_start) * w_val)
+        dur_s = hit_span / float(sample_rate)
+        raw_hit = _resolve_event_audio(source, dur_s, vel, voice_fn=voice_fn)
+        max_len = min(raw_hit.shape[0], max(hit_span, int(hit_span * 1.15)))
+        clipped_hit = raw_hit[:max_len]
+        clean_hit = _apply_micro_fades(
+            clipped_hit,
+            fade_in_ms=fade_in_ms,
+            fade_out_ms=fade_out_ms,
+            sample_rate=sample_rate,
+        )
+        hit_pan = float(np.clip(pan + (spread if (hit_idx % 2 == 1) else -spread), -1.0, 1.0))
+        mix_into(buf, clean_hit, pos, gain=vel, pan=hit_pan)
+
+    return buf
+
+
+# ---------------------------------------------------------------------------
+# 12. Call-and-Response Phrase Alternator (`PhraseSlot`, `CallResponseSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PhraseSlot:
+    """Single non-overlapping call, response, or rest window in exact integer samples."""
+
+    role: str
+    start_beat: float
+    end_beat: float
+    start_sample: int
+    end_sample: int
+    cycle_index: int
+
+
+class CallResponseSequencer:  # pylint: disable=too-many-instance-attributes
+    """Schedules non-overlapping A/B phrase alternation: Voice A call -> rest -> Voice B answer."""
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        call_beats: float = 3.5,
+        rest_after_call_beats: float = 0.5,
+        response_beats: float = 3.5,
+        rest_after_response_beats: float = 0.5,
+        beats_per_bar: int = 4,
+        crossfade_ms: float = 4.0,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        if call_beats <= 0.0 or response_beats <= 0.0:
+            raise ValueError("call_beats and response_beats must be strictly positive")
+        if rest_after_call_beats < 0.0 or rest_after_response_beats < 0.0:
+            raise ValueError("rest durations must be non-negative")
+
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.call_beats = float(call_beats)
+        self.rest_after_call_beats = float(rest_after_call_beats)
+        self.response_beats = float(response_beats)
+        self.rest_after_response_beats = float(rest_after_response_beats)
+        self.beats_per_bar = max(1, int(beats_per_bar))
+        self.crossfade_ms = float(np.clip(crossfade_ms, 0.5, 30.0))
+        self.sample_rate = int(sample_rate)
+
+    @property
+    def cycle_beats(self) -> float:
+        """Total duration in beats of one full call + rest + response + rest cycle."""
+        return (
+            self.call_beats
+            + self.rest_after_call_beats
+            + self.response_beats
+            + self.rest_after_response_beats
+        )
+
+    def _beat_to_sample(self, beat: float, total_samples: int) -> int:
+        raw = int(round((beat / float(self.beats_per_bar)) * self.samples_per_bar))
+        return max(0, min(total_samples, raw))
+
+    def build_schedule(self, bars: int) -> list[PhraseSlot]:
+        """Build exact non-overlapping call, response & rest slots spanning `bars`."""
+        n_bars = max(0, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        total_beats = float(n_bars * self.beats_per_bar)
+        if total_samples == 0:
+            return []
+
+        slots: list[PhraseSlot] = []
+        pattern = (
+            ("call", self.call_beats),
+            ("rest", self.rest_after_call_beats),
+            ("response", self.response_beats),
+            ("rest", self.rest_after_response_beats),
+        )
+        cur_beat = 0.0
+        cycle_idx = 0
+        while cur_beat < total_beats - 1e-6:
+            for role, span in pattern:
+                if span <= 0.0 or cur_beat >= total_beats - 1e-6:
+                    continue
+                end_beat = min(total_beats, cur_beat + span)
+                s0 = self._beat_to_sample(cur_beat, total_samples)
+                s1 = self._beat_to_sample(end_beat, total_samples)
+                if s1 > s0:
+                    slots.append(
+                        PhraseSlot(
+                            role=role,
+                            start_beat=cur_beat,
+                            end_beat=end_beat,
+                            start_sample=s0,
+                            end_sample=s1,
+                            cycle_index=cycle_idx,
+                        )
+                    )
+                cur_beat = end_beat
+            cycle_idx += 1
+        return slots
+
+    def build_masks(self, bars: int) -> tuple[np.ndarray, np.ndarray]:
+        """Return strictly non-overlapping (mask_a, mask_b) float32 gate envelopes."""
+        total_samples = max(0, int(bars)) * self.samples_per_bar
+        mask_a = np.zeros(total_samples, dtype=np.float32)
+        mask_b = np.zeros(total_samples, dtype=np.float32)
+        if total_samples == 0:
+            return mask_a, mask_b
+
+        xf_target = max(2, int(round(self.crossfade_ms * 0.001 * float(self.sample_rate))))
+        for slot in self.build_schedule(bars):
+            if slot.role not in ("call", "response"):
+                continue
+            seg_len = slot.end_sample - slot.start_sample
+            if seg_len <= 0:
+                continue
+            env = np.ones(seg_len, dtype=np.float32)
+            xf = min(seg_len // 3, xf_target)
+            if xf >= 2:
+                edge = (0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, xf, dtype=np.float32))))
+                env[:xf] = edge
+                env[-xf:] = edge[::-1]
+            target = mask_a if slot.role == "call" else mask_b
+            target[slot.start_sample : slot.end_sample] = env
+
+        return mask_a, mask_b
+
+    def render_alternation(
+        self,
+        voice_a: np.ndarray | Callable[..., np.ndarray],
+        voice_b: np.ndarray | Callable[..., np.ndarray],
+        bars: int,
+        *,
+        voice_a_gain: float = 1.0,
+        voice_b_gain: float = 1.0,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Render strictly non-overlapping (stem_a, stem_b, combined) stereo buffers."""
+        total_samples = max(0, int(bars)) * self.samples_per_bar
+        stem_a = make_stereo_buffer(total_samples)
+        stem_b = make_stereo_buffer(total_samples)
+        if total_samples == 0:
+            return stem_a, stem_b, make_stereo_buffer(0)
+
+        mask_a, mask_b = self.build_masks(bars)
+        slots = self.build_schedule(bars)
+
+        def _fill_stem(
+            voice: np.ndarray | Callable[..., np.ndarray],
+            role: str,
+            mask: np.ndarray,
+            gain: float,
+            dest: np.ndarray,
+        ) -> None:
+            if isinstance(voice, np.ndarray):
+                arr = np.asarray(voice, dtype=np.float32)
+                n_copy = min(total_samples, arr.shape[0])
+                if n_copy <= 0:
+                    return
+                if arr.ndim == 1:
+                    gated = arr[:n_copy] * mask[:n_copy] * np.float32(gain)
+                    dest[:n_copy, 0] += gated
+                    dest[:n_copy, 1] += gated
+                else:
+                    dest[:n_copy] += arr[:n_copy] * mask[:n_copy, np.newaxis] * np.float32(gain)
+                return
+
+            if not callable(voice):
+                raise TypeError("Voice must be a NumPy array or callable")
+
+            for slot in slots:
+                if slot.role != role:
+                    continue
+                seg_len = slot.end_sample - slot.start_sample
+                try:
+                    raw = np.asarray(voice(slot), dtype=np.float32)
+                except TypeError:
+                    raw = np.asarray(voice(seg_len, slot.cycle_index), dtype=np.float32)
+                n_copy = min(seg_len, raw.shape[0])
+                if n_copy <= 0:
+                    continue
+                sub_mask = mask[slot.start_sample : slot.start_sample + n_copy]
+                if raw.ndim == 1:
+                    gated = raw[:n_copy] * sub_mask * np.float32(gain)
+                    dest[slot.start_sample : slot.start_sample + n_copy, 0] += gated
+                    dest[slot.start_sample : slot.start_sample + n_copy, 1] += gated
+                else:
+                    dest[slot.start_sample : slot.start_sample + n_copy] += (
+                        raw[:n_copy] * sub_mask[:, np.newaxis] * np.float32(gain)
+                    )
+
+        _fill_stem(voice_a, "call", mask_a, voice_a_gain, stem_a)
+        _fill_stem(voice_b, "response", mask_b, voice_b_gain, stem_b)
+        combined = (stem_a + stem_b).astype(np.float32)
+        return stem_a, stem_b, combined
+
+
 __all__ = [
+    "CallResponseSequencer",
     "ChordSpan",
     "DEFAULT_VELOCITY_ACCENTS",
     "HarmonyTrack",
     "LockState",
     "PatternMutator",
+    "PhraseSlot",
     "StepEvent",
     "VelocityRoundRobinVoice",
     "apply_state_morph",
     "effect_beat_repeat",
+    "effect_reverse_swell",
     "effect_speaker_flavor",
     "effect_tape_stop",
     "euclidean_pattern",
     "eval_step_condition",
     "humanize_grid",
     "morph_states",
+    "multiband_split",
     "parallel_drum_glue",
     "render_choke_group",
+    "render_note_repeat",
     "render_step_sequence",
+    "slice_and_reverse",
+    "stereo_width_sculpt",
+    "sync_lfo",
     "transient_shaper",
 ]

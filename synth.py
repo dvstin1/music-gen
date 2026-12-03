@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -3457,3 +3457,238 @@ def parallel_drum_glue(
     if out_peak > ceiling:
         mixed = (mixed * np.float32(ceiling / out_peak)).astype(np.float32)
     return mixed.astype(np.float32)
+
+
+# =============================================================================
+# Batch 3 DSP: Slice & Reverse, Reverse-Swell Suction, Multiband & Stereo Sculpt
+# =============================================================================
+
+
+def slice_and_reverse(
+    audio: np.ndarray,
+    slices: int = 16,
+    reverse_indices: Optional[Sequence[int]] = None,
+    fade_ms: float = 3.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Split audio into equal rhythmic slices and reverse chosen slices w/ 3 ms Hann edges."""
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    n_slices = max(1, int(slices))
+    if n < 4 or n_slices <= 0:
+        return arr.copy()
+
+    if reverse_indices is None:
+        if n_slices >= 4:
+            rev_set = {n_slices - 4, n_slices - 2, n_slices - 1}
+        else:
+            rev_set = {n_slices - 1}
+    else:
+        rev_set = set()
+        for raw_idx in reverse_indices:
+            idx = int(raw_idx)
+            if idx < 0:
+                idx = n_slices + idx
+            if 0 <= idx < n_slices:
+                rev_set.add(idx)
+
+    if not rev_set:
+        return arr.copy()
+
+    bounds = [int(round(i * n / float(n_slices))) for i in range(n_slices + 1)]
+    out = arr.copy()
+    xf_target = max(2, int(round(max(0.5, float(fade_ms)) * 0.001 * float(sample_rate))))
+
+    for s_idx in sorted(rev_set):
+        s0 = bounds[s_idx]
+        s1 = bounds[s_idx + 1]
+        seg_len = s1 - s0
+        if seg_len < 4:
+            continue
+
+        rev = arr[s0:s1][::-1].copy()
+        xf = min(seg_len // 3, xf_target)
+        if xf >= 2:
+            edge = (0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, xf, dtype=np.float32))))
+            edge_w = edge[:, np.newaxis] if arr.ndim == 2 else edge
+            inv_w = np.float32(1.0) - edge_w
+
+            # Smooth Hann crossfade with unreversed neighbor, or fade-to-zero if adjacent
+            if (s_idx - 1) not in rev_set and s_idx > 0:
+                rev[:xf] = arr[s0 : s0 + xf] * inv_w + rev[:xf] * edge_w
+            else:
+                rev[:xf] *= edge_w
+
+            if (s_idx + 1) not in rev_set and s_idx < n_slices - 1:
+                rev[-xf:] = rev[-xf:] * inv_w + arr[s1 - xf : s1] * edge_w
+            else:
+                rev[-xf:] *= edge_w[::-1]
+
+        out[s0:s1] = rev
+
+    return out.astype(np.float32)
+
+
+def effect_reverse_swell(
+    source_hit: np.ndarray,
+    duration_samples: int,
+    curve: float = 2.4,
+    reverb_tail: bool = True,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Reverse a snare or chord transient into an exponential suction swell into a drop."""
+    arr = np.asarray(source_hit, dtype=np.float32)
+    dur = max(1, int(duration_samples))
+    was_mono = arr.ndim == 1
+    if arr.size == 0:
+        return make_mono_buffer(dur) if was_mono else make_stereo_buffer(dur)
+
+    in_peak = float(np.max(np.abs(arr)))
+    if in_peak < 1e-7:
+        return make_mono_buffer(dur) if was_mono else make_stereo_buffer(dur)
+
+    # Fit source hit at the start of a dur-length buffer so its decay/reverb tail fills dur
+    stereo_src = to_stereo(arr) if was_mono else arr
+    padded = make_stereo_buffer(dur)
+    n_copy = min(dur, stereo_src.shape[0])
+    padded[:n_copy] = stereo_src[:n_copy]
+
+    if reverb_tail and dur >= 64:
+        tailed = stereo_reverb_swell(
+            padded,
+            wet_curve=0.68,
+            feedback=0.84,
+            damp=0.35,
+            sample_rate=sample_rate,
+        )
+    else:
+        tailed = padded
+
+    # Reverse in time so reverb tail grows from silence into the reversed transient snap
+    reversed_buf = tailed[::-1].copy()
+
+    u = np.linspace(0.0, 1.0, dur, dtype=np.float64)
+    safe_curve = max(0.3, float(curve))
+    suction_env = np.power(u, safe_curve).astype(np.float32)
+
+    # Tiny anti-click release right at the drop boundary so Beat 1 hits cleanly
+    end_fade = min(dur // 10, max(2, int(round(0.003 * float(sample_rate)))))
+    if end_fade >= 2:
+        suction_env[-end_fade:] *= (
+            0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, end_fade, dtype=np.float32)))
+        )
+
+    swelled = reversed_buf * suction_env[:, np.newaxis]
+    out_peak = float(np.max(np.abs(swelled)))
+    target_peak = min(0.95, in_peak)
+    if out_peak > 1e-7:
+        swelled = (swelled * np.float32(target_peak / out_peak)).astype(np.float32)
+
+    if was_mono:
+        return (0.5 * (swelled[:, 0] + swelled[:, 1])).astype(np.float32)
+    return swelled.astype(np.float32)
+
+
+def _zero_phase_lowpass(
+    audio: np.ndarray,
+    cutoff_hz: float,
+    order: int = 3,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Zero-phase Linkwitz-Riley-style low-pass filter (SciPy sosfiltfilt w/ exact NumPy FFT)."""
+    arr = np.asarray(audio, dtype=np.float64)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.astype(np.float32)
+
+    nyquist = 0.5 * float(sample_rate)
+    fc = float(np.clip(cutoff_hz, 20.0, nyquist * 0.96))
+    safe_order = max(1, int(order))
+
+    if scipy_signal is not None:
+        sos = scipy_signal.butter(safe_order, fc / nyquist, btype="low", output="sos")
+        padlen = 3 * (2 * sos.shape[0] + 1)
+        if n > padlen:
+            return scipy_signal.sosfiltfilt(sos, arr, axis=0).astype(np.float32)
+
+    # Pure-NumPy exact zero-phase squared Butterworth magnitude response (LR2*order)
+    pad = min(4096, max(256, n))
+    n_fft = 1 << int(math.ceil(math.log2(n + pad)))
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+    h_sq = 1.0 / (1.0 + np.power(freqs / fc, 2 * safe_order))
+    if arr.ndim == 1:
+        spec = np.fft.rfft(arr, n=n_fft)
+        return np.fft.irfft(spec * h_sq, n=n_fft)[:n].astype(np.float32)
+
+    spec = np.fft.rfft(arr, n=n_fft, axis=0)
+    return np.fft.irfft(spec * h_sq[:, np.newaxis], n=n_fft, axis=0)[:n].astype(np.float32)
+
+
+def multiband_split(
+    audio: np.ndarray,
+    low_hz: float = 120.0,
+    high_hz: float = 2800.0,
+    order: int = 3,
+    sample_rate: int = SAMPLE_RATE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Phase-coherent zero-phase 3-band crossover returning (low, mid, high) summing cleanly."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.shape[0] == 0:
+        empty = arr.copy()
+        return empty, empty.copy(), empty.copy()
+
+    nyquist = 0.5 * float(sample_rate)
+    lo = float(np.clip(low_hz, 25.0, nyquist * 0.85))
+    hi = float(np.clip(high_hz, lo + 40.0, nyquist * 0.95))
+
+    low = _zero_phase_lowpass(arr, cutoff_hz=lo, order=order, sample_rate=sample_rate)
+    rest = (arr - low).astype(np.float32)
+    mid = _zero_phase_lowpass(rest, cutoff_hz=hi, order=order, sample_rate=sample_rate)
+    high = (rest - mid).astype(np.float32)
+    return low, mid, high
+
+
+def stereo_width_sculpt(
+    audio: np.ndarray,
+    sub_mono_hz: float = 120.0,
+    mid_width: float = 1.18,
+    high_width: float = 1.40,
+    high_hz: float = 2800.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Enforce pure mono below sub_mono_hz while widening mid & high stereo cleanly (M/S)."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.shape[0] == 0:
+        return make_stereo_buffer(0)
+    stereo = to_stereo(arr) if arr.ndim == 1 else arr
+    in_peak = float(np.max(np.abs(stereo)))
+
+    low, mid, high = multiband_split(
+        stereo,
+        low_hz=sub_mono_hz,
+        high_hz=high_hz,
+        order=3,
+        sample_rate=sample_rate,
+    )
+
+    # 1) Pure mono sub (< sub_mono_hz): zero L-R side content
+    low_m = np.float32(0.5) * (low[:, 0] + low[:, 1])
+    low_mono = np.column_stack((low_m, low_m)).astype(np.float32)
+
+    def _scale_ms(band: np.ndarray, width: float) -> np.ndarray:
+        w = float(np.clip(width, 0.0, 2.5))
+        m_sig = np.float32(0.5) * (band[:, 0] + band[:, 1])
+        s_sig = np.float32(0.5) * (band[:, 0] - band[:, 1]) * np.float32(w)
+        return np.column_stack((m_sig + s_sig, m_sig - s_sig)).astype(np.float32)
+
+    # 2) Preserve Mid identically (100% mono-sum phase-safe) while scaling Side cleanly
+    mid_wide = _scale_ms(mid, mid_width)
+    high_wide = _scale_ms(high, high_width)
+    out = (low_mono + mid_wide + high_wide).astype(np.float32)
+
+    # Gentle ceiling guard if extreme widening pushes peaks past headroom
+    ceiling = min(0.99, max(in_peak * 1.15, 0.96))
+    out_peak = float(np.max(np.abs(out)))
+    if out_peak > ceiling and in_peak > 1e-6:
+        out = (out * np.float32(ceiling / out_peak)).astype(np.float32)
+    return out.astype(np.float32)

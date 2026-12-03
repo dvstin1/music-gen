@@ -102,6 +102,12 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     # Sunset Remastered (130 BPM Drift / Brazilian Phonk; shares kick_snare, perc_hats,
     # sub_bass, mid_bass, cowbell_lead above)
     "counter_atmo": (255, 125, 215),
+    # Abyssal Pulse (140 BPM Deep Dubstep; shares sub_bass above)
+    "drums_dubstep": (255, 76, 92),
+    "wobble_bass": (198, 72, 255),
+    "fm_growl_stab": (255, 168, 58),
+    "sparse_motif": (72, 236, 212),
+    "atmo_pad": (78, 158, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
