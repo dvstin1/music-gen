@@ -122,6 +122,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "ember_bass": (196, 86, 78),
     "ruin_timpani": (224, 134, 68),
     "wind_embers": (146, 178, 172),
+    # Iron Furnace (172 BPM Drop-C Thrash / Groove Metal)
+    "drums_metal": (235, 58, 52),
+    "guitar_left": (255, 134, 42),
+    "guitar_right": (255, 204, 54),
+    "bass_guitar": (152, 76, 236),
+    "lead_guitar": (92, 238, 255),
+    "rage_ambience": (214, 92, 148),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

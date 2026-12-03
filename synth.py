@@ -3692,3 +3692,607 @@ def stereo_width_sculpt(
     if out_peak > ceiling and in_peak > 1e-6:
         out = (out * np.float32(ceiling / out_peak)).astype(np.float32)
     return out.astype(np.float32)
+
+
+# =============================================================================
+# Batch 4 Organic Rock / Metal DSP: Physical Guitar, Tube Amp/Cab & Drum Room
+# =============================================================================
+
+
+def _karplus_strong_string(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    num_samples: int,
+    *,
+    tau_s: float = 0.85,
+    damping: float = 0.20,
+    brightness: float = 0.82,
+    pick_pos: float = 0.16,
+    rng: np.random.Generator,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Fast period-vectorized Karplus-Strong physical waveguide string oscillator."""
+    n = max(1, int(num_samples))
+    safe_f = float(np.clip(freq, 28.0, float(sample_rate) * 0.24))
+    exact_period = float(sample_rate) / safe_f
+    delay_n = max(4, int(math.floor(exact_period)))
+    frac = exact_period - float(delay_n)
+
+    # Initial plucked-string excitation: triangular string displacement (rich fundamental/low
+    # harmonics) blended with bridge-position comb-filtered plectrum noise burst.
+    br = float(np.clip(brightness, 0.1, 1.0))
+    phase_exc = np.linspace(0.0, 1.0, delay_n, endpoint=False, dtype=np.float64)
+    # Physical triangular string pluck shape at pick_pos (natural 1/k^2 harmonic rolloff)
+    p_pos = float(np.clip(pick_pos, 0.06, 0.45))
+    tri_disp = np.where(
+        phase_exc < p_pos,
+        phase_exc / p_pos,
+        (1.0 - phase_exc) / max(1e-4, 1.0 - p_pos),
+    )
+    tri_disp = 2.0 * tri_disp - 1.0
+
+    noise_exc = rng.standard_normal(delay_n).astype(np.float64)
+    smooth_passes = 2 if br >= 0.85 else (3 if br >= 0.65 else 4)
+    alpha_exc = 0.28 + 0.34 * (1.0 - br)
+    for _ in range(smooth_passes):
+        if delay_n >= 4:
+            noise_exc = (1.0 - alpha_exc) * noise_exc + alpha_exc * np.roll(noise_exc, 1)
+    comb_lag = max(1, min(delay_n - 1, int(round(p_pos * delay_n))))
+    noise_exc = noise_exc - 0.58 * np.roll(noise_exc, comb_lag)
+    n_pk = float(np.max(np.abs(noise_exc)))
+    if n_pk > 1e-9:
+        noise_exc /= n_pk
+
+    exc = 0.64 * tri_disp + (0.24 + 0.22 * br) * noise_exc
+    exc -= float(np.mean(exc))
+    peak = float(np.max(np.abs(exc)))
+    if peak > 1e-9:
+        exc /= peak
+
+    # Pitch-independent per-period exponential decay & first-order string damping
+    damp = float(np.clip(damping, 0.04, 0.78))
+    loop_gain = math.exp(-float(delay_n) / max(1e-4, float(tau_s) * float(sample_rate)))
+
+    out = np.empty(n, dtype=np.float64)
+    ring = exc.copy()
+    last_val = 0.0
+    pos = 0
+
+    while pos < n:
+        take = min(delay_n, n - pos)
+        out[pos : pos + take] = ring[:take]
+        pos += take
+        if pos >= n:
+            break
+
+        # Fractional-delay linear interpolation + one-pole string loss filter (vectorized)
+        prev = np.empty(delay_n, dtype=np.float64)
+        prev[0] = last_val
+        prev[1:] = ring[:-1]
+        delayed = (1.0 - frac) * ring + frac * prev
+
+        prev_d = np.empty(delay_n, dtype=np.float64)
+        prev_d[0] = last_val
+        prev_d[1:] = delayed[:-1]
+        ring = ((1.0 - damp) * delayed + damp * prev_d) * loop_gain
+        last_val = float(delayed[-1])
+
+    return out.astype(np.float32)
+
+
+def synth_metal_guitar(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.28,
+    articulation: str = "open",
+    *,
+    pick_direction: str = "down",
+    velocity: float = 1.0,
+    chord_mode: str = "power",
+    slide_to_freq: Optional[float] = None,
+    slide_semitones: float = -2.0,
+    bend_semitones: float = 0.0,
+    vibrato_hz: float = 5.8,
+    vibrato_depth: float = 0.0,
+    harmonic_mult: float = 3.0,
+    seed: int = 4101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Keyswitch-driven Karplus-Strong metal guitar & power-chord physical voice.
+
+    Articulations:
+    - ``"mute"``: Tight palm-muted chug with heavy damping & woody bridge thump.
+    - ``"open"``: Ringing power chord (root + 5th + octave) or lead sustain.
+    - ``"accent"``: Hard down-pick attack transient with string-deflection pitch settle.
+    - ``"pinch"``: Squealing harmonic overtone with expressive metal vibrato.
+    - ``"slide"``: Continuous pitch slide with fret-wire friction noise.
+    """
+    n = max(16, int(round(max(0.015, float(duration)) * float(sample_rate))))
+    art = articulation.strip().lower()
+    if art not in ("mute", "open", "accent", "pinch", "slide"):
+        raise ValueError(
+            f"Unknown guitar articulation {articulation!r}; "
+            "expected 'mute', 'open', 'accent', 'pinch', or 'slide'"
+        )
+    pick_dir = pick_direction.strip().lower()
+    if pick_dir not in ("down", "up"):
+        raise ValueError(f"Unknown pick_direction {pick_direction!r}; expected 'down' or 'up'")
+
+    vel = float(np.clip(velocity, 0.15, 1.35))
+    rng = np.random.default_rng(int(seed))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Chord interval voicing: power (root+5th+oct), fifth, octave, or single string
+    mode = chord_mode.strip().lower()
+    if art == "pinch" or mode == "single":
+        intervals = ((1.0, 1.00),)
+    elif mode == "fifth":
+        intervals = ((1.0, 0.72), (1.498307, 0.52))
+    elif mode == "octave":
+        intervals = ((1.0, 0.74), (2.0, 0.56))
+    elif art == "mute":
+        # Tight palm mutes emphasize root + 5th with restrained octave
+        intervals = ((1.0, 0.78), (1.498307, 0.54), (2.0, 0.24))
+    else:
+        intervals = ((1.0, 0.72), (1.498307, 0.56), (2.0, 0.44))
+
+    # Down-pick vs up-pick micro-timbre & string rake ordering
+    is_down = pick_dir == "down"
+    pick_pos_base = 0.14 if is_down else 0.19
+    pick_gain = 1.04 if is_down else 0.95
+    rake_ms = 0.0028 if art == "mute" else 0.0042
+
+    # Instantaneous pitch ratio curve for accent settle, slide, bend, or pinch vibrato
+    ratio_curve = np.ones(n, dtype=np.float64)
+    has_pitch_mod = False
+
+    if art == "accent":
+        # Heavy pick deflection starts ~18 cents sharp and settles within ~18 ms
+        cents_deflect = (16.0 + 6.0 * vel) * np.exp(-t / 0.012)
+        ratio_curve *= np.power(2.0, cents_deflect / 1200.0)
+        has_pitch_mod = True
+
+    if art == "slide":
+        if slide_to_freq is not None and slide_to_freq > 20.0:
+            target_ratio = float(slide_to_freq) / max(20.0, float(freq))
+        else:
+            target_ratio = 2.0 ** (float(slide_semitones) / 12.0)
+        prog = np.clip((t - float(duration) * 0.14) / max(0.025, float(duration) * 0.68), 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        ratio_curve *= np.power(target_ratio, smooth_p)
+        has_pitch_mod = True
+
+    if abs(bend_semitones) > 1e-4:
+        prog = np.clip((t - float(duration) * 0.10) / max(0.03, float(duration) * 0.45), 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        ratio_curve *= np.power(2.0, (float(bend_semitones) * smooth_p) / 12.0)
+        has_pitch_mod = True
+
+    eff_vib_depth = float(vibrato_depth)
+    if art == "pinch" and eff_vib_depth <= 0.0:
+        eff_vib_depth = 0.42  # Classic wide pinch-harmonic squeal vibrato (semitones)
+    if eff_vib_depth > 1e-4:
+        vib_delay = 0.045 if art == "pinch" else min(0.09, float(duration) * 0.25)
+        vib_onset = np.clip((t - vib_delay) / max(0.03, min(0.10, float(duration) * 0.28)), 0.0, 1.0)
+        vib_st = eff_vib_depth * vib_onset * np.sin(2.0 * np.pi * float(vibrato_hz) * t)
+        ratio_curve *= np.power(2.0, vib_st / 12.0)
+        has_pitch_mod = True
+
+    # Configure waveguide physics per articulation
+    if art == "mute":
+        tau_s = 0.072
+        damping = 0.48
+        brightness = 0.62 + 0.18 * min(1.0, vel)
+    elif art == "accent":
+        tau_s = max(0.65, float(duration) * 1.65)
+        damping = 0.15
+        brightness = 0.96
+    elif art == "pinch":
+        tau_s = max(0.95, float(duration) * 2.2)
+        damping = 0.10
+        brightness = 0.98
+    elif art == "slide":
+        tau_s = max(0.55, float(duration) * 1.4)
+        damping = 0.20
+        brightness = 0.84
+    else:  # "open"
+        tau_s = max(0.85, float(duration) * 1.9)
+        damping = 0.17
+        brightness = 0.88
+
+    if has_pitch_mod:
+        read_pos = np.cumsum(ratio_curve) - ratio_curve[0]
+        synth_n = max(n + 8, int(math.ceil(float(read_pos[-1]))) + 12)
+    else:
+        read_pos = None
+        synth_n = n
+
+    mix = np.zeros(n, dtype=np.float64)
+    num_strings = len(intervals)
+    for idx, (int_ratio, weight) in enumerate(intervals):
+        # Slight natural string detuning (+/- 3.5 cents) prevents sterile phase lock
+        detune = 2.0 ** (float(rng.uniform(-3.5, 3.5)) / 1200.0) if idx > 0 else 1.0
+        str_freq = float(freq) * int_ratio * detune
+        str_pick = float(np.clip(pick_pos_base + 0.02 * idx, 0.08, 0.36))
+
+        if art == "pinch":
+            # Squealing pinch harmonic node lifted into the singing metal squeal register (> 520 Hz)
+            h_mult = max(2.0, float(harmonic_mult))
+            while str_freq * h_mult < 520.0 and h_mult < 12.0:
+                h_mult *= 2.0
+            squeal_hz = str_freq * h_mult
+            squeal = _karplus_strong_string(
+                squeal_hz,
+                synth_n,
+                tau_s=tau_s,
+                damping=0.07,
+                brightness=0.98,
+                pick_pos=0.10,
+                rng=rng,
+                sample_rate=sample_rate,
+            ).astype(np.float64)
+            squeal_oct = _karplus_strong_string(
+                min(float(sample_rate) * 0.20, squeal_hz * 2.0),
+                synth_n,
+                tau_s=tau_s * 0.85,
+                damping=0.09,
+                brightness=0.96,
+                pick_pos=0.12,
+                rng=rng,
+                sample_rate=sample_rate,
+            ).astype(np.float64)
+            under = _karplus_strong_string(
+                str_freq,
+                synth_n,
+                tau_s=0.12,
+                damping=0.44,
+                brightness=0.55,
+                pick_pos=0.20,
+                rng=rng,
+                sample_rate=sample_rate,
+            ).astype(np.float64)
+            # Singing resonant sustain harmonic core for unmistakable metal pinch squeal
+            t_ext = np.arange(synth_n, dtype=np.float64) / float(sample_rate)
+            ring_core = (
+                0.38 * np.sin(2.0 * np.pi * squeal_hz * t_ext)
+                + 0.24 * np.sin(2.0 * np.pi * (squeal_hz * 2.0) * t_ext)
+            ) * np.exp(-t_ext / max(0.35, tau_s * 0.85))
+            raw_str = 0.72 * squeal + 0.34 * squeal_oct + 0.12 * under + ring_core
+        else:
+            raw_str = _karplus_strong_string(
+                str_freq,
+                synth_n,
+                tau_s=tau_s * (1.0 - 0.12 * idx),
+                damping=damping + 0.03 * idx,
+                brightness=brightness,
+                pick_pos=str_pick,
+                rng=rng,
+                sample_rate=sample_rate,
+            ).astype(np.float64)
+
+        if read_pos is not None:
+            pitched = _catmull_rom_resample(raw_str, read_pos).astype(np.float64)
+        else:
+            pitched = raw_str[:n]
+
+        # Authentic down-stroke (low->high) vs up-stroke (high->low) string rake micro-stagger
+        rake_order = idx if is_down else (num_strings - 1 - idx)
+        delay_samp = int(round(rake_order * rake_ms * float(sample_rate)))
+        if 0 < delay_samp < n:
+            mix[delay_samp:] += pitched[: n - delay_samp] * weight
+        else:
+            mix += pitched * weight
+
+    # Crisp plectrum attack transient (sharper on down-pick & accent; thumb-chirp on pinch)
+    pick_noise = rng.standard_normal(n).astype(np.float32)
+    pick_bp = bandpass_filter(
+        pick_noise,
+        1400.0 if is_down else 1850.0,
+        5800.0 if art == "accent" else 4600.0,
+        order=2,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+    pick_tau = 0.0042 if art == "accent" else (0.0028 if art == "mute" else 0.0034)
+    pick_amt = 0.56 if art == "accent" else (0.34 if art == "mute" else 0.28)
+    mix += pick_bp * np.exp(-t / pick_tau) * pick_amt * vel
+
+    if art == "mute":
+        # Woody palm-damped low-mid bridge thump (115-260 Hz) + tight rhythmic gate
+        thump_f = max(90.0, min(210.0, float(freq) * 1.95))
+        thump = np.sin(2.0 * np.pi * thump_f * t) * np.exp(-t / 0.028) * 0.36
+        mute_env = np.exp(-t / max(0.042, min(0.095, float(duration) * 0.55)))
+        mix = mix * (0.32 + 0.68 * mute_env) + thump
+    elif art == "slide":
+        # Subtle wound-string fret slide friction during pitch glide
+        scrape = bandpass_filter(
+            rng.standard_normal(n).astype(np.float32),
+            1200.0,
+            4400.0,
+            order=2,
+            sample_rate=sample_rate,
+        ).astype(np.float64)
+        scrape_env = np.sin(np.pi * np.clip(t / max(0.02, float(duration)), 0.0, 1.0)) * 0.14
+        mix += scrape * scrape_env
+    elif art == "pinch":
+        # Sharp thumb-harmonic chirp at onset
+        chirp_f = float(freq) * max(2.0, float(harmonic_mult)) * 1.02
+        chirp = np.sin(2.0 * np.pi * chirp_f * t) * np.exp(-t / 0.018) * 0.32
+        mix += chirp
+
+    # Bridge humbucker resonant peak (~2.1 kHz), natural pickup inductance rolloff & DC removal
+    sig = highpass_filter(mix.astype(np.float32), 55.0, order=2, sample_rate=sample_rate)
+    sig = lowpass_filter(
+        sig, 6400.0 if art == "pinch" else 4800.0, order=2, sample_rate=sample_rate
+    )
+    hb_bite = biquad_bandpass(sig, center_hz=2100.0, q_factor=1.5, sample_rate=sample_rate)
+    sig = (sig * np.float32(0.86) + hb_bite * np.float32(0.32)).astype(np.float32)
+
+    # Anti-click attack & release shaping
+    att_n = max(2, int(round(0.0008 * float(sample_rate))))
+    rel_s = 0.012 if art == "mute" else min(0.032, float(duration) * 0.22)
+    rel_n = min(n // 2, max(4, int(round(rel_s * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    env[:att_n] = np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    env[-rel_n:] = np.linspace(1.0, 0.0, rel_n, dtype=np.float32)
+
+    out = sig * env * np.float32(vel * pick_gain)
+    peak = float(np.max(np.abs(out)))
+    if peak > 1e-7:
+        target = min(0.95, 0.68 * vel * pick_gain)
+        out = (out * np.float32(target / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def _tube_triode_stage(audio: np.ndarray, drive: float, bias: float) -> np.ndarray:
+    """Asymmetric 12AX7 triode waveshaper generating rich even and odd tube harmonics."""
+    x = np.asarray(audio, dtype=np.float64)
+    driven = x * float(drive) + float(bias)
+    pos = np.tanh(driven * 1.15)
+    neg = np.tanh(driven * 0.86)
+    shaped = np.where(driven >= 0.0, pos, neg)
+    zero_val = math.tanh(float(bias) * 1.15) if bias >= 0.0 else math.tanh(float(bias) * 0.86)
+    return (shaped - zero_val).astype(np.float32)
+
+
+def amp_cab_sim(  # pylint: disable=too-many-arguments,too-many-locals
+    audio: np.ndarray,
+    gain: float = 6.0,
+    *,
+    tight_hz: float = 140.0,
+    sag: float = 0.35,
+    presence: float = 0.55,
+    mid_scoop: float = 0.25,
+    cab_hpf_hz: float = 75.0,
+    cab_lpf_hz: float = 5800.0,
+    output_gain: float = 0.85,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Multi-stage asymmetric tube amp, power-amp sag & resonant 4x12 cabinet simulator."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.shape[0] == 0:
+        return arr.copy()
+    if float(np.max(np.abs(arr))) < 1e-7:
+        return np.zeros_like(arr, dtype=np.float32)
+
+    g = float(np.clip(gain, 0.8, 18.0))
+    tight = float(np.clip(tight_hz, 50.0, 380.0))
+
+    # 1) Pre-preamp overdrive tightening (Tube Screamer style HPF + upper-mid push)
+    pre = highpass_filter(arr, tight, order=2, sample_rate=sample_rate)
+    mid_push = biquad_bandpass(pre, center_hz=1250.0, q_factor=1.1, sample_rate=sample_rate)
+    pre = (pre * np.float32(0.82) + mid_push * np.float32(0.35)).astype(np.float32)
+
+    # 2) Cascaded 3-stage asymmetric 12AX7 tube preamp with inter-stage HPF tightening
+    st1 = _tube_triode_stage(pre, drive=g * 0.58, bias=0.14)
+    st1 = highpass_filter(st1, max(75.0, tight * 0.85), order=2, sample_rate=sample_rate)
+    st1 = lowpass_filter(st1, 8600.0, order=1, sample_rate=sample_rate)
+
+    st2 = _tube_triode_stage(st1, drive=g * 0.74, bias=-0.18)
+    st2 = highpass_filter(st2, max(65.0, tight * 0.72), order=2, sample_rate=sample_rate)
+    st2 = lowpass_filter(st2, 7400.0, order=1, sample_rate=sample_rate)
+
+    st3 = _tube_triode_stage(st2, drive=g * 0.62, bias=0.12)
+    st3 = highpass_filter(st3, 48.0, order=2, sample_rate=sample_rate)
+
+    # 3) Power-amp dynamic sag compression (rectified supply voltage droop + EL34 warmth)
+    sag_amt = float(np.clip(sag, 0.0, 1.0))
+    if sag_amt > 1e-4:
+        rect = (
+            np.max(np.abs(st3), axis=1).astype(np.float64)
+            if st3.ndim == 2
+            else np.abs(st3).astype(np.float64)
+        )
+        e_att = _one_pole_envelope(rect, 0.012, sample_rate=sample_rate)
+        e_rel = _one_pole_envelope(rect, 0.095, sample_rate=sample_rate)
+        env = np.maximum(e_att, e_rel * 0.92)
+        sag_gain = (1.0 / (1.0 + sag_amt * 1.95 * env)).astype(np.float32)
+        pwr = st3 * (sag_gain[:, np.newaxis] if st3.ndim == 2 else sag_gain)
+    else:
+        pwr = st3
+    pwr = soft_clip(pwr * np.float32(1.22), drive=1.55)
+
+    # 4) Tone stack (mid scoop around 520 Hz + 2.4 kHz presence bite)
+    scoop = float(np.clip(mid_scoop, 0.0, 0.85))
+    pres = float(np.clip(presence, 0.0, 1.2))
+    mid_band = biquad_bandpass(pwr, center_hz=520.0, q_factor=1.15, sample_rate=sample_rate)
+    pres_band = biquad_bandpass(pwr, center_hz=2400.0, q_factor=1.45, sample_rate=sample_rate)
+    toned = (
+        pwr
+        - mid_band * np.float32(scoop * 0.42)
+        + pres_band * np.float32(pres * 0.48)
+    ).astype(np.float32)
+
+    # 5) Resonant 4x12 closed-back speaker cabinet filter
+    #    ~75 Hz HPF -> woody 125 Hz cab body -> 2.4 kHz bite -> steep 5.8 kHz cone rolloff
+    cab = highpass_filter(toned, float(np.clip(cab_hpf_hz, 40.0, 140.0)), order=3, sample_rate=sample_rate)
+    cab_body = biquad_bandpass(cab, center_hz=125.0, q_factor=2.1, sample_rate=sample_rate)
+    cab_bite = biquad_bandpass(cab, center_hz=2400.0, q_factor=1.9, sample_rate=sample_rate)
+    cab = (
+        cab * np.float32(0.84)
+        + cab_body * np.float32(0.36)
+        + cab_bite * np.float32(0.24)
+    ).astype(np.float32)
+    cab = lowpass_filter(cab, float(np.clip(cab_lpf_hz, 2400.0, 9500.0)), order=4, sample_rate=sample_rate)
+
+    # Controlled output level with safe peak ceiling
+    peak = float(np.max(np.abs(cab)))
+    out = cab
+    if peak > 1e-6:
+        scale = min(1.35, float(output_gain) / peak) if peak > float(output_gain) else float(output_gain) / max(peak, 0.55)
+        out = (cab * np.float32(scale)).astype(np.float32)
+    return soft_clip(out, drive=1.08).astype(np.float32)
+
+
+def _align_stereo_stem(audio: Optional[np.ndarray], target_len: int) -> np.ndarray:
+    """Align an optional mono or stereo array to (target_len, 2) float32."""
+    out = make_stereo_buffer(target_len)
+    if audio is None or audio.size == 0 or target_len == 0:
+        return out
+    st = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+    n_copy = min(target_len, st.shape[0])
+    if n_copy > 0:
+        out[:n_copy] = st[:n_copy]
+    return out
+
+
+def acoustic_drum_kit_mix(  # pylint: disable=too-many-arguments,too-many-locals
+    kick: np.ndarray,
+    snare: np.ndarray,
+    toms: Optional[np.ndarray] = None,
+    cymbals: Optional[np.ndarray] = None,
+    *,
+    overhead_mix: float = 0.32,
+    room_mix: float = 0.22,
+    snare_bleed: float = 0.14,
+    room_size_ms: float = 18.0,
+    seed: int = 4201,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Blend close-mic drums with phase-coherent stereo overheads, room & snare-wire bleed."""
+    lengths = [arr.shape[0] for arr in (kick, snare, toms, cymbals) if arr is not None]
+    n = max(lengths) if lengths else 0
+    if n == 0:
+        return make_stereo_buffer(0)
+
+    k_st = _align_stereo_stem(kick, n)
+    s_st = _align_stereo_stem(snare, n)
+    t_st = _align_stereo_stem(toms, n)
+    c_st = _align_stereo_stem(cymbals, n)
+
+    # 1) Close-mic sum
+    close = (k_st + s_st + t_st + c_st).astype(np.float32)
+
+    # 2) Phase-coherent stereo overhead pair (~4 ms transit delay, 220 Hz HPF)
+    oh_w = float(np.clip(overhead_mix, 0.0, 1.0))
+    if oh_w > 1e-4:
+        oh_src = (
+            k_st * np.float32(0.28)
+            + s_st * np.float32(0.82)
+            + t_st * np.float32(0.74)
+            + c_st * np.float32(1.00)
+        )
+        oh_hp = highpass_filter(oh_src, 220.0, order=2, sample_rate=sample_rate)
+        d_l = max(1, int(round(0.0038 * float(sample_rate))))
+        d_r = max(1, int(round(0.0043 * float(sample_rate))))
+        oh_bus = make_stereo_buffer(n)
+        if d_l < n:
+            oh_bus[d_l:, 0] = (
+                oh_hp[: n - d_l, 0] * np.float32(0.84) + oh_hp[: n - d_l, 1] * np.float32(0.16)
+            )
+        if d_r < n:
+            oh_bus[d_r:, 1] = (
+                oh_hp[: n - d_r, 1] * np.float32(0.84) + oh_hp[: n - d_r, 0] * np.float32(0.16)
+            )
+    else:
+        oh_bus = make_stereo_buffer(n)
+
+    # 3) Live tracking-room early reflections + short tight room body
+    rm_w = float(np.clip(room_mix, 0.0, 1.0))
+    if rm_w > 1e-4:
+        room_src = (
+            k_st * np.float32(0.55)
+            + s_st * np.float32(1.00)
+            + t_st * np.float32(0.86)
+            + c_st * np.float32(0.62)
+        )
+        room_bp = highpass_filter(room_src, 150.0, order=2, sample_rate=sample_rate)
+        room_bp = lowpass_filter(room_bp, 6200.0, order=2, sample_rate=sample_rate)
+        size_scale = float(np.clip(room_size_ms, 6.0, 50.0)) / 18.0
+
+        early = make_stereo_buffer(n)
+        l_taps = ((9.5, 0.34, 0), (17.3, -0.26, 1), (27.1, 0.20, 0), (38.4, -0.15, 1))
+        r_taps = ((11.2, 0.34, 1), (19.7, -0.26, 0), (30.5, 0.20, 1), (42.1, -0.15, 0))
+        for d_ms, g_tap, src_ch in l_taps:
+            d_s = int(round((d_ms * size_scale) * 0.001 * float(sample_rate)))
+            if 0 < d_s < n:
+                early[d_s:, 0] += room_bp[: n - d_s, src_ch] * np.float32(g_tap)
+        for d_ms, g_tap, src_ch in r_taps:
+            d_s = int(round((d_ms * size_scale) * 0.001 * float(sample_rate)))
+            if 0 < d_s < n:
+                early[d_s:, 1] += room_bp[: n - d_s, src_ch] * np.float32(g_tap)
+
+        # Short damped Schroeder room ambience folded smoothly behind early reflections
+        tail_l = _schroeder_reverb_channel(
+            room_bp[:, 0],
+            comb_delays_ms=(19.3 * size_scale, 23.7 * size_scale, 29.1 * size_scale),
+            allpass_delays_ms=(4.1, 1.9),
+            feedback=0.52,
+            damp=0.58,
+            sample_rate=sample_rate,
+        )
+        tail_r = _schroeder_reverb_channel(
+            room_bp[:, 1],
+            comb_delays_ms=(20.7 * size_scale, 25.3 * size_scale, 31.1 * size_scale),
+            allpass_delays_ms=(4.5, 2.1),
+            feedback=0.52,
+            damp=0.58,
+            sample_rate=sample_rate,
+        )
+        room_bus = (
+            early * np.float32(0.72)
+            + np.column_stack((tail_l, tail_r)).astype(np.float32) * np.float32(0.28)
+        )
+    else:
+        room_bus = make_stereo_buffer(n)
+
+    # 4) Sympathetic snare-wire buzz triggered by heavy kick & tom low-end impacts
+    bleed_w = float(np.clip(snare_bleed, 0.0, 0.85))
+    if bleed_w > 1e-4:
+        impact_mono = (
+            0.5 * (k_st[:, 0] + k_st[:, 1]) + 0.45 * (t_st[:, 0] + t_st[:, 1])
+        ).astype(np.float32)
+        impact_low = lowpass_filter(impact_mono, 260.0, order=2, sample_rate=sample_rate)
+        rect_imp = np.abs(impact_low).astype(np.float64)
+        e_fast = _one_pole_envelope(rect_imp, 0.004, sample_rate=sample_rate)
+        e_decay = _one_pole_envelope(rect_imp, 0.048, sample_rate=sample_rate)
+        imp_env = np.maximum(e_fast, e_decay * 0.92)
+        # Soft gate so only genuine heavy impacts rattle the bottom snare wires
+        gate = np.clip((imp_env - 0.03) * 2.4, 0.0, 1.0).astype(np.float32)
+
+        rng = np.random.default_rng(int(seed))
+        wire_l = bandpass_filter(
+            rng.standard_normal(n).astype(np.float32), 1450.0, 6200.0, order=2, sample_rate=sample_rate
+        )
+        wire_r = bandpass_filter(
+            rng.standard_normal(n).astype(np.float32), 1450.0, 6200.0, order=2, sample_rate=sample_rate
+        )
+        t_arr = np.arange(n, dtype=np.float64) / float(sample_rate)
+        shell_hum = (np.sin(2.0 * np.pi * 212.0 * t_arr) * 0.16).astype(np.float32)
+
+        bleed_bus = make_stereo_buffer(n)
+        bleed_bus[:, 0] = (wire_l * np.float32(0.84) + wire_r * np.float32(0.16) + shell_hum) * gate
+        bleed_bus[:, 1] = (wire_r * np.float32(0.84) + wire_l * np.float32(0.16) + shell_hum) * gate
+    else:
+        bleed_bus = make_stereo_buffer(n)
+
+    mixed = (
+        close
+        + oh_bus * np.float32(oh_w)
+        + room_bus * np.float32(rm_w)
+        + bleed_bus * np.float32(bleed_w)
+    ).astype(np.float32)
+
+    out_peak = float(np.max(np.abs(mixed)))
+    if out_peak > 0.985:
+        mixed = (soft_clip(mixed, drive=1.12) * np.float32(0.96 / max(0.96, out_peak))).astype(
+            np.float32
+        )
+    return mixed.astype(np.float32)

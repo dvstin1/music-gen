@@ -45,6 +45,9 @@ from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
 from tracks.hearthvale_village import config as hv_village_cfg  # noqa: E402
 from tracks.hearthvale_village import patterns as hv_village_patterns  # noqa: E402
 from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
+from tracks.iron_furnace import config as iron_cfg  # noqa: E402
+from tracks.iron_furnace import patterns as iron_patterns  # noqa: E402
+from tracks.iron_furnace import song as iron_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -96,6 +99,7 @@ def test_registry_and_cli_defaults():
         "abyssal_pulse",
         "hearthvale_village",
         "hearthvale_ashes",
+        "iron_furnace",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -113,6 +117,7 @@ def test_registry_and_cli_defaults():
     assert get_track("abyssal_pulse").name == "abyssal_pulse"
     assert get_track("hearthvale_village").name == "hearthvale_village"
     assert get_track("hearthvale_ashes").name == "hearthvale_ashes"
+    assert get_track("iron_furnace").name == "iron_furnace"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -2350,3 +2355,249 @@ def test_hearthvale_companion_tracks_timing_harmony_and_motif_link():
 
     # Sanity-check sr reference
     assert sr == 44100
+
+
+def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
+    sr = config.SAMPLE_RATE
+    c2_hz = config.note_to_freq("C2")
+
+    # 1) Keyswitch-Driven Physical Guitar (`synth_metal_guitar` + `ArticulationVoice`)
+    g_mute = synth.synth_metal_guitar(c2_hz, duration=0.35, articulation="mute", pick_direction="down", seed=101)
+    g_open = synth.synth_metal_guitar(c2_hz, duration=0.35, articulation="open", pick_direction="down", seed=101)
+    g_open_up = synth.synth_metal_guitar(c2_hz, duration=0.35, articulation="open", pick_direction="up", seed=101)
+    g_acc = synth.synth_metal_guitar(c2_hz, duration=0.35, articulation="accent", pick_direction="down", seed=101)
+    g_pinch = synth.synth_metal_guitar(c2_hz, duration=0.35, articulation="pinch", seed=101)
+    g_slide = synth.synth_metal_guitar(
+        c2_hz, duration=0.35, articulation="slide", slide_to_freq=config.note_to_freq("G2"), seed=101
+    )
+    for arr in (g_mute, g_open, g_open_up, g_acc, g_pinch, g_slide):
+        assert arr.dtype == np.float32 and arr.ndim == 1
+        assert np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.15
+
+    # Palm-muted chug decays significantly faster than open ringing power chord
+    tail_idx = int(0.18 * sr)
+    rms_mute_tail = float(np.sqrt(np.mean(g_mute[tail_idx:] ** 2)))
+    rms_open_tail = float(np.sqrt(np.mean(g_open[tail_idx:] ** 2)))
+    assert rms_mute_tail < rms_open_tail * 0.55
+
+    # Down-pick vs up-pick produces distinct micro-timbre
+    assert float(np.max(np.abs(g_open - g_open_up))) > 0.05
+
+    # Pinch harmonic shifts spectral centroid markedly upward vs open chord
+    f_g = np.fft.rfftfreq(g_open.size, d=1.0 / sr)
+    p_open = np.abs(np.fft.rfft(g_open)) ** 2
+    p_pinch = np.abs(np.fft.rfft(g_pinch)) ** 2
+    cent_open = float(np.sum(f_g * p_open) / max(1e-9, float(np.sum(p_open))))
+    cent_pinch = float(np.sum(f_g * p_pinch) / max(1e-9, float(np.sum(p_pinch))))
+    assert cent_pinch > cent_open * 1.15
+
+    # ArticulationVoice: alternating down/up, forced down on accent, and deterministic reset
+    av = groovebox.ArticulationVoice(synth.synth_metal_guitar, seed=4242)
+    h_a = av(("C2", "mute"), 0.18, 0.95)
+    h_b = av(("C2", "mute"), 0.18, 0.95)
+    h_c = av(("Db2", "accent"), 0.22, 1.05)
+    h_d = av({"note": "G2", "articulation": "pinch", "harmonic_mult": 3.0}, 0.28, 1.0)
+    assert av.stroke_history == [
+        ("mute", "down"),
+        ("mute", "up"),
+        ("accent", "down"),
+        ("pinch", "up"),
+    ]
+    for h in (h_a, h_b, h_c, h_d):
+        assert h.dtype == np.float32 and np.isfinite(h).all()
+    av.reset()
+    assert np.array_equal(av(("C2", "mute"), 0.18, 0.95), h_a)
+
+    # 2) Multi-Stage Tube Amp & 4x12 Cabinet Simulator (`amp_cab_sim`)
+    amped = synth.amp_cab_sim(g_open, gain=6.8, cab_hpf_hz=75.0, cab_lpf_hz=5800.0)
+    assert amped.shape == g_open.shape and amped.dtype == np.float32 and np.isfinite(amped).all()
+    assert float(np.max(np.abs(amped))) <= 1.0
+    # 4x12 cabinet steep cone rolloff (> 7 kHz strongly attenuated vs 200-3500 Hz midrange)
+    f_amp = np.fft.rfftfreq(amped.size, d=1.0 / sr)
+    p_amp = np.abs(np.fft.rfft(amped)) ** 2
+    mid_e = float(np.mean(p_amp[(f_amp >= 200.0) & (f_amp <= 3500.0)]))
+    fizz_e = float(np.mean(p_amp[f_amp >= 7500.0]))
+    sub_e = float(np.mean(p_amp[f_amp <= 45.0]))
+    assert fizz_e < mid_e * 0.02
+    assert sub_e < mid_e * 0.05
+
+    # Verify NumPy fallback (scipy_signal=None) for amp_cab_sim & acoustic_drum_kit_mix
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    amped_np = synth.amp_cab_sim(g_open, gain=6.2)
+    monkeypatch.undo()
+    assert amped_np.shape == g_open.shape and np.isfinite(amped_np).all()
+
+    # 3) Alternating-Foot Double-Bass Pedal Engine (`DoubleKickEngine`)
+    kick_src = iron_patterns.synth_metal_kick(duration=0.22, seed=8101)
+    dk = groovebox.DoubleKickEngine(
+        kick_src,
+        left_vel_ratio=0.90,
+        left_pitch_cents=-16.0,
+        stamina_drift_ms=2.5,
+        seed=6161,
+    )
+    # 16 rapid 16th-note kicks at 172 BPM (~87 ms spacing -> well below 135 ms rapid threshold)
+    step16 = iron_cfg.SAMPLES_PER_BAR // 16
+    rapid_triggers = [i * step16 for i in range(16)]
+    dk_buf = dk.render_hits(rapid_triggers, iron_cfg.SAMPLES_PER_BAR)
+    assert dk_buf.shape == (iron_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(dk_buf).all()
+    assert len(dk.last_hits) == 16
+    assert [h.foot for h in dk.last_hits] == ["R", "L"] * 8
+    # Right foot hits stronger than left foot hits on average, and stamina fatigue grows across burst
+    r_vels = [h.velocity for h in dk.last_hits if h.foot == "R"]
+    l_vels = [h.velocity for h in dk.last_hits if h.foot == "L"]
+    assert float(np.mean(r_vels)) > float(np.mean(l_vels)) * 1.05
+    assert dk.last_hits[-1].fatigue > dk.last_hits[1].fatigue > 0.0
+    # Self-ducking prevents runaway low-end pileup compared to naive overlapping kick sum
+    naive = synth.make_stereo_buffer(iron_cfg.SAMPLES_PER_BAR)
+    for pos in rapid_triggers:
+        synth.mix_into(naive, kick_src, pos, gain=1.0)
+    naive_lo, _, _ = synth.multiband_split(naive, low_hz=140.0, high_hz=2400.0)
+    dk_lo, _, _ = synth.multiband_split(dk_buf, low_hz=140.0, high_hz=2400.0)
+    assert float(np.max(np.abs(dk_lo))) < float(np.max(np.abs(naive_lo)))
+
+    # 4) Acoustic Drum Room & Sympathetic Snare Bleed (`acoustic_drum_kit_mix`)
+    n_kit = sr // 2
+    k_only = synth.make_stereo_buffer(n_kit)
+    s_silent = synth.make_stereo_buffer(n_kit)
+    synth.mix_into(k_only, kick_src, 0, gain=1.0)
+    kit_no_bleed = synth.acoustic_drum_kit_mix(
+        k_only, s_silent, overhead_mix=0.0, room_mix=0.0, snare_bleed=0.0, seed=4201
+    )
+    kit_with_bleed = synth.acoustic_drum_kit_mix(
+        k_only, s_silent, overhead_mix=0.0, room_mix=0.0, snare_bleed=0.25, seed=4201
+    )
+    kit_full_room = synth.acoustic_drum_kit_mix(
+        k_only, s_silent, overhead_mix=0.32, room_mix=0.28, snare_bleed=0.18, seed=4201
+    )
+    for arr in (kit_no_bleed, kit_with_bleed, kit_full_room):
+        assert arr.shape == (n_kit, 2) and arr.dtype == np.float32 and np.isfinite(arr).all()
+    # Sympathetic snare wires inject measurable 1.5-6 kHz energy when heavy kick hits
+    diff_bleed = kit_with_bleed[:, 0] - kit_no_bleed[:, 0]
+    f_b = np.fft.rfftfreq(diff_bleed.size, d=1.0 / sr)
+    p_b = np.abs(np.fft.rfft(diff_bleed)) ** 2
+    assert float(np.sum(p_b[(f_b >= 1500.0) & (f_b <= 6000.0)])) > 0.5
+    # Room reflections add natural tail energy past 20 ms
+    assert float(np.sqrt(np.mean(kit_full_room[int(0.03 * sr) : int(0.15 * sr)] ** 2))) > float(
+        np.sqrt(np.mean(kit_no_bleed[int(0.03 * sr) : int(0.15 * sr)] ** 2))
+    )
+
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    kit_np = synth.acoustic_drum_kit_mix(k_only, s_silent, overhead_mix=0.25, room_mix=0.20, snare_bleed=0.15)
+    monkeypatch.undo()
+    assert kit_np.shape == (n_kit, 2) and np.isfinite(kit_np).all()
+
+    # 5) Odd-Meter & Half-Time Riff Sequencer (`OddMeterSequencer`)
+    om_seq = groovebox.OddMeterSequencer(
+        iron_cfg.SAMPLES_PER_BEAT,
+        meter_cycle=((4, 4), (4, 4), (4, 4), (7, 8)),
+    )
+    assert om_seq.cycle_steps == 62  # 16 + 16 + 16 + 14
+    assert [b.steps for b in om_seq.cycle_bars] == [16, 16, 16, 14]
+    expected_7_8_samples = (iron_cfg.SAMPLES_PER_BEAT * 4 * 7) // 8
+    assert (om_seq.cycle_bars[3].end_sample - om_seq.cycle_bars[3].start_sample) == expected_7_8_samples
+    assert om_seq.cycle_samples == 3 * iron_cfg.SAMPLES_PER_BAR + expected_7_8_samples
+
+    # Guitar-to-kick rhythmic lock matches riff trigger sample offsets 1:1
+    locked_trig, locked_vel = om_seq.lock_kick_to_riff(iron_patterns.THRASH_ASSAULT_RIFF, cycles=1)
+    assert len(locked_trig) == len(locked_vel) >= 40
+    assert locked_trig[0] == 0
+    assert om_seq.step_to_sample(60) in locked_trig
+
+    # Instant half-time switching doubles step timing and shifts snare backbeat to Beat 3
+    ht_seq = groovebox.OddMeterSequencer(iron_cfg.SAMPLES_PER_BEAT, meter_cycle=((4, 4),), half_time=False)
+    normal_snare = ht_seq.half_time_backbeat_samples(cycles=1, half_time=False)
+    ht_snare = ht_seq.half_time_backbeat_samples(cycles=1, half_time=True)
+    assert len(normal_snare) == 2
+    assert ht_snare == [iron_cfg.SAMPLES_PER_BAR // 2]
+    assert ht_seq.step_to_sample(4, half_time=True) == ht_seq.step_to_sample(8, half_time=False)
+
+    # 6) Iron Furnace (172 BPM, 152 bars, Drop C / C Phrygian Dominant Thrash/Groove Metal)
+    assert iron_cfg.TRACK_ID == "iron_furnace"
+    assert iron_cfg.BPM == 172
+    assert iron_cfg.TOTAL_BARS == 152
+    assert iron_cfg.ROOT_NOTE == "C"
+    assert iron_cfg.SCALE == "phrygian_dominant"
+    assert iron_cfg.SAMPLES_PER_BEAT == 15383
+    assert iron_cfg.SAMPLES_PER_BAR == 61532
+    assert iron_cfg.TOTAL_SAMPLES == 61532 * 152 == 9_352_864
+    assert math.isclose(iron_cfg.TOTAL_DURATION_SECONDS, 212.0831, abs_tol=1e-3)
+
+    # 6 distinct colors in player.TRACK_COLORS & automatic visualizer_default fallback
+    assert len(iron_cfg.TRACK_NAMES) == 6
+    iron_colors = [player.TRACK_COLORS[name] for name in iron_cfg.TRACK_NAMES]
+    assert len(set(iron_colors)) == 6
+    assert cli_main.resolve_visualizer_module("iron_furnace") == "visualizer_default"
+
+    # Double-tracked L/R rhythm guitars are independently rendered and hard-panned L (-0.88) / R (+0.88)
+    g_l = iron_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120)
+    g_r = iron_patterns.guitar_thrash_oddmeter_4bars(side="right", seed=5223)
+    assert g_l.shape == g_r.shape == (4 * iron_cfg.SAMPLES_PER_BAR, 2)
+    assert float(np.sqrt(np.mean(g_l[:, 0] ** 2))) > float(np.sqrt(np.mean(g_l[:, 1] ** 2))) * 4.0
+    assert float(np.sqrt(np.mean(g_r[:, 1] ** 2))) > float(np.sqrt(np.mean(g_r[:, 0] ** 2))) * 4.0
+    assert float(np.max(np.abs(g_l[:, 0] - g_r[:, 1]))) > 0.10
+
+    # Picked bass guitar enforces pure mono below 115 Hz
+    b_thrash = iron_patterns.bass_thrash_oddmeter_4bars(seed=8320)
+    assert b_thrash.shape == (4 * iron_cfg.SAMPLES_PER_BAR, 2)
+    b_lo, _, _ = synth.multiband_split(b_thrash, low_hz=115.0, high_hz=2200.0)
+    assert float(np.sqrt(np.mean((b_lo[:, 0] - b_lo[:, 1]) ** 2))) < 1e-4
+
+    # Verify core pattern generators return finite, sample-accurate stereo float32 clips
+    for clip, bars in (
+        (iron_patterns.drums_thrash_oddmeter_4bars(intense=False), 4),
+        (iron_patterns.drums_chorus_drive_4bars(climax=True), 4),
+        (iron_patterns.drums_breakdown_halftime_4bars(heavy_china=True), 4),
+        (iron_patterns.guitar_breakdown_halftime_4bars(side="left"), 4),
+        (iron_patterns.bass_breakdown_halftime_4bars(), 4),
+        (iron_patterns.lead_chorus_harmony_4bars(octave_climax=False), 4),
+        (iron_patterns.rage_pick_scrape_1bar(), 1),
+        (iron_patterns.rage_power_roar_4bars(), 4),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (bars * iron_cfg.SAMPLES_PER_BAR, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    # Arrangement map, 6 metal sections, Bar 1-8 lone guitar intro -> Bar 9 slam & telemetry
+    imap = iron_song.build_arrangement_map()
+    assert imap["track_name"] == "iron_furnace"
+    assert imap["audio_file"] == "master.ogg"
+    assert imap["bpm"] == 172
+    assert imap["total_bars"] == 152
+    assert imap["duration_formatted"] == "03:32"
+    assert len(imap["bars"]) == 152
+    assert [sec["name"] for sec in imap["sections"]] == [
+        "Cold Steel Intro",
+        "Thrash Assault (Verse & Riff I)",
+        "Iron Chorus",
+        "Guitar Solo & Shred Bridge",
+        "Crushing Half-Time Breakdown",
+        "Final Blitz & Feedback Outro",
+    ]
+    assert set(iron_song.ARRANGEMENT_GRID) == set(iron_cfg.TRACK_NAMES)
+    # Bars 1-8: lone guitar_left + rage_ambience; drums, bass & guitar_right slam in at Bar 9
+    for b_num in range(1, 9):
+        tr = imap["bars"][b_num - 1]["tracks"]
+        assert tr["guitar_left"]["active"] is True
+        assert tr["guitar_right"]["active"] is False
+        assert tr["drums_metal"]["active"] is False
+        assert tr["bass_guitar"]["active"] is False
+    bar9 = imap["bars"][8]["tracks"]
+    assert bar9["guitar_right"]["active"] is True
+    assert bar9["drums_metal"]["active"] is True
+    assert bar9["bass_guitar"]["active"] is True
+    # Lead guitar active in Iron Chorus, Shred Solo & Final Blitz
+    assert imap["bars"][48]["tracks"]["lead_guitar"]["active"] is True
+    assert imap["bars"][72]["tracks"]["lead_guitar"]["active"] is True
+    assert imap["bars"][128]["tracks"]["lead_guitar"]["active"] is True
+    assert {ev.kind for ev in player.extract_timeline_events(imap)} == {
+        "automation",
+        "cutout",
+        "turnaround",
+    }
+
+    parsed_iron = cli_main.parse_args(["--track", "iron_furnace", "--render", "--stems"])
+    assert parsed_iron.track == "iron_furnace"
+    assert parsed_iron.render is True
+    assert parsed_iron.stems is True

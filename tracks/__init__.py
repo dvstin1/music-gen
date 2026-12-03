@@ -193,6 +193,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "hearthvale_ashes" / "song.py",
         ),
     ),
+    "iron_furnace": TrackSpec(
+        name="iron_furnace",
+        title="Iron Furnace (172 BPM Drop-C Thrash / Groove Metal)",
+        module_path="tracks.iron_furnace.song",
+        source_files=(
+            _TRACKS_DIR / "iron_furnace" / "config.py",
+            _TRACKS_DIR / "iron_furnace" / "patterns.py",
+            _TRACKS_DIR / "iron_furnace" / "song.py",
+        ),
+    ),
 }
 
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
 """Hardware-style groovebox engine: probability/ratchets, swing, Perform FX, scenes & harmony."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -9,8 +10,10 @@ from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
-from config import SAMPLE_RATE, note_to_midi
+from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
+    acoustic_drum_kit_mix,
+    amp_cab_sim,
     drive_ramp,
     effect_beat_repeat,
     effect_reverse_swell,
@@ -27,6 +30,7 @@ from synth import (
     soft_clip,
     stereo_reverb_swell,
     stereo_width_sculpt,
+    synth_metal_guitar,
     transient_shaper,
 )
 
@@ -1580,16 +1584,686 @@ class CallResponseSequencer:  # pylint: disable=too-many-instance-attributes
         return stem_a, stem_b, combined
 
 
+# ---------------------------------------------------------------------------
+# 13. Keyswitch-Driven Articulation Voice (`ArticulationVoice`)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_pitch_hz(note_or_freq: Any) -> float:
+    """Resolve a note string ('C2'), MIDI int (36), or Hz float into frequency in Hz."""
+    if isinstance(note_or_freq, str):
+        return note_to_freq(note_or_freq)
+    if isinstance(note_or_freq, (int, np.integer)):
+        val = int(note_or_freq)
+        if 0 <= val <= 127:
+            return midi_to_freq(val)
+        return float(val)
+    if isinstance(note_or_freq, (float, np.floating)):
+        return float(note_or_freq)
+    raise TypeError(f"Expected note name, MIDI int, or Hz float; got {type(note_or_freq).__name__}")
+
+
+class ArticulationVoice:  # pylint: disable=too-many-instance-attributes
+    """Keyswitch-driven guitar voice with per-step articulations & alternating pick tracking.
+
+    Wraps :func:`synth.synth_metal_guitar` (or a custom articulation-aware synth callable) so
+    patterns can trigger ``"mute"``, ``"open"``, ``"accent"``, ``"pinch"``, and ``"slide"``
+    per step with deterministic alternating down-pick / up-pick micro-timbre variation.
+    """
+
+    VALID_ARTICULATIONS: tuple[str, ...] = ("mute", "open", "accent", "pinch", "slide")
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        voice_fn: Callable[..., np.ndarray] = synth_metal_guitar,
+        *,
+        default_articulation: str = "open",
+        chord_mode: str = "power",
+        alternate_picking: bool = True,
+        force_down_on_accent: bool = True,
+        tuning_cents: float = 0.0,
+        micro_detune_cents: float = 2.0,
+        seed: int = 4101,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        if default_articulation not in self.VALID_ARTICULATIONS:
+            raise ValueError(
+                f"Invalid default_articulation {default_articulation!r}; "
+                f"expected one of {self.VALID_ARTICULATIONS}"
+            )
+        self.voice_fn = voice_fn
+        self.default_articulation = default_articulation
+        self.chord_mode = chord_mode
+        self.alternate_picking = bool(alternate_picking)
+        self.force_down_on_accent = bool(force_down_on_accent)
+        self.tuning_cents = float(tuning_cents)
+        self.micro_detune_cents = float(np.clip(micro_detune_cents, 0.0, 15.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+        self._stroke_index: int = 0
+        self._rng = np.random.default_rng(self.seed)
+        self.stroke_history: list[tuple[str, str]] = []
+
+    def reset(self) -> None:
+        """Reset pick-stroke counter, RNG state, and history for deterministic replay."""
+        self._stroke_index = 0
+        self._rng = np.random.default_rng(self.seed)
+        self.stroke_history.clear()
+
+    def _next_pick_direction(self, articulation: str, explicit: Optional[str] = None) -> str:
+        if explicit is not None:
+            direction = explicit.strip().lower()
+        elif self.force_down_on_accent and articulation == "accent":
+            direction = "down"
+        elif self.alternate_picking:
+            direction = "down" if (self._stroke_index % 2 == 0) else "up"
+        else:
+            direction = "down"
+        self._stroke_index += 1
+        return direction
+
+    def play(  # pylint: disable=too-many-arguments
+        self,
+        note_or_freq: Any,
+        duration_s: float = 0.28,
+        articulation: Optional[str] = None,
+        *,
+        velocity: float = 1.0,
+        pick_direction: Optional[str] = None,
+        chord_mode: Optional[str] = None,
+        slide_to: Any = None,
+        slide_semitones: float = -2.0,
+        bend_semitones: float = 0.0,
+        vibrato_hz: float = 5.8,
+        vibrato_depth: float = 0.0,
+        harmonic_mult: float = 3.0,
+    ) -> np.ndarray:
+        """Render a single keyswitched metal guitar note with deterministic pick variation."""
+        art = (articulation or self.default_articulation).strip().lower()
+        if art not in self.VALID_ARTICULATIONS:
+            raise ValueError(
+                f"Unknown articulation {art!r}; expected one of {self.VALID_ARTICULATIONS}"
+            )
+
+        direction = self._next_pick_direction(art, explicit=pick_direction)
+        base_hz = _resolve_pitch_hz(note_or_freq)
+        jitter_c = (
+            float(self._rng.uniform(-self.micro_detune_cents, self.micro_detune_cents))
+            if self.micro_detune_cents > 0.0
+            else 0.0
+        )
+        tuned_hz = base_hz * (2.0 ** ((self.tuning_cents + jitter_c) / 1200.0))
+
+        slide_hz: Optional[float] = None
+        if slide_to is not None:
+            slide_hz = _resolve_pitch_hz(slide_to) * (2.0 ** (self.tuning_cents / 1200.0))
+
+        hit_seed = int(self._rng.integers(1, 2_000_000_000))
+        self.stroke_history.append((art, direction))
+
+        return np.asarray(
+            self.voice_fn(
+                tuned_hz,
+                duration=max(0.018, float(duration_s)),
+                articulation=art,
+                pick_direction=direction,
+                velocity=float(velocity),
+                chord_mode=chord_mode or self.chord_mode,
+                slide_to_freq=slide_hz,
+                slide_semitones=slide_semitones,
+                bend_semitones=bend_semitones,
+                vibrato_hz=vibrato_hz,
+                vibrato_depth=vibrato_depth,
+                harmonic_mult=harmonic_mult,
+                seed=hit_seed,
+                sample_rate=self.sample_rate,
+            ),
+            dtype=np.float32,
+        )
+
+    def __call__(
+        self,
+        payload: Any,
+        duration_s: float = 0.28,
+        velocity: float = 1.0,
+    ) -> np.ndarray:
+        """StepEvent-compatible voice_fn accepting note, (note, art[, kwargs]) or dict."""
+        if isinstance(payload, dict):
+            note = payload["note"]
+            art = payload.get("articulation", self.default_articulation)
+            extras = {k: v for k, v in payload.items() if k not in ("note", "articulation")}
+            return self.play(note, duration_s=duration_s, articulation=art, velocity=velocity, **extras)
+        if isinstance(payload, tuple):
+            if len(payload) == 2:
+                note, art = payload
+                return self.play(note, duration_s=duration_s, articulation=str(art), velocity=velocity)
+            if len(payload) == 3 and isinstance(payload[2], dict):
+                note, art, extras = payload
+                return self.play(
+                    note, duration_s=duration_s, articulation=str(art), velocity=velocity, **extras
+                )
+        return self.play(payload, duration_s=duration_s, articulation=self.default_articulation, velocity=velocity)
+
+
+# ---------------------------------------------------------------------------
+# 14. Alternating-Foot Double-Bass Pedal Engine (`DoubleKickEngine`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DoubleKickHit:
+    """Planned single double-bass hit with foot assignment, velocity, pitch & stamina state."""
+
+    sample: int
+    foot: str
+    velocity: float
+    pitch_cents: float
+    fatigue: float
+
+
+class DoubleKickEngine:  # pylint: disable=too-many-instance-attributes
+    """Alternating Right/Left double-bass pedal model with stamina drift & tail self-ducking.
+
+    Models dominant right-foot vs weaker left-foot beater asymmetry (velocity, pitch offset,
+    beater brightness), cumulative stamina micro-timing drift during sustained 16th/32nd
+    bursts, and low-end tail self-ducking so rapid runs stay crisp instead of blurring.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        kick_source: np.ndarray | Callable[..., np.ndarray],
+        *,
+        left_vel_ratio: float = 0.91,
+        left_pitch_cents: float = -14.0,
+        left_lpf_hz: float = 10800.0,
+        rapid_threshold_ms: float = 135.0,
+        stamina_drift_ms: float = 2.4,
+        stamina_vel_drop: float = 0.08,
+        duck_fade_ms: float = 7.5,
+        duck_low_hz: float = 160.0,
+        seed: int = 6101,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.kick_source = kick_source
+        self.left_vel_ratio = float(np.clip(left_vel_ratio, 0.65, 1.0))
+        self.left_pitch_cents = float(np.clip(left_pitch_cents, -60.0, 60.0))
+        self.left_lpf_hz = float(np.clip(left_lpf_hz, 2500.0, 20000.0))
+        self.rapid_threshold_ms = max(25.0, float(rapid_threshold_ms))
+        self.stamina_drift_ms = max(0.0, float(stamina_drift_ms))
+        self.stamina_vel_drop = float(np.clip(stamina_vel_drop, 0.0, 0.35))
+        self.duck_fade_ms = float(np.clip(duck_fade_ms, 2.0, 35.0))
+        self.duck_low_hz = float(np.clip(duck_low_hz, 70.0, 320.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+        self.last_hits: list[DoubleKickHit] = []
+
+    def _resolve_kick(self, velocity: float) -> np.ndarray:
+        if isinstance(self.kick_source, np.ndarray):
+            return np.asarray(self.kick_source, dtype=np.float32)
+        if callable(self.kick_source):
+            try:
+                return np.asarray(self.kick_source(velocity), dtype=np.float32)
+            except TypeError:
+                return np.asarray(self.kick_source(), dtype=np.float32)
+        raise TypeError("DoubleKickEngine kick_source must be a NumPy array or callable")
+
+    def plan_hits(
+        self,
+        trigger_samples: Sequence[int],
+        velocities: Optional[Sequence[float]] = None,
+    ) -> list[DoubleKickHit]:
+        """Assign R/L feet, velocity asymmetry, pitch offsets, and stamina timing drift."""
+        if not trigger_samples:
+            return []
+        if velocities is not None and len(velocities) != len(trigger_samples):
+            raise ValueError("velocities length must match trigger_samples length")
+
+        pairs = sorted(
+            (
+                int(pos),
+                float(velocities[idx]) if velocities is not None else 1.0,
+            )
+            for idx, pos in enumerate(trigger_samples)
+        )
+
+        rng = np.random.default_rng(self.seed)
+        rapid_thresh_s = self.rapid_threshold_ms * 0.001 * float(self.sample_rate)
+        max_drift_s = self.stamina_drift_ms * 0.001 * float(self.sample_rate)
+
+        planned: list[DoubleKickHit] = []
+        fatigue = 0.0
+        next_foot = "R"
+        prev_raw = -10_000_000
+
+        for idx, (raw_pos, base_vel) in enumerate(pairs):
+            gap = raw_pos - prev_raw
+            if idx == 0 or gap > rapid_thresh_s:
+                # Fresh phrase or rest: dominant right foot leads and legs recover stamina
+                foot = "R"
+                next_foot = "L"
+                if idx > 0:
+                    rest_ratio = min(1.0, float(gap) / max(1.0, rapid_thresh_s * 3.0))
+                    fatigue = max(0.0, fatigue - 0.65 * rest_ratio)
+            else:
+                foot = next_foot
+                next_foot = "L" if foot == "R" else "R"
+                fatigue = min(1.0, fatigue + 0.085)
+
+            # Micro-timing drift scales with stamina fatigue; keep first downbeat anchored
+            if idx > 0 and max_drift_s > 0.0 and gap <= rapid_thresh_s * 1.4:
+                drift_scale = 0.22 + 0.78 * fatigue
+                left_bias = (0.28 * max_drift_s * fatigue) if foot == "L" else 0.0
+                jitter = int(
+                    round(
+                        float(rng.uniform(-max_drift_s * drift_scale, max_drift_s * drift_scale))
+                        + left_bias
+                    )
+                )
+            else:
+                jitter = 0
+
+            pos = max(0, raw_pos + jitter)
+            if planned and pos <= planned[-1].sample:
+                pos = planned[-1].sample + max(1, min(16, gap))
+
+            vel = float(np.clip(base_vel, 0.1, 1.35))
+            if foot == "L":
+                vel *= self.left_vel_ratio
+            vel *= 1.0 - self.stamina_vel_drop * fatigue
+            vel *= float(1.0 + rng.uniform(-0.025, 0.025))
+
+            if foot == "R":
+                cents = float(rng.uniform(-3.0, 5.0))
+            else:
+                cents = self.left_pitch_cents + float(rng.uniform(-4.5, 4.5))
+
+            planned.append(
+                DoubleKickHit(
+                    sample=pos,
+                    foot=foot,
+                    velocity=float(vel),
+                    pitch_cents=cents,
+                    fatigue=float(fatigue),
+                )
+            )
+            prev_raw = raw_pos
+
+        return planned
+
+    def _duck_kick_tail(self, hit_audio: np.ndarray, gap_samples: int) -> np.ndarray:
+        """Duck overlapping sub/low-end tail when the next kick arrives before decay finishes."""
+        n = hit_audio.shape[0]
+        if gap_samples >= n or gap_samples <= 0:
+            return hit_audio
+
+        fade_n = max(4, int(round(self.duck_fade_ms * 0.001 * float(self.sample_rate))))
+        cut_len = min(n, gap_samples + fade_n)
+        trimmed = hit_audio[:cut_len].copy()
+
+        # Split sub body vs beater top so sub-bass clears completely without losing click clarity
+        low_body = lowpass_filter(
+            trimmed, cutoff_hz=self.duck_low_hz, order=2, sample_rate=self.sample_rate
+        )
+        top_click = (trimmed - low_body).astype(np.float32)
+
+        f_len = cut_len - gap_samples
+        if f_len >= 2:
+            ramp = (0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, f_len, dtype=np.float32))))
+            top_ramp = np.float32(0.22) + np.float32(0.78) * ramp
+            if trimmed.ndim == 2:
+                low_body[gap_samples:cut_len] *= ramp[:, np.newaxis]
+                top_click[gap_samples:cut_len] *= top_ramp[:, np.newaxis]
+            else:
+                low_body[gap_samples:cut_len] *= ramp
+                top_click[gap_samples:cut_len] *= top_ramp
+        elif f_len == 1:
+            low_body[gap_samples] = 0.0
+
+        return (low_body + top_click).astype(np.float32)
+
+    def render_hits(
+        self,
+        trigger_samples: Sequence[int],
+        total_samples: int,
+        *,
+        velocities: Optional[Sequence[float]] = None,
+        pan: float = 0.0,
+    ) -> np.ndarray:
+        """Render alternating-foot double-kick hits with stamina drift & low-end self-ducking."""
+        n_tot = max(0, int(total_samples))
+        buf = make_stereo_buffer(n_tot)
+        if not trigger_samples or n_tot == 0:
+            self.last_hits = []
+            return buf
+
+        hits = self.plan_hits(trigger_samples, velocities=velocities)
+        self.last_hits = hits
+        n_hits = len(hits)
+
+        for idx, hit in enumerate(hits):
+            if hit.sample >= n_tot:
+                continue
+            raw = self._resolve_kick(hit.velocity)
+            if raw.size == 0:
+                continue
+
+            shaped = _pitch_shift_resample(raw, hit.pitch_cents)
+            if hit.foot == "L" and self.left_lpf_hz < float(self.sample_rate) * 0.44:
+                shaped = lowpass_filter(
+                    shaped, cutoff_hz=self.left_lpf_hz, order=2, sample_rate=self.sample_rate
+                )
+
+            if idx + 1 < n_hits:
+                gap = hits[idx + 1].sample - hit.sample
+                if 0 < gap < shaped.shape[0]:
+                    shaped = self._duck_kick_tail(shaped, gap)
+
+            # Subtle physical dual-beater stereo spread (+/- 0.05) keeps kicks huge yet centered
+            foot_pan = float(np.clip(pan + (0.04 if hit.foot == "R" else -0.04), -1.0, 1.0))
+            mix_into(buf, shaped, hit.sample, gain=hit.velocity, pan=foot_pan)
+
+        return buf
+
+    def render_grid(  # pylint: disable=too-many-arguments
+        self,
+        steps: Sequence[int],
+        samples_per_bar: int,
+        bars: int = 1,
+        steps_per_bar: int = 16,
+        *,
+        velocities: Optional[Sequence[float]] = None,
+        pan: float = 0.0,
+    ) -> np.ndarray:
+        """Convenience wrapper rendering grid step indices through the double-kick engine."""
+        total_samples = max(0, int(samples_per_bar) * max(1, int(bars)))
+        triggers = [
+            (int(st) // steps_per_bar) * int(samples_per_bar)
+            + ((int(st) % steps_per_bar) * int(samples_per_bar)) // int(steps_per_bar)
+            for st in steps
+        ]
+        return self.render_hits(triggers, total_samples, velocities=velocities, pan=pan)
+
+
+# ---------------------------------------------------------------------------
+# 15. Odd-Meter & Half-Time Riff Sequencer (`MeterBar`, `OddMeterSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MeterBar:
+    """Single bar inside a mixed-meter cycle with exact integer step & sample bounds."""
+
+    bar_index: int
+    numerator: int
+    denominator: int
+    steps: int
+    start_sample: int
+    end_sample: int
+    start_step: int
+    end_step: int
+
+
+def _extract_event_articulation(payload: Any) -> Optional[str]:
+    """Return articulation tag from a StepEvent payload if present."""
+    if isinstance(payload, dict):
+        val = payload.get("articulation")
+        return str(val).strip().lower() if val is not None else None
+    if isinstance(payload, tuple) and len(payload) >= 2 and isinstance(payload[1], str):
+        return payload[1].strip().lower()
+    return None
+
+
+class OddMeterSequencer:
+    """Mixed-meter riff sequencer with guitar-to-kick lock & instant half-time switching.
+
+    Example: ``meter_cycle=((4, 4), (4, 4), (4, 4), (7, 8))`` schedules 3 bars of 4/4
+    followed by a 7/8 turnaround bar using exact integer sample math. Setting
+    ``half_time=True`` instantly halves the rhythmic feel (stretching steps 2x and shifting
+    backbeat snares to beat 3) for crushing breakdowns without altering BPM.
+    """
+
+    def __init__(
+        self,
+        samples_per_beat: int,
+        meter_cycle: Sequence[tuple[int, int]] = ((4, 4), (4, 4), (4, 4), (7, 8)),
+        *,
+        half_time: bool = False,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        if not meter_cycle:
+            raise ValueError("meter_cycle must contain at least one (numerator, denominator) tuple")
+        self.samples_per_beat = max(16, int(samples_per_beat))
+        self.half_time = bool(half_time)
+        self.sample_rate = int(sample_rate)
+
+        parsed_cycle: list[tuple[int, int]] = []
+        bars: list[MeterBar] = []
+        cur_sample = 0
+        cur_step = 0
+        for idx, (num, den) in enumerate(meter_cycle):
+            n_val = int(num)
+            d_val = int(den)
+            if n_val < 1 or d_val not in (2, 4, 8, 16):
+                raise ValueError(
+                    f"Unsupported time signature ({n_val}, {d_val}); "
+                    "numerator >= 1 and denominator in (2, 4, 8, 16)"
+                )
+            bar_steps = (n_val * 16) // d_val
+            bar_samples = (self.samples_per_beat * 4 * n_val) // d_val
+            parsed_cycle.append((n_val, d_val))
+            bars.append(
+                MeterBar(
+                    bar_index=idx,
+                    numerator=n_val,
+                    denominator=d_val,
+                    steps=bar_steps,
+                    start_sample=cur_sample,
+                    end_sample=cur_sample + bar_samples,
+                    start_step=cur_step,
+                    end_step=cur_step + bar_steps,
+                )
+            )
+            cur_sample += bar_samples
+            cur_step += bar_steps
+
+        self.meter_cycle: tuple[tuple[int, int], ...] = tuple(parsed_cycle)
+        self.cycle_bars: tuple[MeterBar, ...] = tuple(bars)
+        self.cycle_steps: int = cur_step
+        self.cycle_samples: int = cur_sample
+
+    def set_half_time(self, enabled: bool) -> None:
+        """Toggle instant half-time breakdown mode in place."""
+        self.half_time = bool(enabled)
+
+    def with_half_time(self, enabled: bool = True) -> "OddMeterSequencer":
+        """Return a new OddMeterSequencer sharing meter_cycle with half_time toggled."""
+        return OddMeterSequencer(
+            self.samples_per_beat,
+            meter_cycle=self.meter_cycle,
+            half_time=enabled,
+            sample_rate=self.sample_rate,
+        )
+
+    def schedule_bars(self, num_cycles: int = 1) -> list[MeterBar]:
+        """Expand the mixed-meter bar schedule across ``num_cycles`` with exact sample bounds."""
+        out: list[MeterBar] = []
+        bar_counter = 0
+        for cyc in range(max(0, int(num_cycles))):
+            s_off = cyc * self.cycle_samples
+            st_off = cyc * self.cycle_steps
+            for mbar in self.cycle_bars:
+                out.append(
+                    MeterBar(
+                        bar_index=bar_counter,
+                        numerator=mbar.numerator,
+                        denominator=mbar.denominator,
+                        steps=mbar.steps,
+                        start_sample=s_off + mbar.start_sample,
+                        end_sample=s_off + mbar.end_sample,
+                        start_step=st_off + mbar.start_step,
+                        end_step=st_off + mbar.end_step,
+                    )
+                )
+                bar_counter += 1
+        return out
+
+    def step_to_sample(self, step: int, *, half_time: Optional[bool] = None) -> int:
+        """Map a 0-based 16th step index into an exact integer sample offset."""
+        ht = self.half_time if half_time is None else bool(half_time)
+        eff_step = int(step) * (2 if ht else 1)
+        cyc_idx, step_in_cycle = divmod(eff_step, self.cycle_steps)
+        base_s = cyc_idx * self.cycle_samples
+        for mbar in self.cycle_bars:
+            if mbar.start_step <= step_in_cycle < mbar.end_step:
+                local_st = step_in_cycle - mbar.start_step
+                bar_len = mbar.end_sample - mbar.start_sample
+                return base_s + mbar.start_sample + (local_st * bar_len) // mbar.steps
+        return base_s + self.cycle_samples
+
+    def step_duration_s(self, duration_steps: float, *, half_time: Optional[bool] = None) -> float:
+        """Convert step duration into seconds (automatically doubled in half-time mode)."""
+        ht = self.half_time if half_time is None else bool(half_time)
+        scale = 2.0 if ht else 1.0
+        sixteenth_samples = float(self.samples_per_beat) / 4.0
+        return (float(duration_steps) * scale * sixteenth_samples) / float(self.sample_rate)
+
+    def half_time_backbeat_samples(
+        self,
+        cycles: int = 1,
+        *,
+        half_time: Optional[bool] = None,
+    ) -> list[int]:
+        """Return exact snare backbeat samples (beats 2&4 normal; beat 3 in half-time)."""
+        ht = self.half_time if half_time is None else bool(half_time)
+        snare_samples: list[int] = []
+        for mbar in self.schedule_bars(cycles):
+            bar_len = mbar.end_sample - mbar.start_sample
+            if ht:
+                if mbar.steps >= 10:
+                    snare_steps = (8,)  # Crushing half-time snare on Beat 3
+                else:
+                    snare_steps = (mbar.steps // 2,)
+            else:
+                if mbar.steps >= 14:
+                    snare_steps = (4, 12) if mbar.steps >= 16 else (4, 10)
+                elif mbar.steps >= 8:
+                    snare_steps = (4,)
+                else:
+                    snare_steps = (mbar.steps // 2,)
+            for st in snare_steps:
+                if st < mbar.steps:
+                    snare_samples.append(mbar.start_sample + (st * bar_len) // mbar.steps)
+        return snare_samples
+
+    def lock_kick_to_riff(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        riff_events: Sequence[StepEvent],
+        *,
+        cycles: int = 1,
+        lock_articulations: Sequence[str] = ("mute", "accent", "open"),
+        double_kick_gaps: bool = False,
+        gap_subdivision: int = 1,
+        half_time: Optional[bool] = None,
+    ) -> tuple[list[int], list[float]]:
+        """Extract exact (trigger_samples, velocities) locking double kicks to guitar riff hits."""
+        ht = self.half_time if half_time is None else bool(half_time)
+        allowed = {a.strip().lower() for a in lock_articulations}
+        sub = max(1, int(gap_subdivision))
+        n_cycles = max(1, int(cycles))
+        step_span_per_cycle = self.cycle_steps // (2 if ht else 1)
+
+        triggers: list[int] = []
+        vels: list[float] = []
+        sorted_evs = sorted(riff_events, key=lambda e: e.step)
+
+        for cyc in range(n_cycles):
+            cyc_step_off = cyc * step_span_per_cycle
+            locked_steps: list[tuple[int, float]] = []
+            for ev in sorted_evs:
+                art = _extract_event_articulation(ev.note_or_fn)
+                if art is not None and art not in allowed:
+                    continue
+                abs_st = cyc_step_off + int(ev.step)
+                locked_steps.append((abs_st, float(ev.velocity)))
+
+            for idx, (st, vel) in enumerate(locked_steps):
+                s_pos = self.step_to_sample(st, half_time=ht)
+                triggers.append(s_pos)
+                vels.append(vel)
+                if double_kick_gaps and idx + 1 < len(locked_steps):
+                    next_st = locked_steps[idx + 1][0]
+                    gap_steps = next_st - st
+                    if gap_steps >= 2 * sub:
+                        for fill_st in range(st + sub, next_st, sub):
+                            triggers.append(self.step_to_sample(fill_st, half_time=ht))
+                            vels.append(vel * 0.90)
+
+        return triggers, vels
+
+    def render_riff(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        events: Sequence[StepEvent],
+        voice_fn: Callable[[Any, float, float], np.ndarray],
+        *,
+        cycles: int = 1,
+        total_samples: Optional[int] = None,
+        jitter_ms: float = 0.0,
+        pan: float = 0.0,
+        half_time: Optional[bool] = None,
+        seed: int = 7101,
+    ) -> np.ndarray:
+        """Render a mixed-meter or half-time riff across ``cycles`` into a stereo buffer."""
+        ht = self.half_time if half_time is None else bool(half_time)
+        n_cycles = max(1, int(cycles))
+        out_samples = (
+            int(total_samples)
+            if total_samples is not None
+            else (n_cycles * self.cycle_samples * (2 if ht else 1))
+        )
+        buf = make_stereo_buffer(max(0, out_samples))
+        if not events or out_samples <= 0:
+            return buf
+
+        rng = np.random.default_rng(int(seed))
+        max_jitter = max(0.0, float(jitter_ms)) * 0.001 * float(self.sample_rate)
+        step_span_per_cycle = self.cycle_steps
+
+        for cyc in range(n_cycles):
+            cyc_step_off = cyc * step_span_per_cycle
+            for ev in events:
+                if ev.prob < 1.0 and float(rng.random()) > float(ev.prob):
+                    continue
+                pos = self.step_to_sample(cyc_step_off + int(ev.step), half_time=ht)
+                if max_jitter > 0.0:
+                    scale = 0.30 if ev.step == 0 else 1.0
+                    pos = max(0, pos + int(round(rng.uniform(-max_jitter * scale, max_jitter * scale))))
+                if pos >= out_samples:
+                    continue
+                dur_s = self.step_duration_s(ev.duration_steps, half_time=ht)
+                smp = _resolve_event_audio(ev.note_or_fn, dur_s, ev.velocity, voice_fn=voice_fn)
+                ev_pan = ev.pan if abs(ev.pan) > 1e-6 else pan
+                mix_into(buf, smp, pos, gain=ev.velocity, pan=ev_pan)
+
+        return buf
+
+
 __all__ = [
+    "ArticulationVoice",
     "CallResponseSequencer",
     "ChordSpan",
     "DEFAULT_VELOCITY_ACCENTS",
+    "DoubleKickEngine",
+    "DoubleKickHit",
     "HarmonyTrack",
     "LockState",
+    "MeterBar",
+    "OddMeterSequencer",
     "PatternMutator",
     "PhraseSlot",
     "StepEvent",
     "VelocityRoundRobinVoice",
+    "acoustic_drum_kit_mix",
+    "amp_cab_sim",
     "apply_state_morph",
     "effect_beat_repeat",
     "effect_reverse_swell",
@@ -1607,5 +2281,6 @@ __all__ = [
     "slice_and_reverse",
     "stereo_width_sculpt",
     "sync_lfo",
+    "synth_metal_guitar",
     "transient_shaper",
 ]
