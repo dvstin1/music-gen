@@ -90,66 +90,95 @@ POCKET_ACCENTS: tuple[float, ...] = (
 )
 
 # ---------------------------------------------------------------------------
-# Harmonic DNA: Spacious F-Minor Cowbell Hooks (35-45% Rhythmic Negative Space)
-# Locked to Fm9 -> Dbmaj7 -> Bbm7 -> Eb/C
-# Tuple: (bar_in_4, step16, note_name, step_len, velocity)
+# Harmonic DNA: Exact Original `sunset` Cowbell Melodies
+# Anchored 1:1 to tracks/sunset/patterns.py (`melody_cowbell_main` / `melody_cowbell_high`)
 # ---------------------------------------------------------------------------
 
+# Exact 31-note 4-bar main cowbell hook from tracks/sunset/patterns.py
+# Tuple: (bar_in_4, step16, note_name, step_len, velocity)
 COWBELL_HOOK_MAIN: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 0 (Fm9): 10.0 / 16 steps occupied (6.0 steps negative space)
-    (0, 0, "F4", 2.0, 1.00),
-    (0, 3, "Ab4", 2.0, 0.90),
-    (0, 6, "C5", 2.5, 0.98),
-    (0, 10, "Bb4", 1.5, 0.88),
-    (0, 12, "C5", 2.0, 0.96),
-    # Bar 1 (Dbmaj7): 8.5 / 16 steps occupied (beats 3.5-4 open air)
-    (1, 0, "Db5", 2.5, 1.00),
-    (1, 3, "C5", 2.0, 0.94),
-    (1, 6, "Ab4", 2.0, 0.90),
-    (1, 10, "F4", 2.0, 0.88),
-    # Bar 2 (Bbm7): 10.0 / 16 steps occupied
-    (2, 0, "Bb4", 2.0, 0.98),
-    (2, 3, "Db5", 2.0, 0.94),
-    (2, 6, "F5", 2.5, 1.00),
-    (2, 10, "Eb5", 1.5, 0.92),
-    (2, 12, "Db5", 2.0, 0.94),
-    # Bar 3 (Eb/C): 9.5 / 16 steps occupied -> total 38.0 / 64 = 40.625% negative space
-    (3, 0, "Eb5", 2.5, 1.00),
-    (3, 3, "C5", 2.0, 0.94),
-    (3, 6, "Bb4", 2.0, 0.92),
-    (3, 10, "Ab4", 1.5, 0.88),
-    (3, 12, "G4", 1.5, 0.90),
+    # Bar 0 (Fm)
+    (0, 0, "F4", 1.8, 1.00),
+    (0, 2, "Ab4", 1.0, 0.84),
+    (0, 3, "C5", 2.5, 0.96),
+    (0, 6, "F4", 1.8, 0.90),
+    (0, 8, "Ab4", 1.8, 0.92),
+    (0, 10, "Bb4", 1.8, 0.88),
+    (0, 12, "C5", 1.8, 0.98),
+    (0, 14, "Ab4", 1.8, 0.86),
+    # Bar 1 (Db -> C)
+    (1, 0, "Db5", 2.6, 1.00),
+    (1, 3, "C5", 2.4, 0.94),
+    (1, 6, "Ab4", 1.8, 0.86),
+    (1, 8, "G4", 1.8, 0.90),
+    (1, 10, "Ab4", 1.8, 0.88),
+    (1, 12, "C5", 1.8, 0.95),
+    (1, 14, "Bb4", 1.8, 0.84),
+    # Bar 2 (Fm push upward)
+    (2, 0, "F4", 1.8, 1.00),
+    (2, 2, "Ab4", 1.0, 0.84),
+    (2, 3, "C5", 2.5, 0.96),
+    (2, 6, "Eb5", 1.8, 0.98),
+    (2, 8, "Db5", 1.8, 0.94),
+    (2, 10, "C5", 1.8, 0.92),
+    (2, 12, "Ab4", 1.8, 0.90),
+    (2, 14, "F4", 1.8, 0.85),
+    # Bar 3 (Driving F minor turnaround)
+    (3, 0, "G4", 2.4, 0.92),
+    (3, 3, "Bb4", 2.4, 0.94),
+    (3, 6, "C5", 1.8, 0.96),
+    (3, 8, "Db5", 1.8, 0.98),
+    (3, 10, "C5", 1.8, 0.92),
+    (3, 12, "Bb4", 1.8, 0.90),
+    (3, 14, "Ab4", 1.0, 0.86),
+    (3, 15, "G4", 1.0, 0.84),
 )
 
-COWBELL_HOOK_HIGH: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 0 (Fm9): octave-lifted call (10.0 steps)
-    (0, 0, "F5", 2.0, 0.98),
-    (0, 3, "Ab5", 2.0, 0.90),
-    (0, 6, "C6", 2.5, 1.00),
-    (0, 10, "Bb5", 1.5, 0.88),
-    (0, 12, "Ab5", 2.0, 0.94),
-    # Bar 1 (Dbmaj7): octave response with breath (8.5 steps)
-    (1, 0, "Db5", 2.5, 0.98),
-    (1, 3, "F5", 2.0, 0.94),
-    (1, 6, "Ab5", 2.0, 0.92),
-    (1, 10, "C5", 2.0, 0.88),
-    # Bar 2 (Bbm7): bright peak climb (10.0 steps)
-    (2, 0, "Bb5", 2.0, 0.98),
-    (2, 3, "Ab5", 2.0, 0.92),
-    (2, 6, "F5", 2.5, 1.00),
-    (2, 10, "Db5", 1.5, 0.90),
-    (2, 12, "F5", 2.0, 0.94),
-    # Bar 3 (Eb/C): driving turnaround (9.5 steps -> 40.625% negative space)
-    (3, 0, "Eb5", 2.5, 1.00),
-    (3, 3, "G5", 2.0, 0.94),
-    (3, 6, "C6", 2.0, 0.98),
-    (3, 10, "Bb5", 1.5, 0.90),
-    (3, 12, "G5", 1.5, 0.88),
+# Exact 33-note 4-bar high cowbell hook from tracks/sunset/patterns.py
+# Tuple: (bar_in_4, step16, note_name, step_len, velocity, pan)
+COWBELL_HOOK_HIGH: tuple[tuple[int, int, str, float, float, float], ...] = (
+    # Bar 0
+    (0, 0, "F5", 1.8, 0.96, -0.20),
+    (0, 2, "Ab5", 1.2, 0.84, 0.22),
+    (0, 3, "C6", 2.4, 0.94, -0.18),
+    (0, 5, "C5", 1.2, 0.58, 0.34),
+    (0, 6, "F5", 1.8, 0.88, -0.15),
+    (0, 8, "Ab5", 1.8, 0.92, 0.20),
+    (0, 10, "Bb5", 1.8, 0.90, -0.22),
+    (0, 12, "C6", 1.8, 0.98, 0.18),
+    (0, 14, "Ab5", 1.8, 0.86, -0.20),
+    # Bar 1
+    (1, 0, "Db5", 2.4, 0.96, 0.18),
+    (1, 3, "C5", 2.2, 0.90, -0.18),
+    (1, 5, "F5", 1.2, 0.62, -0.35),
+    (1, 6, "Ab5", 1.8, 0.90, 0.22),
+    (1, 8, "G5", 1.8, 0.92, -0.20),
+    (1, 10, "Ab5", 1.8, 0.88, 0.20),
+    (1, 12, "C6", 1.8, 0.95, -0.22),
+    (1, 14, "Bb5", 1.8, 0.86, 0.24),
+    # Bar 2
+    (2, 0, "F5", 1.8, 0.98, -0.18),
+    (2, 2, "Ab5", 1.2, 0.85, 0.22),
+    (2, 3, "C6", 2.4, 0.96, -0.20),
+    (2, 6, "Eb5", 1.8, 0.90, 0.28),
+    (2, 8, "Db5", 1.8, 0.92, -0.26),
+    (2, 10, "C5", 1.8, 0.88, 0.24),
+    (2, 12, "Ab5", 1.8, 0.94, -0.20),
+    (2, 14, "F5", 1.8, 0.86, 0.18),
+    # Bar 3
+    (3, 0, "G5", 2.2, 0.92, 0.20),
+    (3, 3, "Bb5", 2.2, 0.94, -0.20),
+    (3, 6, "C6", 1.8, 0.98, 0.22),
+    (3, 8, "Db5", 1.6, 0.72, -0.34),
+    (3, 9, "C6", 1.4, 0.92, 0.26),
+    (3, 11, "Bb5", 1.6, 0.90, -0.22),
+    (3, 13, "Ab5", 1.4, 0.88, 0.20),
+    (3, 15, "G5", 1.2, 0.85, -0.18),
 )
 
 
 def compute_hook_negative_space(
-    hook: Sequence[tuple[int, int, str, float, float]],
+    hook: Sequence[tuple[int, int, str, float, float] | tuple[int, int, str, float, float, float]],
     total_bars: int = 4,
     steps_per_bar: int = 16,
 ) -> float:
@@ -1022,6 +1051,92 @@ def synth_remastered_cowbell(  # pylint: disable=too-many-locals
     return (soft_clip(cleaned * np.float32(1.15), drive=1.45) * np.float32(0.88)).astype(np.float32)
 
 
+def build_cowbell_step_events(  # pylint: disable=too-many-locals
+    bars: int = 8,
+    *,
+    variant: str = "main",
+    mutate: bool = False,
+    start_bar_global: int = 1,
+    seed: int = 6501,
+) -> list[StepEvent]:
+    """Build exact original `sunset` cowbell StepEvents with restrained 8th-bar turnaround.
+
+    - Bars 1-7 of every 8-bar phrase remain 100% faithful (exact pitches, step positions,
+      and note count from `tracks/sunset/patterns.py`, zero `syncopate_shift`, zero extra hits).
+    - When `mutate=True`, only the final 2 notes of Bar 8 of each 8-bar phrase receive a
+      restrained `PatternMutator` / `HarmonyTrack`-locked turnaround variation:
+      penultimate hit resolves to the HarmonyTrack-locked 5th (C5/C6 on Eb/C) and the final
+      hit lifts +12 st via `PatternMutator.octave_scatter(..., prob=1.0, shifts=(12,))`.
+    """
+    is_high = variant == "high"
+    hook = COWBELL_HOOK_HIGH if is_high else COWBELL_HOOK_MAIN
+
+    # Expand the exact 4-bar original sunset cowbell melody across all requested bars
+    events: list[StepEvent] = []
+    for rep_start in range(0, bars, 4):
+        for idx, item in enumerate(hook):
+            bar_in_4 = item[0]
+            abs_bar = rep_start + bar_in_4
+            if abs_bar >= bars:
+                continue
+            st, note_name, st_len, vel = item[1], item[2], item[3], item[4]
+            pan = float(item[5]) if is_high else (-0.14 if idx % 2 == 0 else 0.14)
+            events.append(
+                StepEvent(
+                    step=abs_bar * 16 + st,
+                    note_or_fn=note_to_midi(note_name),
+                    velocity=float(vel),
+                    pan=pan,
+                    duration_steps=float(st_len),
+                )
+            )
+
+    if not mutate or bars < 8:
+        return events
+
+    mutator = PatternMutator(steps_per_bar=16, harmony=HARMONY_TRACK, seed=seed + 29)
+    mutated: list[StepEvent] = []
+
+    for bar_idx in range(bars):
+        b_start = bar_idx * 16
+        b_end = b_start + 16
+        bar_evs = [ev for ev in events if b_start <= ev.step < b_end]
+        if (bar_idx + 1) % 8 != 0 or len(bar_evs) < 2:
+            mutated.extend(bar_evs)
+            continue
+
+        # Bar 8 of each 8-bar phrase: keep all earlier hits untouched; mutate ONLY final 2 notes
+        g_bar = int(start_bar_global) + bar_idx
+        mutated.extend(bar_evs[:-2])
+
+        penult_ev = bar_evs[-2]
+        final_ev = bar_evs[-1]
+
+        # Penultimate hit: HarmonyTrack-locked 5th resolution (F->C on Eb/C, same octave register)
+        fifth_base = note_to_midi("F5") if is_high else note_to_midi("F4")
+        fifth_midi = HARMONY_TRACK.harmonize_interval(
+            fifth_base, bar=g_bar, semitones=7, mode="chord"
+        )
+        resolved_penult = StepEvent(
+            step=penult_ev.step,
+            note_or_fn=fifth_midi,
+            velocity=penult_ev.velocity,
+            prob=penult_ev.prob,
+            ratchet=penult_ev.ratchet,
+            pan=penult_ev.pan,
+            duration_steps=penult_ev.duration_steps,
+            condition=penult_ev.condition,
+        )
+
+        # Final turnaround hit: subtle +12 st octave lift via PatternMutator.octave_scatter
+        lifted_final = mutator.octave_scatter(
+            [final_ev], prob=1.0, shifts=(12,), bar_number=g_bar
+        )[0]
+        mutated.extend((resolved_penult, lifted_final))
+
+    return mutated
+
+
 def cowbell_lead_loop(  # pylint: disable=too-many-locals
     bars: int = 8,
     *,
@@ -1030,15 +1145,14 @@ def cowbell_lead_loop(  # pylint: disable=too-many-locals
     start_bar_global: int = 1,
     seed: int = 6501,
 ) -> np.ndarray:
-    """Render spacious 35-45% negative-space cowbell hook with RR, chorus & 210 Hz HPF."""
-    hook = COWBELL_HOOK_HIGH if variant == "high" else COWBELL_HOOK_MAIN
+    """Render exact `sunset` cowbell hook (+ optional Bar-8 turnaround) w/ RR, chorus & HPF."""
     lead_drive = 4.2 if variant == "high" else 3.7
 
     # Wrap each (midi_note, duration_steps) hit in VelocityRoundRobinVoice
     rr_cache: dict[tuple[int, float], VelocityRoundRobinVoice] = {}
 
     def _voice_fn(midi_note: int, dur_s: float, vel: float) -> np.ndarray:
-        dur_key = round(max(0.14, dur_s), 3)
+        dur_key = round(max(0.13 if variant == "high" else 0.14, dur_s), 3)
         key = (int(midi_note), dur_key)
         if key not in rr_cache:
             base = synth_remastered_cowbell(
@@ -1055,38 +1169,22 @@ def cowbell_lead_loop(  # pylint: disable=too-many-locals
             )
         return rr_cache[key].hit(velocity=vel)
 
-    base_events: list[StepEvent] = []
-    for idx, (bar_in_4, st, note_name, st_len, vel) in enumerate(hook):
-        pan = -0.14 if idx % 2 == 0 else 0.14
-        base_events.append(
-            StepEvent(
-                step=bar_in_4 * 16 + st,
-                note_or_fn=note_to_midi(note_name),
-                velocity=vel,
-                pan=pan,
-                duration_steps=st_len,
-            )
-        )
+    events = build_cowbell_step_events(
+        bars=bars,
+        variant=variant,
+        mutate=mutate,
+        start_bar_global=start_bar_global,
+        seed=seed,
+    )
 
-    if mutate and bars >= 8:
-        mutator = PatternMutator(steps_per_bar=16, harmony=HARMONY_TRACK, seed=seed + 29)
-        events = mutator.evolve_pattern(
-            base_events,
-            total_bars=bars,
-            fill_every=8,
-            mutations=("invert_tail",),
-            start_bar_global=start_bar_global,
-        )
-    else:
-        events = base_events
-
+    # Straight 16th grid (swing=0.50, jitter_ms=0.0) to stay 100% faithful to original step timing
     raw = render_step_sequence(
         events,
         samples_per_bar=SAMPLES_PER_BAR,
         bars=bars,
-        swing=0.52,
-        jitter_ms=1.6,
-        velocity_accents=POCKET_ACCENTS,
+        swing=0.50,
+        jitter_ms=0.0,
+        velocity_accents=(1.0,) * 16,
         voice_fn=_voice_fn,
         seed=seed + 41,
     )
@@ -1426,6 +1524,7 @@ __all__ = [
     "POCKET_ACCENTS",
     "SUB_PATTERN_DROP",
     "SUB_PATTERN_GROOVE",
+    "build_cowbell_step_events",
     "build_drop_micro_cutouts",
     "compute_hook_negative_space",
     "counter_breakdown_lush",

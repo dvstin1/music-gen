@@ -45,6 +45,7 @@ from tracks.motifs import (  # noqa: E402
     bird_bath_v2_sustained,
     crimson_horizon_v1_hook,
     sunlit_cruise_v1_melody,
+    sunset_remastered_v1_cowbell,
     upbeat_chiptune_lead,
 )
 from tracks.skeleton import config as skel_cfg  # noqa: E402
@@ -1783,10 +1784,48 @@ def test_sunset_remastered_timing_dual_bass_harmony_and_map():
     snapped = sunset_rem_cfg.HARMONY_TRACK.snap_to_harmony(66, bar=1, mode="chord_or_scale")
     assert (snapped % 12) in sunset_rem_cfg.HARMONY_TRACK.chord_at(1).scale_tones
 
-    # 4) Spacious cowbell hooks maintain 35-45% rhythmic negative space
-    for hook in (sunset_rem_patterns.COWBELL_HOOK_MAIN, sunset_rem_patterns.COWBELL_HOOK_HIGH):
-        neg_space = sunset_rem_patterns.compute_hook_negative_space(hook)
-        assert 0.35 <= neg_space <= 0.45
+    # 4) Exact original sunset cowbell melody + restrained 8th-bar final-2-note turnaround
+    assert sunset_remastered_v1_cowbell.ROOT_NOTE == "F"
+    assert len(sunset_remastered_v1_cowbell.COWBELL_HOOK_V1_MAIN) == 19
+    assert len(sunset_rem_patterns.COWBELL_HOOK_MAIN) == 31
+    assert len(sunset_rem_patterns.COWBELL_HOOK_HIGH) == 33
+
+    for variant, expected_4bar_notes, start_bar in (
+        ("main", 31, 33),
+        ("high", 33, 81),
+    ):
+        ev_raw = sunset_rem_patterns.build_cowbell_step_events(
+            bars=8, variant=variant, mutate=False, start_bar_global=start_bar
+        )
+        ev_mut = sunset_rem_patterns.build_cowbell_step_events(
+            bars=8, variant=variant, mutate=True, start_bar_global=start_bar
+        )
+        # Exact same note count & step timing (zero extra hits, zero syncopate_shift)
+        assert len(ev_raw) == len(ev_mut) == expected_4bar_notes * 2
+        assert [e.step for e in ev_raw] == [e.step for e in ev_mut]
+
+        # Bars 1-7 (steps 0..111) are 100% identical to original sunset cowbell melody
+        assert [e for e in ev_raw if e.step < 112] == [e for e in ev_mut if e.step < 112]
+
+        # Bar 8 (steps 112..127): earlier hits identical; ONLY the final 2 notes mutate
+        b8_raw = [e for e in ev_raw if e.step >= 112]
+        b8_mut = [e for e in ev_mut if e.step >= 112]
+        assert b8_raw[:-2] == b8_mut[:-2]
+        changed_tail = [i for i in range(len(b8_raw)) if b8_raw[i].note_or_fn != b8_mut[i].note_or_fn]
+        assert len(changed_tail) in (1, 2)
+        assert all(idx >= len(b8_raw) - 2 for idx in changed_tail)
+        # Final turnaround hit lifts +12 st via PatternMutator
+        assert b8_mut[-1].note_or_fn == b8_raw[-1].note_or_fn + 12
+
+    # Intro (1-16) and Golden Hour Breakdown (65-80) stay strictly unmutated (cb_main)
+    amap_cb = sunset_rem_song.build_arrangement_map()
+    for unmut_bar in (1, 8, 16, 65, 72, 80, 145, 160):
+        assert amap_cb["bars"][unmut_bar - 1]["tracks"]["cowbell_lead"]["clip"] == "cb_main"
+    for mut_bar in (33, 64, 81, 112, 113, 144):
+        assert amap_cb["bars"][mut_bar - 1]["tracks"]["cowbell_lead"]["clip"] in (
+            "cb_drop_mut",
+            "cb_high_mut",
+        )
 
     # 5) All pattern generators return exact sample-accurate stereo float32 buffers
     for clip, bars in (
