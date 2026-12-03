@@ -136,6 +136,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "mid_growl": (222, 82, 240),
     "vocal_chops": (48, 236, 168),
     "funk_keys": (72, 206, 255),
+    # Fractured Revelation (92 BPM F# Minor Post-Twist Suspense RPG Hybrid)
+    "shakuhachi_lead": (122, 232, 208),
+    "celesta_counter": (196, 224, 255),
+    "horn_strings_motif": (228, 152, 92),
+    "modern_pulse_arp": (108, 174, 255),
+    "sub_cello_anchor": (166, 86, 228),
+    "suspense_perc_fx": (238, 102, 134),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

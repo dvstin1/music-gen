@@ -246,6 +246,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "carioca_bounce" / "song_extended.py",
         ),
     ),
+    "fractured_revelation": TrackSpec(
+        name="fractured_revelation",
+        title="Fractured Revelation (92 BPM Post-Twist Suspense RPG)",
+        module_path="tracks.fractured_revelation.song",
+        source_files=(
+            _TRACKS_DIR / "fractured_revelation" / "config.py",
+            _TRACKS_DIR / "fractured_revelation" / "patterns.py",
+            _TRACKS_DIR / "fractured_revelation" / "song.py",
+        ),
+    ),
 }
 
 

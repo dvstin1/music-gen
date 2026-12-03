@@ -39,6 +39,9 @@ from tracks.crimson_horizon import song as crimson_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
+from tracks.fractured_revelation import config as frac_cfg  # noqa: E402
+from tracks.fractured_revelation import patterns as frac_patterns  # noqa: E402
+from tracks.fractured_revelation import song as frac_song  # noqa: E402
 from tracks.hearthvale_ashes import config as hv_ashes_cfg  # noqa: E402
 from tracks.hearthvale_ashes import patterns as hv_ashes_patterns  # noqa: E402
 from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
@@ -104,6 +107,7 @@ def test_registry_and_cli_defaults():
         "carioca_bounce_slowed",
         "carioca_bounce_ultra_slowed",
         "carioca_bounce_extended",
+        "fractured_revelation",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -126,6 +130,7 @@ def test_registry_and_cli_defaults():
     assert get_track("carioca_bounce_slowed").name == "carioca_bounce_slowed"
     assert get_track("carioca_bounce_ultra_slowed").name == "carioca_bounce_ultra_slowed"
     assert get_track("carioca_bounce_extended").name == "carioca_bounce_extended"
+    assert get_track("fractured_revelation").name == "fractured_revelation"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -2807,3 +2812,130 @@ def test_batch5_groovebox_and_carioca_bounce_suite(monkeypatch):
         assert float(np.max(np.abs(clip))) > 0.03
     # Strict mono sub below 115 Hz
     assert np.array_equal(sub_4[:, 0], sub_4[:, 1])
+
+
+def test_fractured_revelation_timing_harmony_counterpoint_and_map():
+    """Verify Fractured Revelation 92 BPM timing, modal HarmonyTrack, counterpoint & telemetry."""
+    spb = frac_cfg.SAMPLES_PER_BAR
+
+    # 1) Exact 92 BPM integer timing & ~120.0s / 02:00 runtime
+    assert frac_cfg.TRACK_ID == "fractured_revelation"
+    assert frac_cfg.BPM == 92
+    assert frac_cfg.BEATS_PER_BAR == 4
+    assert frac_cfg.TOTAL_BARS == 46
+    assert frac_cfg.ROOT_NOTE == "F#"
+    assert frac_cfg.SCALE == "natural_minor"
+    assert frac_cfg.SAMPLES_PER_BEAT == 28761
+    assert frac_cfg.SAMPLES_PER_BAR == 115044
+    assert frac_cfg.TOTAL_SAMPLES == 5_292_024
+    assert math.isclose(frac_cfg.TOTAL_DURATION_SECONDS, 120.0005, abs_tol=1e-3)
+
+    # 2) 6 distinct player.py TRACK_COLORS & automatic visualizer_default fallback
+    assert len(frac_cfg.TRACK_NAMES) == 6
+    frac_colors = [player.TRACK_COLORS[name] for name in frac_cfg.TRACK_NAMES]
+    assert len(set(frac_colors)) == 6
+    assert cli_main.resolve_visualizer_module("fractured_revelation") == "visualizer_default"
+
+    # 3) HarmonyTrack modal progression (F#m9 -> Dmaj7#11 -> Bm9 -> Gmaj7/B -> C#7sus4 -> F#m(add9))
+    expected_cycle = ["F#m9", "Dmaj7#11", "Bm9", "Gmaj7/B", "C#7sus4", "F#m(add9)"]
+    assert [frac_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 7)] == expected_cycle
+    assert [frac_cfg.HARMONY_TRACK.chord_at(b).name for b in range(21, 27)] == expected_cycle
+    assert [frac_cfg.HARMONY_TRACK.chord_at(b).name for b in range(41, 47)] == expected_cycle
+    # Non-scale pitch (C5=72) snaps cleanly into the active F# modal HarmonyTrack
+    snapped_c5 = frac_cfg.HARMONY_TRACK.snap_to_harmony(72, bar=4, mode="chord_or_scale")
+    assert (snapped_c5 % 12) in frac_cfg.HARMONY_TRACK.chord_at(4).scale_tones
+
+    # 4) Rising 3-bar suspense contour dipping onto unresolved suspension at end of Bar 4
+    bar_peaks = [
+        max(config.note_to_midi(ev[2]) for ev in frac_patterns.RISING_SUSPENSE_MOTIF if ev[0] == b)
+        for b in range(4)
+    ]
+    assert bar_peaks[0] < bar_peaks[1] < bar_peaks[2]
+    last_bar4_note = frac_patterns.RISING_SUSPENSE_MOTIF[-1][2]
+    assert last_bar4_note == "G#4"  # Unresolved suspension, not settled F#4
+    assert config.note_to_midi(last_bar4_note) < bar_peaks[2]
+    assert frac_patterns.ACT5_FINAL_SUSPENSION[-1][2] == "G#4"
+    # Act 1 shakuhachi_lead preserves ~45% tense open negative space
+    neg_ratio = frac_patterns.act1_negative_space_ratio()
+    assert 0.40 <= neg_ratio <= 0.52
+
+    # 5) Act 2 CallResponseSequencer dry alternation is strictly non-overlapping
+    shaku_dry, cel_dry = frac_patterns.render_act2_call_response(
+        bars=10, start_bar_global=11, apply_reverb=False
+    )
+    assert shaku_dry.shape == cel_dry.shape == (10 * spb, 2)
+    assert float(np.max(np.abs(shaku_dry))) > 0.05
+    assert float(np.max(np.abs(cel_dry))) > 0.05
+    assert float(np.max(np.abs(shaku_dry) * np.abs(cel_dry))) == 0.0
+
+    # 6) sub_cello_anchor enforces rock-solid mono lows (< 120 Hz) with wide stereo upper cello
+    sub_clip = frac_patterns.sub_cello_anchor_loop(bars=4, mode="convergence", start_bar_global=21)
+    assert sub_clip.shape == (4 * spb, 2)
+    f_sc = np.fft.rfftfreq(sub_clip.shape[0], d=1.0 / frac_cfg.SAMPLE_RATE)
+    sc_mid_spec = np.abs(np.fft.rfft(0.5 * (sub_clip[:, 0] + sub_clip[:, 1]))) ** 2
+    sc_side_spec = np.abs(np.fft.rfft(0.5 * (sub_clip[:, 0] - sub_clip[:, 1]))) ** 2
+    sub_band = f_sc <= 115.0
+    cello_band = (f_sc >= 180.0) & (f_sc <= 1600.0)
+    assert float(np.sum(sc_side_spec[sub_band])) < float(np.sum(sc_mid_spec[sub_band])) * 1e-4
+    assert float(np.sum(sc_side_spec[cello_band])) > float(np.sum(sc_mid_spec[cello_band])) * 0.10
+
+    # 7) Verify representative clips across all 6 layers & 5 Acts
+    for clip, bars in (
+        (frac_patterns.shakuhachi_act1_10bars(start_bar_global=1), 10),
+        (frac_patterns.celesta_act1_10bars(start_bar_global=1), 10),
+        (frac_patterns.shakuhachi_act3_convergence_12bars(start_bar_global=21), 12),
+        (frac_patterns.celesta_act3_counterpoint_12bars(start_bar_global=21), 12),
+        (frac_patterns.horn_strings_act3_12bars(start_bar_global=21), 12),
+        (frac_patterns.celesta_act4_fractured_8bars(start_bar_global=33), 8),
+        (frac_patterns.shakuhachi_act5_outro_6bars(start_bar_global=41), 6),
+        (frac_patterns.modern_pulse_arp_loop(bars=4, mode="pulse", start_bar_global=11), 4),
+        (frac_patterns.suspense_perc_fx_loop(bars=4, mode="act2", start_bar_global=11), 4),
+        (frac_patterns.suspense_perc_fx_loop(bars=8, mode="act4", start_bar_global=33), 8),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (bars * spb, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.015
+
+    # 8) Arrangement map, 5-Act narrative choreography & full player.py telemetry
+    fmap = frac_song.build_arrangement_map()
+    assert fmap["track_name"] == "fractured_revelation"
+    assert fmap["audio_file"] == "master.ogg"
+    assert fmap["bpm"] == 92
+    assert fmap["total_bars"] == 46
+    assert fmap["duration_formatted"] == "02:00"
+    assert math.isclose(fmap["duration_seconds"], 120.0005, abs_tol=1e-3)
+    assert len(fmap["bars"]) == 46
+    assert len(fmap["sections"]) == 5
+    assert [(s["name"], s["start_bar"], s["end_bar"]) for s in fmap["sections"]] == [
+        ("Act 1: Shock & Silence", 1, 10),
+        ("Act 2: Unanswered Questions", 11, 20),
+        ("Act 3: Convergence of Truth", 21, 32),
+        ("Act 4: Fractured Uncertainty", 33, 40),
+        ("Act 5: Hanging on the Edge", 41, 46),
+    ]
+    assert set(frac_song.ARRANGEMENT_GRID) == set(frac_cfg.TRACK_NAMES)
+    assert len(fmap["knob_automations"]) >= 5
+    assert len(fmap["turnarounds"]) >= 5
+    assert len(fmap["cutouts"]) >= 2
+
+    # Narrative isolation checks: horn withheld Acts 1-2, enters Act 3; pulse silent Act 1 & Bars 45-46
+    for b_num in range(1, 21):
+        assert fmap["bars"][b_num - 1]["tracks"]["horn_strings_motif"]["active"] is False
+    for b_num in range(21, 33):
+        tr = fmap["bars"][b_num - 1]["tracks"]
+        assert tr["shakuhachi_lead"]["active"] is True
+        assert tr["celesta_counter"]["active"] is True
+        assert tr["horn_strings_motif"]["active"] is True
+    for b_num in list(range(1, 11)) + [45, 46]:
+        assert fmap["bars"][b_num - 1]["tracks"]["modern_pulse_arp"]["active"] is False
+
+    assert {ev.kind for ev in player.extract_timeline_events(fmap)} == {
+        "automation",
+        "cutout",
+        "turnaround",
+    }
+    parsed_fr = cli_main.parse_args(["--track", "fractured_revelation", "--render", "--stems"])
+    assert parsed_fr.track == "fractured_revelation"
+    assert parsed_fr.render is True
+    assert parsed_fr.stems is True
