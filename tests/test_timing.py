@@ -60,6 +60,9 @@ from tracks.sunlit_cruise import song as sunlit_song  # noqa: E402
 from tracks.sunset import config as sunset_cfg  # noqa: E402
 from tracks.sunset import patterns as sunset_patterns  # noqa: E402
 from tracks.sunset import song as sunset_song  # noqa: E402
+from tracks.sunset_remastered import config as sunset_rem_cfg  # noqa: E402
+from tracks.sunset_remastered import patterns as sunset_rem_patterns  # noqa: E402
+from tracks.sunset_remastered import song as sunset_rem_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -69,6 +72,7 @@ import visualizer_skeleton as skel_vis  # noqa: E402
 def test_registry_and_cli_defaults():
     assert set(available_tracks()) == {
         "sunset",
+        "sunset_remastered",
         "bird_bath",
         "evening_bike_ride",
         "skeleton",
@@ -82,6 +86,7 @@ def test_registry_and_cli_defaults():
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
+    assert get_track("sunset_remastered").name == "sunset_remastered"
     assert get_track("bird_bath").name == "bird_bath"
     assert get_track("evening_bike_ride").name == "evening_bike_ride"
     assert get_track("skeleton").name == "skeleton"
@@ -131,6 +136,10 @@ def test_registry_and_cli_defaults():
     args_sunset = cli_main.parse_args(["--track", "sunset", "--render"])
     assert args_sunset.track == "sunset"
     assert args_sunset.render is True
+    args_sunset_rem = cli_main.parse_args(["--track", "sunset_remastered", "--render", "--stems"])
+    assert args_sunset_rem.track == "sunset_remastered"
+    assert args_sunset_rem.render is True
+    assert args_sunset_rem.stems is True
 
 
 def test_archived_upbeat_motif_integrity():
@@ -1424,6 +1433,7 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     assert cli_main.resolve_visualizer_module("skeleton") == "visualizer_skeleton"
     for fallback_track in (
         "sunset",
+        "sunset_remastered",
         "sunlit_cruise",
         "baile_phonk",
         "baile_phonk_slow",
@@ -1733,3 +1743,151 @@ def test_batch2_groovebox_dsp_and_submerged_signal(monkeypatch):
 
 
 
+
+
+def test_sunset_remastered_timing_dual_bass_harmony_and_map():
+    # 1) Exact 130 BPM / 160-bar timing matching original sunset identically
+    assert sunset_rem_cfg.TRACK_ID == "sunset_remastered"
+    assert sunset_rem_cfg.BPM == 130
+    assert sunset_rem_cfg.TOTAL_BARS == 160
+    assert sunset_rem_cfg.ROOT_NOTE == "F"
+    assert sunset_rem_cfg.SCALE == "natural_minor"
+    assert sunset_rem_cfg.SAMPLES_PER_BEAT == sunset_cfg.SAMPLES_PER_BEAT == 20353
+    assert sunset_rem_cfg.SAMPLES_PER_BAR == sunset_cfg.SAMPLES_PER_BAR == 81412
+    assert sunset_rem_cfg.TOTAL_SAMPLES == sunset_cfg.TOTAL_SAMPLES == 81412 * 160
+    assert math.isclose(
+        sunset_rem_cfg.TOTAL_DURATION_SECONDS,
+        sunset_cfg.TOTAL_DURATION_SECONDS,
+        abs_tol=1e-9,
+    )
+
+    # 2) All 6 live-looper layers registered with mutually distinct player.py colors
+    assert sunset_rem_cfg.TRACK_NAMES == (
+        "kick_snare",
+        "perc_hats",
+        "sub_bass",
+        "mid_bass",
+        "cowbell_lead",
+        "counter_atmo",
+    )
+    rem_colors = [player.TRACK_COLORS[name] for name in sunset_rem_cfg.TRACK_NAMES]
+    assert len(set(rem_colors)) == 6
+
+    # 3) HarmonyTrack locks every 4-bar cycle to Fm9 -> Dbmaj7 -> Bbm7 -> Eb/C
+    assert sunset_rem_cfg.HARMONY_TRACK.chord_at(1).name == "Fm9"
+    assert sunset_rem_cfg.HARMONY_TRACK.chord_at(2).name == "Dbmaj7"
+    assert sunset_rem_cfg.HARMONY_TRACK.chord_at(3).name == "Bbm7"
+    assert sunset_rem_cfg.HARMONY_TRACK.chord_at(4).name == "Eb/C"
+    assert sunset_rem_cfg.HARMONY_TRACK.chord_at(113).name == "Fm9"
+    # Non-scale note (e.g., F#4=66) snaps cleanly into F minor harmony
+    snapped = sunset_rem_cfg.HARMONY_TRACK.snap_to_harmony(66, bar=1, mode="chord_or_scale")
+    assert (snapped % 12) in sunset_rem_cfg.HARMONY_TRACK.chord_at(1).scale_tones
+
+    # 4) Spacious cowbell hooks maintain 35-45% rhythmic negative space
+    for hook in (sunset_rem_patterns.COWBELL_HOOK_MAIN, sunset_rem_patterns.COWBELL_HOOK_HIGH):
+        neg_space = sunset_rem_patterns.compute_hook_negative_space(hook)
+        assert 0.35 <= neg_space <= 0.45
+
+    # 5) All pattern generators return exact sample-accurate stereo float32 buffers
+    for clip, bars in (
+        (sunset_rem_patterns.kick_snare_intro(4), 4),
+        (sunset_rem_patterns.kick_snare_groove(4), 4),
+        (sunset_rem_patterns.kick_snare_agro_drop(8, climax=False), 8),
+        (sunset_rem_patterns.kick_snare_agro_drop(8, climax=True), 8),
+        (sunset_rem_patterns.perc_hats_intro(4), 4),
+        (sunset_rem_patterns.perc_hats_groove(4, spotlight=False), 4),
+        (sunset_rem_patterns.perc_hats_groove(4, spotlight=True), 4),
+        (sunset_rem_patterns.perc_hats_drift_drop(8, climax=False), 8),
+        (sunset_rem_patterns.perc_hats_drift_drop(8, climax=True), 8),
+        (sunset_rem_patterns.sub_bass_loop(4, mode="groove"), 4),
+        (sunset_rem_patterns.sub_bass_loop(4, mode="drop"), 4),
+        (sunset_rem_patterns.mid_bass_groovy_loop(4), 4),
+        (sunset_rem_patterns.cowbell_lead_loop(8, variant="main", mutate=True), 8),
+        (sunset_rem_patterns.cowbell_lead_loop(8, variant="high", mutate=True), 8),
+        (sunset_rem_patterns.counter_drop_interplay(8, start_bar_global=41, climax=False), 8),
+        (sunset_rem_patterns.counter_drop_interplay(8, start_bar_global=113, climax=True), 8),
+        (sunset_rem_patterns.counter_breakdown_lush(8, start_bar_global=65), 8),
+        (sunset_rem_patterns.counter_switchup_accent(8, start_bar_global=89), 8),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (sunset_rem_cfg.SAMPLES_PER_BAR * bars, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.02
+
+    # Time-stretched fills & turnaround exact sample lengths
+    fill_1b = sunset_rem_patterns.make_tamborzao_turnaround_1beat()
+    fill_1bar = sunset_rem_patterns.make_timestretch_fill_1bar()
+    fill_2bar = sunset_rem_patterns.make_timestretch_fill_2bar()
+    assert fill_1b.shape == (sunset_rem_cfg.SAMPLES_PER_BEAT, 2) and np.isfinite(fill_1b).all()
+    assert fill_1bar.shape == (sunset_rem_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(fill_1bar).all()
+    assert fill_2bar.shape == (2 * sunset_rem_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(fill_2bar).all()
+
+    # 6) Strictly mono (< 115 Hz) sub_bass & 165-240 ms Reese mid_bass pre-impact cutouts
+    sub_clip = sunset_rem_patterns.sub_bass_loop(4, mode="drop")
+    assert np.allclose(sub_clip[:, 0], sub_clip[:, 1], atol=1e-6)
+    spec_sub = np.abs(np.fft.rfft(sub_clip[:, 0])) ** 2
+    freqs_sub = np.fft.rfftfreq(sub_clip.shape[0], d=1.0 / sunset_rem_cfg.SAMPLE_RATE)
+    lo_sub = float(np.sum(spec_sub[freqs_sub <= 115.0]))
+    hi_sub = float(np.sum(spec_sub[freqs_sub >= 260.0]))
+    assert hi_sub < lo_sub * 0.01
+
+    reese_span, cuts_abs = sunset_rem_patterns.render_reese_mid_bass_span(33, 40, climax=False)
+    assert reese_span.shape == (8 * sunset_rem_cfg.SAMPLES_PER_BAR, 2)
+    assert len(cuts_abs) >= 1
+    span_off = sunset_rem_cfg.bar_to_sample(32)
+    for c0, c1 in cuts_abs:
+        dur_ms = (c1 - c0) * 1000.0 / float(sunset_rem_cfg.SAMPLE_RATE)
+        assert 165.0 <= dur_ms <= 240.0
+        r0 = (c0 - span_off) + int(0.015 * sunset_rem_cfg.SAMPLE_RATE)
+        r1 = (c1 - span_off) - int(0.015 * sunset_rem_cfg.SAMPLE_RATE)
+        assert float(np.max(np.abs(reese_span[r0:r1]))) < 1e-4
+
+    # 7) Dual-band bass bus drive curve strictly in [1.30, 1.60], peaking at 1.60 in Climax
+    drive_curve = sunset_rem_song.build_bass_drive_curve()
+    assert drive_curve.shape == (sunset_rem_cfg.TOTAL_SAMPLES,)
+    assert float(np.min(drive_curve)) >= 1.30 - 1e-5
+    assert float(np.max(drive_curve)) <= 1.60 + 1e-5
+    c_start = sunset_rem_cfg.bar_to_sample(112)
+    c_end = sunset_rem_cfg.bar_to_sample(144)
+    assert float(np.max(drive_curve[c_start:c_end])) >= 1.595
+
+    clipped_bass = synth.bus_soft_clip(
+        sub_clip,
+        sunset_rem_patterns.mid_bass_groovy_loop(4),
+        sub_gain=1.48,
+        mid_gain=0.50,
+        drive=1.55,
+    )
+    assert clipped_bass.shape == sub_clip.shape and np.isfinite(clipped_bass).all()
+
+    # Master bus normalization cleanly inside [-0.8, -0.6] dBFS
+    master_test, _ = sunset_rem_song.apply_master_bus(clipped_bass, target_dbfs=-0.7)
+    peak_dbfs = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_test)))))
+    assert -0.8 <= peak_dbfs <= -0.6
+
+    # 8) Arrangement map & Studio Deck telemetry (knob_automations, cutouts, turnarounds, sections)
+    amap = sunset_rem_song.build_arrangement_map()
+    assert amap["track_name"] == "sunset_remastered"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 130
+    assert amap["total_bars"] == 160
+    assert amap["duration_formatted"] == "04:55"
+    assert len(amap["bars"]) == 160
+    assert len(amap["sections"]) == 7
+    assert len(amap["lock_states"]) >= 6
+    assert len(amap["knob_automations"]) >= 6
+    assert len(amap["cutouts"]) >= 4
+    assert len(amap["turnarounds"]) >= 8
+    assert set(sunset_rem_song.ARRANGEMENT_GRID) == set(sunset_rem_cfg.TRACK_NAMES)
+
+    for sec in amap["sections"]:
+        assert sec["knob_focus"]
+        assert sec["scene_morph"]
+        assert len(sec["drive_range"]) == 2
+        assert 1.30 <= sec["drive_range"][0] <= 1.60
+        assert 1.30 <= sec["drive_range"][1] <= 1.60
+
+    # Confirm player.py extracts all timeline events cleanly
+    events = player.extract_timeline_events(amap)
+    kinds = {ev.kind for ev in events}
+    assert kinds == {"automation", "cutout", "turnaround"}

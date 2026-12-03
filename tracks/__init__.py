@@ -51,6 +51,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "sunset" / "song.py",
         ),
     ),
+    "sunset_remastered": TrackSpec(
+        name="sunset_remastered",
+        title="Sunset Remastered (130 BPM Drift / Brazilian Phonk)",
+        module_path="tracks.sunset_remastered.song",
+        source_files=(
+            _TRACKS_DIR / "sunset_remastered" / "config.py",
+            _TRACKS_DIR / "sunset_remastered" / "patterns.py",
+            _TRACKS_DIR / "sunset_remastered" / "song.py",
+        ),
+    ),
     "bird_bath": TrackSpec(
         name="bird_bath",
         title="Bird Bath (Decelerating Risset)",

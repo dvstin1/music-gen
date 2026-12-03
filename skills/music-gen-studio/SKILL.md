@@ -19,10 +19,10 @@ Load these detailed references as needed before authoring code or prompts:
 - [DSP Voices, Effects & Audio I/O](./references/dsp_and_effects.md) — Exact signatures and
   behavior for every public function in `synth.py`, `groovebox.py`, and `audio_io.py`.
 - [Tracks, CLI, Motifs & 3D Visualizers](./references/tracks_cli_visualizers.md) — Exact CLI
-  flags in `main.py`, every registered track (`sunset`, `bird_bath`, `evening_bike_ride`,
-  `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`,
-  `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`), archived motifs, `player.py` deck controls, and
-  all 3D visualizers/MP4 exporters.
+  flags in `main.py`, every registered track (`sunset`, `sunset_remastered`, `bird_bath`,
+  `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
+  `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`), archived
+  motifs, `player.py` deck controls, and all 3D visualizers/MP4 exporters.
 
 ---
 
@@ -30,10 +30,10 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) compute exact integer
+- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
-  - `sunset` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
+  - `sunset` / `sunset_remastered` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
   - `evening_bike_ride` (96 BPM, 58% swing): `SAMPLES_PER_BAR = 110250`, 96 bars (`240.00s`).
   - `skeleton` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 48 bars (`82.29s`).
   - `skeleton_extended` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 192 bars (`329.14s` / `05:29`).
@@ -66,9 +66,9 @@ Load these detailed references as needed before authoring code or prompts:
   - `synth.py` runs seamlessly with or without SciPy (falls back to vectorized NumPy FFT filters).
 
 ### 3. Multi-Track Isolation, Audio-Preserving Stem Edits & Split Licensing
-- **Never overwrite or mutate existing tracks** (`sunset`, `bird_bath`, `evening_bike_ride`,
-  `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`,
-  `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) unless the user explicitly names that track to edit.
+- **Never overwrite or mutate existing tracks** (`sunset`, `sunset_remastered`, `bird_bath`,
+  `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
+  `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).

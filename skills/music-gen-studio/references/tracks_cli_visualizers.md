@@ -10,7 +10,7 @@ Entrypoint: `python3 main.py [flags]`
 
 | Flag | Values / Default | Behavior |
 |---|---|---|
-| `--track` | `sunset`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
+| `--track` | `sunset`, `sunset_remastered`, `bird_bath` *(default)*, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal` | Selects the active track from `tracks/__init__.py` (`DEFAULT_TRACK = "bird_bath"`). |
 | `--render` | boolean | Renders `output/<track>/master.ogg` + `arrangement_map.json` and prints the arrangement table. |
 | `--stems` | boolean | Implies `--render`; also exports `output/<track>/stem_<layer>.ogg` (plus `stem_bass.ogg` for `evening_bike_ride`). |
 | `--play` | boolean | Launches the resizable `1440x860` (`60 FPS`) Pygame Studio Playback Deck (`player.py`) without re-rendering. |
@@ -30,7 +30,14 @@ Entrypoint: `python3 main.py [flags]`
 - **Layers (5):** `kick_snare`, `perc_hats`, `bass_808`, `cowbell_lead`, `atmosphere_arp`
 - **Sections (7):** Intro (1–16), Groove Lock (17–32), Drop 1 (33–64), Melodic Breakdown (65–80), Brazilian Switch-Up (81–112), Climax (113–144), Outro (145–160).
 - **Signature Sound:** Split-band grungy 808s, TR-808 cowbell hooks, Afro-Brazilian tamborzão percussion switch-up, lush breakdown arp, and kick-driven sidechain ducking.
-- **Visualizer:** None (use `--play` deck).
+- **Visualizer:** Automatic `visualizer_default.py` (Harmonic Interference Orbs).
+
+### `sunset_remastered` — Sunset Remastered (130 BPM Drift / Brazilian Phonk)
+- **Timing & Key:** `130 BPM` (`SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`) | `160 bars` | `295.37s` (`04:55`) | `F natural_minor` (`Fm9 -> Dbmaj7 -> Bbm7 -> Eb/C` managed via `groovebox.HarmonyTrack`)
+- **Layers (6 + combined `stem_bass.ogg`):** `kick_snare`, `perc_hats`, `sub_bass`, `mid_bass`, `cowbell_lead`, `counter_atmo` (plus combined `stem_bass.ogg` exported by `--stems`)
+- **Sections (7):** Sunset Radio Intro (1–16), Groove Lock (17–32), Drift Drop 1 (33–64), Golden Hour Breakdown (65–80), Brazilian Switch-Up (81–112), Sunset Overdrive Climax (113–144), Afterglow Outro (145–160).
+- **Signature Sound:** Full `groovebox.py` + `synth.py` remaster of `sunset` preserving exact 130 BPM / 160-bar runtime: punchy `synth_baile_kick`/`synth_pancadao_snare` switching to high-drive `synth_agro_kick`/`synth_agro_snare` in Drop 1 & Climax, `VelocityRoundRobinVoice` ghosts/hats/atabaques/cowbells, `humanize_grid` (`swing=0.54`, `±2.5 ms`), `StepEvent` ratchets & bar conditions (`"2:2"`, `"4:4"`, `"fill"`), `PatternMutator` 4th/8th-bar variations, `98 Hz` & `142 Hz` `synth_atabaque_tom` + Euclidean woodblocks (`E(5,16)` & `E(7,16)`) + choked `synth_phonk_hat`/`synth_trap_hihat` (`render_choke_group`) with subtle `effect_12bit_sampler` grit, `transient_shaper` + `parallel_drum_glue`, strictly mono `< 115 Hz` `sub_bass` (`4 ms` attack, `95 Hz` / `22 ms` punch) + `120–550 Hz` `synth_groovy_mid_bass` / `synth_agro_reese_bass` (with `165–240 ms` pre-impact micro-cutouts) routed through `bus_soft_clip(..., sub_gain=1.48, mid_gain=0.50, drive=1.30..1.60)` with multi-bus kick sidechain ducking and `-0.7 dBFS` normalization, spacious `35–45%` negative-space `synth_grungy_cowbell_saw` + `+14 st` `18 ms` pitch-drop punch + `effect_stereo_chorus` + `210 Hz` HPF, `HarmonyTrack`-locked `counter_atmo` (`synth_buzzy_portamento`, `synth_beepy_glitch_lead`, `+12 st` dark formant accent stabs, `synth_warm_minor_pad` + `synth_analog_strings` + `effect_tape_wobble` `synth_pad_arp` octave-lifted in Climax), `LockState` scene morphs (`effect_speaker_flavor("radio")` intro, `stereo_reverb_swell` breakdown + Bar 80 `effect_tape_stop`, progressive dotted-delay/reverb outro), Bar 64 `effect_beat_repeat`, Bars 31–32 & 111–112 `highpass_sweep` + `0.75x -> 16th/32nd` time-stretched snare/tom fills, and full `player.py` telemetry (`knob_automations`, `turnarounds`, `cutouts`, `knob_focus`, `scene_morph`, `drive_range`).
+- **Visualizer:** Automatic `visualizer_default.py` (Harmonic Interference Orbs).
 
 ### `bird_bath` *(Default)* — Bird Bath (Decelerating Risset)
 - **Timing & Key:** `116 → 58 BPM` continuous exponential deceleration (`CYCLE_BEATS = 16`, `T_CYCLE ≈ 11.473s`, exact analytical `phase_at`/`time_for_phase`) | `210.0s` (`03:30`) | `G2 -> D2 -> F2 -> C2` (`Gm7 -> Dm7 -> Fmaj7 -> Cadd9`, metadata `F natural_minor`)
