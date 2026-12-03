@@ -4296,3 +4296,364 @@ def acoustic_drum_kit_mix(  # pylint: disable=too-many-arguments,too-many-locals
             np.float32
         )
     return mixed.astype(np.float32)
+
+
+# =============================================================================
+# Batch 5: Funky Brazilian Phonk Voices & DJ Turntable Varispeed
+# =============================================================================
+
+# Parallel F1/F2/F3 vocal-formant targets: (F1_hz, F2_hz, F3_hz, g1, g2, g3, q1, q2, q3)
+_BAILE_VOWEL_FORMANTS: dict[str, tuple[float, float, float, float, float, float, float, float, float]] = {
+    "ah": (730.0, 1090.0, 2440.0, 1.00, 0.88, 0.56, 5.2, 6.4, 7.8),
+    "eh": (530.0, 1840.0, 2480.0, 0.95, 0.96, 0.62, 5.0, 7.2, 8.2),
+    "oh": (570.0, 840.0, 2410.0, 1.05, 0.86, 0.44, 5.5, 6.8, 7.6),
+    "ee": (290.0, 2290.0, 3010.0, 0.84, 1.00, 0.68, 4.8, 7.8, 8.8),
+}
+
+
+def synth_baile_vocal_chop(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.22,
+    vowel: str = "ah",
+    *,
+    pitch_scoop_st: float = -3.0,
+    scoop_ms: float = 28.0,
+    vibrato_hz: float = 5.4,
+    vibrato_depth: float = 0.004,
+    breathiness: float = 0.14,
+    drive: float = 1.65,
+    seed: int = 5501,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Parallel F1/F2/F3 vowel-formant vocal chop synth with glottal excitation & pitch scoop.
+
+    Parameters
+    ----------
+    freq:
+        Target vocal fundamental pitch in Hz.
+    duration:
+        Clip duration in seconds.
+    vowel:
+        Vowel formant target: ``"ah"``, ``"eh"``, ``"oh"``, or ``"ee"``.
+    pitch_scoop_st:
+        Attack pitch-scoop offset in semitones (negative scoops up into ``freq``).
+    scoop_ms:
+        Pitch-scoop transition time in milliseconds.
+    """
+    v_key = str(vowel).strip().lower()
+    if v_key not in _BAILE_VOWEL_FORMANTS:
+        valid = ", ".join(sorted(_BAILE_VOWEL_FORMANTS))
+        raise ValueError(f"Unknown vowel {vowel!r}; expected one of: {valid}")
+
+    n = max(1, int(round(max(0.015, float(duration)) * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f_target = max(65.0, float(freq))
+
+    # Smooth attack pitch-scoop from (freq * 2**(pitch_scoop_st/12)) into f_target
+    scoop_s = max(0.004, float(scoop_ms) / 1000.0)
+    u_scoop = np.clip(t / scoop_s, 0.0, 1.0)
+    smooth_scoop = u_scoop * u_scoop * (3.0 - 2.0 * u_scoop)
+    start_ratio = 2.0 ** (float(pitch_scoop_st) / 12.0)
+    f_curve = f_target * (start_ratio ** (1.0 - smooth_scoop))
+
+    # Gentle delayed vocal vibrato on held chops
+    vib_env = np.clip((t - 0.045) / 0.06, 0.0, 1.0)
+    if vibrato_depth > 0.0:
+        f_curve = f_curve * (
+            1.0 + float(vibrato_depth) * vib_env * np.sin(2.0 * np.pi * float(vibrato_hz) * t)
+        )
+
+    # Glottal excitation: harmonic-rich vocal fold pulse (band-shaped saw + double-pulse + chest)
+    phase = np.cumsum(f_curve) / float(sample_rate)
+    frac = phase % 1.0
+    glottal_saw = 2.0 * frac - 1.0
+    glottal_pulse = np.where(frac < 0.24, np.sin(np.pi * frac / 0.24), -0.22 * np.exp(-(frac - 0.24) * 5.0))
+    chest = np.sin(2.0 * np.pi * phase) * 0.42
+    detuned = (2.0 * ((np.cumsum(f_curve * 1.0035) / float(sample_rate)) % 1.0) - 1.0) * 0.22
+
+    rng = np.random.default_rng(int(seed))
+    breath_noise = bandpass_filter(
+        rng.standard_normal(n).astype(np.float32), 1400.0, 5400.0, order=2, sample_rate=sample_rate
+    )
+    breath_w = float(np.clip(breathiness, 0.0, 0.5))
+    exc = (
+        (0.46 * glottal_saw + 0.54 * glottal_pulse + chest + detuned).astype(np.float32)
+        + breath_noise * np.float32(breath_w)
+    )
+
+    # Parallel F1 / F2 / F3 resonant vocal-formant filter bank
+    f1, f2, f3, g1, g2, g3, q1, q2, q3 = _BAILE_VOWEL_FORMANTS[v_key]
+    band_1 = biquad_bandpass(exc, center_hz=f1, q_factor=q1, sample_rate=sample_rate)
+    band_2 = biquad_bandpass(exc, center_hz=f2, q_factor=q2, sample_rate=sample_rate)
+    band_3 = biquad_bandpass(exc, center_hz=f3, q_factor=q3, sample_rate=sample_rate)
+
+    formant_sum = (
+        band_1 * np.float32(g1 * 1.25)
+        + band_2 * np.float32(g2 * 1.15)
+        + band_3 * np.float32(g3 * 0.85)
+        + exc * np.float32(0.14)
+    )
+    voiced = highpass_filter(formant_sum, 175.0, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.008, float(duration) * 0.12),
+        decay_s=min(0.075, float(duration) * 0.32),
+        sustain=0.76,
+        release_s=min(0.032, float(duration) * 0.22),
+        sample_rate=sample_rate,
+    )
+    shaped = soft_clip(voiced * env, drive=max(0.5, float(drive)))
+    peak = float(np.max(np.abs(shaped)))
+    if peak > 1e-6:
+        shaped = shaped * np.float32(0.84 / max(0.84, peak))
+    return shaped.astype(np.float32)
+
+
+def _catmull_rom_resample(arr: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Vectorized Catmull-Rom cubic interpolation for 1D or 2D float32 audio arrays."""
+    n_in = arr.shape[0]
+    i1 = np.floor(positions).astype(np.int64)
+    frac = (positions - i1).astype(np.float32)
+    i0 = np.clip(i1 - 1, 0, n_in - 1)
+    i1c = np.clip(i1, 0, n_in - 1)
+    i2 = np.clip(i1 + 1, 0, n_in - 1)
+    i3 = np.clip(i1 + 2, 0, n_in - 1)
+
+    if arr.ndim == 2:
+        t = frac[:, np.newaxis]
+    else:
+        t = frac
+    t2 = t * t
+    t3 = t2 * t
+    p0, p1, p2, p3 = arr[i0], arr[i1c], arr[i2], arr[i3]
+    out = 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+    )
+    return out.astype(np.float32)
+
+
+def dj_varispeed_render(  # pylint: disable=too-many-arguments,too-many-locals
+    audio: np.ndarray,
+    speed_ratio: float = 0.85,
+    *,
+    reverb_wet: float = 0.24,
+    reverb_feedback: float = 0.84,
+    reverb_damp: float = 0.44,
+    wobble_depth: float = 0.0,
+    wow_rate: float = 0.42,
+    flutter_depth: float = 0.0,
+    tail_seconds: float = 0.0,
+    lowpass_hz: Optional[float] = None,
+    normalize_peak: Optional[float] = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Linked pitch-and-time DJ turntable varispeed resampler with reverb bloom & tape wobble.
+
+    When ``speed_ratio < 1.0`` (e.g. ``0.85`` for Slowed or ``0.72`` for Ultra Slowed), pitch
+    drops by ``12 * log2(speed_ratio)`` semitones and duration stretches by ``1 / speed_ratio``
+    using cubic Catmull-Rom interpolation, followed by optional tape-wobble warmth and stereo
+    Schroeder reverb bloom. Always returns a stereo ``(N_out, 2)`` float32 buffer.
+    """
+    if speed_ratio <= 0.05:
+        raise ValueError(f"speed_ratio must be > 0.05, got {speed_ratio!r}")
+
+    stereo = to_stereo(np.asarray(audio, dtype=np.float32))
+    n_in = stereo.shape[0]
+    if n_in < 2:
+        return stereo.copy()
+
+    # Anti-alias pre-filter when pitching up (speed_ratio > 1.0)
+    work = stereo
+    if speed_ratio > 1.0:
+        aa_cut = min(0.45 * float(sample_rate) / float(speed_ratio), 0.46 * float(sample_rate))
+        work = lowpass_filter(work, cutoff_hz=aa_cut, order=4, sample_rate=sample_rate)
+
+    # Linked pitch-and-time varispeed resampling via Catmull-Rom cubic interpolation
+    n_stretched = max(1, int(round(n_in / float(speed_ratio))))
+    positions = np.linspace(0.0, float(n_in - 1), n_stretched, dtype=np.float64)
+    stretched = _catmull_rom_resample(work, positions)
+
+    # Optional zero-padded outro tail so slowed reverb bloom decays naturally
+    tail_n = max(0, int(round(max(0.0, float(tail_seconds)) * float(sample_rate))))
+    if tail_n > 0:
+        padded = make_stereo_buffer(n_stretched + tail_n)
+        padded[:n_stretched] = stretched
+        # Gentle 25 ms fade on dry source end before entering tail silence
+        end_fade = min(n_stretched // 6, int(0.025 * sample_rate))
+        if end_fade > 1:
+            padded[n_stretched - end_fade : n_stretched] *= np.linspace(
+                1.0, 0.0, end_fade, dtype=np.float32
+            )[:, np.newaxis]
+        out = padded
+    else:
+        out = stretched
+
+    # Optional subtle analog turntable/tape wobble warmth
+    if wobble_depth > 1e-6 or flutter_depth > 1e-6:
+        out = effect_tape_wobble(
+            out,
+            wow_rate=float(wow_rate),
+            wow_depth=max(0.0, float(wobble_depth)),
+            flutter_rate=5.2,
+            flutter_depth=max(0.0, float(flutter_depth)),
+            sample_rate=sample_rate,
+        )
+
+    # Optional warm analog low-pass shelving
+    if lowpass_hz is not None and lowpass_hz > 120.0:
+        out = lowpass_filter(out, cutoff_hz=float(lowpass_hz), order=2, sample_rate=sample_rate)
+
+    # Lush stereo reverb bloom
+    wet = float(np.clip(reverb_wet, 0.0, 0.95))
+    if wet > 1e-4:
+        out = stereo_reverb_swell(
+            out,
+            wet_curve=wet,
+            feedback=float(np.clip(reverb_feedback, 0.1, 0.95)),
+            damp=float(np.clip(reverb_damp, 0.05, 0.92)),
+            sample_rate=sample_rate,
+        )
+
+    # Clean fade-out at the end of an extended reverb tail
+    if tail_n > 0:
+        fade_n = min(tail_n, max(8, int(0.35 * sample_rate)))
+        out[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, np.newaxis]
+
+    peak = float(np.max(np.abs(out)))
+    if normalize_peak is not None and peak > 1e-8:
+        out = (out * np.float32(float(normalize_peak) / peak)).astype(np.float32)
+    elif peak > 0.985:
+        out = (soft_clip(out, drive=1.10) * np.float32(0.96 / max(0.96, peak))).astype(np.float32)
+
+    return out.astype(np.float32)
+
+
+def synth_cuica_perc(  # pylint: disable=too-many-arguments,too-many-locals
+    pitch_hz: float = 392.0,
+    duration: float = 0.16,
+    *,
+    style: str = "cuica_whoop",
+    bend_semitones: float = 5.0,
+    agogo_interval_st: float = 5.0,
+    drive: float = 1.45,
+    seed: int = 5601,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Expressive Brazilian cuica friction-drum whoops/squeaks & two-tone agogo bells.
+
+    Parameters
+    ----------
+    pitch_hz:
+        Base tuned pitch in Hz (locked to track harmony).
+    duration:
+        Clip duration in seconds.
+    style:
+        One of ``"cuica_whoop"``, ``"cuica_squeak"``, ``"agogo_high"``, ``"agogo_low"``,
+        or ``"agogo_pair"``.
+    bend_semitones:
+        Pitch bend excursion in semitones for cuica styles.
+    agogo_interval_st:
+        Interval in semitones between low and high agogo bells (default perfect 4th = 5 st).
+    """
+    mode = str(style).strip().lower()
+    valid_styles = {"cuica_whoop", "cuica_squeak", "agogo_high", "agogo_low", "agogo_pair"}
+    if mode not in valid_styles:
+        raise ValueError(f"Unknown cuica/agogo style {style!r}; expected one of {sorted(valid_styles)}")
+
+    n = max(1, int(round(max(0.02, float(duration)) * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    u = t / max(1e-6, float(duration))
+    f0 = max(90.0, float(pitch_hz))
+    rng = np.random.default_rng(int(seed))
+
+    if mode in ("cuica_whoop", "cuica_squeak"):
+        bend_ratio = 2.0 ** (float(bend_semitones) / 12.0)
+        if mode == "cuica_whoop":
+            # Smooth upward friction-rod whoop (e.g. G4 -> C5) with nasal vocal-skin bloom
+            glide = np.sin(0.5 * np.pi * np.clip(u / 0.78, 0.0, 1.0)) ** 1.3
+            f_curve = f0 * (bend_ratio ** glide)
+            env = np.minimum(1.0, t / 0.012) * np.exp(-np.maximum(0.0, u - 0.35) * 3.4)
+        else:
+            # High comedic squeak arching quickly upward then dipping slightly
+            arch = np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** 0.85
+            f_curve = (f0 * 1.25) * (bend_ratio ** arch)
+            env = np.minimum(1.0, t / 0.008) * np.exp(-u * 3.8)
+
+        phase = np.cumsum(f_curve) / float(sample_rate)
+        # Nasal bamboo-rod stick-slip membrane partials + resonant nasal formant
+        skin = (
+            np.sin(2.0 * np.pi * phase) * 0.78
+            + np.sin(4.0 * np.pi * phase + 0.35) * 0.44
+            + np.sin(6.0 * np.pi * phase + 0.90) * 0.24
+            + np.sin(8.0 * np.pi * phase) * 0.10
+        ).astype(np.float32)
+
+        # Subtle wet-cloth / bamboo-rod friction rub texture
+        rub = bandpass_filter(
+            rng.standard_normal(n).astype(np.float32), 1100.0, 3800.0, order=2, sample_rate=sample_rate
+        )
+        raw = skin + rub * np.float32(0.11)
+        nasal = biquad_bandpass(
+            raw, center_hz=float(np.clip(f0 * 2.6, 700.0, 2600.0)), q_factor=3.6, sample_rate=sample_rate
+        )
+        voiced = (raw * np.float32(0.45) + nasal * np.float32(0.85)) * env.astype(np.float32)
+        out = soft_clip(voiced, drive=max(0.5, float(drive)))
+        fade = min(n // 4, max(4, int(0.008 * sample_rate)))
+        if fade > 1:
+            out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        peak = float(np.max(np.abs(out)))
+        if peak > 1e-6:
+            out = out * np.float32(0.86 / max(0.86, peak))
+        return out.astype(np.float32)
+
+    def _render_agogo_bell(bell_hz: float, length_n: int, bell_seed: int) -> np.ndarray:
+        tb = np.arange(length_n, dtype=np.float64) / float(sample_rate)
+        # Bright metallic agogo bell inharmonic overtone series
+        partials = ((1.0, 1.00, 0.115), (2.015, 0.56, 0.068), (2.76, 0.34, 0.042), (4.06, 0.20, 0.022))
+        bell = np.zeros(length_n, dtype=np.float64)
+        for ratio, amp, tau in partials:
+            f_p = bell_hz * ratio
+            if f_p < 0.45 * sample_rate:
+                bell += amp * np.sin(2.0 * np.pi * f_p * tb) * np.exp(-tb / tau)
+        # Crisp wooden stick tap
+        brng = np.random.default_rng(bell_seed)
+        tap = bandpass_filter(
+            brng.standard_normal(length_n).astype(np.float32),
+            1800.0,
+            6800.0,
+            order=2,
+            sample_rate=sample_rate,
+        ) * (np.exp(-tb / 0.0032).astype(np.float32))
+        sig = (bell.astype(np.float32) * np.minimum(1.0, tb / 0.0007).astype(np.float32)) + tap * np.float32(
+            0.22
+        )
+        sig = highpass_filter(sig, 260.0, order=2, sample_rate=sample_rate)
+        sig = soft_clip(sig, drive=max(0.5, float(drive) * 0.92))
+        fd = min(length_n // 4, max(4, int(0.006 * sample_rate)))
+        if fd > 1:
+            sig[-fd:] *= np.linspace(1.0, 0.0, fd, dtype=np.float32)
+        return sig.astype(np.float32)
+
+    high_ratio = 2.0 ** (float(agogo_interval_st) / 12.0)
+    if mode == "agogo_low":
+        out = _render_agogo_bell(f0, n, int(seed))
+    elif mode == "agogo_high":
+        out = _render_agogo_bell(f0 * high_ratio, n, int(seed) + 17)
+    else:
+        # Two-tone agogo pair: low bell at 0, high bell at 50% duration
+        out = make_mono_buffer(n)
+        half = max(1, n // 2)
+        low_bell = _render_agogo_bell(f0, n, int(seed))
+        high_bell = _render_agogo_bell(f0 * high_ratio, n - half, int(seed) + 31)
+        out += low_bell * np.float32(0.85)
+        out[half:] += high_bell * np.float32(0.95)
+        out = soft_clip(out, drive=1.15)
+
+    peak = float(np.max(np.abs(out)))
+    if peak > 1e-6:
+        out = out * np.float32(0.85 / max(0.85, peak))
+    return out.astype(np.float32)

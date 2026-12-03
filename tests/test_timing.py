@@ -100,6 +100,10 @@ def test_registry_and_cli_defaults():
         "hearthvale_village",
         "hearthvale_ashes",
         "iron_furnace",
+        "carioca_bounce",
+        "carioca_bounce_slowed",
+        "carioca_bounce_ultra_slowed",
+        "carioca_bounce_extended",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -118,6 +122,10 @@ def test_registry_and_cli_defaults():
     assert get_track("hearthvale_village").name == "hearthvale_village"
     assert get_track("hearthvale_ashes").name == "hearthvale_ashes"
     assert get_track("iron_furnace").name == "iron_furnace"
+    assert get_track("carioca_bounce").name == "carioca_bounce"
+    assert get_track("carioca_bounce_slowed").name == "carioca_bounce_slowed"
+    assert get_track("carioca_bounce_ultra_slowed").name == "carioca_bounce_ultra_slowed"
+    assert get_track("carioca_bounce_extended").name == "carioca_bounce_extended"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
     args = cli_main.parse_args([])
@@ -2601,3 +2609,201 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
     assert parsed_iron.track == "iron_furnace"
     assert parsed_iron.render is True
     assert parsed_iron.stems is True
+
+
+def test_batch5_groovebox_and_carioca_bounce_suite(monkeypatch):
+    """Verify Batch 5 DSP/groovebox primitives and the 4-variant Carioca Bounce suite."""
+    import main as cli_main
+    import groovebox
+    import player
+    import synth
+    import tracks as track_registry
+    from tracks.carioca_bounce import config as cb_cfg
+    from tracks.carioca_bounce import patterns as cb_patterns
+    from tracks.carioca_bounce import song as cb_song
+    from tracks.carioca_bounce import song_extended as cb_ext
+    from tracks.carioca_bounce import song_slowed as cb_slow
+    from tracks.carioca_bounce import song_ultra_slowed as cb_ultra
+
+    sr = cb_cfg.SAMPLE_RATE
+    spb = cb_cfg.SAMPLES_PER_BAR
+
+    # 1) GlideBassSequencer: continuous portamento, +12/+7 st scoops, zero clicks & mono < 115 Hz
+    glide_seq = groovebox.GlideBassSequencer(spb, default_glide_ms=36.0, sub_cutoff_hz=114.0)
+    demo_notes = (
+        groovebox.GlideBassNote(0.0, "G1", duration_steps=4.0, velocity=1.0, glide_ms=0.0, scoop_st=0.0),
+        groovebox.GlideBassNote(4.0, "G1", duration_steps=4.0, velocity=0.96, glide_ms=30.0, scoop_st=12.0, scoop_ms=50.0, scoop_at=0.0),
+        groovebox.GlideBassNote(8.0, "C2", duration_steps=4.0, velocity=0.98, glide_ms=42.0, scoop_st=7.0, scoop_ms=48.0, scoop_at=0.55),
+        groovebox.GlideBassNote(12.0, "D2", duration_steps=4.0, velocity=0.95, glide_ms=35.0, scoop_st=-7.0, scoop_ms=42.0, scoop_at=0.0),
+    )
+    f_curve, a_env = glide_seq.build_pitch_and_env(demo_notes, bars=1)
+    assert f_curve.shape == (spb,) and a_env.shape == (spb,)
+    # Verify +12 st upward funk scoop reaches ~2x G1 (~98 Hz) and smooth portamento has zero sudden jumps
+    g1_hz = cb_cfg.freq_of("G1")
+    assert float(np.max(f_curve[spb // 4 : spb // 2])) > g1_hz * 1.85
+    sub_out = glide_seq.render_sub(demo_notes, bars=1, mono_stereo=True)
+    mid_out = glide_seq.render_mid_growl(demo_notes, bars=1, hp_hz=122.0, lp_hz=545.0)
+    assert sub_out.shape == (spb, 2) and sub_out.dtype == np.float32 and np.isfinite(sub_out).all()
+    assert mid_out.shape == (spb, 2) and mid_out.dtype == np.float32 and np.isfinite(mid_out).all()
+    # Strictly mono sub & zero inter-note click spikes (max sample-to-sample jump stays tiny)
+    assert np.array_equal(sub_out[:, 0], sub_out[:, 1])
+    assert float(np.max(np.abs(np.diff(sub_out[:, 0])))) < 0.035
+
+    # 2) carioca_groove_pocket: non-uniform asymmetric micro-timing shifts & velocity accents
+    pocket_straight = groovebox.carioca_groove_pocket(range(16), spb, intensity=0.0, jitter_ms=0.0)
+    pocket_funk = groovebox.carioca_groove_pocket(range(16), spb, intensity=1.0, jitter_ms=0.0, seed=2501)
+    assert len(pocket_funk) == 16
+    # Syncopated tamborzao step 3 (1a) & step 6 (2&) are pushed early (< straight); step 1 (1e) laid back (> straight)
+    assert pocket_funk[3][0] < pocket_straight[3][0]
+    assert pocket_funk[6][0] < pocket_straight[6][0]
+    assert pocket_funk[1][0] > pocket_straight[1][0]
+    # Non-uniform asymmetric shifts across odd 16th subdivisions (step 1 late vs step 3 early)
+    assert (pocket_funk[1][0] - pocket_straight[1][0]) > 0
+    assert (pocket_funk[3][0] - pocket_straight[3][0]) < 0
+    assert pocket_funk[3][1] > pocket_funk[1][1]  # pushed tamborzao accent louder than ghost
+
+    # 3) synth_baile_vocal_chop & chop_gate_pattern
+    vowels_audio = {}
+    for v_name in ("ah", "eh", "oh", "ee"):
+        clip_v = synth.synth_baile_vocal_chop(392.0, duration=0.22, vowel=v_name, seed=5501)
+        assert clip_v.ndim == 1 and clip_v.dtype == np.float32 and np.isfinite(clip_v).all()
+        assert float(np.max(np.abs(clip_v))) > 0.1
+        vowels_audio[v_name] = clip_v
+    # Distinct vowel formant profiles ("ee" has much stronger high-mid F2/F3 energy than darker "oh")
+    f_v = np.fft.rfftfreq(vowels_audio["ee"].size, d=1.0 / sr)
+    p_ee = np.abs(np.fft.rfft(vowels_audio["ee"])) ** 2
+    p_oh = np.abs(np.fft.rfft(vowels_audio["oh"])) ** 2
+    ee_hi_ratio = float(np.sum(p_ee[(f_v >= 1800.0) & (f_v <= 3400.0)])) / max(1e-9, float(np.sum(p_ee)))
+    oh_hi_ratio = float(np.sum(p_oh[(f_v >= 1800.0) & (f_v <= 3400.0)])) / max(1e-9, float(np.sum(p_oh)))
+    assert ee_hi_ratio > oh_hi_ratio * 2.0
+
+    # Buffer gating mode + note synthesis mode for chop_gate_pattern
+    steady_tone = np.sin(2.0 * np.pi * 440.0 * np.arange(spb, dtype=np.float64) / sr).astype(np.float32)
+    gated = groovebox.chop_gate_pattern(steady_tone, spb, gate_steps="x.x.x.x.x.x.x.x.", duty_cycle=0.65)
+    assert gated.shape == (spb, 2) and gated.dtype == np.float32 and np.isfinite(gated).all()
+    assert float(np.mean(np.abs(gated))) < float(np.mean(np.abs(steady_tone))) * 0.75
+    chop_notes = [(0, "G4", "ah", 1.0, 1.5), (6, "Bb4", "eh", 0.95, 1.5), (12, "D5", "oh", 0.98, 1.5)]
+    chops_rendered = groovebox.chop_gate_pattern(chop_notes, spb, gate_steps=(1,) * 16, bars=1)
+    assert chops_rendered.shape == (spb, 2) and np.isfinite(chops_rendered).all()
+    assert float(np.max(np.abs(chops_rendered))) > 0.1
+
+    # 4) dj_varispeed_render: linked pitch drop + time stretch + reverb bloom & wobble
+    n_tone = sr  # 1.0 s 440 Hz stereo sine
+    t_tone = np.arange(n_tone, dtype=np.float64) / float(sr)
+    tone_440 = np.column_stack((np.sin(2.0 * np.pi * 440.0 * t_tone), np.sin(2.0 * np.pi * 440.0 * t_tone))).astype(
+        np.float32
+    )
+    slowed_85 = synth.dj_varispeed_render(tone_440, speed_ratio=0.85, reverb_wet=0.22, tail_seconds=0.0)
+    expected_85 = int(round(n_tone / 0.85))
+    assert slowed_85.shape == (expected_85, 2) and slowed_85.dtype == np.float32 and np.isfinite(slowed_85).all()
+    # Dominant spectral peak shifts down proportionally to 440 * 0.85 = 374 Hz
+    spec_85 = np.abs(np.fft.rfft(slowed_85[:, 0]))
+    freqs_85 = np.fft.rfftfreq(slowed_85.shape[0], d=1.0 / sr)
+    peak_hz_85 = float(freqs_85[int(np.argmax(spec_85))])
+    assert abs(peak_hz_85 - (440.0 * 0.85)) < 4.0
+
+    ultra_72 = synth.dj_varispeed_render(
+        tone_440, speed_ratio=0.72, reverb_wet=0.32, wobble_depth=0.0018, tail_seconds=0.5
+    )
+    expected_72 = int(round(n_tone / 0.72)) + int(round(0.5 * sr))
+    assert ultra_72.shape == (expected_72, 2) and np.isfinite(ultra_72).all()
+    # Reverb tail carries smooth decaying energy past the stretched source end
+    assert float(np.sqrt(np.mean(ultra_72[-int(0.45 * sr) : -int(0.15 * sr)] ** 2))) > 1e-4
+
+    # Verify NumPy fallback (scipy_signal=None) for vocal chop, cuica & varispeed
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    v_np = synth.synth_baile_vocal_chop(392.0, duration=0.14, vowel="eh")
+    c_np = synth.synth_cuica_perc(392.0, duration=0.14, style="cuica_whoop")
+    d_np = synth.dj_varispeed_render(tone_440[: sr // 4], speed_ratio=0.85, reverb_wet=0.20)
+    monkeypatch.undo()
+    for arr in (v_np, c_np, d_np):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all()
+
+    # 5) synth_cuica_perc & PercussionBreakBuilder
+    for st in ("cuica_whoop", "cuica_squeak", "agogo_low", "agogo_high", "agogo_pair"):
+        c_hit = synth.synth_cuica_perc(392.0, duration=0.16, style=st, seed=5601)
+        assert c_hit.dtype == np.float32 and np.isfinite(c_hit).all() and float(np.max(np.abs(c_hit))) > 0.1
+    # Agogo high bell peaks higher in frequency than agogo low bell
+    ag_lo = synth.synth_cuica_perc(523.25, duration=0.18, style="agogo_low", agogo_interval_st=5.0)
+    ag_hi = synth.synth_cuica_perc(523.25, duration=0.18, style="agogo_high", agogo_interval_st=5.0)
+    f_ag = np.fft.rfftfreq(ag_lo.size, d=1.0 / sr)
+    assert float(f_ag[int(np.argmax(np.abs(np.fft.rfft(ag_hi))))]) > float(
+        f_ag[int(np.argmax(np.abs(np.fft.rfft(ag_lo))))]
+    ) * 1.25
+
+    harmony = cb_cfg.build_harmony_track(48)
+    brk = groovebox.PercussionBreakBuilder(spb, root_hz=cb_cfg.freq_of("G4"), harmony=harmony, seed=5701)
+    fills = brk.build_break_fill(bars=2)
+    assert set(fills.keys()) == {"tamborzao", "cuica_agogo", "vocal_chops", "combined"}
+    for arr in fills.values():
+        assert arr.shape == (2 * spb, 2) and np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.05
+
+    # apply_break cleanly strips sub_glide, mid_growl & funk_keys across [2, 3] (2 bars)
+    test_stems = {
+        "drums_carioca": np.full((4 * spb, 2), 0.25, dtype=np.float32),
+        "perc_funk": np.zeros((4 * spb, 2), dtype=np.float32),
+        "sub_glide": np.full((4 * spb, 2), 0.50, dtype=np.float32),
+        "mid_growl": np.full((4 * spb, 2), 0.40, dtype=np.float32),
+        "vocal_chops": np.zeros((4 * spb, 2), dtype=np.float32),
+        "funk_keys": np.full((4 * spb, 2), 0.35, dtype=np.float32),
+    }
+    spec = brk.apply_break(test_stems, 2, 3)
+    assert spec.start_bar == 2 and spec.end_bar == 3 and spec.duration_bars == 2
+    assert set(spec.stripped_tracks) == {"sub_glide", "mid_growl", "funk_keys"}
+    mid_brk = spb + spb // 2
+    assert float(np.max(np.abs(test_stems["sub_glide"][mid_brk : mid_brk + 2000]))) < 1e-5
+    assert float(np.max(np.abs(test_stems["funk_keys"][mid_brk : mid_brk + 2000]))) < 1e-5
+    assert float(np.max(np.abs(test_stems["perc_funk"][spb : 3 * spb]))) > 0.05
+    assert float(np.max(np.abs(test_stems["vocal_chops"][spb : 3 * spb]))) > 0.05
+
+    # 6) All 4 registered Carioca Bounce variants, exact target duration windows, colors & telemetry
+    expected_windows = {
+        "carioca_bounce": (cb_cfg.NORMAL_CONFIG, cb_song.build_arrangement_map(), 80.0, 90.0, 48),
+        "carioca_bounce_slowed": (cb_cfg.SLOWED_CONFIG, cb_slow.build_arrangement_map(), 100.0, 120.0, 48),
+        "carioca_bounce_ultra_slowed": (
+            cb_cfg.ULTRA_SLOWED_CONFIG,
+            cb_ultra.build_arrangement_map(),
+            120.0,
+            140.0,
+            48,
+        ),
+        "carioca_bounce_extended": (cb_cfg.EXTENDED_CONFIG, cb_ext.build_arrangement_map(), 240.0, 300.0, 144),
+    }
+    assert len(cb_cfg.TRACK_NAMES) == 6
+    cb_colors = [player.TRACK_COLORS[name] for name in cb_cfg.TRACK_NAMES]
+    assert len(set(cb_colors)) == 6
+
+    for tid, (vcfg, amap, lo_s, hi_s, bars_n) in expected_windows.items():
+        assert tid in track_registry.TRACKS
+        assert cli_main.resolve_visualizer_module(tid) == "visualizer_default"
+        assert lo_s <= vcfg.total_duration_seconds <= hi_s, f"{tid} duration {vcfg.total_duration_seconds:.2f}s"
+        assert amap["track_name"] == tid
+        assert amap["audio_file"] == "master.ogg"
+        assert amap["total_bars"] == bars_n
+        assert len(amap["bars"]) == bars_n
+        assert amap["bars"][-1]["end_sample"] == vcfg.total_samples
+        assert lo_s <= amap["duration_seconds"] <= hi_s
+        assert {ev.kind for ev in player.extract_timeline_events(amap)} == {
+            "automation",
+            "cutout",
+            "turnaround",
+        }
+        parsed_cb = cli_main.parse_args(["--track", tid, "--render", "--stems"])
+        assert parsed_cb.track == tid and parsed_cb.render is True and parsed_cb.stems is True
+
+    # Verify core Carioca Bounce pattern generators return finite, sample-accurate 4-bar stereo clips
+    sub_4, mid_4 = cb_patterns.bass_glide_pair_4bars(cb_cfg.NORMAL_CONFIG, climax=False)
+    for clip in (
+        cb_patterns.drums_carioca_loop(cb_cfg.NORMAL_CONFIG, bars=4, mode="main"),
+        cb_patterns.perc_funk_loop(cb_cfg.NORMAL_CONFIG, harmony, bars=4, mode="main"),
+        sub_4,
+        mid_4,
+        cb_patterns.vocal_chops_loop(cb_cfg.NORMAL_CONFIG, harmony, bars=4, mode="main"),
+        cb_patterns.funk_keys_loop(cb_cfg.NORMAL_CONFIG, bars=4, mode="stabs"),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (4 * spb, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.03
+    # Strict mono sub below 115 Hz
+    assert np.array_equal(sub_4[:, 0], sub_4[:, 1])

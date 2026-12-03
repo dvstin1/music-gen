@@ -22,7 +22,8 @@ Load these detailed references as needed before authoring code or prompts:
   flags in `main.py`, every registered track (`sunset`, `sunset_remastered`, `bird_bath`,
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`,
-  `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`), archived motifs, `player.py` deck controls, and all 3D visualizers/MP4 exporters.
+  `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `carioca_bounce`,
+  `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`), archived motifs, `player.py` deck controls, and all 3D visualizers/MP4 exporters.
 
 ---
 
@@ -30,7 +31,7 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`) compute exact integer
+- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `carioca_bounce`, `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
   - `sunset` / `sunset_remastered` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
@@ -47,6 +48,10 @@ Load these detailed references as needed before authoring code or prompts:
   - `hearthvale_village` (108 BPM): `SAMPLES_PER_BEAT = 24500`, `SAMPLES_PER_BAR = 98000`, 55 bars (`122.22s` / `02:02`).
   - `hearthvale_ashes` (74 BPM): `SAMPLES_PER_BEAT = 35756`, `SAMPLES_PER_BAR = 143024`, 38 bars (`123.24s` / `02:03`).
   - `iron_furnace` (172 BPM): `SAMPLES_PER_BEAT = 15383`, `SAMPLES_PER_BAR = 61532`, 152 bars (`212.08s` / `03:32`).
+  - `carioca_bounce` (132 BPM): `SAMPLES_PER_BEAT = 20045`, `SAMPLES_PER_BAR = 80180`, 48 bars (`87.27s` / `01:27`).
+  - `carioca_bounce_slowed` (`0.85x` varispeed, `~112.2 BPM`, `-2.81 st`): 48 bars (`102.67s` / `01:43`).
+  - `carioca_bounce_ultra_slowed` (`0.72x` varispeed + `4.8s` reverb tail, `~95.0 BPM`, `-5.69 st`): 48 bars (`126.01s` / `02:06`).
+  - `carioca_bounce_extended` (132 BPM): `SAMPLES_PER_BEAT = 20045`, `SAMPLES_PER_BAR = 80180`, 144 bars (`261.81s` / `04:22`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
@@ -73,7 +78,8 @@ Load these detailed references as needed before authoring code or prompts:
 - **Never overwrite or mutate existing tracks** (`sunset`, `sunset_remastered`, `bird_bath`,
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`,
-  `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`) unless the user explicitly names that track to edit.
+  `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `carioca_bounce`, `carioca_bounce_slowed`,
+  `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
@@ -105,12 +111,16 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      `humanize_grid`, `render_choke_group`, `VelocityRoundRobinVoice`, `euclidean_pattern`,
      `eval_step_condition`, `PatternMutator`, `sync_lfo`, `render_note_repeat`,
      `CallResponseSequencer`, `LockState`, `morph_states`, `apply_state_morph`, `HarmonyTrack`,
-     `ArticulationVoice`, `DoubleKickEngine`, `OddMeterSequencer`)
+     `ArticulationVoice`, `DoubleKickEngine`, `OddMeterSequencer`, `GlideBassSequencer`,
+     `carioca_groove_pocket`, `chop_gate_pattern`, `PercussionBreakBuilder`)
      plus `transient_shaper`, `parallel_drum_glue`, `slice_and_reverse`, `effect_reverse_swell`,
-     `multiband_split`, `stereo_width_sculpt`, `synth_metal_guitar`, `amp_cab_sim`, and
-     `acoustic_drum_kit_mix` for humanized pockets, tempo-synced wobbles, note-repeat builds,
+     `multiband_split`, `stereo_width_sculpt`, `synth_metal_guitar`, `amp_cab_sim`,
+     `acoustic_drum_kit_mix`, `synth_baile_vocal_chop`, `dj_varispeed_render`, and
+     `synth_cuica_perc` for humanized pockets, tempo-synced wobbles, note-repeat builds,
      call-and-response alternation, multiband stereo sculpting, scene morphs, chord-locked
-     harmonies, and organic rock/metal guitar, amp/cab, double-kick, acoustic drum-room & odd-meter sequencing.
+     harmonies, organic rock/metal guitar, amp/cab, double-kick, acoustic drum-room & odd-meter
+     sequencing, and funky Carioca gliding 808s, asymmetric micro-swing, vocal-formant chops,
+     cuíca/agogô percussion breaks, and linked DJ turntable varispeed.
    - Keep all DSP deterministic (explicit `np.random.default_rng(seed)` seeds) and pure NumPy
      (with SciPy optional).
 2. **Track Package (`tracks/<track_name>/` + `tracks/__init__.py` + `player.py`):**

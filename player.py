@@ -129,6 +129,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "bass_guitar": (152, 76, 236),
     "lead_guitar": (92, 238, 255),
     "rage_ambience": (214, 92, 148),
+    # Carioca Bounce family (132 BPM Funky Brazilian Phonk - 4 variants)
+    "drums_carioca": (255, 96, 68),
+    "perc_funk": (255, 212, 52),
+    "sub_glide": (124, 92, 255),
+    "mid_growl": (222, 82, 240),
+    "vocal_chops": (48, 236, 168),
+    "funk_keys": (72, 206, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

@@ -14,11 +14,13 @@ from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
     acoustic_drum_kit_mix,
     amp_cab_sim,
+    dj_varispeed_render,
     drive_ramp,
     effect_beat_repeat,
     effect_reverse_swell,
     effect_speaker_flavor,
     effect_tape_stop,
+    highpass_filter,
     highpass_sweep,
     lowpass_filter,
     lowpass_sweep,
@@ -26,11 +28,17 @@ from synth import (
     mix_into,
     multiband_split,
     parallel_drum_glue,
+    resonant_lowpass,
     slice_and_reverse,
     soft_clip,
     stereo_reverb_swell,
     stereo_width_sculpt,
+    synth_atabaque_tom,
+    synth_baile_vocal_chop,
+    synth_cuica_perc,
     synth_metal_guitar,
+    synth_pancadao_snare,
+    to_stereo,
     transient_shaper,
 )
 
@@ -2247,24 +2255,933 @@ class OddMeterSequencer:
         return buf
 
 
+# ---------------------------------------------------------------------------
+# 16. Asymmetric Carioca Micro-Swing Groove Pocket (`carioca_groove_pocket`)
+# ---------------------------------------------------------------------------
+
+# Authentic non-uniform 16th-note Brazilian funk micro-timing shifts in milliseconds:
+# negative values anticipate/push syncopated tamborzao hits forward; positive values lay
+# back ghost & bounce subdivisions so the beat bounces rather than marching mechanically.
+CARIOCA_TIMING_OFFSETS_MS: tuple[float, ...] = (
+    0.0,    # 0:  1     (anchored downbeat)
+    9.5,    # 1:  1e    (laid-back bounce)
+    4.0,    # 2:  1&    (gentle lilt)
+    -6.5,   # 3:  1a    (pushed syncopated tamborzao hit)
+    1.5,    # 4:  2     (pocket settle)
+    10.5,   # 5:  2e    (swung ghost)
+    -5.5,   # 6:  2&    (pushed Brazilian funk bounce)
+    8.5,    # 7:  2a    (elastic anticipation)
+    0.0,    # 8:  3     (anchored half-bar slap)
+    9.0,    # 9:  3e    (laid-back ghost)
+    4.5,    # 10: 3&    (lilt)
+    -6.0,   # 11: 3a    (pushed syncopated pickup)
+    -1.5,   # 12: 4     (tight snare/tamborzao snap)
+    10.0,   # 13: 4e    (deep funk swing)
+    -4.5,   # 14: 4&    (pushed bounce into bar turn)
+    7.5,    # 15: 4a    (rubbery turnaround breath)
+)
+
+CARIOCA_VELOCITY_ACCENTS: tuple[float, ...] = (
+    1.00, 0.72, 0.84, 0.96,
+    0.94, 0.70, 0.95, 0.78,
+    0.98, 0.72, 0.85, 0.92,
+    0.97, 0.72, 0.93, 0.82,
+)
+
+
+def carioca_groove_pocket(  # pylint: disable=too-many-arguments,too-many-locals
+    steps: Sequence[int],
+    samples_per_bar: int,
+    *,
+    steps_per_bar: int = 16,
+    intensity: float = 1.0,
+    jitter_ms: float = 1.8,
+    timing_offsets_ms: Optional[Sequence[float]] = None,
+    velocity_accents: Optional[Sequence[float]] = None,
+    seed: int = 2501,
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[int, float]]:
+    """Apply asymmetric Carioca 16th-note micro-timing shifts and funk velocity accents.
+
+    Parameters
+    ----------
+    steps:
+        0-based grid step indices (may span multiple bars).
+    samples_per_bar:
+        Exact integer sample length of one 4/4 bar.
+    steps_per_bar:
+        Grid subdivisions per bar (default 16).
+    intensity:
+        Micro-swing intensity multiplier clamped to ``[0.0, 1.5]`` (``0.0`` = straight grid).
+    jitter_ms:
+        Deterministic subtle micro-humanization jitter in milliseconds.
+    """
+    rng = np.random.default_rng(int(seed))
+    scale_int = float(np.clip(intensity, 0.0, 1.5))
+    offsets = (
+        tuple(float(v) for v in timing_offsets_ms)
+        if timing_offsets_ms is not None
+        else CARIOCA_TIMING_OFFSETS_MS
+    )
+    accents = (
+        tuple(float(v) for v in velocity_accents)
+        if velocity_accents is not None
+        else CARIOCA_VELOCITY_ACCENTS
+    )
+    max_jitter = max(0.0, float(jitter_ms)) * 0.001 * float(sample_rate)
+    out: list[tuple[int, float]] = []
+
+    for step in steps:
+        bar_idx, step_in_bar = divmod(int(step), max(1, int(steps_per_bar)))
+        bar_base = bar_idx * int(samples_per_bar)
+        straight_off = (step_in_bar * int(samples_per_bar)) // max(1, int(steps_per_bar))
+
+        ms_shift = offsets[step_in_bar % len(offsets)] * scale_int if offsets else 0.0
+        shift_samples = int(round(ms_shift * 0.001 * float(sample_rate)))
+
+        if max_jitter > 0.0:
+            j_scale = 0.25 if step_in_bar == 0 else 1.0
+            jitter = int(round(rng.uniform(-max_jitter * j_scale, max_jitter * j_scale)))
+        else:
+            jitter = 0
+
+        pos = max(0, bar_base + straight_off + shift_samples + jitter)
+        raw_vel = accents[step_in_bar % len(accents)] if accents else 1.0
+        # Blend velocity curve smoothly with intensity (at 0.0 intensity, flatter dynamics)
+        vel_mult = 1.0 + (raw_vel - 1.0) * min(1.0, max(0.25, scale_int))
+        out.append((pos, float(vel_mult)))
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 17. Pitched 808 / Funk Sub Glide Sequencer (`GlideBassNote`, `GlideBassSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GlideBassNote:
+    """Single note in a continuous phase-accurate 808 / funk sub glide sequence."""
+
+    step: float
+    note: Any
+    duration_steps: float = 2.0
+    velocity: float = 1.0
+    glide_ms: float = 32.0
+    scoop_st: float = 0.0
+    scoop_ms: float = 42.0
+    scoop_at: float = 0.0
+
+
+def _coerce_glide_note(item: Any, default_glide_ms: float) -> GlideBassNote:
+    """Normalize a GlideBassNote, dict, or tuple into a GlideBassNote."""
+    if isinstance(item, GlideBassNote):
+        return item
+    if isinstance(item, dict):
+        return GlideBassNote(
+            step=float(item["step"]),
+            note=item["note"],
+            duration_steps=float(item.get("duration_steps", 2.0)),
+            velocity=float(item.get("velocity", 1.0)),
+            glide_ms=float(item.get("glide_ms", default_glide_ms)),
+            scoop_st=float(item.get("scoop_st", 0.0)),
+            scoop_ms=float(item.get("scoop_ms", 42.0)),
+            scoop_at=float(item.get("scoop_at", 0.0)),
+        )
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        step = float(item[0])
+        note = item[1]
+        dur = float(item[2]) if len(item) > 2 else 2.0
+        vel = float(item[3]) if len(item) > 3 else 1.0
+        g_ms = float(item[4]) if len(item) > 4 else float(default_glide_ms)
+        sc_st = float(item[5]) if len(item) > 5 else 0.0
+        sc_ms = float(item[6]) if len(item) > 6 else 42.0
+        sc_at = float(item[7]) if len(item) > 7 else 0.0
+        return GlideBassNote(
+            step=step,
+            note=note,
+            duration_steps=dur,
+            velocity=vel,
+            glide_ms=g_ms,
+            scoop_st=sc_st,
+            scoop_ms=sc_ms,
+            scoop_at=sc_at,
+        )
+    raise TypeError(f"Unsupported GlideBassNote item: {item!r}")
+
+
+class GlideBassSequencer:  # pylint: disable=too-many-instance-attributes
+    """Continuous phase-accurate pitch-gliding 808 & funk sub-bass sequencer.
+
+    Integrates instantaneous frequency across the entire multi-bar buffer so portamento
+    glides and upward/downward octave/fifth scoop bounces (``+12 st`` / ``+7 st`` / ``-12 st``)
+    stay 100% phase-continuous with zero inter-note clicks.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        default_glide_ms: float = 32.0,
+        punch_hz: float = 92.0,
+        punch_ms: float = 18.0,
+        sub_cutoff_hz: float = 115.0,
+        harmonics_mix: float = 0.14,
+        drive: float = 1.25,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.steps_per_bar = max(1, int(steps_per_bar))
+        self.default_glide_ms = max(0.0, float(default_glide_ms))
+        self.punch_hz = max(0.0, float(punch_hz))
+        self.punch_ms = max(0.0, float(punch_ms))
+        self.sub_cutoff_hz = float(sub_cutoff_hz)
+        self.harmonics_mix = float(np.clip(harmonics_mix, 0.0, 0.45))
+        self.drive = max(0.5, float(drive))
+        self.sample_rate = int(sample_rate)
+
+    def _step_to_sample(
+        self,
+        step: float,
+        timing_offsets_ms: Optional[Sequence[float]] = None,
+        groove_intensity: float = 0.0,
+    ) -> int:
+        raw = int(round((float(step) / float(self.steps_per_bar)) * float(self.samples_per_bar)))
+        if timing_offsets_ms is not None and groove_intensity > 0.0:
+            idx = int(round(step)) % len(timing_offsets_ms)
+            shift = int(
+                round(float(timing_offsets_ms[idx]) * float(groove_intensity) * 0.001 * float(self.sample_rate))
+            )
+            return max(0, raw + shift)
+        return max(0, raw)
+
+    def build_pitch_and_env(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        timing_offsets_ms: Optional[Sequence[float]] = None,
+        groove_intensity: float = 0.0,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Build continuous ``(freq_curve_hz, amp_env)`` arrays across ``bars``."""
+        total_samples = max(0, int(bars)) * self.samples_per_bar
+        freq_curve = np.zeros(total_samples, dtype=np.float64)
+        amp_env = np.zeros(total_samples, dtype=np.float32)
+        if total_samples == 0 or not notes:
+            return freq_curve, amp_env
+
+        parsed = sorted(
+            (_coerce_glide_note(item, self.default_glide_ms) for item in notes),
+            key=lambda n: n.step,
+        )
+        spans: list[tuple[int, int, GlideBassNote, float]] = []
+        for note_obj in parsed:
+            s0 = self._step_to_sample(
+                note_obj.step, timing_offsets_ms=timing_offsets_ms, groove_intensity=groove_intensity
+            )
+            dur_n = max(
+                8,
+                int(round((max(0.125, note_obj.duration_steps) / float(self.steps_per_bar)) * self.samples_per_bar)),
+            )
+            s1 = min(total_samples, s0 + dur_n)
+            if s0 >= total_samples or s1 <= s0:
+                continue
+            spans.append((s0, s1, note_obj, _resolve_pitch_hz(note_obj.note)))
+
+        if not spans:
+            return freq_curve, amp_env
+
+        atk_n = max(4, int(round(0.0045 * float(self.sample_rate))))
+        rel_n = max(6, int(round(0.014 * float(self.sample_rate))))
+        legato_gap = int(round(0.025 * float(self.sample_rate)))
+        punch_n = int(round(self.punch_ms * 0.001 * float(self.sample_rate)))
+
+        prev_freq = spans[0][3]
+        prev_end = -legato_gap * 4
+
+        for idx, (s0, s1_raw, note_obj, f_hz) in enumerate(spans):
+            # Truncate cleanly at next note start so monophonic phase never fights itself
+            next_s0 = spans[idx + 1][0] if idx + 1 < len(spans) else total_samples
+            s1 = min(s1_raw, next_s0) if next_s0 > s0 else s1_raw
+            seg_len = s1 - s0
+            if seg_len <= 1:
+                continue
+
+            seg_freq = np.full(seg_len, f_hz, dtype=np.float64)
+
+            # 1) Per-step portamento glide from previous pitch
+            is_legato = idx > 0 and (s0 - prev_end) <= legato_gap
+            glide_samples = int(round(max(0.0, note_obj.glide_ms) * 0.001 * float(self.sample_rate)))
+            if idx > 0 and glide_samples >= 2 and abs(f_hz - prev_freq) > 0.05:
+                g_len = min(glide_samples, max(2, seg_len - 1))
+                u = np.linspace(0.0, 1.0, g_len, dtype=np.float64)
+                smooth_u = u * u * (3.0 - 2.0 * u)
+                seg_freq[:g_len] = prev_freq * ((f_hz / max(1e-3, prev_freq)) ** smooth_u)
+            elif not is_legato and self.punch_hz > f_hz and punch_n >= 4:
+                # Subtle 808 beater pitch punch on detached attacks
+                p_len = min(punch_n, seg_len)
+                p_u = np.linspace(0.0, 1.0, p_len, dtype=np.float64)
+                seg_freq[:p_len] += (self.punch_hz - f_hz) * np.exp(-5.0 * p_u)
+
+            # 2) Upward / downward octave or fifth funk scoop envelope
+            if abs(note_obj.scoop_st) > 1e-3:
+                sc_ratio = 2.0 ** (float(note_obj.scoop_st) / 12.0)
+                sc_len = min(
+                    seg_len,
+                    max(8, int(round(max(8.0, note_obj.scoop_ms) * 0.001 * float(self.sample_rate)))),
+                )
+                if note_obj.scoop_at > 0.05:
+                    # Tail / bounce slide scoop (e.g. rising +12 st or +7 st at note end)
+                    sc_start = min(seg_len - sc_len, max(0, int(round(note_obj.scoop_at * seg_len))))
+                    u_sc = np.linspace(0.0, 1.0, sc_len, dtype=np.float64)
+                    smooth_sc = u_sc * u_sc * (3.0 - 2.0 * u_sc)
+                    seg_freq[sc_start : sc_start + sc_len] *= sc_ratio ** smooth_sc
+                    if sc_start + sc_len < seg_len:
+                        seg_freq[sc_start + sc_len :] *= sc_ratio
+                else:
+                    # Rubbery attack funk scoop arching smoothly up/down and settling onto f_hz
+                    u_sc = np.linspace(0.0, 1.0, sc_len, dtype=np.float64)
+                    arch = np.sin(np.pi * u_sc) ** 1.25
+                    seg_freq[:sc_len] *= sc_ratio ** arch
+
+            freq_curve[s0:s1] = seg_freq
+
+            # 3) Click-free amplitude envelope (smooth attack/release at detached ends,
+            # smooth cosine cross-level at legato transitions)
+            vel = float(np.clip(note_obj.velocity, 0.05, 1.25))
+            # Natural 808 decay taper over held note
+            t_seg = np.arange(seg_len, dtype=np.float64) / float(self.sample_rate)
+            decay_body = (0.76 + 0.24 * np.exp(-t_seg / 0.24)).astype(np.float32)
+            env_seg = decay_body * np.float32(vel)
+
+            if not is_legato:
+                a_len = min(atk_n, seg_len // 2)
+                if a_len >= 2:
+                    env_seg[:a_len] *= (
+                        0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, a_len, dtype=np.float32)))
+                    )
+            else:
+                # Subtle legato amplitude blend from previous sample to eliminate any step jump
+                prev_amp = float(amp_env[s0 - 1]) if s0 > 0 else 0.0
+                b_len = min(max(4, atk_n // 2), seg_len // 3)
+                if b_len >= 2:
+                    w = np.linspace(0.0, 1.0, b_len, dtype=np.float32)
+                    env_seg[:b_len] = np.float32(prev_amp) * (1.0 - w) + env_seg[:b_len] * w
+
+            next_is_legato = (idx + 1 < len(spans)) and ((spans[idx + 1][0] - s1) <= legato_gap)
+            if not next_is_legato:
+                r_len = min(rel_n, seg_len // 2)
+                if r_len >= 2:
+                    env_seg[-r_len:] *= (
+                        0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, r_len, dtype=np.float32)))
+                    )
+
+            amp_env[s0:s1] = env_seg
+            prev_freq = float(seg_freq[-1])
+            prev_end = s1
+
+        # Forward-fill silent gaps in freq_curve so oscillator phase remains 100% continuous
+        nz = np.flatnonzero(freq_curve > 0.0)
+        if nz.size == 0:
+            return freq_curve, amp_env
+        freq_curve[: nz[0]] = freq_curve[nz[0]]
+        zeros = np.flatnonzero(freq_curve <= 0.0)
+        if zeros.size > 0:
+            pos = np.clip(np.searchsorted(nz, zeros, side="right") - 1, 0, nz.size - 1)
+            freq_curve[zeros] = freq_curve[nz[pos]]
+
+        return freq_curve, amp_env
+
+    def render_sub(
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        mono_stereo: bool = True,
+        timing_offsets_ms: Optional[Sequence[float]] = None,
+        groove_intensity: float = 0.0,
+    ) -> np.ndarray:
+        """Render strictly mono (< ``sub_cutoff_hz``) phase-continuous gliding 808 sub-bass."""
+        freq_curve, amp_env = self.build_pitch_and_env(
+            notes,
+            bars=bars,
+            timing_offsets_ms=timing_offsets_ms,
+            groove_intensity=groove_intensity,
+        )
+        n = freq_curve.shape[0]
+        if n == 0 or not np.any(amp_env > 0.0):
+            return make_stereo_buffer(n) if mono_stereo else np.zeros(n, dtype=np.float32)
+
+        phase = np.cumsum(freq_curve) / float(self.sample_rate)
+        sine = np.sin(2.0 * np.pi * phase)
+        tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
+        raw = ((1.0 - self.harmonics_mix) * sine + self.harmonics_mix * tri).astype(np.float32)
+
+        # Keep sub fundamental clean & mono below sub_cutoff_hz (e.g. 115 Hz)
+        sub_clean = lowpass_filter(raw * amp_env, cutoff_hz=self.sub_cutoff_hz, order=4, sample_rate=self.sample_rate)
+        sub_clean = soft_clip(sub_clean, drive=self.drive) * np.float32(0.94)
+        if not mono_stereo:
+            return sub_clean.astype(np.float32)
+        return np.column_stack((sub_clean, sub_clean)).astype(np.float32)
+
+    def render_mid_growl(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        hp_hz: float = 120.0,
+        lp_hz: float = 550.0,
+        drive: float = 2.6,
+        detune_cents: float = 7.0,
+        timing_offsets_ms: Optional[Sequence[float]] = None,
+        groove_intensity: float = 0.0,
+    ) -> np.ndarray:
+        """Render saturated 120-550 Hz harmonic mid-bass phase-locked to the glide sub curve."""
+        freq_curve, amp_env = self.build_pitch_and_env(
+            notes,
+            bars=bars,
+            timing_offsets_ms=timing_offsets_ms,
+            groove_intensity=groove_intensity,
+        )
+        n = freq_curve.shape[0]
+        if n == 0 or not np.any(amp_env > 0.0):
+            return make_stereo_buffer(n)
+
+        det = 2.0 ** (float(detune_cents) / 1200.0)
+        p_l = np.cumsum((freq_curve * (1.0 / det)) / float(self.sample_rate))
+        p_r = np.cumsum((freq_curve * det) / float(self.sample_rate))
+        p_oct = np.cumsum((freq_curve * 2.0) / float(self.sample_rate))
+
+        saw_l = 2.0 * (p_l % 1.0) - 1.0
+        saw_r = 2.0 * (p_r % 1.0) - 1.0
+        pwm_oct = np.where((p_oct % 1.0) < 0.36, 1.0, -1.0) * 0.42
+
+        raw = np.column_stack(
+            ((0.68 * saw_l + pwm_oct).astype(np.float32), (0.68 * saw_r + pwm_oct).astype(np.float32))
+        )
+        band = highpass_filter(raw, cutoff_hz=float(hp_hz), order=3, sample_rate=self.sample_rate)
+        band = resonant_lowpass(band, cutoff_hz=float(lp_hz), resonance=0.38, sample_rate=self.sample_rate)
+        driven = soft_clip(band * amp_env[:, np.newaxis], drive=max(0.8, float(drive)))
+        # Re-assert strict HPF after saturation so no sub-115 Hz leakage competes with sub_glide
+        clean_mid = highpass_filter(driven, cutoff_hz=float(hp_hz), order=2, sample_rate=self.sample_rate)
+        return (clean_mid * np.float32(0.84)).astype(np.float32)
+
+    def render(
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        mode: str = "sub",
+        timing_offsets_ms: Optional[Sequence[float]] = None,
+        groove_intensity: float = 0.0,
+    ) -> np.ndarray:
+        """Render ``'sub'`` or ``'mid'`` gliding 808 bass buffer."""
+        if mode == "mid":
+            return self.render_mid_growl(
+                notes, bars=bars, timing_offsets_ms=timing_offsets_ms, groove_intensity=groove_intensity
+            )
+        return self.render_sub(
+            notes, bars=bars, timing_offsets_ms=timing_offsets_ms, groove_intensity=groove_intensity
+        )
+
+
+# ---------------------------------------------------------------------------
+# 18. Rhythmic Vocal-Formant Chop & Gate Slicer (`chop_gate_pattern`)
+# ---------------------------------------------------------------------------
+
+
+def _parse_gate_steps(gate_steps: str | Sequence[int | float]) -> list[float]:
+    """Parse a gate pattern sequence or string ('x.xx.x..') into float gate weights in [0, 1]."""
+    if isinstance(gate_steps, str):
+        parsed: list[float] = []
+        for ch in gate_steps.strip():
+            if ch in (" ", "|", "_"):
+                continue
+            if ch in ("x", "X", "1"):
+                parsed.append(1.0)
+            elif ch in ("o", "O"):
+                parsed.append(0.65)
+            else:
+                parsed.append(0.0)
+        return parsed or [1.0]
+    return [float(np.clip(v, 0.0, 1.0)) for v in gate_steps] or [1.0]
+
+
+def chop_gate_pattern(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
+    audio_or_notes: np.ndarray | Sequence[Any],
+    samples_per_bar: int,
+    gate_steps: str | Sequence[int | float] = (1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1),
+    *,
+    bars: int = 1,
+    steps_per_bar: int = 16,
+    duty_cycle: float = 0.74,
+    attack_ms: float = 3.0,
+    release_ms: float = 8.0,
+    swing_intensity: float = 0.75,
+    vowel_cycle: Sequence[str] = ("ah", "eh", "oh", "ee"),
+    pitch_scoop_st: float = -3.0,
+    drive: float = 1.6,
+    seed: int = 5501,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Rhythmic gate slicer & vocal-formant chop generator for Brazilian phonk hooks.
+
+    Supports two modes:
+    1. **Audio buffer gating:** Pass a NumPy mono/stereo audio array to slice and gate it
+       rhythmically across ``gate_steps`` with Carioca micro-swing and click-free ramps.
+    2. **Formant vocal chop synthesis:** Pass a sequence of note events
+       ``(step, note_or_hz[, vowel[, velocity[, duration_steps[, pan]]]])`` or ``StepEvent``
+       objects to synthesize percussive ``synth_baile_vocal_chop`` hooks aligned to
+       ``carioca_groove_pocket``.
+    """
+    spb = max(1, int(samples_per_bar))
+    sp_bar = max(1, int(steps_per_bar))
+    gates = _parse_gate_steps(gate_steps)
+    duty = float(np.clip(duty_cycle, 0.15, 0.98))
+    atk_n = max(2, int(round(max(0.5, float(attack_ms)) * 0.001 * float(sample_rate))))
+    rel_n = max(2, int(round(max(1.0, float(release_ms)) * 0.001 * float(sample_rate))))
+
+    # Mode 1: Rhythmic gating/slicing of an existing audio buffer
+    if isinstance(audio_or_notes, np.ndarray):
+        stereo = to_stereo(np.asarray(audio_or_notes, dtype=np.float32))
+        n_total = stereo.shape[0]
+        if n_total == 0:
+            return make_stereo_buffer(0)
+        n_bars = max(1, int(np.ceil(n_total / float(spb))))
+        total_steps = n_bars * sp_bar
+        grid = carioca_groove_pocket(
+            range(total_steps),
+            spb,
+            steps_per_bar=sp_bar,
+            intensity=swing_intensity,
+            jitter_ms=0.0,
+            seed=seed,
+            sample_rate=sample_rate,
+        )
+        step_len = max(8, spb // sp_bar)
+        gate_env = np.zeros(n_total, dtype=np.float32)
+
+        for step_idx, (pos, vel_m) in enumerate(grid):
+            g_val = gates[step_idx % len(gates)]
+            if g_val <= 1e-4 or pos >= n_total:
+                continue
+            win_len = min(n_total - pos, max(6, int(round(step_len * duty))))
+            if win_len <= 2:
+                continue
+            win = np.full(win_len, g_val * vel_m, dtype=np.float32)
+            a = min(atk_n, win_len // 3)
+            r = min(rel_n, win_len // 3)
+            if a >= 2:
+                win[:a] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, a, dtype=np.float32)))
+            if r >= 2:
+                win[-r:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, r, dtype=np.float32)))
+            gate_env[pos : pos + win_len] = np.maximum(gate_env[pos : pos + win_len], win)
+
+        return (stereo * gate_env[:, np.newaxis]).astype(np.float32)
+
+    # Mode 2: Synthesize gated vocal-formant chop phrases from note events
+    n_bars = max(1, int(bars))
+    total_samples = n_bars * spb
+    buf = make_stereo_buffer(total_samples)
+    events = list(audio_or_notes)
+    if not events or total_samples == 0:
+        return buf
+
+    vowels = tuple(vowel_cycle) if vowel_cycle else ("ah",)
+    step_s = (spb / float(sp_bar)) / float(sample_rate)
+
+    for idx, ev in enumerate(events):
+        if isinstance(ev, StepEvent):
+            step = int(ev.step)
+            note_val = ev.note_or_fn
+            vowel = vowels[idx % len(vowels)]
+            vel = float(ev.velocity)
+            dur_steps = float(ev.duration_steps)
+            pan = float(ev.pan)
+        else:
+            step = int(ev[0])
+            note_val = ev[1]
+            vowel = str(ev[2]) if len(ev) > 2 and ev[2] is not None else vowels[idx % len(vowels)]
+            vel = float(ev[3]) if len(ev) > 3 else 1.0
+            dur_steps = float(ev[4]) if len(ev) > 4 else 1.0
+            pan = float(ev[5]) if len(ev) > 5 else (0.18 if idx % 2 else -0.18)
+
+        g_val = gates[step % len(gates)]
+        if g_val <= 1e-4:
+            continue
+
+        pos, pocket_vel = carioca_groove_pocket(
+            [step],
+            spb,
+            steps_per_bar=sp_bar,
+            intensity=swing_intensity,
+            jitter_ms=1.0,
+            seed=int(seed) + idx * 13,
+            sample_rate=sample_rate,
+        )[0]
+        if pos >= total_samples:
+            continue
+
+        dur_s = max(0.045, dur_steps * step_s * duty)
+        freq_hz = _resolve_pitch_hz(note_val)
+        chop = synth_baile_vocal_chop(
+            freq_hz,
+            duration=dur_s,
+            vowel=vowel,
+            pitch_scoop_st=pitch_scoop_st,
+            drive=drive,
+            seed=int(seed) + idx * 37,
+            sample_rate=sample_rate,
+        )
+        # Apply crisp gate micro-fades
+        chop = _apply_micro_fades(
+            chop,
+            fade_in_ms=max(1.5, float(attack_ms)),
+            fade_out_ms=max(3.0, float(release_ms)),
+            sample_rate=sample_rate,
+        )
+        mix_into(buf, chop, pos, gain=vel * pocket_vel * g_val, pan=pan)
+
+    return buf
+
+
+# ---------------------------------------------------------------------------
+# 19. Automated DJ Percussion Break Builder (`PercussionBreakSpec`, `PercussionBreakBuilder`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PercussionBreakSpec:
+    """Telemetry metadata for an automated 2-to-4 bar DJ percussion break cutout."""
+
+    start_bar: int
+    end_bar: int
+    duration_bars: int
+    start_sample: int
+    end_sample: int
+    stripped_tracks: tuple[str, ...]
+    kind: str = "carioca_perc_break"
+
+
+class PercussionBreakBuilder:  # pylint: disable=too-many-instance-attributes
+    """Automated 2-to-4 bar DJ drum-break cutouts stripping bass/chords to tamborzao + cuica + chops."""
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        root_hz: float = 392.0,
+        harmony: Optional[HarmonyTrack] = None,
+        fade_ms: float = 12.0,
+        seed: int = 5701,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.root_hz = max(80.0, float(root_hz))
+        self.harmony = harmony
+        self.fade_ms = float(np.clip(fade_ms, 2.0, 50.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _tuned_pitch(self, semitone_offset: int, bar_number: int) -> float:
+        base_midi = int(round(69.0 + 12.0 * np.log2(self.root_hz / 440.0))) + int(semitone_offset)
+        if self.harmony is not None:
+            base_midi = self.harmony.snap_to_harmony(base_midi, bar_number, mode="chord_or_scale")
+        return midi_to_freq(base_midi)
+
+    def build_break_fill(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        bars: int = 2,
+        *,
+        include_cuica: bool = True,
+        include_agogo: bool = True,
+        include_vocal_chops: bool = True,
+        bar_offset: int = 0,
+    ) -> dict[str, np.ndarray]:
+        """Synthesize a 2-to-4 bar pure tamborzao + cuica/agogo + vocal-chop DJ break fill."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        tamb_buf = make_stereo_buffer(total_samples)
+        cuica_buf = make_stereo_buffer(total_samples)
+        vocal_buf = make_stereo_buffer(total_samples)
+
+        low_tom = synth_atabaque_tom(
+            pitch_hz=98.0, duration=0.24, drive=1.65, seed=self.seed + 1, sample_rate=self.sample_rate
+        )
+        mid_tom = synth_atabaque_tom(
+            pitch_hz=146.8, duration=0.20, drive=1.55, seed=self.seed + 2, sample_rate=self.sample_rate
+        )
+        snare_hit = synth_pancadao_snare(
+            duration=0.19, drive=1.95, seed=self.seed + 3, sample_rate=self.sample_rate
+        )
+
+        # Classic syncopated tamborzao pattern (steps 0, 3, 6, 8, 12, 14) + final-bar roll
+        for b in range(n_bars):
+            bar_base_step = b * 16
+            is_last_bar = b == (n_bars - 1)
+            bar_num = bar_offset + b + 1
+
+            # 1) Tamborzao + pancadao percussion core
+            if not is_last_bar:
+                tamb_steps = (
+                    (0, low_tom, 1.00, -0.10),
+                    (3, mid_tom, 0.94, 0.14),
+                    (6, low_tom, 0.90, -0.12),
+                    (8, snare_hit, 0.86, 0.04),
+                    (11, mid_tom, 0.88, 0.18),
+                    (12, low_tom, 0.96, -0.08),
+                    (14, mid_tom, 0.92, 0.16),
+                )
+            else:
+                # Final bar: driving 16th-note buildup stopping on step 14 (step 15 breath before drop!)
+                tamb_steps = (
+                    (0, low_tom, 1.00, -0.12),
+                    (3, mid_tom, 0.94, 0.15),
+                    (6, snare_hit, 0.88, 0.0),
+                    (8, low_tom, 0.96, -0.10),
+                    (9, mid_tom, 0.80, 0.12),
+                    (10, snare_hit, 0.88, -0.06),
+                    (11, mid_tom, 0.90, 0.16),
+                    (12, snare_hit, 0.98, 0.0),
+                    (13, snare_hit, 0.96, -0.08),
+                    (14, snare_hit, 1.04, 0.08),
+                )
+
+            step_indices = [bar_base_step + s for s, _, _, _ in tamb_steps]
+            pocket = carioca_groove_pocket(
+                step_indices,
+                self.samples_per_bar,
+                intensity=0.95,
+                jitter_ms=1.2,
+                seed=self.seed + 100 + b,
+                sample_rate=self.sample_rate,
+            )
+            for (pos, vel_m), (_, smp, g_val, pan) in zip(pocket, tamb_steps):
+                if pos < total_samples:
+                    mix_into(tamb_buf, smp, pos, gain=g_val * vel_m * 0.88, pan=pan)
+
+            # 2) Cuica friction whoops/squeaks + two-tone Euclidean agogo bells
+            if include_cuica:
+                cuica_hits = (
+                    (2, "cuica_whoop", 0, 5.0, 0.18, -0.28),
+                    (7, "cuica_squeak", 3, 4.0, 0.12, 0.30),
+                    (10, "cuica_whoop", 5, 5.0, 0.16, -0.22),
+                )
+                if is_last_bar:
+                    cuica_hits = (
+                        (2, "cuica_whoop", 0, 5.0, 0.16, -0.26),
+                        (6, "cuica_squeak", 5, 7.0, 0.13, 0.28),
+                        (12, "cuica_whoop", 7, 5.0, 0.18, 0.0),
+                    )
+                c_pocket = carioca_groove_pocket(
+                    [bar_base_step + s for s, *_ in cuica_hits],
+                    self.samples_per_bar,
+                    intensity=0.85,
+                    jitter_ms=1.0,
+                    seed=self.seed + 200 + b,
+                    sample_rate=self.sample_rate,
+                )
+                for c_idx, ((pos, vel_m), (_, c_style, semi, bend, dur_s, pan)) in enumerate(
+                    zip(c_pocket, cuica_hits)
+                ):
+                    if pos < total_samples:
+                        c_sig = synth_cuica_perc(
+                            self._tuned_pitch(semi, bar_num),
+                            duration=dur_s,
+                            style=c_style,
+                            bend_semitones=bend,
+                            seed=self.seed + 300 + b * 17 + c_idx,
+                            sample_rate=self.sample_rate,
+                        )
+                        mix_into(cuica_buf, c_sig, pos, gain=0.68 * vel_m, pan=pan)
+
+            if include_agogo:
+                agogo_steps = euclidean_pattern(5, 16, rotation=1)
+                a_pocket = carioca_groove_pocket(
+                    [bar_base_step + int(s) for s in agogo_steps if not (is_last_bar and int(s) >= 14)],
+                    self.samples_per_bar,
+                    intensity=0.90,
+                    jitter_ms=0.8,
+                    seed=self.seed + 400 + b,
+                    sample_rate=self.sample_rate,
+                )
+                for a_idx, (pos, vel_m) in enumerate(a_pocket):
+                    if pos < total_samples:
+                        a_style = "agogo_high" if (a_idx % 2 == 1) else "agogo_low"
+                        a_sig = synth_cuica_perc(
+                            self._tuned_pitch(12, bar_num),
+                            duration=0.13,
+                            style=a_style,
+                            agogo_interval_st=5.0,
+                            seed=self.seed + 500 + b * 23 + a_idx,
+                            sample_rate=self.sample_rate,
+                        )
+                        mix_into(
+                            cuica_buf,
+                            a_sig,
+                            pos,
+                            gain=0.46 * vel_m,
+                            pan=0.34 if a_style == "agogo_high" else -0.30,
+                        )
+
+            # 3) Rhythmic hype vocal-formant chop fills
+            if include_vocal_chops:
+                if not is_last_bar:
+                    v_events = [
+                        (bar_base_step + 0, self._tuned_pitch(0, bar_num), "ah", 0.92, 1.5, -0.24),
+                        (bar_base_step + 6, self._tuned_pitch(3, bar_num), "eh", 0.88, 1.2, 0.24),
+                        (bar_base_step + 12, self._tuned_pitch(5, bar_num), "oh", 0.95, 1.5, -0.16),
+                    ]
+                else:
+                    v_events = [
+                        (bar_base_step + 0, self._tuned_pitch(3, bar_num), "eh", 0.92, 1.2, -0.22),
+                        (bar_base_step + 4, self._tuned_pitch(5, bar_num), "oh", 0.94, 1.2, 0.22),
+                        (bar_base_step + 8, self._tuned_pitch(7, bar_num), "ah", 0.98, 1.4, -0.15),
+                        (bar_base_step + 12, self._tuned_pitch(10, bar_num), "ee", 1.02, 2.0, 0.0),
+                    ]
+                bar_voc = chop_gate_pattern(
+                    v_events,
+                    self.samples_per_bar,
+                    gate_steps=(1,) * 16,
+                    bars=n_bars,
+                    duty_cycle=0.78,
+                    swing_intensity=0.80,
+                    pitch_scoop_st=-2.5,
+                    drive=1.7,
+                    seed=self.seed + 600 + b * 29,
+                    sample_rate=self.sample_rate,
+                )
+                vocal_buf += bar_voc * np.float32(0.76)
+
+        combined = soft_clip(
+            tamb_buf * np.float32(0.88) + cuica_buf * np.float32(0.78) + vocal_buf * np.float32(0.80),
+            drive=1.18,
+        )
+        return {
+            "tamborzao": tamb_buf.astype(np.float32),
+            "cuica_agogo": cuica_buf.astype(np.float32),
+            "vocal_chops": vocal_buf.astype(np.float32),
+            "combined": combined.astype(np.float32),
+        }
+
+    def apply_break(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        stems: dict[str, np.ndarray],
+        start_bar: int,
+        end_bar: int,
+        *,
+        strip_tracks: Sequence[str] = ("sub_glide", "mid_growl", "funk_keys"),
+        drum_target: str = "drums_carioca",
+        perc_target: str = "perc_funk",
+        vocal_target: str = "vocal_chops",
+        strip_floor: float = 0.0,
+        fill_gain: float = 0.92,
+        keep_drums_duck: float = 0.24,
+    ) -> PercussionBreakSpec:
+        """Strip bass/chords across ``[start_bar, end_bar]`` (1-based) and inject pure DJ break fills."""
+        sb = max(1, int(start_bar))
+        eb = max(sb, int(end_bar))
+        dur_bars = eb - sb + 1
+        s0 = (sb - 1) * self.samples_per_bar
+        s1 = eb * self.samples_per_bar
+        seg_len = max(0, s1 - s0)
+
+        fade_n = min(seg_len // 6, max(4, int(round(self.fade_ms * 0.001 * float(self.sample_rate)))))
+        floor = float(np.clip(strip_floor, 0.0, 1.0))
+
+        def _duck_mask(length: int, floor_val: float) -> np.ndarray:
+            mask = np.full(length, floor_val, dtype=np.float32)
+            if fade_n >= 2 and length >= 2 * fade_n:
+                down = 1.0 - (1.0 - floor_val) * (
+                    0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+                )
+                mask[:fade_n] = down
+                mask[-fade_n:] = down[::-1]
+            return mask
+
+        stripped: list[str] = []
+        for t_name in strip_tracks:
+            if t_name not in stems:
+                continue
+            arr = stems[t_name]
+            c0 = min(arr.shape[0], s0)
+            c1 = min(arr.shape[0], s1)
+            if c1 > c0:
+                m = _duck_mask(c1 - c0, floor)
+                if arr.ndim == 2:
+                    arr[c0:c1] *= m[:, np.newaxis]
+                else:
+                    arr[c0:c1] *= m
+                stripped.append(t_name)
+
+        fills = self.build_break_fill(bars=dur_bars, bar_offset=sb - 1)
+        fg = np.float32(fill_gain)
+
+        if drum_target in stems:
+            arr = stems[drum_target]
+            c0 = min(arr.shape[0], s0)
+            c1 = min(arr.shape[0], s1)
+            if c1 > c0:
+                dm = _duck_mask(c1 - c0, float(np.clip(keep_drums_duck, 0.0, 1.0)))
+                arr[c0:c1] *= dm[:, np.newaxis] if arr.ndim == 2 else dm
+                arr[c0:c1] += fills["tamborzao"][: c1 - c0] * fg
+
+        if perc_target in stems:
+            arr = stems[perc_target]
+            c0 = min(arr.shape[0], s0)
+            c1 = min(arr.shape[0], s1)
+            if c1 > c0:
+                pm = _duck_mask(c1 - c0, 0.20)
+                arr[c0:c1] *= pm[:, np.newaxis] if arr.ndim == 2 else pm
+                arr[c0:c1] += fills["cuica_agogo"][: c1 - c0] * fg
+
+        if vocal_target in stems:
+            arr = stems[vocal_target]
+            c0 = min(arr.shape[0], s0)
+            c1 = min(arr.shape[0], s1)
+            if c1 > c0:
+                vm = _duck_mask(c1 - c0, 0.15)
+                arr[c0:c1] *= vm[:, np.newaxis] if arr.ndim == 2 else vm
+                arr[c0:c1] += fills["vocal_chops"][: c1 - c0] * fg
+
+        return PercussionBreakSpec(
+            start_bar=sb,
+            end_bar=eb,
+            duration_bars=dur_bars,
+            start_sample=s0,
+            end_sample=s1,
+            stripped_tracks=tuple(stripped),
+        )
+
+
 __all__ = [
     "ArticulationVoice",
+    "CARIOCA_TIMING_OFFSETS_MS",
+    "CARIOCA_VELOCITY_ACCENTS",
     "CallResponseSequencer",
     "ChordSpan",
     "DEFAULT_VELOCITY_ACCENTS",
     "DoubleKickEngine",
     "DoubleKickHit",
+    "GlideBassNote",
+    "GlideBassSequencer",
     "HarmonyTrack",
     "LockState",
     "MeterBar",
     "OddMeterSequencer",
     "PatternMutator",
+    "PercussionBreakBuilder",
+    "PercussionBreakSpec",
     "PhraseSlot",
     "StepEvent",
     "VelocityRoundRobinVoice",
     "acoustic_drum_kit_mix",
     "amp_cab_sim",
     "apply_state_morph",
+    "carioca_groove_pocket",
+    "chop_gate_pattern",
+    "dj_varispeed_render",
     "effect_beat_repeat",
     "effect_reverse_swell",
     "effect_speaker_flavor",
@@ -2281,6 +3198,8 @@ __all__ = [
     "slice_and_reverse",
     "stereo_width_sculpt",
     "sync_lfo",
+    "synth_baile_vocal_chop",
+    "synth_cuica_perc",
     "synth_metal_guitar",
     "transient_shaper",
 ]

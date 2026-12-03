@@ -203,6 +203,49 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "iron_furnace" / "song.py",
         ),
     ),
+    "carioca_bounce": TrackSpec(
+        name="carioca_bounce",
+        title="Carioca Bounce (132 BPM Funky Brazilian Phonk)",
+        module_path="tracks.carioca_bounce.song",
+        source_files=(
+            _TRACKS_DIR / "carioca_bounce" / "config.py",
+            _TRACKS_DIR / "carioca_bounce" / "patterns.py",
+            _TRACKS_DIR / "carioca_bounce" / "song.py",
+        ),
+    ),
+    "carioca_bounce_slowed": TrackSpec(
+        name="carioca_bounce_slowed",
+        title="Carioca Bounce Slowed (0.85x Varispeed & Reverb)",
+        module_path="tracks.carioca_bounce.song_slowed",
+        source_files=(
+            _TRACKS_DIR / "carioca_bounce" / "config.py",
+            _TRACKS_DIR / "carioca_bounce" / "patterns.py",
+            _TRACKS_DIR / "carioca_bounce" / "song.py",
+            _TRACKS_DIR / "carioca_bounce" / "song_slowed.py",
+        ),
+    ),
+    "carioca_bounce_ultra_slowed": TrackSpec(
+        name="carioca_bounce_ultra_slowed",
+        title="Carioca Bounce Ultra Slowed (0.72x Varispeed, Reverb & Wobble)",
+        module_path="tracks.carioca_bounce.song_ultra_slowed",
+        source_files=(
+            _TRACKS_DIR / "carioca_bounce" / "config.py",
+            _TRACKS_DIR / "carioca_bounce" / "patterns.py",
+            _TRACKS_DIR / "carioca_bounce" / "song.py",
+            _TRACKS_DIR / "carioca_bounce" / "song_ultra_slowed.py",
+        ),
+    ),
+    "carioca_bounce_extended": TrackSpec(
+        name="carioca_bounce_extended",
+        title="Carioca Bounce Extended (132 BPM 7-Section DJ Mix)",
+        module_path="tracks.carioca_bounce.song_extended",
+        source_files=(
+            _TRACKS_DIR / "carioca_bounce" / "config.py",
+            _TRACKS_DIR / "carioca_bounce" / "patterns.py",
+            _TRACKS_DIR / "carioca_bounce" / "song.py",
+            _TRACKS_DIR / "carioca_bounce" / "song_extended.py",
+        ),
+    ),
 }
 
 
