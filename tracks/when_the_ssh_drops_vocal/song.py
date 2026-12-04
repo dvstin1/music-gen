@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Iron Furnace Vocal: 152-bar (03:32) 172 BPM Drop-C Metal + Lead Vocals renderer."""
+"""When The SSH Drops (Vocal): 152-bar (03:32) 172 BPM Drop-C Metal + Lead Vocals renderer."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from synth import (
     make_stereo_buffer,
     soft_clip,
 )
-from tracks.iron_furnace import patterns as iron_patterns
-from tracks.iron_furnace import song as iron_song
-from tracks.iron_furnace_vocal.config import (
+from tracks.when_the_ssh_drops import patterns as base_patterns
+from tracks.when_the_ssh_drops import song as base_song
+from tracks.when_the_ssh_drops_vocal.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
@@ -41,9 +41,9 @@ from tracks.iron_furnace_vocal.config import (
     bar_to_seconds,
     format_timestamp,
 )
-from tracks.iron_furnace_vocal.patterns import render_processed_lead_vocals
+from tracks.when_the_ssh_drops_vocal.patterns import render_processed_lead_vocals
 
-# Instrumental track names reused directly from Iron Furnace
+# Instrumental track names reused directly from When The SSH Drops
 INSTRUMENTAL_TRACK_NAMES: tuple[str, ...] = tuple(
     name for name in TRACK_NAMES if name != "lead_vocals"
 )
@@ -53,25 +53,25 @@ VOCAL_DUCK_DEPTH: float = 0.38
 VOCAL_DUCK_RELEASE_MS: float = 400.0
 MASTER_TARGET_DBFS: float = -0.7
 
-# 7-layer arrangement grid: Iron Furnace's exact 6 instrumental layers + lead_vocals
-ARRANGEMENT_GRID: dict[str, tuple[iron_song.TrackBlock, ...]] = {
-    **iron_song.ARRANGEMENT_GRID,
+# 7-layer arrangement grid: When The SSH Drops's exact 6 instrumental layers + lead_vocals
+ARRANGEMENT_GRID: dict[str, tuple[base_song.TrackBlock, ...]] = {
+    **base_song.ARRANGEMENT_GRID,
     "lead_vocals": (
-        iron_song.TrackBlock(17, 48, "vox_verse_tight", gain_start=1.00, gain_end=1.04),
-        iron_song.TrackBlock(49, 72, "vox_chorus_wide", gain_start=1.06, gain_end=1.10),
-        iron_song.TrackBlock(97, 112, "vox_breakdown_wide", gain_start=1.05, gain_end=1.08),
-        iron_song.TrackBlock(113, 128, "vox_callouts_massive", gain_start=1.08, gain_end=1.12),
-        iron_song.TrackBlock(129, 144, "vox_final_chorus_max", gain_start=1.10, gain_end=1.14),
+        base_song.TrackBlock(17, 48, "vox_verse_tight", gain_start=1.00, gain_end=1.04),
+        base_song.TrackBlock(49, 72, "vox_chorus_wide", gain_start=1.06, gain_end=1.10),
+        base_song.TrackBlock(97, 112, "vox_breakdown_wide", gain_start=1.05, gain_end=1.08),
+        base_song.TrackBlock(113, 128, "vox_callouts_massive", gain_start=1.08, gain_end=1.12),
+        base_song.TrackBlock(129, 144, "vox_final_chorus_max", gain_start=1.10, gain_end=1.14),
     ),
 }
 
 TRACK_MIX_GAINS: dict[str, float] = {
-    **iron_song.TRACK_MIX_GAINS,
+    **base_song.TRACK_MIX_GAINS,
     "lead_vocals": 1.24,
 }
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
-    *iron_song.KNOB_AUTOMATIONS,
+    *base_song.KNOB_AUTOMATIONS,
     {
         "name": "Metal Vocal Chain: Stereo Doubler Widening & Guitar Sidechain Pocket",
         "effect": "process_metal_vocals (+/-9c 14ms double) + compute_sidechain_envelope (-3.1 dB)",
@@ -83,7 +83,7 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
 )
 
 PERFORM_FX_EVENTS: tuple[dict[str, object], ...] = (
-    *iron_song.PERFORM_FX_EVENTS,
+    *base_song.PERFORM_FX_EVENTS,
     {
         "name": "Vocal-Driven Guitar Pocket Ducking & Dotted-Eighth Throws",
         "effect": "process_metal_vocals + compute_sidechain_envelope",
@@ -97,53 +97,53 @@ PERFORM_FX_EVENTS: tuple[dict[str, object], ...] = (
 
 
 def _build_instrumental_clip_library() -> dict[str, np.ndarray]:
-    """Synthesize Iron Furnace's exact instrumental stem clips without modifying iron_furnace."""
+    """Synthesize When The SSH Drops's exact instrumental clips without mutating the base track."""
     return {
-        "drums_intro_slam": iron_patterns.drums_intro_slam_8bars(seed=8410),
-        "drums_thrash_base": iron_patterns.drums_thrash_oddmeter_4bars(intense=False, seed=8420),
-        "drums_thrash_intense": iron_patterns.drums_thrash_oddmeter_4bars(intense=True, seed=8425),
-        "drums_chorus": iron_patterns.drums_chorus_drive_4bars(climax=False, seed=8430),
-        "drums_bridge_toms": iron_patterns.drums_bridge_toms_4bars(seed=8440),
-        "drums_breakdown_a": iron_patterns.drums_breakdown_halftime_4bars(
+        "drums_intro_slam": base_patterns.drums_intro_slam_8bars(seed=8410),
+        "drums_thrash_base": base_patterns.drums_thrash_oddmeter_4bars(intense=False, seed=8420),
+        "drums_thrash_intense": base_patterns.drums_thrash_oddmeter_4bars(intense=True, seed=8425),
+        "drums_chorus": base_patterns.drums_chorus_drive_4bars(climax=False, seed=8430),
+        "drums_bridge_toms": base_patterns.drums_bridge_toms_4bars(seed=8440),
+        "drums_breakdown_a": base_patterns.drums_breakdown_halftime_4bars(
             heavy_china=False, seed=8450
         ),
-        "drums_breakdown_b": iron_patterns.drums_breakdown_halftime_4bars(
+        "drums_breakdown_b": base_patterns.drums_breakdown_halftime_4bars(
             heavy_china=True, seed=8455
         ),
-        "drums_climax": iron_patterns.drums_chorus_drive_4bars(climax=True, seed=8435),
-        "drums_outro_impact": iron_patterns.drums_outro_impact_8bars(seed=8460),
-        "gtr_l_intro": iron_patterns.guitar_intro_4bars(side="left", seed=4110),
-        "gtr_l_thrash": iron_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120),
-        "gtr_l_chorus": iron_patterns.guitar_chorus_4bars(side="left", seed=4130),
-        "gtr_l_bridge": iron_patterns.guitar_bridge_4bars(side="left", seed=4140),
-        "gtr_l_breakdown": iron_patterns.guitar_breakdown_halftime_4bars(side="left", seed=4150),
-        "gtr_l_outro": iron_patterns.guitar_outro_chord_8bars(side="left", seed=4160),
-        "gtr_r_intro": iron_patterns.guitar_intro_4bars(side="right", seed=5211),
-        "gtr_r_thrash": iron_patterns.guitar_thrash_oddmeter_4bars(side="right", seed=5223),
-        "gtr_r_chorus": iron_patterns.guitar_chorus_4bars(side="right", seed=5237),
-        "gtr_r_bridge": iron_patterns.guitar_bridge_4bars(side="right", seed=5249),
-        "gtr_r_breakdown": iron_patterns.guitar_breakdown_halftime_4bars(side="right", seed=5259),
-        "gtr_r_outro": iron_patterns.guitar_outro_chord_8bars(side="right", seed=5267),
-        "bass_intro": iron_patterns.bass_intro_4bars(seed=8310),
-        "bass_thrash": iron_patterns.bass_thrash_oddmeter_4bars(seed=8320),
-        "bass_chorus": iron_patterns.bass_chorus_4bars(seed=8330),
-        "bass_bridge": iron_patterns.bass_bridge_4bars(seed=8340),
-        "bass_breakdown": iron_patterns.bass_breakdown_halftime_4bars(seed=8350),
-        "bass_outro": iron_patterns.bass_outro_chord_8bars(seed=8360),
-        "lead_chorus": iron_patterns.lead_chorus_harmony_4bars(octave_climax=False, seed=8510),
-        "lead_solo_24": iron_patterns.lead_solo_24bars(seed=8520),
-        "lead_climax_oct": iron_patterns.lead_chorus_harmony_4bars(octave_climax=True, seed=8530),
-        "rage_fb_intro": iron_patterns.rage_amp_feedback_swell(
+        "drums_climax": base_patterns.drums_chorus_drive_4bars(climax=True, seed=8435),
+        "drums_outro_impact": base_patterns.drums_outro_impact_8bars(seed=8460),
+        "gtr_l_intro": base_patterns.guitar_intro_4bars(side="left", seed=4110),
+        "gtr_l_thrash": base_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120),
+        "gtr_l_chorus": base_patterns.guitar_chorus_4bars(side="left", seed=4130),
+        "gtr_l_bridge": base_patterns.guitar_bridge_4bars(side="left", seed=4140),
+        "gtr_l_breakdown": base_patterns.guitar_breakdown_halftime_4bars(side="left", seed=4150),
+        "gtr_l_outro": base_patterns.guitar_outro_chord_8bars(side="left", seed=4160),
+        "gtr_r_intro": base_patterns.guitar_intro_4bars(side="right", seed=5211),
+        "gtr_r_thrash": base_patterns.guitar_thrash_oddmeter_4bars(side="right", seed=5223),
+        "gtr_r_chorus": base_patterns.guitar_chorus_4bars(side="right", seed=5237),
+        "gtr_r_bridge": base_patterns.guitar_bridge_4bars(side="right", seed=5249),
+        "gtr_r_breakdown": base_patterns.guitar_breakdown_halftime_4bars(side="right", seed=5259),
+        "gtr_r_outro": base_patterns.guitar_outro_chord_8bars(side="right", seed=5267),
+        "bass_intro": base_patterns.bass_intro_4bars(seed=8310),
+        "bass_thrash": base_patterns.bass_thrash_oddmeter_4bars(seed=8320),
+        "bass_chorus": base_patterns.bass_chorus_4bars(seed=8330),
+        "bass_bridge": base_patterns.bass_bridge_4bars(seed=8340),
+        "bass_breakdown": base_patterns.bass_breakdown_halftime_4bars(seed=8350),
+        "bass_outro": base_patterns.bass_outro_chord_8bars(seed=8360),
+        "lead_chorus": base_patterns.lead_chorus_harmony_4bars(octave_climax=False, seed=8510),
+        "lead_solo_24": base_patterns.lead_solo_24bars(seed=8520),
+        "lead_climax_oct": base_patterns.lead_chorus_harmony_4bars(octave_climax=True, seed=8530),
+        "rage_fb_intro": base_patterns.rage_amp_feedback_swell(
             bars=7, base_note="C3", swell_in=True, seed=8610
         ),
-        "rage_pick_scrape": iron_patterns.rage_pick_scrape_1bar(seed=8620),
-        "rage_power_roar": iron_patterns.rage_power_roar_4bars(seed=8630),
-        "rage_outro_fb": iron_patterns.rage_outro_feedback_decay_8bars(seed=8640),
+        "rage_pick_scrape": base_patterns.rage_pick_scrape_1bar(seed=8620),
+        "rage_power_roar": base_patterns.rage_power_roar_4bars(seed=8630),
+        "rage_outro_fb": base_patterns.rage_outro_feedback_decay_8bars(seed=8640),
     }
 
 
 def _render_block(
-    block: iron_song.TrackBlock,
+    block: base_song.TrackBlock,
     clip_lib: dict[str, np.ndarray],
 ) -> np.ndarray:
     """Render an instrumental TrackBlock tiled cleanly to exact integer bar length."""
@@ -171,7 +171,7 @@ def _render_block(
 
 
 def build_arrangement_map() -> dict:
-    """Build declarative 7-layer arrangement_map.json for Iron Furnace Vocal."""
+    """Build declarative 7-layer arrangement_map.json for When The SSH Drops (Vocal)."""
     sections_meta = [
         {
             "name": sec.name,
@@ -186,12 +186,12 @@ def build_arrangement_map() -> dict:
             "drive_range": [sec.drive_range[0], sec.drive_range[1]],
             "description": sec.description,
         }
-        for sec in iron_song.SECTIONS
+        for sec in base_song.SECTIONS
     ]
 
     bars_meta: list[dict] = []
     for bar_num in range(1, TOTAL_BARS + 1):
-        sec = iron_song.section_for_bar(bar_num)
+        sec = base_song.section_for_bar(bar_num)
         s0 = bar_to_sample(bar_num - 1)
         s1 = bar_to_sample(bar_num)
         t0 = s0 / float(SAMPLE_RATE)
@@ -259,8 +259,8 @@ def build_arrangement_map() -> dict:
         "tracks": list(TRACK_NAMES),
         "knob_automations": list(KNOB_AUTOMATIONS),
         "perform_fx": list(PERFORM_FX_EVENTS),
-        "cutouts": list(iron_song.CUTOUT_EVENTS),
-        "turnarounds": list(iron_song.TURNAROUND_EVENTS),
+        "cutouts": list(base_song.CUTOUT_EVENTS),
+        "turnarounds": list(base_song.TURNAROUND_EVENTS),
         "sections": sections_meta,
         "bars": bars_meta,
     }
@@ -271,9 +271,9 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 128)
     print(
-        f"  IRON FURNACE VOCAL RENDER COMPLETE  |  {BPM} BPM  |  Drop C / Phrygian Dominant  |  "
-        f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']} / "
-        f"{arrangement_map['duration_seconds']:.2f}s)"
+        f"  WHEN THE SSH DROPS (VOCAL) RENDER COMPLETE  |  {BPM} BPM  |  "
+        f"Drop C / Phrygian Dominant  |  {TOTAL_BARS} Bars "
+        f"({arrangement_map['duration_formatted']} / {arrangement_map['duration_seconds']:.2f}s)"
     )
     print("=" * 128)
     print(
@@ -381,7 +381,7 @@ def _export_stems_to_dir(
 
 
 def _render_instrumental_stems() -> dict[str, np.ndarray]:
-    """Render all 6 Iron Furnace instrumental stereo stems at 172 BPM / 152 bars."""
+    """Render all 6 When The SSH Drops instrumental stereo stems at 172 BPM / 152 bars."""
     clip_lib = _build_instrumental_clip_library()
     tracks: dict[str, np.ndarray] = {
         name: make_stereo_buffer(TOTAL_SAMPLES) for name in INSTRUMENTAL_TRACK_NAMES
@@ -403,14 +403,14 @@ def render_track(
     *,
     vocal_path: Path | None = None,
 ) -> dict:
-    """Render the full 152-bar (03:32) Iron Furnace Vocal 7-layer master, stems & map."""
+    """Render the full 152-bar (03:32) When The SSH Drops (Vocal) 7-layer master, stems & map."""
     target_dir = output_dir if output_dir is not None else OUTPUT_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
     src_vocal = vocal_path if vocal_path is not None else VOCAL_INPUT_PATH
 
     if not quiet:
         print(f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars @ {BPM} BPM, 03:32)...")
-        print("  1/3 Rendering Iron Furnace instrumental stems (152 bars @ 172 BPM)...")
+        print("  1/3 Rendering When The SSH Drops instrumental stems (152 bars @ 172 BPM)...")
 
     tracks = _render_instrumental_stems()
 
@@ -427,7 +427,7 @@ def render_track(
     if not quiet:
         print("  3/3 Mixing 7 layers with vocal-driven guitar ducking & -0.7 dBFS master bus...")
     mixed_stems, total_mix = mix_vocal_and_instrumental_stems(tracks)
-    master_audio, norm_scale = iron_song.apply_master_bus(
+    master_audio, norm_scale = base_song.apply_master_bus(
         total_mix, target_dbfs=MASTER_TARGET_DBFS
     )
 
@@ -450,7 +450,9 @@ def render_track(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 152-bar (03:32) Iron Furnace Vocal 172 BPM Metal + Vocals track."
+        description=(
+            "Render the 152-bar (03:32) When The SSH Drops (Vocal) 172 BPM Metal + Vocals track."
+        )
     )
     parser.add_argument("--stems", action="store_true", help="Also export individual stem OGGs.")
     return parser.parse_args()

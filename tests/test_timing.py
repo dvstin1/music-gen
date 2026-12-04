@@ -48,12 +48,6 @@ from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
 from tracks.hearthvale_village import config as hv_village_cfg  # noqa: E402
 from tracks.hearthvale_village import patterns as hv_village_patterns  # noqa: E402
 from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
-from tracks.iron_furnace import config as iron_cfg  # noqa: E402
-from tracks.iron_furnace import patterns as iron_patterns  # noqa: E402
-from tracks.iron_furnace import song as iron_song  # noqa: E402
-from tracks.iron_furnace_vocal import config as iron_vox_cfg  # noqa: E402
-from tracks.iron_furnace_vocal import patterns as iron_vox_patterns  # noqa: E402
-from tracks.iron_furnace_vocal import song as iron_vox_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -82,6 +76,12 @@ from tracks.sunset import song as sunset_song  # noqa: E402
 from tracks.sunset_remastered import config as sunset_rem_cfg  # noqa: E402
 from tracks.sunset_remastered import patterns as sunset_rem_patterns  # noqa: E402
 from tracks.sunset_remastered import song as sunset_rem_song  # noqa: E402
+from tracks.when_the_ssh_drops import config as ssh_cfg  # noqa: E402
+from tracks.when_the_ssh_drops import patterns as ssh_patterns  # noqa: E402
+from tracks.when_the_ssh_drops import song as ssh_song  # noqa: E402
+from tracks.when_the_ssh_drops_vocal import config as ssh_vox_cfg  # noqa: E402
+from tracks.when_the_ssh_drops_vocal import patterns as ssh_vox_patterns  # noqa: E402
+from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -105,8 +105,8 @@ def test_registry_and_cli_defaults():
         "abyssal_pulse",
         "hearthvale_village",
         "hearthvale_ashes",
-        "iron_furnace",
-        "iron_furnace_vocal",
+        "when_the_ssh_drops",
+        "when_the_ssh_drops_vocal",
         "carioca_bounce",
         "carioca_bounce_slowed",
         "carioca_bounce_ultra_slowed",
@@ -129,8 +129,8 @@ def test_registry_and_cli_defaults():
     assert get_track("abyssal_pulse").name == "abyssal_pulse"
     assert get_track("hearthvale_village").name == "hearthvale_village"
     assert get_track("hearthvale_ashes").name == "hearthvale_ashes"
-    assert get_track("iron_furnace").name == "iron_furnace"
-    assert get_track("iron_furnace_vocal").name == "iron_furnace_vocal"
+    assert get_track("when_the_ssh_drops").name == "when_the_ssh_drops"
+    assert get_track("when_the_ssh_drops_vocal").name == "when_the_ssh_drops_vocal"
     assert get_track("carioca_bounce").name == "carioca_bounce"
     assert get_track("carioca_bounce_slowed").name == "carioca_bounce_slowed"
     assert get_track("carioca_bounce_ultra_slowed").name == "carioca_bounce_ultra_slowed"
@@ -2375,7 +2375,7 @@ def test_hearthvale_companion_tracks_timing_harmony_and_motif_link():
     assert sr == 44100
 
 
-def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
+def test_batch4_organic_metal_dsp_groovebox_and_when_the_ssh_drops(monkeypatch):
     sr = config.SAMPLE_RATE
     c2_hz = config.note_to_freq("C2")
 
@@ -2446,7 +2446,7 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
     assert amped_np.shape == g_open.shape and np.isfinite(amped_np).all()
 
     # 3) Alternating-Foot Double-Bass Pedal Engine (`DoubleKickEngine`)
-    kick_src = iron_patterns.synth_metal_kick(duration=0.22, seed=8101)
+    kick_src = ssh_patterns.synth_metal_kick(duration=0.22, seed=8101)
     dk = groovebox.DoubleKickEngine(
         kick_src,
         left_vel_ratio=0.90,
@@ -2455,10 +2455,10 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
         seed=6161,
     )
     # 16 rapid 16th-note kicks at 172 BPM (~87 ms spacing -> well below 135 ms rapid threshold)
-    step16 = iron_cfg.SAMPLES_PER_BAR // 16
+    step16 = ssh_cfg.SAMPLES_PER_BAR // 16
     rapid_triggers = [i * step16 for i in range(16)]
-    dk_buf = dk.render_hits(rapid_triggers, iron_cfg.SAMPLES_PER_BAR)
-    assert dk_buf.shape == (iron_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(dk_buf).all()
+    dk_buf = dk.render_hits(rapid_triggers, ssh_cfg.SAMPLES_PER_BAR)
+    assert dk_buf.shape == (ssh_cfg.SAMPLES_PER_BAR, 2) and np.isfinite(dk_buf).all()
     assert len(dk.last_hits) == 16
     assert [h.foot for h in dk.last_hits] == ["R", "L"] * 8
     # Right foot hits stronger than left foot hits on average, and stamina fatigue grows across burst
@@ -2467,7 +2467,7 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
     assert float(np.mean(r_vels)) > float(np.mean(l_vels)) * 1.05
     assert dk.last_hits[-1].fatigue > dk.last_hits[1].fatigue > 0.0
     # Self-ducking prevents runaway low-end pileup compared to naive overlapping kick sum
-    naive = synth.make_stereo_buffer(iron_cfg.SAMPLES_PER_BAR)
+    naive = synth.make_stereo_buffer(ssh_cfg.SAMPLES_PER_BAR)
     for pos in rapid_triggers:
         synth.mix_into(naive, kick_src, pos, gain=1.0)
     naive_lo, _, _ = synth.multiband_split(naive, low_hz=140.0, high_hz=2400.0)
@@ -2507,79 +2507,81 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
 
     # 5) Odd-Meter & Half-Time Riff Sequencer (`OddMeterSequencer`)
     om_seq = groovebox.OddMeterSequencer(
-        iron_cfg.SAMPLES_PER_BEAT,
+        ssh_cfg.SAMPLES_PER_BEAT,
         meter_cycle=((4, 4), (4, 4), (4, 4), (7, 8)),
     )
     assert om_seq.cycle_steps == 62  # 16 + 16 + 16 + 14
     assert [b.steps for b in om_seq.cycle_bars] == [16, 16, 16, 14]
-    expected_7_8_samples = (iron_cfg.SAMPLES_PER_BEAT * 4 * 7) // 8
+    expected_7_8_samples = (ssh_cfg.SAMPLES_PER_BEAT * 4 * 7) // 8
     assert (om_seq.cycle_bars[3].end_sample - om_seq.cycle_bars[3].start_sample) == expected_7_8_samples
-    assert om_seq.cycle_samples == 3 * iron_cfg.SAMPLES_PER_BAR + expected_7_8_samples
+    assert om_seq.cycle_samples == 3 * ssh_cfg.SAMPLES_PER_BAR + expected_7_8_samples
 
     # Guitar-to-kick rhythmic lock matches riff trigger sample offsets 1:1
-    locked_trig, locked_vel = om_seq.lock_kick_to_riff(iron_patterns.THRASH_ASSAULT_RIFF, cycles=1)
+    locked_trig, locked_vel = om_seq.lock_kick_to_riff(ssh_patterns.THRASH_ASSAULT_RIFF, cycles=1)
     assert len(locked_trig) == len(locked_vel) >= 40
     assert locked_trig[0] == 0
     assert om_seq.step_to_sample(60) in locked_trig
 
     # Instant half-time switching doubles step timing and shifts snare backbeat to Beat 3
-    ht_seq = groovebox.OddMeterSequencer(iron_cfg.SAMPLES_PER_BEAT, meter_cycle=((4, 4),), half_time=False)
+    ht_seq = groovebox.OddMeterSequencer(ssh_cfg.SAMPLES_PER_BEAT, meter_cycle=((4, 4),), half_time=False)
     normal_snare = ht_seq.half_time_backbeat_samples(cycles=1, half_time=False)
     ht_snare = ht_seq.half_time_backbeat_samples(cycles=1, half_time=True)
     assert len(normal_snare) == 2
-    assert ht_snare == [iron_cfg.SAMPLES_PER_BAR // 2]
+    assert ht_snare == [ssh_cfg.SAMPLES_PER_BAR // 2]
     assert ht_seq.step_to_sample(4, half_time=True) == ht_seq.step_to_sample(8, half_time=False)
 
-    # 6) Iron Furnace (172 BPM, 152 bars, Drop C / C Phrygian Dominant Thrash/Groove Metal)
-    assert iron_cfg.TRACK_ID == "iron_furnace"
-    assert iron_cfg.BPM == 172
-    assert iron_cfg.TOTAL_BARS == 152
-    assert iron_cfg.ROOT_NOTE == "C"
-    assert iron_cfg.SCALE == "phrygian_dominant"
-    assert iron_cfg.SAMPLES_PER_BEAT == 15383
-    assert iron_cfg.SAMPLES_PER_BAR == 61532
-    assert iron_cfg.TOTAL_SAMPLES == 61532 * 152 == 9_352_864
-    assert math.isclose(iron_cfg.TOTAL_DURATION_SECONDS, 212.0831, abs_tol=1e-3)
+    # 6) When The SSH Drops (172 BPM, 152 bars, Drop C / C Phrygian Dominant Thrash/Groove Metal)
+    assert ssh_cfg.TRACK_ID == "when_the_ssh_drops"
+    assert ssh_cfg.TRACK_TITLE == "When The SSH Drops"
+    assert ssh_cfg.BPM == 172
+    assert ssh_cfg.TOTAL_BARS == 152
+    assert ssh_cfg.ROOT_NOTE == "C"
+    assert ssh_cfg.SCALE == "phrygian_dominant"
+    assert ssh_cfg.SAMPLES_PER_BEAT == 15383
+    assert ssh_cfg.SAMPLES_PER_BAR == 61532
+    assert ssh_cfg.TOTAL_SAMPLES == 61532 * 152 == 9_352_864
+    assert math.isclose(ssh_cfg.TOTAL_DURATION_SECONDS, 212.0831, abs_tol=1e-3)
 
     # 6 distinct colors in player.TRACK_COLORS & automatic visualizer_default fallback
-    assert len(iron_cfg.TRACK_NAMES) == 6
-    iron_colors = [player.TRACK_COLORS[name] for name in iron_cfg.TRACK_NAMES]
-    assert len(set(iron_colors)) == 6
-    assert cli_main.resolve_visualizer_module("iron_furnace") == "visualizer_default"
+    assert len(ssh_cfg.TRACK_NAMES) == 6
+    metal_colors = [player.TRACK_COLORS[name] for name in ssh_cfg.TRACK_NAMES]
+    assert len(set(metal_colors)) == 6
+    assert cli_main.resolve_visualizer_module("when_the_ssh_drops") == "visualizer_default"
 
     # Double-tracked L/R rhythm guitars are independently rendered and hard-panned L (-0.88) / R (+0.88)
-    g_l = iron_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120)
-    g_r = iron_patterns.guitar_thrash_oddmeter_4bars(side="right", seed=5223)
-    assert g_l.shape == g_r.shape == (4 * iron_cfg.SAMPLES_PER_BAR, 2)
+    g_l = ssh_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120)
+    g_r = ssh_patterns.guitar_thrash_oddmeter_4bars(side="right", seed=5223)
+    assert g_l.shape == g_r.shape == (4 * ssh_cfg.SAMPLES_PER_BAR, 2)
     assert float(np.sqrt(np.mean(g_l[:, 0] ** 2))) > float(np.sqrt(np.mean(g_l[:, 1] ** 2))) * 4.0
     assert float(np.sqrt(np.mean(g_r[:, 1] ** 2))) > float(np.sqrt(np.mean(g_r[:, 0] ** 2))) * 4.0
     assert float(np.max(np.abs(g_l[:, 0] - g_r[:, 1]))) > 0.10
 
     # Picked bass guitar enforces pure mono below 115 Hz
-    b_thrash = iron_patterns.bass_thrash_oddmeter_4bars(seed=8320)
-    assert b_thrash.shape == (4 * iron_cfg.SAMPLES_PER_BAR, 2)
+    b_thrash = ssh_patterns.bass_thrash_oddmeter_4bars(seed=8320)
+    assert b_thrash.shape == (4 * ssh_cfg.SAMPLES_PER_BAR, 2)
     b_lo, _, _ = synth.multiband_split(b_thrash, low_hz=115.0, high_hz=2200.0)
     assert float(np.sqrt(np.mean((b_lo[:, 0] - b_lo[:, 1]) ** 2))) < 1e-4
 
     # Verify core pattern generators return finite, sample-accurate stereo float32 clips
     for clip, bars in (
-        (iron_patterns.drums_thrash_oddmeter_4bars(intense=False), 4),
-        (iron_patterns.drums_chorus_drive_4bars(climax=True), 4),
-        (iron_patterns.drums_breakdown_halftime_4bars(heavy_china=True), 4),
-        (iron_patterns.guitar_breakdown_halftime_4bars(side="left"), 4),
-        (iron_patterns.bass_breakdown_halftime_4bars(), 4),
-        (iron_patterns.lead_chorus_harmony_4bars(octave_climax=False), 4),
-        (iron_patterns.rage_pick_scrape_1bar(), 1),
-        (iron_patterns.rage_power_roar_4bars(), 4),
+        (ssh_patterns.drums_thrash_oddmeter_4bars(intense=False), 4),
+        (ssh_patterns.drums_chorus_drive_4bars(climax=True), 4),
+        (ssh_patterns.drums_breakdown_halftime_4bars(heavy_china=True), 4),
+        (ssh_patterns.guitar_breakdown_halftime_4bars(side="left"), 4),
+        (ssh_patterns.bass_breakdown_halftime_4bars(), 4),
+        (ssh_patterns.lead_chorus_harmony_4bars(octave_climax=False), 4),
+        (ssh_patterns.rage_pick_scrape_1bar(), 1),
+        (ssh_patterns.rage_power_roar_4bars(), 4),
     ):
         assert clip.dtype == np.float32
-        assert clip.shape == (bars * iron_cfg.SAMPLES_PER_BAR, 2)
+        assert clip.shape == (bars * ssh_cfg.SAMPLES_PER_BAR, 2)
         assert np.isfinite(clip).all()
         assert float(np.max(np.abs(clip))) > 0.02
 
     # Arrangement map, 6 metal sections, Bar 1-8 lone guitar intro -> Bar 9 slam & telemetry
-    imap = iron_song.build_arrangement_map()
-    assert imap["track_name"] == "iron_furnace"
+    imap = ssh_song.build_arrangement_map()
+    assert imap["track_name"] == "when_the_ssh_drops"
+    assert imap["title"] == "When The SSH Drops"
     assert imap["audio_file"] == "master.ogg"
     assert imap["bpm"] == 172
     assert imap["total_bars"] == 152
@@ -2593,7 +2595,7 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
         "Crushing Half-Time Breakdown",
         "Final Blitz & Feedback Outro",
     ]
-    assert set(iron_song.ARRANGEMENT_GRID) == set(iron_cfg.TRACK_NAMES)
+    assert set(ssh_song.ARRANGEMENT_GRID) == set(ssh_cfg.TRACK_NAMES)
     # Bars 1-8: lone guitar_left + rage_ambience; drums, bass & guitar_right slam in at Bar 9
     for b_num in range(1, 9):
         tr = imap["bars"][b_num - 1]["tracks"]
@@ -2615,10 +2617,10 @@ def test_batch4_organic_metal_dsp_groovebox_and_iron_furnace(monkeypatch):
         "turnaround",
     }
 
-    parsed_iron = cli_main.parse_args(["--track", "iron_furnace", "--render", "--stems"])
-    assert parsed_iron.track == "iron_furnace"
-    assert parsed_iron.render is True
-    assert parsed_iron.stems is True
+    parsed_ssh = cli_main.parse_args(["--track", "when_the_ssh_drops", "--render", "--stems"])
+    assert parsed_ssh.track == "when_the_ssh_drops"
+    assert parsed_ssh.render is True
+    assert parsed_ssh.stems is True
 
 
 def test_batch5_groovebox_and_carioca_bounce_suite(monkeypatch):
@@ -2946,8 +2948,8 @@ def test_fractured_revelation_timing_harmony_counterpoint_and_map():
     assert parsed_fr.stems is True
 
 
-def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
-    """Verify process_metal_vocals DSP chain and iron_furnace_vocal 7-layer track & fallback."""
+def test_metal_vocal_dsp_and_when_the_ssh_drops_vocal(tmp_path: Path, monkeypatch):
+    """Verify process_metal_vocals DSP chain and when_the_ssh_drops_vocal 7-layer track & fallback."""
     sr = config.SAMPLE_RATE
 
     # 1) process_metal_vocals: exact silence preservation & -38 dBFS noise gate
@@ -3000,23 +3002,24 @@ def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
     assert float(np.max(np.abs(np_out))) <= 0.96
     monkeypatch.undo()
 
-    # 3) iron_furnace_vocal config, registry, visualizer fallback & player color
-    assert iron_vox_cfg.TRACK_ID == "iron_furnace_vocal"
-    assert iron_vox_cfg.BPM == iron_cfg.BPM == 172
-    assert iron_vox_cfg.TOTAL_BARS == iron_cfg.TOTAL_BARS == 152
-    assert iron_vox_cfg.TOTAL_SAMPLES == iron_cfg.TOTAL_SAMPLES == 9_352_864
-    assert len(iron_vox_cfg.TRACK_NAMES) == 7
-    assert "lead_vocals" in iron_vox_cfg.TRACK_NAMES
+    # 3) when_the_ssh_drops_vocal config, registry, visualizer fallback & player color
+    assert ssh_vox_cfg.TRACK_ID == "when_the_ssh_drops_vocal"
+    assert ssh_vox_cfg.TRACK_TITLE == "When The SSH Drops (Vocal)"
+    assert ssh_vox_cfg.BPM == ssh_cfg.BPM == 172
+    assert ssh_vox_cfg.TOTAL_BARS == ssh_cfg.TOTAL_BARS == 152
+    assert ssh_vox_cfg.TOTAL_SAMPLES == ssh_cfg.TOTAL_SAMPLES == 9_352_864
+    assert len(ssh_vox_cfg.TRACK_NAMES) == 7
+    assert "lead_vocals" in ssh_vox_cfg.TRACK_NAMES
     assert "lead_vocals" in player.TRACK_COLORS
-    assert cli_main.resolve_visualizer_module("iron_furnace_vocal") == "visualizer_default"
+    assert cli_main.resolve_visualizer_module("when_the_ssh_drops_vocal") == "visualizer_default"
 
     # 4) Section-automated stereo width curve: tighter in verses, massive in choruses/callouts
-    w_curve = iron_vox_patterns.build_vocal_double_width_curve()
-    assert w_curve.shape == (iron_vox_cfg.TOTAL_SAMPLES,)
-    verse_mid = float(w_curve[iron_vox_cfg.bar_to_sample(24)])
-    chorus_mid = float(w_curve[iron_vox_cfg.bar_to_sample(56)])
-    callout_mid = float(w_curve[iron_vox_cfg.bar_to_sample(118)])
-    final_mid = float(w_curve[iron_vox_cfg.bar_to_sample(135)])
+    w_curve = ssh_vox_patterns.build_vocal_double_width_curve()
+    assert w_curve.shape == (ssh_vox_cfg.TOTAL_SAMPLES,)
+    verse_mid = float(w_curve[ssh_vox_cfg.bar_to_sample(24)])
+    chorus_mid = float(w_curve[ssh_vox_cfg.bar_to_sample(56)])
+    callout_mid = float(w_curve[ssh_vox_cfg.bar_to_sample(118)])
+    final_mid = float(w_curve[ssh_vox_cfg.bar_to_sample(135)])
     assert verse_mid < 0.30
     assert chorus_mid >= 0.90
     assert callout_mid >= 0.90
@@ -3024,12 +3027,12 @@ def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
 
     # 5) Safe silent fallback when input/lead_vocals.wav is absent (CI / fresh clone safety)
     missing_wav = tmp_path / "does_not_exist_lead_vocals.wav"
-    raw_fb, loaded_raw = iron_vox_patterns.load_lead_vocals_mono(missing_wav, total_samples=4096)
+    raw_fb, loaded_raw = ssh_vox_patterns.load_lead_vocals_mono(missing_wav, total_samples=4096)
     assert loaded_raw is False
     assert raw_fb.shape == (4096,)
     assert float(np.max(np.abs(raw_fb))) == 0.0
 
-    proc_fb, loaded_proc = iron_vox_patterns.render_processed_lead_vocals(
+    proc_fb, loaded_proc = ssh_vox_patterns.render_processed_lead_vocals(
         missing_wav, total_samples=4096
     )
     assert loaded_proc is False
@@ -3041,16 +3044,16 @@ def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
     t_s = np.arange(n_test, dtype=np.float32) / float(sr)
     tone = (0.35 * np.sin(2.0 * np.pi * 330.0 * t_s)).astype(np.float32)
     stereo_tone = np.column_stack((tone, tone))
-    base_stems = {name: np.zeros((n_test, 2), dtype=np.float32) for name in iron_vox_cfg.TRACK_NAMES}
+    base_stems = {name: np.zeros((n_test, 2), dtype=np.float32) for name in ssh_vox_cfg.TRACK_NAMES}
     base_stems["guitar_left"][:] = stereo_tone
     base_stems["guitar_right"][:] = stereo_tone
     base_stems["lead_guitar"][:] = stereo_tone
     base_stems["drums_metal"][:] = stereo_tone
 
-    stems_no_vox, _ = iron_vox_song.mix_vocal_and_instrumental_stems(base_stems)
+    stems_no_vox, _ = ssh_vox_song.mix_vocal_and_instrumental_stems(base_stems)
     active_stems = {k: v.copy() for k, v in base_stems.items()}
     active_stems["lead_vocals"][sr // 4 : (3 * sr) // 4] = stereo_tone[sr // 4 : (3 * sr) // 4]
-    stems_with_vox, _ = iron_vox_song.mix_vocal_and_instrumental_stems(active_stems)
+    stems_with_vox, _ = ssh_vox_song.mix_vocal_and_instrumental_stems(active_stems)
 
     sl = slice(sr // 3, (2 * sr) // 3)
     for g_name in ("guitar_left", "guitar_right", "lead_guitar"):
@@ -3060,19 +3063,22 @@ def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
         assert -3.6 <= duck_db <= -2.2, f"Expected ~2.5-3.5 dB duck on {g_name}, got {duck_db:.2f} dB"
 
     # 7) Arrangement map & CLI parsing
-    vmap = iron_vox_song.build_arrangement_map()
-    assert vmap["track_name"] == "iron_furnace_vocal"
+    vmap = ssh_vox_song.build_arrangement_map()
+    assert vmap["track_name"] == "when_the_ssh_drops_vocal"
+    assert vmap["title"] == "When The SSH Drops (Vocal)"
     assert vmap["audio_file"] == "master.ogg"
     assert vmap["bpm"] == 172
     assert vmap["total_bars"] == 152
-    assert vmap["tracks"] == list(iron_vox_cfg.TRACK_NAMES)
+    assert vmap["tracks"] == list(ssh_vox_cfg.TRACK_NAMES)
     assert len(vmap["bars"]) == 152
     assert {ev.kind for ev in player.extract_timeline_events(vmap)} == {
         "automation",
         "cutout",
         "turnaround",
     }
-    parsed_iv = cli_main.parse_args(["--track", "iron_furnace_vocal", "--render", "--stems"])
-    assert parsed_iv.track == "iron_furnace_vocal"
-    assert parsed_iv.render is True
-    assert parsed_iv.stems is True
+    parsed_sv = cli_main.parse_args(
+        ["--track", "when_the_ssh_drops_vocal", "--render", "--stems"]
+    )
+    assert parsed_sv.track == "when_the_ssh_drops_vocal"
+    assert parsed_sv.render is True
+    assert parsed_sv.stems is True

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""Unit tests for the Iron Furnace 1-to-1 syllable-locked vocal recording guide."""
+"""Unit tests for the When The SSH Drops 1-to-1 syllable-locked vocal recording guide."""
 
 from __future__ import annotations
 
@@ -16,15 +16,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # pylint: disable=wrong-import-position
 from audio_io import load_audio_stereo_int16  # noqa: E402
-from tools import render_iron_furnace_guide as guide_mod  # noqa: E402
-from tracks.iron_furnace import config as iron_cfg  # noqa: E402
+from tools import render_when_the_ssh_drops_guide as guide_mod  # noqa: E402
+from tracks.when_the_ssh_drops import config as ssh_cfg  # noqa: E402
 # pylint: enable=wrong-import-position
 
 
 def _slice_bars(buf: np.ndarray, start_bar_1based: int, end_bar_1based: int) -> np.ndarray:
-    """Slice 1-based inclusive bar range from a full-length Iron Furnace buffer."""
+    """Slice 1-based inclusive bar range from a full-length When The SSH Drops buffer."""
     return buf[
-        iron_cfg.bar_to_sample(start_bar_1based - 1) : iron_cfg.bar_to_sample(end_bar_1based)
+        ssh_cfg.bar_to_sample(start_bar_1based - 1) : ssh_cfg.bar_to_sample(end_bar_1based)
     ]
 
 
@@ -90,7 +90,7 @@ def test_every_phrase_is_one_to_one_syllable_locked() -> None:
 def test_guide_melody_structure_levels_and_silence() -> None:
     """Verify dead-center -6 dBFS vocal guide, active phrases, and completely silent rest bars."""
     guide = guide_mod.build_guide_melody_track()
-    assert guide.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert guide.shape == (ssh_cfg.TOTAL_SAMPLES, 2)
     assert guide.dtype == np.float32
     assert np.array_equal(guide[:, 0], guide[:, 1]), "Guide melody must be panned dead-center"
 
@@ -160,13 +160,13 @@ def test_guide_melody_pitches_within_c3_to_f3() -> None:
 def test_count_in_clicks_exact_bars_and_beats() -> None:
     """4 crisp clicks occur on Beats 1-4 of Bars 16, 48, 96, and 128 and nowhere else."""
     clicks = guide_mod.build_count_in_clicks_track()
-    assert clicks.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert clicks.shape == (ssh_cfg.TOTAL_SAMPLES, 2)
     assert np.array_equal(clicks[:, 0], clicks[:, 1])
 
     count_in_set = set(guide_mod.COUNT_IN_BARS)
     assert count_in_set == {16, 48, 96, 128}
 
-    for bar_num in range(1, iron_cfg.TOTAL_BARS + 1):
+    for bar_num in range(1, ssh_cfg.TOTAL_BARS + 1):
         bar_seg = _slice_bars(clicks, bar_num, bar_num)[:, 0]
         if bar_num in count_in_set:
             beat_peaks = [
@@ -174,7 +174,7 @@ def test_count_in_clicks_exact_bars_and_beats() -> None:
                     np.max(
                         np.abs(
                             bar_seg[
-                                b * iron_cfg.SAMPLES_PER_BEAT : b * iron_cfg.SAMPLES_PER_BEAT
+                                b * ssh_cfg.SAMPLES_PER_BEAT : b * ssh_cfg.SAMPLES_PER_BEAT
                                 + 2000
                             ]
                         )
@@ -200,11 +200,11 @@ def test_headphone_backing_attenuation_ratio() -> None:
     expected_lin = 10.0 ** (-6.5 / 20.0)
     assert abs(guide_mod.ATTENUATION_GAIN - expected_lin) < 1e-7
 
-    n = iron_cfg.TOTAL_SAMPLES
-    t = np.arange(4096, dtype=np.float32) / float(iron_cfg.SAMPLE_RATE)
+    n = ssh_cfg.TOTAL_SAMPLES
+    t = np.arange(4096, dtype=np.float32) / float(ssh_cfg.SAMPLE_RATE)
     tone = (0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
 
-    stems_a = {name: np.zeros((n, 2), dtype=np.float32) for name in iron_cfg.TRACK_NAMES}
+    stems_a = {name: np.zeros((n, 2), dtype=np.float32) for name in ssh_cfg.TRACK_NAMES}
     stems_a["drums_metal"][:4096, :] = tone[:, np.newaxis]
     stems_a["guitar_left"][10000:14096, :] = tone[:, np.newaxis]
 
@@ -218,21 +218,21 @@ def test_headphone_backing_attenuation_ratio() -> None:
 def test_rendered_guide_ogg_matches_master_length() -> None:
     """Rendered guide_vocals.ogg matches master.ogg length and contains audible TTS voice."""
     guide_path = guide_mod.DEFAULT_GUIDE_OGG_PATH
-    master_path = iron_cfg.MASTER_OGG_PATH
+    master_path = ssh_cfg.MASTER_OGG_PATH
     assert guide_path.exists(), f"Missing rendered guide file: {guide_path}"
     assert master_path.exists(), f"Missing master file: {master_path}"
 
     guide_pcm, guide_sr = load_audio_stereo_int16(guide_path)
     master_pcm, master_sr = load_audio_stereo_int16(master_path)
-    assert guide_sr == master_sr == iron_cfg.SAMPLE_RATE
-    assert guide_pcm.shape == master_pcm.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert guide_sr == master_sr == ssh_cfg.SAMPLE_RATE
+    assert guide_pcm.shape == master_pcm.shape == (ssh_cfg.TOTAL_SAMPLES, 2)
 
     # Confirm audible vocal-band (500-4500 Hz) dead-center energy during active phrases vs rests
     def _mid_vocal_rms(start_bar: int, end_bar: int) -> float:
         seg = _slice_bars(guide_pcm, start_bar, end_bar).astype(np.float64) / 32768.0
         mid = 0.5 * (seg[:, 0] + seg[:, 1])
         spec = np.fft.rfft(mid)
-        freqs = np.fft.rfftfreq(mid.size, d=1.0 / float(iron_cfg.SAMPLE_RATE))
+        freqs = np.fft.rfftfreq(mid.size, d=1.0 / float(ssh_cfg.SAMPLE_RATE))
         mask = (freqs >= 500.0) & (freqs <= 4500.0)
         power = (2.0 * float(np.sum(np.abs(spec[mask]) ** 2))) / float(mid.size**2)
         return math.sqrt(power)
@@ -268,7 +268,7 @@ def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
     ret = guide_mod.main(["--cue-sheet"])
     assert ret == 0
     captured = capsys.readouterr()
-    assert "IRON FURNACE LYRIC-TO-BAR CUE SHEET" in captured.out
+    assert "WHEN THE SSH DROPS LYRIC-TO-BAR CUE SHEET" in captured.out
     assert "SKIPPED the A-GENTS" in captured.out
 
 
@@ -284,7 +284,7 @@ def test_tts_syllable_normalization_and_dsp_helpers() -> None:
     assert guide_mod.normalize_tts_syllable("MERGE!") == "merge"
 
     # Trim leading/trailing silence below -42 dB (~0.00794 relative to peak)
-    sr = iron_cfg.SAMPLE_RATE
+    sr = ssh_cfg.SAMPLE_RATE
     tone = np.sin(2.0 * np.pi * 440.0 * np.arange(2000) / float(sr)).astype(np.float32)
     padded = np.concatenate(
         [
@@ -355,7 +355,7 @@ def test_tts_cli_rendering_flags_and_syllable_cache(monkeypatch) -> None:
         assert cmd[1:7] == ["-v", "en-us", "-s", "230", "-p", "35"]
         assert cmd[7] == "-w"
 
-    assert tts.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert tts.shape == (ssh_cfg.TOTAL_SAMPLES, 2)
     assert np.array_equal(tts[:, 0], tts[:, 1])
     peak_dbfs = 20.0 * math.log10(float(np.max(np.abs(tts))))
     assert abs(peak_dbfs - guide_mod.TTS_TARGET_DBFS) < 0.05
@@ -383,7 +383,7 @@ def test_tts_live_espeak_ng_structure_eq_and_silence() -> None:
     tts, label = guide_mod.build_tts_guide_track(target_dbfs=guide_mod.TTS_TARGET_DBFS)
     assert tts is not None
     assert label is not None
-    assert tts.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert tts.shape == (ssh_cfg.TOTAL_SAMPLES, 2)
     assert tts.dtype == np.float32
     assert np.array_equal(tts[:, 0], tts[:, 1]), "TTS guide must be panned dead-center"
 
@@ -405,7 +405,7 @@ def test_tts_live_espeak_ng_structure_eq_and_silence() -> None:
     # Verify high-pass at 160 Hz and strong vocal clarity energy in 500-4500 Hz
     chorus_mono = _slice_bars(tts, 49, 51)[:, 0].astype(np.float64)
     spec = np.abs(np.fft.rfft(chorus_mono)) ** 2
-    freqs = np.fft.rfftfreq(chorus_mono.size, d=1.0 / float(iron_cfg.SAMPLE_RATE))
+    freqs = np.fft.rfftfreq(chorus_mono.size, d=1.0 / float(ssh_cfg.SAMPLE_RATE))
     sub_energy = float(np.sum(spec[freqs < 120.0]))
     vocal_energy = float(np.sum(spec[(freqs >= 500.0) & (freqs <= 4500.0)]))
     assert vocal_energy > sub_energy * 20.0, "TTS should be cleanly high-passed above 160 Hz"

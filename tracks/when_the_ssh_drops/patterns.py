@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Iron Furnace organic Thrash/Groove Metal voices, riffs, double-kick drums & amp ambience."""
+"""When The SSH Drops organic Thrash/Groove Metal voices, riffs, double-kick drums & amp ambience."""
 # pylint: disable=too-many-lines
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from synth import (
     synth_metal_guitar,
     transient_shaper,
 )
-from tracks.iron_furnace.config import (
+from tracks.when_the_ssh_drops.config import (
     HARMONY_TRACK,
     SAMPLE_RATE,
     SAMPLES_PER_BAR,

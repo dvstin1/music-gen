@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Iron Furnace: 152-bar (03:32) 172 BPM Drop-C Thrash / Groove Metal renderer."""
+"""When The SSH Drops: 152-bar (03:32) 172 BPM Drop-C Thrash / Groove Metal renderer."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from synth import (
     soft_clip,
     stereo_width_sculpt,
 )
-from tracks.iron_furnace.config import (
+from tracks.when_the_ssh_drops.config import (
     ARRANGEMENT_MAP_PATH,
     BEATS_PER_BAR,
     BPM,
@@ -41,7 +41,7 @@ from tracks.iron_furnace.config import (
     bar_to_seconds,
     format_timestamp,
 )
-from tracks.iron_furnace.patterns import (
+from tracks.when_the_ssh_drops.patterns import (
     bass_breakdown_halftime_4bars,
     bass_bridge_4bars,
     bass_chorus_4bars,
@@ -600,7 +600,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 124)
     print(
-        f"  IRON FURNACE RENDER COMPLETE  |  {BPM} BPM  |  Drop C / Phrygian Dominant  |  "
+        f"  WHEN THE SSH DROPS RENDER COMPLETE  |  {BPM} BPM  |  Drop C / Phrygian Dominant  |  "
         f"{TOTAL_BARS} Bars ({arrangement_map['duration_formatted']} / "
         f"{arrangement_map['duration_seconds']:.2f}s)"
     )
@@ -628,7 +628,7 @@ def render_track(  # pylint: disable=too-many-locals
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 152-bar (03:32) Iron Furnace Thrash / Groove Metal track + map."""
+    """Render the full 152-bar (03:32) When The SSH Drops Thrash / Groove Metal track + map."""
     target_dir = output_dir if output_dir is not None else OUTPUT_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -724,7 +724,7 @@ def render_track(  # pylint: disable=too-many-locals
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 152-bar (03:32) Iron Furnace 172 BPM Thrash / Groove Metal track."
+        description="Render the 152-bar (03:32) When The SSH Drops 172 BPM Thrash / Groove Metal track."
     )
     parser.add_argument("--stems", action="store_true", help="Also export individual stem OGGs.")
     return parser.parse_args()

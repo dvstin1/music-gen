@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Iron Furnace config: 172 BPM, 152 bars (03:32), Drop C / C Phrygian Dominant Metal."""
+"""When The SSH Drops config: 172 BPM, 152 bars (03:32), Drop C / C Phrygian Dominant Metal."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from config import (
 )
 from groovebox import HarmonyTrack
 
-TRACK_ID: str = "iron_furnace"
-TRACK_TITLE: str = "Iron Furnace (172 BPM Drop-C Thrash / Groove Metal)"
+TRACK_ID: str = "when_the_ssh_drops"
+TRACK_TITLE: str = "When The SSH Drops"
 
 BPM: int = 172
 BEATS_PER_BAR: int = 4

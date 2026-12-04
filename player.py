@@ -122,7 +122,7 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "ember_bass": (196, 86, 78),
     "ruin_timpani": (224, 134, 68),
     "wind_embers": (146, 178, 172),
-    # Iron Furnace (172 BPM Drop-C Thrash / Groove Metal) & Iron Furnace Vocal
+    # When The SSH Drops (172 BPM Drop-C Thrash / Groove Metal) & When The SSH Drops (Vocal)
     "drums_metal": (235, 58, 52),
     "guitar_left": (255, 134, 42),
     "guitar_right": (255, 204, 54),

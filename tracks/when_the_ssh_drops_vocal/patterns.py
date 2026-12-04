@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Lead vocal loading, stereo-widening automation & processing for Iron Furnace Vocal."""
+"""Lead vocal loading, stereo-widening automation & processing for When The SSH Drops (Vocal)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 
 from audio_io import load_audio_stereo_and_mono
 from synth import make_mono_buffer, make_stereo_buffer, process_metal_vocals
-from tracks.iron_furnace_vocal.config import (
+from tracks.when_the_ssh_drops_vocal.config import (
     BPM,
     SAMPLE_RATE,
     TOTAL_SAMPLES,

@@ -22,7 +22,7 @@ Load these detailed references as needed before authoring code or prompts:
   flags in `main.py`, every registered track (`sunset`, `sunset_remastered`, `bird_bath`,
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`,
-  `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `iron_furnace_vocal`, `carioca_bounce`,
+  `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`,
   `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`), archived motifs, `player.py` deck controls, and all 3D visualizers/MP4 exporters.
 
 ---
@@ -31,7 +31,7 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `iron_furnace_vocal`, `carioca_bounce`, `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`) compute exact integer
+- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`, `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
   - `sunset` / `sunset_remastered` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
@@ -47,7 +47,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `abyssal_pulse` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 128 bars (`219.43s` / `03:39`).
   - `hearthvale_village` (108 BPM): `SAMPLES_PER_BEAT = 24500`, `SAMPLES_PER_BAR = 98000`, 55 bars (`122.22s` / `02:02`).
   - `hearthvale_ashes` (74 BPM): `SAMPLES_PER_BEAT = 35756`, `SAMPLES_PER_BAR = 143024`, 38 bars (`123.24s` / `02:03`).
-  - `iron_furnace` / `iron_furnace_vocal` (172 BPM): `SAMPLES_PER_BEAT = 15383`, `SAMPLES_PER_BAR = 61532`, 152 bars (`212.08s` / `03:32`).
+  - `when_the_ssh_drops` / `when_the_ssh_drops_vocal` (172 BPM): `SAMPLES_PER_BEAT = 15383`, `SAMPLES_PER_BAR = 61532`, 152 bars (`212.08s` / `03:32`).
   - `carioca_bounce` (132 BPM): `SAMPLES_PER_BEAT = 20045`, `SAMPLES_PER_BAR = 80180`, 48 bars (`87.27s` / `01:27`).
   - `carioca_bounce_slowed` (`0.85x` varispeed, `~112.2 BPM`, `-2.81 st`): 48 bars (`102.67s` / `01:43`).
   - `carioca_bounce_ultra_slowed` (`0.72x` varispeed + `4.8s` reverb tail, `~95.0 BPM`, `-5.69 st`): 48 bars (`126.01s` / `02:06`).
@@ -79,7 +79,7 @@ Load these detailed references as needed before authoring code or prompts:
 - **Never overwrite or mutate existing tracks** (`sunset`, `sunset_remastered`, `bird_bath`,
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`,
-  `hearthvale_village`, `hearthvale_ashes`, `iron_furnace`, `iron_furnace_vocal`, `carioca_bounce`, `carioca_bounce_slowed`,
+  `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`, `carioca_bounce_slowed`,
   `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).

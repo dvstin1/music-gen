@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Iron Furnace Vocal config: 172 BPM, 152 bars (03:32), 7 layers incl. lead_vocals."""
+"""When The SSH Drops (Vocal) config: 172 BPM, 152 bars (03:32), 7 layers incl. lead_vocals."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from config import (
     track_master_ogg,
     track_output_dir,
 )
-from tracks.iron_furnace.config import (
+from tracks.when_the_ssh_drops.config import (
     BEATS_PER_BAR,
     BPM,
     ROOT_NOTE,
@@ -30,10 +30,10 @@ from tracks.iron_furnace.config import (
     step_to_sample,
 )
 
-TRACK_ID: str = "iron_furnace_vocal"
-TRACK_TITLE: str = "Iron Furnace Vocal (172 BPM Drop-C Thrash / Groove Metal + Lead Vocals)"
+TRACK_ID: str = "when_the_ssh_drops_vocal"
+TRACK_TITLE: str = "When The SSH Drops (Vocal)"
 
-# 6 pure organic metal layers from Iron Furnace + 7th processed lead_vocals layer
+# 6 pure organic metal layers from When The SSH Drops + 7th processed lead_vocals layer
 TRACK_NAMES: tuple[str, ...] = (
     "drums_metal",
     "guitar_left",

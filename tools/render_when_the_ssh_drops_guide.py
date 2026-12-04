@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""Render a headphone vocal recording guide track for Iron Furnace.
+"""Render a headphone vocal recording guide track for When The SSH Drops.
 
-Writes output/iron_furnace/guide_vocals.ogg without modifying tracks/iron_furnace/
-or its master instrumental render (master.ogg).
+Writes output/when_the_ssh_drops/guide_vocals.ogg without modifying
+tracks/when_the_ssh_drops/ or its master instrumental render (master.ogg).
 """
 # pylint: disable=too-many-lines
 
@@ -49,7 +49,7 @@ from synth import (  # noqa: E402
     mix_into,
     soft_clip,
 )
-from tracks.iron_furnace.config import (  # noqa: E402
+from tracks.when_the_ssh_drops.config import (  # noqa: E402
     BPM,
     OUTPUT_DIR,
     SAMPLE_RATE,
@@ -64,7 +64,7 @@ from tracks.iron_furnace.config import (  # noqa: E402
     step_duration_s,
     step_to_sample,
 )
-from tracks.iron_furnace.patterns import (  # noqa: E402
+from tracks.when_the_ssh_drops.patterns import (  # noqa: E402
     bass_breakdown_halftime_4bars,
     bass_bridge_4bars,
     bass_chorus_4bars,
@@ -90,7 +90,7 @@ from tracks.iron_furnace.patterns import (  # noqa: E402
     rage_pick_scrape_1bar,
     rage_power_roar_4bars,
 )
-from tracks.iron_furnace.song import (  # noqa: E402
+from tracks.when_the_ssh_drops.song import (  # noqa: E402
     ARRANGEMENT_GRID,
     TRACK_MIX_GAINS,
     TrackBlock,
@@ -996,7 +996,7 @@ def _shape_tts_syllable(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np
 def _render_syllables_cli(unique_texts: list[str], binary: str) -> dict[str, np.ndarray]:
     """Render each unique spoken syllable once via espeak-ng CLI to temporary mono WAVs."""
     cache: dict[str, np.ndarray] = {}
-    with tempfile.TemporaryDirectory(prefix="iron_furnace_tts_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="when_the_ssh_drops_tts_") as tmp_dir:
         tmp_root = Path(tmp_dir)
         for idx, text in enumerate(unique_texts):
             tmp_wav = tmp_root / f"syl_{idx:04d}.wav"
@@ -1146,12 +1146,12 @@ def build_tts_guide_track(
 
 
 # ---------------------------------------------------------------------------
-# 3. Iron Furnace Stem Rendering & Headphone-Balanced Backing Mix
+# 3. When The SSH Drops Stem Rendering & Headphone-Balanced Backing Mix
 # ---------------------------------------------------------------------------
 
 
-def _build_iron_furnace_clips() -> dict[str, np.ndarray]:
-    """Synthesize Iron Furnace's exact stem clip library (matching tracks/iron_furnace/song.py)."""
+def _build_when_the_ssh_drops_clips() -> dict[str, np.ndarray]:
+    """Synthesize When The SSH Drops's exact stem clip library."""
     return {
         "drums_intro_slam": drums_intro_slam_8bars(seed=8410),
         "drums_thrash_base": drums_thrash_oddmeter_4bars(intense=False, seed=8420),
@@ -1215,9 +1215,9 @@ def _render_track_block(block: TrackBlock, clip_lib: dict[str, np.ndarray]) -> n
     return seg
 
 
-def render_iron_furnace_stems() -> dict[str, np.ndarray]:
-    """Render all 6 Iron Furnace stereo stems at exact 172 BPM / 152-bar sample timing."""
-    clip_lib = _build_iron_furnace_clips()
+def render_when_the_ssh_drops_stems() -> dict[str, np.ndarray]:
+    """Render all 6 When The SSH Drops stereo stems at exact 172 BPM / 152-bar sample timing."""
+    clip_lib = _build_when_the_ssh_drops_clips()
     stems: dict[str, np.ndarray] = {
         name: make_stereo_buffer(TOTAL_SAMPLES) for name in TRACK_NAMES
     }
@@ -1236,10 +1236,10 @@ def mix_headphone_backing(
     attenuation_db: float = ATTENUATION_DB,
     backing_target_dbfs: float = BACKING_TARGET_DBFS,
 ) -> np.ndarray:
-    """Mix Iron Furnace stems with -6.5 dB attenuation on guitars, lead & ambience."""
+    """Mix When The SSH Drops stems with -6.5 dB attenuation on guitars, lead & ambience."""
     atten = np.float32(10.0 ** (float(attenuation_db) / 20.0))
 
-    # Preserve exact kick-to-bass pocket sidechain tuck from tracks/iron_furnace/song.py
+    # Preserve exact kick-to-bass pocket sidechain tuck from tracks/when_the_ssh_drops/song.py
     kick_tuck = compute_sidechain_envelope(
         stems["drums_metal"], duck_depth=0.22, release_ms=42.0, lowpass_hz=150.0
     )
@@ -1323,7 +1323,7 @@ def format_cue_sheet() -> str:
     lines: list[str] = [
         "",
         "=" * width,
-        f"  IRON FURNACE LYRIC-TO-BAR CUE SHEET  |  {BPM} BPM  |  {TOTAL_BARS} Bars  |  "
+        f"  WHEN THE SSH DROPS LYRIC-TO-BAR CUE SHEET  |  {BPM} BPM  |  {TOTAL_BARS} Bars  |  "
         f"TTS: espeak-ng ({TTS_TARGET_DBFS:+.1f} dBFS) + Pitch ({GUIDE_UNDER_TTS_DBFS:+.0f} dBFS)",
         f"  Quick Cues: {QUICK_CUE_SUMMARY}",
         "=" * width,
@@ -1366,23 +1366,23 @@ def print_cue_sheet() -> None:
     print(format_cue_sheet())
 
 
-def render_iron_furnace_guide(
+def render_when_the_ssh_drops_guide(
     output_path: Path = DEFAULT_GUIDE_OGG_PATH,
     *,
     quiet: bool = False,
     use_tts: bool = True,
 ) -> Path:
-    """Render output/iron_furnace/guide_vocals.ogg without touching master.ogg."""
+    """Render output/when_the_ssh_drops/guide_vocals.ogg without touching master.ogg."""
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
 
     if not quiet:
         print(
-            f"Rendering Iron Furnace vocal recording guide "
+            f"Rendering When The SSH Drops vocal recording guide "
             f"({TOTAL_BARS} bars @ {BPM} BPM, {TOTAL_SAMPLES:,} samples)..."
         )
-        print("  1/3 Rendering Iron Furnace stems (guitars/lead/ambience at -6.5 dB)...")
-    stems = render_iron_furnace_stems()
+        print("  1/3 Rendering When The SSH Drops stems (guitars/lead/ambience at -6.5 dB)...")
+    stems = render_when_the_ssh_drops_stems()
     backing_bus = mix_headphone_backing(stems)
 
     tts_guide: np.ndarray | None = None
@@ -1450,8 +1450,8 @@ def render_iron_furnace_guide(
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Render a headphone vocal recording guide track for Iron Furnace "
-            "(output/iron_furnace/guide_vocals.ogg) without modifying master.ogg."
+            "Render a headphone vocal recording guide track for When The SSH Drops "
+            "(output/when_the_ssh_drops/guide_vocals.ogg) without modifying master.ogg."
         )
     )
     parser.add_argument(
@@ -1475,12 +1475,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for rendering Iron Furnace vocal guide."""
+    """CLI entrypoint for rendering When The SSH Drops vocal guide."""
     args = _parse_args(argv)
     if args.cue_sheet:
         print_cue_sheet()
         return 0
-    render_iron_furnace_guide(
+    render_when_the_ssh_drops_guide(
         output_path=args.output,
         quiet=args.quiet,
         use_tts=not args.no_tts,
