@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""Unit tests for the Iron Furnace headphone vocal recording guide renderer."""
+"""Unit tests for the Iron Furnace 1-to-1 syllable-locked vocal recording guide."""
 
 from __future__ import annotations
 
@@ -26,8 +26,67 @@ def _slice_bars(buf: np.ndarray, start_bar_1based: int, end_bar_1based: int) -> 
     ]
 
 
+def test_every_phrase_is_one_to_one_syllable_locked() -> None:
+    """Every synth note aligns 1-to-1 with the spoken syllables of its lyric phrase."""
+    expected_counts = [
+        # Verse 1A (Bars 17-32)
+        (17, 19, 8),
+        (21, 23, 8),
+        (25, 27, 7),
+        (29, 31, 8),
+        # Verse 1B (Bars 33-48)
+        (33, 35, 8),
+        (37, 39, 7),
+        (41, 43, 7),
+        (45, 47, 8),
+        # Chorus 1 (Bars 49-72)
+        (49, 51, 9),
+        (53, 55, 9),
+        (57, 59, 9),
+        (61, 63, 10),
+        (65, 67, 9),
+        (69, 71, 10),
+        # Breakdown Part I (Bars 97-112)
+        (97, 98, 4),
+        (101, 102, 5),
+        (105, 106, 4),
+        (109, 110, 6),
+        # Breakdown Part II (Bars 113-128)
+        (113, 113, 4),
+        (117, 117, 4),
+        (121, 121, 4),
+        (125, 125, 4),
+        # Final Chorus (Bars 129-144)
+        (129, 131, 9),
+        (133, 135, 9),
+        (137, 139, 9),
+        (141, 143, 10),
+    ]
+    assert len(guide_mod.LYRIC_PHRASES) == len(expected_counts)
+
+    for phrase, (sb, eb, count) in zip(guide_mod.LYRIC_PHRASES, expected_counts):
+        assert (phrase.start_bar, phrase.end_bar) == (sb, eb)
+        assert len(phrase.notes) == count, f"Syllable count mismatch in {phrase.section}"
+        # Verify syllables match the tokenized lyric text 1-to-1
+        tokens = [
+            tok
+            for part in phrase.lyric.replace("/", " ").split()
+            for tok in part.split("-")
+            if tok
+        ]
+        note_syls = [n.syllable.strip("-") for n in phrase.notes]
+        assert note_syls == tokens, f"Syllable mismatch in {phrase.section}"
+        # Verify strictly non-overlapping monotonic steps inside [start_bar, end_bar]
+        max_steps = (eb - sb + 1) * 16
+        prev_end = -1.0
+        for note in phrase.notes:
+            assert note.step_offset >= prev_end - 1e-6, f"Overlapping note in {phrase.section}"
+            assert note.step_offset + note.dur_steps <= max_steps
+            prev_end = note.step_offset + note.dur_steps
+
+
 def test_guide_melody_structure_levels_and_silence() -> None:
-    """Verify dead-center -6 dBFS vocal guide phrasing, rests, and silent sections."""
+    """Verify dead-center -6 dBFS vocal guide, active phrases, and completely silent rest bars."""
     guide = guide_mod.build_guide_melody_track()
     assert guide.shape == (iron_cfg.TOTAL_SAMPLES, 2)
     assert guide.dtype == np.float32
@@ -36,42 +95,49 @@ def test_guide_melody_structure_levels_and_silence() -> None:
     peak_dbfs = 20.0 * math.log10(float(np.max(np.abs(guide))))
     assert abs(peak_dbfs - (-6.0)) < 0.05
 
-    # Completely silent spans: Intro, Verse 2-bar rest, Bar 48, Solo, Bar 128, Outro
-    for start_bar, end_bar in (
+    # Every silent structural section and every between-phrase rest bar must be exact 0.0
+    silent_spans = (
         (1, 16),
-        (31, 32),
+        (20, 20),
+        (24, 24),
+        (28, 28),
+        (32, 32),
+        (36, 36),
+        (40, 40),
+        (44, 44),
         (48, 48),
-        (73, 96),
-        (128, 128),
-        (145, 152),
-    ):
+        (52, 52),
+        (56, 56),
+        (60, 60),
+        (64, 64),
+        (68, 68),
+        (72, 96),
+        (99, 100),
+        (103, 104),
+        (107, 108),
+        (111, 112),
+        (114, 116),
+        (118, 120),
+        (122, 124),
+        (126, 128),
+        (132, 132),
+        (136, 136),
+        (140, 140),
+        (144, 152),
+    )
+    for start_bar, end_bar in silent_spans:
         seg = _slice_bars(guide, start_bar, end_bar)
         assert float(np.max(np.abs(seg))) == 0.0, f"Expected silence in Bars {start_bar}-{end_bar}"
 
-    # Active vocal spans
-    for start_bar, end_bar in (
-        (17, 30),
-        (33, 47),
-        (49, 60),
-        (61, 72),
-        (97, 112),
-        (113, 127),
-        (129, 144),
-    ):
-        seg = _slice_bars(guide, start_bar, end_bar)
-        assert (
-            float(np.max(np.abs(seg))) > 0.35
-        ), f"Expected active guide in Bars {start_bar}-{end_bar}"
+    # Every lyric phrase must be clearly active
+    for phrase in guide_mod.LYRIC_PHRASES:
+        seg = _slice_bars(guide, phrase.start_bar, phrase.end_bar)
+        assert float(np.max(np.abs(seg))) > 0.35, f"Expected active guide in {phrase.section}"
 
-    # Breakdown Part II (Bars 113-127) must leave substantial chug gaps (< 50% active duty cycle)
-    bd2 = _slice_bars(guide, 113, 127)[:, 0]
-    active_ratio = float(np.mean(np.abs(bd2) > 1e-4))
-    assert 0.20 < active_ratio < 0.50
-
-    # Chorus 1 halves (Bars 49-60 and 61-72) match identically
-    c1a = _slice_bars(guide, 49, 60)
-    c1b = _slice_bars(guide, 61, 72)
-    assert np.allclose(c1a, c1b, atol=1e-6)
+    # Final Chorus (Bars 129-144) matches Chorus 1 main block (Bars 49-64) identically
+    c1_main = _slice_bars(guide, 49, 64)
+    c_final = _slice_bars(guide, 129, 144)
+    assert np.allclose(c1_main, c_final, atol=1e-6)
 
 
 def test_guide_melody_pitches_within_c3_to_f3() -> None:
@@ -80,17 +146,13 @@ def test_guide_melody_pitches_within_c3_to_f3() -> None:
     allowed_chorus = {"C3", "Eb3", "F3"}
     allowed_all = {"C3", "D3", "Eb3", "F3"}
 
-    for phrase in (guide_mod.VERSE_LINE_3BAR, guide_mod.VERSE_LINE_2BAR_CLOSE):
-        notes = {n for _, n, _, _ in phrase}
-        assert notes == allowed_verse
-
-    for phrase in (guide_mod.CHORUS_PHRASE_4BAR, guide_mod.CHORUS_PHRASE_4BAR_CLOSE):
-        notes = {n for _, n, _, _ in phrase}
-        assert notes == allowed_chorus
-
-    for phrase in (guide_mod.BREAKDOWN_SLOW_4BAR, guide_mod.BREAKDOWN_CALLOUT_4BAR):
-        notes = {n for _, n, _, _ in phrase}
-        assert notes.issubset(allowed_all)
+    for phrase in guide_mod.LYRIC_PHRASES:
+        pitches = {n.pitch for n in phrase.notes}
+        assert pitches.issubset(allowed_all)
+        if phrase.section.startswith("Verse"):
+            assert pitches == allowed_verse
+        elif "Chorus" in phrase.section:
+            assert pitches.issubset(allowed_chorus)
 
 
 def test_count_in_clicks_exact_bars_and_beats() -> None:
@@ -136,7 +198,6 @@ def test_headphone_backing_attenuation_ratio() -> None:
     expected_lin = 10.0 ** (-6.5 / 20.0)
     assert abs(guide_mod.ATTENUATION_GAIN - expected_lin) < 1e-7
 
-    # Synthetic short-impulse check using mix_headphone_backing on full-length silent/tone stems
     n = iron_cfg.TOTAL_SAMPLES
     t = np.arange(4096, dtype=np.float32) / float(iron_cfg.SAMPLE_RATE)
     tone = (0.2 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
@@ -149,8 +210,6 @@ def test_headphone_backing_attenuation_ratio() -> None:
     assert mixed.shape == (n, 2)
     drum_rms = float(np.sqrt(np.mean(mixed[:4096] ** 2)))
     gtr_rms = float(np.sqrt(np.mean(mixed[10000:14096] ** 2)))
-    # Ratio reflects TRACK_MIX_GAINS['guitar_left'] * 10**(-6.5/20) vs drums_metal
-    # (within small master bus / stereo width tolerance)
     assert gtr_rms < drum_rms * 0.55
 
 
@@ -168,7 +227,7 @@ def test_rendered_guide_ogg_matches_master_length() -> None:
 
 
 def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
-    """Cue sheet reports exact Audacity timestamps, count-ins, and quick cues."""
+    """Cue sheet reports exact Audacity timestamps, count-ins, and 1-to-1 lyric lines."""
     sheet = guide_mod.format_cue_sheet()
     for expected in (
         "00:22 Verse 1A",
@@ -176,11 +235,14 @@ def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
         "01:07 Chorus 1",
         "02:14 Breakdown",
         "02:58 Final Chorus",
-        "00:22.32",
-        "00:44.65",
-        "01:06.97",
-        "02:13.95",
-        "02:58.60",
+        "SKIPPED the A-GENTS / RIGHT at the START!",
+        "ALL tests GREEN now / READ-y to MERGE!",
+        "READ-y to MERGE / WHEN it BREAKS the BUILD!",
+        "STOP ship-ping GAR-bage / DOWN the MAIN-line ROAD!",
+        "WARNED you BE-fore",
+        "WHEN the S-S-H DROPS",
+        "FOL-lowed STALE notes!",
+        "NEV-er THOUGHT twice!",
         "Bar  16",
         "Bar  48",
         "Bar  96",
@@ -191,5 +253,5 @@ def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
     ret = guide_mod.main(["--cue-sheet"])
     assert ret == 0
     captured = capsys.readouterr()
-    assert "IRON FURNACE VOCAL RECORDING CUE SHEET" in captured.out
-    assert "00:22 Verse 1A" in captured.out
+    assert "IRON FURNACE LYRIC-TO-BAR CUE SHEET" in captured.out
+    assert "SKIPPED the A-GENTS" in captured.out
