@@ -86,6 +86,7 @@ import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
+import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
 
 def test_registry_and_cli_defaults():
@@ -1263,7 +1264,7 @@ def test_split_licensing_and_spdx_headers():
             assert "# SPDX-License-Identifier: GPL-3.0-or-later" in top_lines, (
                 f"Expected GPL-3.0-or-later SPDX header in {rel}"
             )
-        elif rel.startswith("tracks/"):
+        elif rel.startswith("tracks/") or rel == "visualizer_when_the_ssh_drops.py":
             assert "# SPDX-License-Identifier: CC-BY-SA-4.0" in top_lines, (
                 f"Expected CC-BY-SA-4.0 SPDX header in {rel}"
             )
@@ -1470,6 +1471,11 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     assert cli_main.resolve_visualizer_module("bird_bath") == "visualizer_bird_bath"
     assert cli_main.resolve_visualizer_module("evening_bike_ride") == "visualizer_evening_bike_ride"
     assert cli_main.resolve_visualizer_module("skeleton") == "visualizer_skeleton"
+    assert cli_main.resolve_visualizer_module("when_the_ssh_drops") == "visualizer_when_the_ssh_drops"
+    assert (
+        cli_main.resolve_visualizer_module("when_the_ssh_drops_vocal")
+        == "visualizer_when_the_ssh_drops"
+    )
     for fallback_track in (
         "sunset",
         "sunset_remastered",
@@ -2542,11 +2548,11 @@ def test_batch4_organic_metal_dsp_groovebox_and_when_the_ssh_drops(monkeypatch):
     assert ssh_cfg.TOTAL_SAMPLES == 61532 * 152 == 9_352_864
     assert math.isclose(ssh_cfg.TOTAL_DURATION_SECONDS, 212.0831, abs_tol=1e-3)
 
-    # 6 distinct colors in player.TRACK_COLORS & automatic visualizer_default fallback
+    # 6 distinct colors in player.TRACK_COLORS & dedicated office 3D visualizer
     assert len(ssh_cfg.TRACK_NAMES) == 6
     metal_colors = [player.TRACK_COLORS[name] for name in ssh_cfg.TRACK_NAMES]
     assert len(set(metal_colors)) == 6
-    assert cli_main.resolve_visualizer_module("when_the_ssh_drops") == "visualizer_default"
+    assert cli_main.resolve_visualizer_module("when_the_ssh_drops") == "visualizer_when_the_ssh_drops"
 
     # Double-tracked L/R rhythm guitars are independently rendered and hard-panned L (-0.88) / R (+0.88)
     g_l = ssh_patterns.guitar_thrash_oddmeter_4bars(side="left", seed=4120)
@@ -3002,7 +3008,7 @@ def test_metal_vocal_dsp_and_when_the_ssh_drops_vocal(tmp_path: Path, monkeypatc
     assert float(np.max(np.abs(np_out))) <= 0.96
     monkeypatch.undo()
 
-    # 3) when_the_ssh_drops_vocal config, registry, visualizer fallback & player color
+    # 3) when_the_ssh_drops_vocal config, registry, dedicated visualizer & player color
     assert ssh_vox_cfg.TRACK_ID == "when_the_ssh_drops_vocal"
     assert ssh_vox_cfg.TRACK_TITLE == "When The SSH Drops (Vocal)"
     assert ssh_vox_cfg.BPM == ssh_cfg.BPM == 172
@@ -3011,7 +3017,10 @@ def test_metal_vocal_dsp_and_when_the_ssh_drops_vocal(tmp_path: Path, monkeypatc
     assert len(ssh_vox_cfg.TRACK_NAMES) == 7
     assert "lead_vocals" in ssh_vox_cfg.TRACK_NAMES
     assert "lead_vocals" in player.TRACK_COLORS
-    assert cli_main.resolve_visualizer_module("when_the_ssh_drops_vocal") == "visualizer_default"
+    assert (
+        cli_main.resolve_visualizer_module("when_the_ssh_drops_vocal")
+        == "visualizer_when_the_ssh_drops"
+    )
 
     # 4) Section-automated stereo width curve: tighter in verses, massive in choruses/callouts
     w_curve = ssh_vox_patterns.build_vocal_double_width_curve()
@@ -3082,3 +3091,174 @@ def test_metal_vocal_dsp_and_when_the_ssh_drops_vocal(tmp_path: Path, monkeypatc
     assert parsed_sv.track == "when_the_ssh_drops_vocal"
     assert parsed_sv.render is True
     assert parsed_sv.stems is True
+
+
+def test_when_the_ssh_drops_office_visualizer_storyboard_geometry_and_flickers(monkeypatch):
+    """Verify low-poly 3D office visualizer wiring, 152-bar storyboard, geometry & light flickers."""
+    # 1) CLI & module wiring for both instrumental and vocal variants
+    for tid in ("when_the_ssh_drops", "when_the_ssh_drops_vocal"):
+        assert cli_main.resolve_visualizer_module(tid) == "visualizer_when_the_ssh_drops"
+        assert cli_main._load_visualizer(tid) is ssh_vis
+
+    cli_preview = ssh_vis._parse_args(
+        ["--track", "when_the_ssh_drops", "--preview", "--width", "640", "--height", "480", "--fps", "30"]
+    )
+    assert cli_preview.track == "when_the_ssh_drops"
+    assert cli_preview.preview is True
+    assert cli_preview.width == 640 and cli_preview.height == 480 and cli_preview.fps == 30
+
+    cli_export = ssh_vis._parse_args(
+        [
+            "--track",
+            "when_the_ssh_drops_vocal",
+            "--render-video",
+            "--output",
+            "/tmp/test_ssh.mp4",
+            "--duration",
+            "2.0",
+        ]
+    )
+    assert cli_export.track == "when_the_ssh_drops_vocal"
+    assert cli_export.export_video is True
+    assert str(cli_export.output) == "/tmp/test_ssh.mp4"
+    assert math.isclose(cli_export.duration, 2.0)
+
+    # 2) Office geometry invariants: 10 desks in 2 rows (6 occupied, 4 empty), 4 overhead lights
+    assert len(ssh_vis.DESK_LAYOUT) == 10
+    assert {d.row for d in ssh_vis.DESK_LAYOUT} == {0, 1}
+    assert sum(1 for d in ssh_vis.DESK_LAYOUT if d.occupied) == 6
+    assert sum(1 for d in ssh_vis.DESK_LAYOUT if not d.occupied) == 4
+    assert len(ssh_vis.CEILING_LIGHTS) == 4
+    main_desk = ssh_vis.DESK_LAYOUT[ssh_vis.MAIN_DEV_DESK_IDX]
+    light0 = ssh_vis.CEILING_LIGHTS[0]
+    assert math.isclose(light0.pos[0], main_desk.x, abs_tol=0.1)
+    assert math.isclose(light0.pos[2], main_desk.z, abs_tol=0.1)
+
+    # 3) All 152 bars mapped contiguously across the 6 storyboard beats
+    expected_spans = [
+        (0, 1, 16),
+        (1, 17, 48),
+        (2, 49, 72),
+        (3, 73, 96),
+        (4, 97, 128),
+        (5, 129, 152),
+    ]
+    assert len(ssh_vis.STORYBOARD_BEATS) == 6
+    assert [(b.beat_id, b.start_bar, b.end_bar) for b in ssh_vis.STORYBOARD_BEATS] == expected_spans
+    for bar_n in range(1, 153):
+        beat = ssh_vis.beat_for_bar(bar_n)
+        assert beat.start_bar <= bar_n <= beat.end_bar
+
+    # 4) Synthetic 152-bar multi-stem signal verifying solo climax flicker & 3 breakdown flickers
+    sr_fast = 240
+    fps_fast = 15
+    total_sec = ssh_cfg.TOTAL_DURATION_SECONDS
+    n_s = int(round(total_sec * sr_fast))
+    bar_sec = total_sec / 152.0
+
+    def _pulse_at_bar(buf: np.ndarray, bar_1based: float, width_s: float = 0.25, amp: float = 1.0):
+        i0 = max(0, int(round((bar_1based - 1.0) * bar_sec * sr_fast)))
+        i1 = min(n_s, i0 + max(8, int(round(width_s * sr_fast))))
+        buf[i0:i1] = amp
+
+    master_mono = np.full(n_s, 0.05, dtype=np.float32)
+    drums_mono = np.full(n_s, 0.08, dtype=np.float32)
+    lead_mono = np.zeros(n_s, dtype=np.float32)
+    vox_mono = np.zeros(n_s, dtype=np.float32)
+
+    # Inject lead_guitar climax peak at Bar 92 (inside Bars 88-95)
+    _pulse_at_bar(lead_mono, 92.0, width_s=1.2, amp=1.0)
+    # Inject 3 heavy breakdown snare/vocal slams in Bars 113-128 (Bars 115.5, 120.5, 125.5)
+    for slam_bar in (115.5, 120.5, 125.5):
+        _pulse_at_bar(drums_mono, slam_bar, width_s=0.35, amp=1.0)
+        _pulse_at_bar(vox_mono, slam_bar, width_s=0.40, amp=1.0)
+    # Inject chorus drum bursts in Bars 49-72 for copier paper ejection
+    for b_c in range(50, 72, 2):
+        _pulse_at_bar(drums_mono, float(b_c), width_s=0.2, amp=0.95)
+
+    amap = ssh_vox_song.build_arrangement_map()
+    amap_fast = dict(amap)
+    amap_fast["samples_per_bar"] = bar_sec * sr_fast
+
+    audio_data = ssh_vis.extract_office_audio_data(
+        master_mono,
+        sr_fast,
+        amap_fast,
+        fps=fps_fast,
+        stem_monos={
+            "drums_metal": drums_mono,
+            "guitar_left": drums_mono * 0.7,
+            "guitar_right": drums_mono * 0.7,
+            "bass": master_mono,
+            "lead_guitar": lead_mono,
+            "rage_ambience": master_mono,
+            "lead_vocals": vox_mono,
+        },
+    )
+    assert audio_data.has_vocals is True
+    assert audio_data.total_bars == 152
+    assert np.allclose(audio_data.beat_2x, audio_data.beat_1x * 2.0)
+
+    sim = ssh_vis.simulate_office_events(audio_data)
+    assert sim.light_levels.shape == (audio_data.total_frames, 4)
+
+    # Verify Light 0 solo climax flicker triggers inside Bars 88-95 with sharp brightness swings
+    solo_ev = next(ev for ev in sim.flicker_events if ev.kind == "solo_climax_flicker")
+    assert solo_ev.light_id == 0
+    assert 88.0 <= solo_ev.start_bar < solo_ev.end_bar <= 95.0
+    solo_mask = (audio_data.bar_float >= solo_ev.start_bar) & (
+        audio_data.bar_float <= solo_ev.end_bar
+    )
+    l0_solo = sim.light_levels[solo_mask, 0]
+    assert l0_solo.size >= 6
+    assert float(np.max(l0_solo) - np.min(l0_solo)) > 0.65
+
+    # Verify Lights 1, 2, 3 execute 3 distinct sequential flickers inside Bars 113-128
+    bd_evs = [ev for ev in sim.flicker_events if ev.kind.startswith("breakdown_slam_")]
+    assert len(bd_evs) == 3
+    assert [ev.light_id for ev in bd_evs] == [1, 2, 3]
+    for ev in bd_evs:
+        assert 113.0 <= ev.start_bar < ev.end_bar <= 128.0
+        bd_mask = (audio_data.bar_float >= ev.start_bar) & (audio_data.bar_float <= ev.end_bar)
+        lv = sim.light_levels[bd_mask, ev.light_id]
+        assert lv.size >= 5
+        assert float(np.max(lv) - np.min(lv)) > 0.70
+    assert bd_evs[0].end_bar < bd_evs[1].start_bar
+    assert bd_evs[1].end_bar < bd_evs[2].start_bar
+
+    # Verify copier paper spawns during Chorus 1 (Bars 49-72) & sparks spawn in Breakdown (97-128)
+    chorus_frames = np.flatnonzero((audio_data.bar_float >= 52.0) & (audio_data.bar_float <= 70.0))
+    bd_frames = np.flatnonzero((audio_data.bar_float >= 99.0) & (audio_data.bar_float <= 125.0))
+    assert any(len(sim.paper_frames[int(fi)]) > 0 for fi in chorus_frames)
+    assert any(len(sim.spark_frames[int(fi)]) > 0 for fi in bd_frames)
+
+    # 5) Headless initialization & frame rendering across all 6 beats (1x preview & 2x supersampled)
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        r_prev = ssh_vis.OfficeVisualizerRenderer(
+            pygame, audio_data, sim, width=320, height=240, supersample=1
+        )
+        r_ss2 = ssh_vis.OfficeVisualizerRenderer(
+            pygame, audio_data, sim, width=320, height=240, supersample=2
+        )
+        assert r_ss2.render_w == 640 and r_ss2.render_h == 480
+
+        sample_bars = (4.0, 24.0, 60.0, 92.0, 116.0, 148.0)
+        for sb in sample_bars:
+            f_idx = int(np.argmin(np.abs(audio_data.bar_float - sb)))
+            batch, _, _ = r_prev.build_frame_batch(f_idx)
+            assert len(batch.verts) > 400 and len(batch.faces) > 600
+            surf = r_prev.render_frame(f_idx)
+            assert surf.get_size() == (320, 240)
+            arr = pygame.surfarray.array3d(surf)
+            assert arr.shape == (320, 240, 3)
+            assert float(np.std(arr)) > 8.0
+
+        surf_ss2 = r_ss2.render_frame(int(np.argmin(np.abs(audio_data.bar_float - 92.0))))
+        assert surf_ss2.get_size() == (320, 240)
+    finally:
+        pygame.quit()

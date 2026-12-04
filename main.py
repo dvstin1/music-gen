@@ -21,6 +21,8 @@ VISUALIZER_MODULES: dict[str, str] = {
     "bird_bath": "visualizer_bird_bath",
     "evening_bike_ride": "visualizer_evening_bike_ride",
     "skeleton": "visualizer_skeleton",
+    "when_the_ssh_drops": "visualizer_when_the_ssh_drops",
+    "when_the_ssh_drops_vocal": "visualizer_when_the_ssh_drops",
 }
 
 
@@ -110,7 +112,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
     elif (not args.play or do_visual) and output_is_stale(args.track):
         spec.render_track(
-            export_stems=(args.track in ("evening_bike_ride", "skeleton") and do_visual)
+            export_stems=(
+                args.track
+                in (
+                    "evening_bike_ride",
+                    "skeleton",
+                    "when_the_ssh_drops",
+                    "when_the_ssh_drops_vocal",
+                )
+                and do_visual
+            )
         )
 
     if do_visual:
