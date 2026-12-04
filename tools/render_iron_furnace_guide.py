@@ -45,6 +45,7 @@ from tracks.iron_furnace.config import (  # noqa: E402
     TOTAL_SAMPLES,
     TRACK_NAMES,
     bar_to_sample,
+    bar_to_seconds,
     note_to_freq,
     step_duration_s,
     step_to_sample,
@@ -104,6 +105,26 @@ BACKING_TARGET_DBFS: float = -3.0
 
 # 1-based bars carrying the 4-beat woodblock count-in before each vocal entry
 COUNT_IN_BARS: tuple[int, ...] = (16, 48, 96, 128)
+
+# Audacity recording cue sheet: (start_bar, end_bar, cue_label, count_in_bar, notes)
+VOCAL_CUE_SHEET: tuple[tuple[int, int, str, int | None, str], ...] = (
+    (1, 16, "Intro (Silent)", None, "Wait for lone guitar -> Bar 9 full-band slam"),
+    (17, 30, "Verse 1A", 16, "C3 -> Eb3 -> D3 -> C3 rhythmic 4-line cadence"),
+    (31, 32, "Verse 2-Bar Rest", None, "2-bar silent breath before double-kick escalation"),
+    (33, 47, "Verse 1B", None, "C3 -> Eb3 -> D3 -> C3 lines 5-8 (Bar 48 open)"),
+    (49, 60, "Chorus 1 (Part A)", 48, "Bold C3 -> Eb3 -> F3 -> Eb3 chanted anthem"),
+    (61, 72, "Chorus 1 (Part B)", None, "Repeat bold C3 -> Eb3 -> F3 -> Eb3 chant"),
+    (73, 96, "Guitar Solo (Silent)", None, "Guide silent; rest during 24-bar shred solo"),
+    (97, 112, "Breakdown (Part I)", 96, "Slow deliberate half-time phrases (C3-F3)"),
+    (113, 127, "Breakdown (Part II)", None, "Punchy callout hits w/ guitar chug gaps"),
+    (129, 144, "Final Chorus", 128, "Bold C3 -> Eb3 -> F3 -> Eb3 climax chant"),
+    (145, 152, "Feedback Outro (Silent)", None, "Guide silent; sustained Drop-C feedback decay"),
+)
+
+QUICK_CUE_SUMMARY: str = (
+    "00:22 Verse 1A | 00:44 Verse 1B | 01:07 Chorus 1 | "
+    "02:14 Breakdown | 02:58 Final Chorus"
+)
 
 # ---------------------------------------------------------------------------
 # Declarative Vocal Guide Note Phrases: (step_16th_offset, note_name, dur_steps, velocity)
@@ -582,6 +603,49 @@ def _peak_dbfs(audio: np.ndarray) -> float:
     return 20.0 * math.log10(peak) if peak > 1e-12 else -120.0
 
 
+def _format_audacity_time(seconds: float) -> str:
+    """Format seconds as MM:SS.ss for exact Audacity timeline scrubbing."""
+    total_cs = max(0, int(round(float(seconds) * 100.0)))
+    mins, rem_cs = divmod(total_cs, 6000)
+    secs = rem_cs / 100.0
+    return f"{mins:02d}:{secs:05.2f}"
+
+
+def format_cue_sheet() -> str:
+    """Build a formatted Audacity recording cue sheet with exact bar timestamps and count-ins."""
+    width = 118
+    lines: list[str] = [
+        "",
+        "=" * width,
+        f"  IRON FURNACE VOCAL RECORDING CUE SHEET  |  {BPM} BPM  |  {TOTAL_BARS} Bars  |  "
+        f"Guide: C3-F3 (-6 dBFS)  |  Backing: -6.5 dB gtr",
+        f"  Quick Cues: {QUICK_CUE_SUMMARY}",
+        "=" * width,
+        f"  {'Audacity Time':<19} {'Bars':<9} {'Section':<24} {'Count-In':<20} {'Vocal Guide Cue'}",
+        "-" * width,
+    ]
+    for start_bar, end_bar, label, count_in_bar, cue_notes in VOCAL_CUE_SHEET:
+        t0 = _format_audacity_time(bar_to_seconds(start_bar - 1))
+        t1 = _format_audacity_time(bar_to_seconds(end_bar))
+        if count_in_bar is not None:
+            ci_time = _format_audacity_time(bar_to_seconds(count_in_bar - 1))
+            ci_str = f"Bar {count_in_bar:>3d} ({ci_time})"
+        else:
+            ci_str = "-"
+        lines.append(
+            f"  {t0}-{t1:<10} {start_bar:03d}-{end_bar:03d}   "
+            f"{label:<24} {ci_str:<20} {cue_notes}"
+        )
+    lines.append("=" * width)
+    lines.append("")
+    return "\n".join(lines)
+
+
+def print_cue_sheet() -> None:
+    """Print the Audacity vocal recording cue sheet to stdout."""
+    print(format_cue_sheet())
+
+
 def render_iron_furnace_guide(
     output_path: Path = DEFAULT_GUIDE_OGG_PATH,
     *,
@@ -625,6 +689,7 @@ def render_iron_furnace_guide(
             f"  Final peak:    {_peak_dbfs(combined):+.2f} dBFS | "
             f"Length: {combined.shape[0]:,} samples ({combined.shape[0] / SAMPLE_RATE:.4f}s)"
         )
+        print_cue_sheet()
     return target
 
 
@@ -641,6 +706,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_GUIDE_OGG_PATH,
         help=f"Output OGG path (default: {DEFAULT_GUIDE_OGG_PATH})",
     )
+    parser.add_argument(
+        "--cue-sheet",
+        action="store_true",
+        help="Print the Audacity vocal recording cue sheet and exit without re-rendering.",
+    )
     parser.add_argument("--quiet", action="store_true", help="Suppress progress output.")
     return parser.parse_args(argv)
 
@@ -648,6 +718,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for rendering Iron Furnace vocal guide."""
     args = _parse_args(argv)
+    if args.cue_sheet:
+        print_cue_sheet()
+        return 0
     render_iron_furnace_guide(output_path=args.output, quiet=args.quiet)
     return 0
 

@@ -165,3 +165,31 @@ def test_rendered_guide_ogg_matches_master_length() -> None:
     master_pcm, master_sr = load_audio_stereo_int16(master_path)
     assert guide_sr == master_sr == iron_cfg.SAMPLE_RATE
     assert guide_pcm.shape == master_pcm.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+
+
+def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
+    """Cue sheet reports exact Audacity timestamps, count-ins, and quick cues."""
+    sheet = guide_mod.format_cue_sheet()
+    for expected in (
+        "00:22 Verse 1A",
+        "00:44 Verse 1B",
+        "01:07 Chorus 1",
+        "02:14 Breakdown",
+        "02:58 Final Chorus",
+        "00:22.32",
+        "00:44.65",
+        "01:06.97",
+        "02:13.95",
+        "02:58.60",
+        "Bar  16",
+        "Bar  48",
+        "Bar  96",
+        "Bar 128",
+    ):
+        assert expected in sheet, f"Missing {expected!r} in cue sheet"
+
+    ret = guide_mod.main(["--cue-sheet"])
+    assert ret == 0
+    captured = capsys.readouterr()
+    assert "IRON FURNACE VOCAL RECORDING CUE SHEET" in captured.out
+    assert "00:22 Verse 1A" in captured.out
