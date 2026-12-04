@@ -11,12 +11,23 @@ or its master instrumental render (master.ogg).
 from __future__ import annotations
 
 import argparse
+import ctypes
+import ctypes.util
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
+import wave
 
 import numpy as np
+
+try:
+    from scipy import signal as scipy_signal
+except ImportError:  # pragma: no cover - pure NumPy fallback when scipy is absent
+    scipy_signal = None
 
 # Ensure the repository root is importable when invoked directly as `python3 tools/...`.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +47,7 @@ from synth import (  # noqa: E402
     make_mono_buffer,
     make_stereo_buffer,
     mix_into,
+    soft_clip,
 )
 from tracks.iron_furnace.config import (  # noqa: E402
     BPM,
@@ -100,10 +112,38 @@ ATTENUATED_STEMS: tuple[str, ...] = (
 ATTENUATION_DB: float = -6.5
 ATTENUATION_GAIN: float = 10.0 ** (ATTENUATION_DB / 20.0)
 
-# Vocal guide voice and metronome count-in targets
+# Vocal guide voice, offline espeak-ng TTS overlay, and metronome count-in targets
 GUIDE_TARGET_DBFS: float = -6.0
+GUIDE_UNDER_TTS_DBFS: float = -11.0
+TTS_TARGET_DBFS: float = -4.5
 CLICK_TARGET_DBFS: float = -4.5
 BACKING_TARGET_DBFS: float = -3.0
+
+# Offline espeak-ng syllable-locked TTS settings
+TTS_VOICE: str = "en-us"
+TTS_SPEED_WPM: int = 230
+TTS_PITCH: int = 35
+TTS_TRIM_DB: float = -42.0
+TTS_FADE_MS: float = 4.0
+TTS_FIT_RATIO: float = 0.85
+TTS_HIGHPASS_HZ: float = 160.0
+TTS_PRESENCE_HZ: float = 2500.0
+TTS_PRESENCE_GAIN: float = 0.35
+
+# Phonetic clarity overrides for hyphenated/split syllables so espeak-ng speaks natural English
+_TTS_PRONUNCIATION_OVERRIDES: dict[str, str] = {
+    "READ-": "red",
+    "y": "ee",
+    "bage": "bidge",
+    "n't": "unt",
+    "a": "uh",
+}
+
+# libespeak-ng C API constants (AUDIO_OUTPUT_SYNCHRONOUS, espeakRATE, espeakPITCH, espeakCHARS_UTF8)
+_ESPEAK_AUDIO_OUTPUT_SYNCHRONOUS: int = 2
+_ESPEAK_PARAM_RATE: int = 1
+_ESPEAK_PARAM_PITCH: int = 3
+_ESPEAK_CHARS_UTF8: int = 1
 
 # 1-based bars carrying the 4-beat woodblock count-in before each vocal entry
 COUNT_IN_BARS: tuple[int, ...] = (16, 48, 96, 128)
@@ -713,6 +753,399 @@ def build_count_in_clicks_track(
 
 
 # ---------------------------------------------------------------------------
+# 2b. Offline espeak-ng Syllable-Locked TTS Vocal Guide
+# ---------------------------------------------------------------------------
+
+
+def find_espeak_binary() -> str | None:
+    """Return path to espeak-ng or espeak CLI binary if installed on PATH."""
+    return shutil.which("espeak-ng") or shutil.which("espeak")
+
+
+def find_espeak_library() -> str | None:
+    """Return loadable libespeak-ng shared library name if installed on the system."""
+    candidates: list[str] = []
+    found = ctypes.util.find_library("espeak-ng")
+    if found:
+        candidates.append(found)
+    candidates.append("libespeak-ng.so.1")
+    for candidate in candidates:
+        try:
+            ctypes.CDLL(candidate)
+            return candidate
+        except OSError:
+            continue
+    return None
+
+
+def detect_tts_backend() -> tuple[str, str] | None:
+    """Detect available offline espeak-ng backend: CLI binary first, then libespeak-ng."""
+    binary = find_espeak_binary()
+    if binary is not None:
+        return ("cli", binary)
+    lib_name = find_espeak_library()
+    if lib_name is not None:
+        return ("lib", lib_name)
+    return None
+
+
+def normalize_tts_syllable(raw_syllable: str) -> str:
+    """Normalize a lyric syllable token into clear spoken text for espeak-ng."""
+    token = raw_syllable.strip()
+    if token in _TTS_PRONUNCIATION_OVERRIDES:
+        return _TTS_PRONUNCIATION_OVERRIDES[token]
+    stripped = token.strip("-!.,?;:").lower()
+    if stripped in _TTS_PRONUNCIATION_OVERRIDES and token == stripped:
+        return _TTS_PRONUNCIATION_OVERRIDES[stripped]
+    return stripped or token.lower()
+
+
+def _resample_mono(
+    audio: np.ndarray,
+    src_rate: int,
+    dst_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Resample 1D float32 mono audio from src_rate to dst_rate (SciPy polyphase or NumPy)."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0 or int(src_rate) == int(dst_rate):
+        return arr.astype(np.float32, copy=True)
+
+    src_sr = max(1, int(src_rate))
+    dst_sr = max(1, int(dst_rate))
+    if scipy_signal is not None:
+        gcd = math.gcd(src_sr, dst_sr)
+        resampled = scipy_signal.resample_poly(
+            arr.astype(np.float64), dst_sr // gcd, src_sr // gcd
+        )
+        return resampled.astype(np.float32)
+
+    dst_len = max(1, int(round(arr.size * (float(dst_sr) / float(src_sr)))))
+    x_dst = np.linspace(0.0, float(arr.size - 1), dst_len, dtype=np.float64)
+    x_src = np.arange(arr.size, dtype=np.float64)
+    interp = np.interp(x_dst, x_src, arr.astype(np.float64)).astype(np.float32)
+    if dst_sr > src_sr:
+        interp = lowpass_filter(interp, 0.45 * float(src_sr), order=3, sample_rate=dst_sr)
+    return interp
+
+
+def _read_mono_wav_float32(wav_path: Path) -> tuple[np.ndarray, int]:
+    """Read a temporary PCM WAV written by espeak-ng into mono float32 in [-1, 1]."""
+    with wave.open(str(wav_path), "rb") as wf:
+        n_channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sample_rate = wf.getframerate()
+        raw_bytes = wf.readframes(wf.getnframes())
+
+    if not raw_bytes:
+        return make_mono_buffer(0), sample_rate
+
+    if sampwidth == 2:
+        pcm = np.frombuffer(raw_bytes, dtype="<i2").astype(np.float32) / 32768.0
+    elif sampwidth == 1:
+        pcm = (np.frombuffer(raw_bytes, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sampwidth == 4:
+        pcm = np.frombuffer(raw_bytes, dtype="<i4").astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported WAV sample width: {sampwidth} bytes")
+
+    if n_channels > 1:
+        n_frames = pcm.size // n_channels
+        pcm = pcm[: n_frames * n_channels].reshape(n_frames, n_channels).mean(axis=1)
+    return pcm.astype(np.float32), int(sample_rate)
+
+
+def trim_silence(audio: np.ndarray, threshold_db: float = TTS_TRIM_DB) -> np.ndarray:
+    """Trim leading and trailing samples below threshold_db relative to clip peak."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return make_mono_buffer(0)
+    peak = float(np.max(np.abs(arr)))
+    if peak <= 1e-9:
+        return make_mono_buffer(0)
+    thresh = peak * (10.0 ** (float(threshold_db) / 20.0))
+    active = np.flatnonzero(np.abs(arr) >= thresh)
+    if active.size == 0:
+        return make_mono_buffer(0)
+    return arr[int(active[0]) : int(active[-1]) + 1].astype(np.float32, copy=True)
+
+
+def apply_edge_fades(
+    audio: np.ndarray,
+    fade_ms: float = TTS_FADE_MS,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply crisp anti-click linear fade-in and fade-out at both clip boundaries."""
+    out = np.asarray(audio, dtype=np.float32).copy()
+    n = out.shape[0]
+    if n < 2:
+        return out
+    fade = min(n // 2, max(2, int(round((float(fade_ms) / 1000.0) * float(sample_rate)))))
+    ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+    out[:fade] *= ramp
+    out[-fade:] *= ramp[::-1]
+    return out
+
+
+def _find_sola_offset(audio: np.ndarray, ref: np.ndarray, lo: int, hi: int) -> int:
+    """Find the phase-aligned SOLA source offset in [lo, hi] by dot-product correlation."""
+    hop = ref.shape[0]
+    best_idx = (lo + hi) // 2
+    best_corr = -1e30
+    for cand in range(lo, hi + 1, 2):
+        corr = float(np.dot(ref, audio[cand : cand + hop]))
+        if corr > best_corr:
+            best_corr = corr
+            best_idx = cand
+    return best_idx
+
+
+def _sola_compress(
+    audio: np.ndarray,
+    target_len: int,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Pitch-preserving Hann SOLA time-scale compression for oversized spoken syllables."""
+    n = audio.shape[0]
+    if target_len <= 0:
+        return make_mono_buffer(0)
+    if n <= target_len:
+        return audio.astype(np.float32, copy=True)
+    if target_len < 128 or n < 256:
+        return audio[:target_len].astype(np.float32, copy=True)
+
+    win = min(int(0.022 * sample_rate), max(64, target_len // 2)) & ~1
+    hop = max(16, win // 2)
+    search_rad = min(int(0.004 * sample_rate), hop // 2)
+    rate = min(2.2, float(n - win) / float(max(1, target_len - win)))
+    window = (
+        0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(win, dtype=np.float64) / float(win)))
+    ).astype(np.float32)
+
+    out = np.zeros(target_len + win, dtype=np.float32)
+    wsum = np.zeros(target_len + win, dtype=np.float32)
+    for out_pos in (*range(0, max(1, target_len - win), hop), max(1, target_len - win)):
+        nom = min(n - win, max(0, int(round(out_pos * rate))))
+        if out_pos > 0 and search_rad > 0:
+            nom = _find_sola_offset(
+                audio,
+                out[out_pos : out_pos + hop],
+                max(0, nom - search_rad),
+                min(n - win, nom + search_rad),
+            )
+        out[out_pos : out_pos + win] += audio[nom : nom + win] * window
+        wsum[out_pos : out_pos + win] += window
+
+    return np.where(
+        wsum[:target_len] > 1e-5,
+        out[:target_len] / np.maximum(wsum[:target_len], 1e-5),
+        0.0,
+    ).astype(np.float32)
+
+
+def time_fit_syllable(
+    audio: np.ndarray,
+    duration_samples: int,
+    *,
+    fit_ratio: float = TTS_FIT_RATIO,
+    fade_ms: float = TTS_FADE_MS,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Fit a trimmed spoken syllable into ~0.85 * duration_samples with 4 ms anti-click fades."""
+    arr = np.asarray(audio, dtype=np.float32)
+    dur_smp = max(0, int(duration_samples))
+    if arr.size == 0 or dur_smp < 8:
+        return make_mono_buffer(0)
+
+    target_samples = min(dur_smp, max(16, int(round(float(dur_smp) * float(fit_ratio)))))
+    if arr.shape[0] > target_samples:
+        fitted = _sola_compress(arr, target_samples, sample_rate=sample_rate)
+    else:
+        fitted = arr.astype(np.float32, copy=True)
+
+    return apply_edge_fades(fitted, fade_ms=fade_ms, sample_rate=sample_rate)
+
+
+def _shape_tts_syllable(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """High-pass at 160 Hz, add 2.5 kHz clarity, trim -42 dB, tame vocal crest, normalize."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return make_mono_buffer(0)
+
+    hp = highpass_filter(arr, TTS_HIGHPASS_HZ, order=2, sample_rate=sample_rate)
+    presence = biquad_bandpass(
+        hp, center_hz=TTS_PRESENCE_HZ, q_factor=1.4, sample_rate=sample_rate
+    )
+    shaped = (hp + np.float32(TTS_PRESENCE_GAIN) * presence).astype(np.float32)
+    trimmed = trim_silence(shaped, threshold_db=TTS_TRIM_DB)
+    if trimmed.size == 0:
+        return make_mono_buffer(0)
+
+    # Tame spiky glottal impulses via RMS-leveled soft limiting so spoken syllables
+    # maintain clear broadcast vocal loudness (~9 dB crest) at -4.5 dBFS peak.
+    rms = float(np.sqrt(np.mean(trimmed.astype(np.float64) ** 2)))
+    if rms > 1e-9:
+        leveled = (trimmed * np.float32(0.32 / rms)).astype(np.float32)
+        trimmed = soft_clip(leveled, drive=2.2)
+
+    peak = float(np.max(np.abs(trimmed)))
+    if peak > 1e-9:
+        trimmed = (trimmed / np.float32(peak)).astype(np.float32)
+    return trimmed
+
+
+def _render_syllables_cli(unique_texts: list[str], binary: str) -> dict[str, np.ndarray]:
+    """Render each unique spoken syllable once via espeak-ng CLI to temporary mono WAVs."""
+    cache: dict[str, np.ndarray] = {}
+    with tempfile.TemporaryDirectory(prefix="iron_furnace_tts_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, text in enumerate(unique_texts):
+            tmp_wav = tmp_root / f"syl_{idx:04d}.wav"
+            subprocess.run(
+                [
+                    binary,
+                    "-v",
+                    TTS_VOICE,
+                    "-s",
+                    str(TTS_SPEED_WPM),
+                    "-p",
+                    str(TTS_PITCH),
+                    "-w",
+                    str(tmp_wav),
+                    text,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            pcm, wav_sr = _read_mono_wav_float32(tmp_wav)
+            resampled = _resample_mono(pcm, wav_sr, SAMPLE_RATE)
+            cache[text] = _shape_tts_syllable(resampled, sample_rate=SAMPLE_RATE)
+    return cache
+
+
+def _render_syllables_lib(unique_texts: list[str], lib_name: str) -> dict[str, np.ndarray]:
+    """Render each unique spoken syllable once via libespeak-ng shared library."""
+    lib = ctypes.CDLL(lib_name)
+    cb_type = ctypes.CFUNCTYPE(
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_short),
+        ctypes.c_int,
+        ctypes.c_void_p,
+    )
+    espeak_sr = int(lib.espeak_Initialize(_ESPEAK_AUDIO_OUTPUT_SYNCHRONOUS, 0, None, 0))
+    if espeak_sr <= 0:
+        raise OSError(f"libespeak-ng failed to initialize (returned {espeak_sr})")
+
+    cache: dict[str, np.ndarray] = {}
+    try:
+        lib.espeak_SetVoiceByName(TTS_VOICE.encode("utf-8"))
+        lib.espeak_SetParameter(_ESPEAK_PARAM_RATE, int(TTS_SPEED_WPM), 0)
+        lib.espeak_SetParameter(_ESPEAK_PARAM_PITCH, int(TTS_PITCH), 0)
+
+        chunks: list[bytes] = []
+
+        def _synth_cb(wav_ptr, num_samples: int, _events) -> int:
+            if num_samples > 0 and wav_ptr:
+                chunks.append(ctypes.string_at(wav_ptr, num_samples * 2))
+            return 0
+
+        cb_ref = cb_type(_synth_cb)
+        lib.espeak_SetSynthCallback(cb_ref)
+
+        for text in unique_texts:
+            chunks.clear()
+            raw = text.encode("utf-8")
+            rc = int(lib.espeak_Synth(raw, len(raw) + 1, 0, 0, 0, _ESPEAK_CHARS_UTF8, None, None))
+            if rc != 0:
+                raise OSError(f"espeak_Synth failed for {text!r} (code {rc})")
+            raw_bytes = b"".join(chunks)
+            if raw_bytes:
+                pcm = np.frombuffer(raw_bytes, dtype="<i2").astype(np.float32) / 32768.0
+            else:
+                pcm = make_mono_buffer(0)
+            resampled = _resample_mono(pcm, espeak_sr, SAMPLE_RATE)
+            cache[text] = _shape_tts_syllable(resampled, sample_rate=SAMPLE_RATE)
+    finally:
+        lib.espeak_Terminate()
+
+    return cache
+
+
+def _place_tts_phrase(
+    dest_mono: np.ndarray,
+    phrase: LyricPhrase,
+    syllable_cache: dict[str, np.ndarray],
+) -> None:
+    """Place a 1-to-1 syllable-locked spoken TTS LyricPhrase without bleeding past end_bar."""
+    base_sample = bar_to_sample(phrase.start_bar - 1)
+    max_sample = min(dest_mono.shape[0], bar_to_sample(phrase.end_bar))
+    for note in phrase.notes:
+        bar_delta, step_in_bar = divmod(int(note.step_offset), 16)
+        pos = base_sample + bar_delta * SAMPLES_PER_BAR + step_to_sample(step_in_bar)
+        if pos >= max_sample:
+            continue
+        dur_samples = min(
+            int(round(step_duration_s(note.dur_steps) * float(SAMPLE_RATE))),
+            max(0, max_sample - pos),
+        )
+        base_clip = syllable_cache.get(normalize_tts_syllable(note.syllable))
+        if base_clip is None or base_clip.size == 0:
+            continue
+        fitted = time_fit_syllable(
+            base_clip,
+            dur_samples,
+            fit_ratio=TTS_FIT_RATIO,
+            fade_ms=TTS_FADE_MS,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(dest_mono, fitted, pos, gain=float(np.clip(note.velocity, 0.55, 1.20)))
+
+
+def build_tts_guide_track(
+    target_dbfs: float = TTS_TARGET_DBFS,
+    *,
+    phrases: tuple[LyricPhrase, ...] = LYRIC_PHRASES,
+    backend: tuple[str, str] | None = None,
+    auto_detect: bool = True,
+) -> tuple[np.ndarray | None, str | None]:
+    """Build the 152-bar dead-center syllable-locked espeak-ng TTS guide at target_dbfs.
+
+    Returns ``(stereo_audio, backend_label)`` or ``(None, None)`` when espeak-ng is unavailable.
+    """
+    resolved = backend if backend is not None else (detect_tts_backend() if auto_detect else None)
+    if resolved is None:
+        return None, None
+
+    mode, target_ref = resolved
+    unique_texts = sorted(
+        {normalize_tts_syllable(note.syllable) for phrase in phrases for note in phrase.notes}
+    )
+
+    try:
+        if mode == "cli":
+            syllable_cache = _render_syllables_cli(unique_texts, target_ref)
+            backend_label = f"espeak-ng CLI ({target_ref})"
+        elif mode == "lib":
+            syllable_cache = _render_syllables_lib(unique_texts, target_ref)
+            backend_label = f"libespeak-ng ({target_ref})"
+        else:
+            return None, None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+
+    mono = make_mono_buffer(TOTAL_SAMPLES)
+    for phrase in phrases:
+        _place_tts_phrase(mono, phrase, syllable_cache)
+
+    peak = float(np.max(np.abs(mono)))
+    if peak <= 1e-9:
+        return None, None
+
+    target_lin = 10.0 ** (float(target_dbfs) / 20.0)
+    mono = (mono * np.float32(target_lin / peak)).astype(np.float32)
+    return np.column_stack((mono, mono)).astype(np.float32), backend_label
+
+
+# ---------------------------------------------------------------------------
 # 3. Iron Furnace Stem Rendering & Headphone-Balanced Backing Mix
 # ---------------------------------------------------------------------------
 
@@ -891,7 +1324,7 @@ def format_cue_sheet() -> str:
         "",
         "=" * width,
         f"  IRON FURNACE LYRIC-TO-BAR CUE SHEET  |  {BPM} BPM  |  {TOTAL_BARS} Bars  |  "
-        f"Guide: 1-to-1 Syllables C3-F3 (-6 dBFS)  |  Backing: -6.5 dB gtr",
+        f"TTS: espeak-ng ({TTS_TARGET_DBFS:+.1f} dBFS) + Pitch ({GUIDE_UNDER_TTS_DBFS:+.0f} dBFS)",
         f"  Quick Cues: {QUICK_CUE_SUMMARY}",
         "=" * width,
         f"  {'Audacity Time':<19} {'Bars':<9} {'Section':<24} {'Count-In':<20} "
@@ -937,6 +1370,7 @@ def render_iron_furnace_guide(
     output_path: Path = DEFAULT_GUIDE_OGG_PATH,
     *,
     quiet: bool = False,
+    use_tts: bool = True,
 ) -> Path:
     """Render output/iron_furnace/guide_vocals.ogg without touching master.ogg."""
     target = Path(output_path)
@@ -951,14 +1385,39 @@ def render_iron_furnace_guide(
     stems = render_iron_furnace_stems()
     backing_bus = mix_headphone_backing(stems)
 
-    if not quiet:
-        print("  2/3 Synthesizing dead-center vocal guide (-6.0 dBFS) & count-in clicks...")
-    guide_melody = build_guide_melody_track(target_dbfs=GUIDE_TARGET_DBFS)
+    tts_guide: np.ndarray | None = None
+    tts_backend: str | None = None
+    if use_tts:
+        if not quiet:
+            print(
+                f"  2/3 Rendering syllable-locked espeak-ng TTS ({TTS_TARGET_DBFS:+.1f} dBFS), "
+                f"pitch guide & count-in clicks..."
+            )
+        tts_guide, tts_backend = build_tts_guide_track(target_dbfs=TTS_TARGET_DBFS)
+    elif not quiet:
+        print(
+            f"  2/3 Synthesizing dead-center vocal guide ({GUIDE_TARGET_DBFS:+.1f} dBFS) "
+            f"& count-in clicks (TTS disabled)..."
+        )
+
+    if tts_guide is not None:
+        guide_melody = build_guide_melody_track(target_dbfs=GUIDE_UNDER_TTS_DBFS)
+    else:
+        if use_tts and not quiet:
+            print(
+                "      espeak-ng not found; falling back gracefully to pitched tone guide "
+                f"({GUIDE_TARGET_DBFS:+.1f} dBFS)."
+            )
+        guide_melody = build_guide_melody_track(target_dbfs=GUIDE_TARGET_DBFS)
+
     count_in_clicks = build_count_in_clicks_track(
         count_in_bars=COUNT_IN_BARS, target_dbfs=CLICK_TARGET_DBFS
     )
 
-    combined = _soft_ceiling_guard(backing_bus + guide_melody + count_in_clicks)
+    mix_sum = backing_bus + guide_melody + count_in_clicks
+    if tts_guide is not None:
+        mix_sum = mix_sum + tts_guide
+    combined = _soft_ceiling_guard(mix_sum)
     assert combined.shape == (TOTAL_SAMPLES, 2)
 
     if not quiet:
@@ -966,10 +1425,18 @@ def render_iron_furnace_guide(
     write_ogg(target, combined, sample_rate=SAMPLE_RATE)
 
     if not quiet:
+        tts_line = (
+            f"  TTS peak:      {_peak_dbfs(tts_guide):+.2f} dBFS "
+            f"(dead-center {tts_backend}, HPF {TTS_HIGHPASS_HZ:.0f} Hz + "
+            f"{TTS_PRESENCE_HZ / 1000.0:.1f} kHz clarity)\n"
+            if tts_guide is not None
+            else "  TTS peak:      n/a (fallback to pitched tone guide)\n"
+        )
         print(
             f"Wrote vocal guide OGG: {target}\n"
             f"  Backing peak:  {_peak_dbfs(backing_bus):+.2f} dBFS "
             f"(guitars/lead/ambience at {ATTENUATION_DB:+.1f} dB)\n"
+            f"{tts_line}"
             f"  Guide peak:    {_peak_dbfs(guide_melody):+.2f} dBFS (dead-center C3-F3)\n"
             f"  Count-in peak: {_peak_dbfs(count_in_clicks):+.2f} dBFS "
             f"(4-beat clicks on Bars {', '.join(str(b) for b in COUNT_IN_BARS)})\n"
@@ -998,6 +1465,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print the Audacity vocal recording cue sheet and exit without re-rendering.",
     )
+    parser.add_argument(
+        "--no-tts",
+        action="store_true",
+        help="Disable offline espeak-ng TTS overlay and render the tone-only guide.",
+    )
     parser.add_argument("--quiet", action="store_true", help="Suppress progress output.")
     return parser.parse_args(argv)
 
@@ -1008,7 +1480,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cue_sheet:
         print_cue_sheet()
         return 0
-    render_iron_furnace_guide(output_path=args.output, quiet=args.quiet)
+    render_iron_furnace_guide(
+        output_path=args.output,
+        quiet=args.quiet,
+        use_tts=not args.no_tts,
+    )
     return 0
 
 

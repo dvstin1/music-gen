@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import subprocess
 import sys
+import wave
 
 import numpy as np
 
@@ -214,7 +216,7 @@ def test_headphone_backing_attenuation_ratio() -> None:
 
 
 def test_rendered_guide_ogg_matches_master_length() -> None:
-    """Rendered output/iron_furnace/guide_vocals.ogg matches master.ogg sample length exactly."""
+    """Rendered guide_vocals.ogg matches master.ogg length and contains audible TTS voice."""
     guide_path = guide_mod.DEFAULT_GUIDE_OGG_PATH
     master_path = iron_cfg.MASTER_OGG_PATH
     assert guide_path.exists(), f"Missing rendered guide file: {guide_path}"
@@ -224,6 +226,19 @@ def test_rendered_guide_ogg_matches_master_length() -> None:
     master_pcm, master_sr = load_audio_stereo_int16(master_path)
     assert guide_sr == master_sr == iron_cfg.SAMPLE_RATE
     assert guide_pcm.shape == master_pcm.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+
+    # Confirm audible vocal-band (500-4500 Hz) dead-center energy during active phrases vs rests
+    def _mid_vocal_rms(start_bar: int, end_bar: int) -> float:
+        seg = _slice_bars(guide_pcm, start_bar, end_bar).astype(np.float64) / 32768.0
+        mid = 0.5 * (seg[:, 0] + seg[:, 1])
+        spec = np.fft.rfft(mid)
+        freqs = np.fft.rfftfreq(mid.size, d=1.0 / float(iron_cfg.SAMPLE_RATE))
+        mask = (freqs >= 500.0) & (freqs <= 4500.0)
+        power = (2.0 * float(np.sum(np.abs(spec[mask]) ** 2))) / float(mid.size**2)
+        return math.sqrt(power)
+
+    assert _mid_vocal_rms(17, 19) > _mid_vocal_rms(20, 20) * 1.5
+    assert _mid_vocal_rms(49, 51) > _mid_vocal_rms(52, 52) * 1.4
 
 
 def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
@@ -255,3 +270,145 @@ def test_audacity_cue_sheet_formatting_and_cli(capsys) -> None:
     captured = capsys.readouterr()
     assert "IRON FURNACE LYRIC-TO-BAR CUE SHEET" in captured.out
     assert "SKIPPED the A-GENTS" in captured.out
+
+
+def test_tts_syllable_normalization_and_dsp_helpers() -> None:
+    """Verify syllable phonetic normalization, -42 dB trimming, 4 ms fades, and 0.85x fitting."""
+    assert guide_mod.normalize_tts_syllable("READ-") == "red"
+    assert guide_mod.normalize_tts_syllable("READ") == "read"
+    assert guide_mod.normalize_tts_syllable("y") == "ee"
+    assert guide_mod.normalize_tts_syllable("bage") == "bidge"
+    assert guide_mod.normalize_tts_syllable("n't") == "unt"
+    assert guide_mod.normalize_tts_syllable("a") == "uh"
+    assert guide_mod.normalize_tts_syllable("A-") == "a"
+    assert guide_mod.normalize_tts_syllable("MERGE!") == "merge"
+
+    # Trim leading/trailing silence below -42 dB (~0.00794 relative to peak)
+    sr = iron_cfg.SAMPLE_RATE
+    tone = np.sin(2.0 * np.pi * 440.0 * np.arange(2000) / float(sr)).astype(np.float32)
+    padded = np.concatenate(
+        [
+            np.full(500, 1e-4, dtype=np.float32),
+            tone,
+            np.full(600, 1e-4, dtype=np.float32),
+        ]
+    )
+    trimmed = guide_mod.trim_silence(padded, threshold_db=-42.0)
+    assert 1950 <= trimmed.shape[0] <= 2000
+
+    # Time-fit longer clip into ~0.85 * duration_samples with exact zero edge fades
+    long_clip = np.sin(2.0 * np.pi * 220.0 * np.arange(16000) / float(sr)).astype(np.float32)
+    fitted = guide_mod.time_fit_syllable(long_clip, duration_samples=10000, fit_ratio=0.85)
+    assert fitted.shape[0] == 8500
+    assert abs(float(fitted[0])) < 1e-6
+    assert abs(float(fitted[-1])) < 1e-6
+    assert float(np.max(np.abs(fitted))) > 0.5
+
+
+def test_tts_cli_rendering_flags_and_syllable_cache(monkeypatch) -> None:
+    """CLI renderer invokes espeak-ng with exact flags and caches repeated syllables once."""
+    invocations: list[list[str]] = []
+
+    def _fake_run(cmd, *, check=False, capture_output=False):
+        assert check is True
+        assert capture_output is True
+        invocations.append(list(cmd))
+        wav_idx = cmd.index("-w") + 1
+        wav_path = Path(cmd[wav_idx])
+        sr = 22050
+        n = int(0.12 * sr)
+        t = np.arange(n, dtype=np.float64) / float(sr)
+        sig = (
+            0.5 * np.sin(2.0 * np.pi * 320.0 * t)
+            + 0.35 * np.sin(2.0 * np.pi * 2500.0 * t)
+        )
+        pcm = np.clip(np.round(sig * 32767.0), -32768, 32767).astype("<i2")
+        with wave.Wave_write(str(wav_path)) as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(guide_mod.subprocess, "run", _fake_run)
+
+    # Use two chorus phrases that share repeated words (e.g. "the", "you", "read", "code")
+    sample_phrases = (guide_mod.LYRIC_PHRASES[10], guide_mod.LYRIC_PHRASES[12])
+    expected_unique = sorted(
+        {
+            guide_mod.normalize_tts_syllable(note.syllable)
+            for phrase in sample_phrases
+            for note in phrase.notes
+        }
+    )
+
+    tts, label = guide_mod.build_tts_guide_track(
+        target_dbfs=guide_mod.TTS_TARGET_DBFS,
+        phrases=sample_phrases,
+        backend=("cli", "/usr/bin/espeak-ng"),
+    )
+    assert tts is not None
+    assert label == "espeak-ng CLI (/usr/bin/espeak-ng)"
+    assert len(invocations) == len(expected_unique), "Repeated syllables must render once"
+    for cmd in invocations:
+        assert cmd[0] == "/usr/bin/espeak-ng"
+        assert cmd[1:7] == ["-v", "en-us", "-s", "230", "-p", "35"]
+        assert cmd[7] == "-w"
+
+    assert tts.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert np.array_equal(tts[:, 0], tts[:, 1])
+    peak_dbfs = 20.0 * math.log10(float(np.max(np.abs(tts))))
+    assert abs(peak_dbfs - guide_mod.TTS_TARGET_DBFS) < 0.05
+
+
+def test_tts_graceful_fallback_when_espeak_missing(monkeypatch) -> None:
+    """When neither espeak-ng CLI nor libespeak-ng is present, TTS falls back cleanly."""
+    monkeypatch.setattr(guide_mod, "find_espeak_binary", lambda: None)
+    monkeypatch.setattr(guide_mod, "find_espeak_library", lambda: None)
+
+    assert guide_mod.detect_tts_backend() is None
+    tts, label = guide_mod.build_tts_guide_track()
+    assert tts is None
+    assert label is None
+    assert guide_mod.TTS_TARGET_DBFS == -4.5
+    assert guide_mod.GUIDE_UNDER_TTS_DBFS == -11.0
+    assert guide_mod.GUIDE_TARGET_DBFS == -6.0
+
+
+def test_tts_live_espeak_ng_structure_eq_and_silence() -> None:
+    """Offline espeak-ng track hits -4.5 dBFS dead-center, high-passed >160 Hz, silent on rests."""
+    backend = guide_mod.detect_tts_backend()
+    assert backend is not None, "Expected offline espeak-ng CLI or libespeak-ng backend"
+
+    tts, label = guide_mod.build_tts_guide_track(target_dbfs=guide_mod.TTS_TARGET_DBFS)
+    assert tts is not None
+    assert label is not None
+    assert tts.shape == (iron_cfg.TOTAL_SAMPLES, 2)
+    assert tts.dtype == np.float32
+    assert np.array_equal(tts[:, 0], tts[:, 1]), "TTS guide must be panned dead-center"
+
+    peak_dbfs = 20.0 * math.log10(float(np.max(np.abs(tts))))
+    assert abs(peak_dbfs - (-4.5)) < 0.05
+
+    # Every silent section & between-phrase rest bar is bit-exact 0.0
+    for start_bar, end_bar in ((1, 16), (20, 20), (48, 48), (72, 96), (114, 116), (144, 152)):
+        seg = _slice_bars(tts, start_bar, end_bar)
+        assert (
+            float(np.max(np.abs(seg))) == 0.0
+        ), f"Unexpected TTS bleed in Bars {start_bar}-{end_bar}"
+
+    # Every lyric phrase carries audible spoken syllables
+    for phrase in guide_mod.LYRIC_PHRASES:
+        seg = _slice_bars(tts, phrase.start_bar, phrase.end_bar)
+        assert float(np.max(np.abs(seg))) > 0.18, f"Missing TTS energy in {phrase.section}"
+
+    # Verify high-pass at 160 Hz and strong vocal clarity energy in 500-4500 Hz
+    chorus_mono = _slice_bars(tts, 49, 51)[:, 0].astype(np.float64)
+    spec = np.abs(np.fft.rfft(chorus_mono)) ** 2
+    freqs = np.fft.rfftfreq(chorus_mono.size, d=1.0 / float(iron_cfg.SAMPLE_RATE))
+    sub_energy = float(np.sum(spec[freqs < 120.0]))
+    vocal_energy = float(np.sum(spec[(freqs >= 500.0) & (freqs <= 4500.0)]))
+    assert vocal_energy > sub_energy * 20.0, "TTS should be cleanly high-passed above 160 Hz"
+
+    # Final Chorus matches Chorus 1 main block identically
+    assert np.allclose(_slice_bars(tts, 49, 64), _slice_bars(tts, 129, 144), atol=1e-6)
