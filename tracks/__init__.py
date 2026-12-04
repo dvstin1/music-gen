@@ -203,6 +203,19 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "iron_furnace" / "song.py",
         ),
     ),
+    "iron_furnace_vocal": TrackSpec(
+        name="iron_furnace_vocal",
+        title="Iron Furnace Vocal (172 BPM Drop-C Thrash / Groove Metal + Lead Vocals)",
+        module_path="tracks.iron_furnace_vocal.song",
+        source_files=(
+            _TRACKS_DIR / "iron_furnace" / "config.py",
+            _TRACKS_DIR / "iron_furnace" / "patterns.py",
+            _TRACKS_DIR / "iron_furnace" / "song.py",
+            _TRACKS_DIR / "iron_furnace_vocal" / "config.py",
+            _TRACKS_DIR / "iron_furnace_vocal" / "patterns.py",
+            _TRACKS_DIR / "iron_furnace_vocal" / "song.py",
+        ),
+    ),
     "carioca_bounce": TrackSpec(
         name="carioca_bounce",
         title="Carioca Bounce (132 BPM Funky Brazilian Phonk)",

@@ -4657,3 +4657,245 @@ def synth_cuica_perc(  # pylint: disable=too-many-arguments,too-many-locals
     if peak > 1e-6:
         out = out * np.float32(0.85 / max(0.85, peak))
     return out.astype(np.float32)
+
+
+# =============================================================================
+# Metal Vocal Processing Chain (Gate, De-Esser, 5:1 Comp, Tube Grit & Doubler)
+# =============================================================================
+
+
+def _vocal_noise_gate(
+    mono: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold_db: float = -38.0,
+    attack_ms: float = 8.0,
+    release_ms: float = 85.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Smooth downward vocal noise gate returning ``(gated_audio, gate_envelope)``."""
+    abs_x = np.abs(mono).astype(np.float64)
+    det_fast = _one_pole_envelope(abs_x, 0.004, sample_rate=sample_rate)
+    det_slow = _one_pole_envelope(abs_x, 0.045, sample_rate=sample_rate)
+    det = np.maximum(det_fast, det_slow)
+
+    thresh = 10.0 ** (float(threshold_db) / 20.0)
+    floor_thresh = thresh * 0.55
+    u = np.clip((det - floor_thresh) / max(1e-9, thresh - floor_thresh), 0.0, 1.0)
+    raw_gate = np.power(u, 4.0)
+
+    g_att = _one_pole_envelope(
+        raw_gate, max(0.5, float(attack_ms)) * 0.001, sample_rate=sample_rate
+    )
+    g_rel = _one_pole_envelope(
+        raw_gate, max(5.0, float(release_ms)) * 0.001, sample_rate=sample_rate
+    )
+    gate = np.where(raw_gate >= g_rel, g_att, g_rel)
+    gate = np.where(gate < 1e-4, 0.0, gate).astype(np.float32)
+    return (mono * gate).astype(np.float32), gate
+
+
+def _vocal_deesser(mono: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Gentle dynamic 4.5-7.5 kHz sibilance controller preserving consonant crispness."""
+    sib = bandpass_filter(mono, 4500.0, 7500.0, order=2, sample_rate=sample_rate)
+    sib_env = _one_pole_envelope(np.abs(sib).astype(np.float64), 0.005, sample_rate=sample_rate)
+    vox_env = _one_pole_envelope(np.abs(mono).astype(np.float64), 0.015, sample_rate=sample_rate)
+    sib_thresh = np.maximum(0.032, 0.26 * vox_env)
+    excess = np.maximum(0.0, sib_env - sib_thresh)
+    cut = np.clip(excess / (sib_env + 1e-5), 0.0, 0.55).astype(np.float32)
+    return (mono - sib * cut).astype(np.float32)
+
+
+def _vocal_compress(
+    mono: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold_db: float = -20.0,
+    ratio: float = 5.0,
+) -> np.ndarray:
+    """Tight 5:1 hybrid RMS/peak metal vocal compressor with soft knee & makeup gain."""
+    x64 = mono.astype(np.float64)
+    rms_env = np.sqrt(
+        np.maximum(0.0, _one_pole_envelope(x64 * x64, 0.022, sample_rate=sample_rate))
+    )
+    peak_att = _one_pole_envelope(np.abs(x64), 0.006, sample_rate=sample_rate)
+    peak_rel = _one_pole_envelope(np.abs(x64), 0.065, sample_rate=sample_rate)
+    det = 0.60 * rms_env + 0.40 * np.maximum(peak_att, peak_rel * 0.94)
+
+    env_db = 20.0 * np.log10(np.maximum(det, 1e-6))
+    slope = 1.0 - (1.0 / max(1.0, float(ratio)))
+    knee_db = 4.0
+    half_k = 0.5 * knee_db
+    over = env_db - float(threshold_db)
+    gr_db = np.where(
+        over <= -half_k,
+        0.0,
+        np.where(
+            over < half_k,
+            -slope * np.square(over + half_k) / (2.0 * knee_db),
+            -slope * over,
+        ),
+    )
+    makeup_db = max(0.0, -float(threshold_db) * slope * 0.52)
+    gain = np.power(10.0, (gr_db + makeup_db) / 20.0).astype(np.float32)
+    return (mono * gain).astype(np.float32)
+
+
+def _micro_pitch_shift_channel(
+    mono_f64: np.ndarray,
+    cents: float,
+    base_delay_ms: float,
+    sample_rate: int,
+) -> np.ndarray:
+    """Dual-grain Hann-crossfaded micro-pitch shifter (Eventide-style stereo vocal double)."""
+    n = mono_f64.shape[0]
+    idx = np.arange(n, dtype=np.float64)
+    win = max(64.0, 0.036 * float(sample_rate))
+    base_d = max(1.0, float(base_delay_ms) * 0.001 * float(sample_rate))
+    rate_delta = (2.0 ** (float(cents) / 1200.0)) - 1.0
+
+    phase_step = abs(rate_delta) / win
+    p1 = (idx * phase_step) % 1.0
+    p2 = (p1 + 0.5) % 1.0
+    w1 = np.sin(np.pi * p1) ** 2
+    w2 = np.sin(np.pi * p2) ** 2
+
+    if rate_delta >= 0.0:
+        d1 = base_d + (1.0 - p1) * win
+        d2 = base_d + (1.0 - p2) * win
+    else:
+        d1 = base_d + p1 * win
+        d2 = base_d + p2 * win
+
+    y1 = np.interp(np.clip(idx - d1, 0.0, float(n - 1)), idx, mono_f64)
+    y2 = np.interp(np.clip(idx - d2, 0.0, float(n - 1)), idx, mono_f64)
+    return (w1 * y1 + w2 * y2).astype(np.float32)
+
+
+def _resolve_width_curve(
+    double_width_curve: Optional[np.ndarray | float],
+    num_samples: int,
+) -> np.ndarray:
+    """Resolve scalar, None, or array double_width_curve into float32 [0, 1] of length n."""
+    if double_width_curve is None:
+        return np.full(num_samples, 0.35, dtype=np.float32)
+    if np.ndim(double_width_curve) == 0:
+        return np.full(
+            num_samples, float(np.clip(float(double_width_curve), 0.0, 1.0)), dtype=np.float32
+        )
+    arr = np.asarray(double_width_curve, dtype=np.float64).ravel()
+    if arr.size == 0:
+        return np.full(num_samples, 0.35, dtype=np.float32)
+    if arr.size != num_samples:
+        x_dst = np.linspace(0.0, float(arr.size - 1), num_samples, dtype=np.float64)
+        arr = np.interp(x_dst, np.arange(arr.size, dtype=np.float64), arr)
+    return np.clip(arr, 0.0, 1.0).astype(np.float32)
+
+
+def process_metal_vocals(  # pylint: disable=too-many-locals
+    vocal_audio: np.ndarray,
+    sr: int = SAMPLE_RATE,
+    bpm: float = 172.0,
+    double_width_curve: Optional[np.ndarray | float] = None,
+) -> np.ndarray:
+    """Process raw lead vocals through an aggressive studio metal vocal chain.
+
+    Stages
+    ------
+    1. Cleanup & Dynamic Noise Gate: 95 Hz 4th-order HPF, smooth -38 dBFS downward gate
+       (8 ms attack / 85 ms release), and dynamic 4.5-7.5 kHz de-esser.
+    2. Aggressive Metal Compression & Presence: 5:1 hybrid RMS/peak compressor, subtle
+       280 Hz low-mid cleanup, and 2.5-3.2 kHz presence clarity boost.
+    3. Tube Grit & Chorus Thickening: Asymmetric 12AX7 tube saturation + micro-pitch
+       stereo doubling (+/-9 cents, ~14 ms stereo spread) & stereo chorus modulated by
+       ``double_width_curve`` (tighter in verses, wide in choruses/breakdowns).
+    4. Space & Throws: Tight short room ambience + tempo-synced dotted-eighth delay tail
+       gently tucked under active phrases so consonants stay sharp.
+    """
+    arr = np.asarray(vocal_audio, dtype=np.float32)
+    if arr.ndim == 2:
+        mono = (0.5 * (arr[:, 0] + arr[:, 1])).astype(np.float32)
+    elif arr.ndim == 1:
+        mono = arr.astype(np.float32, copy=True)
+    else:
+        raise ValueError(f"Expected 1D mono or (N, 2) stereo vocal array, got shape {arr.shape}")
+
+    n = mono.shape[0]
+    if n == 0 or float(np.max(np.abs(mono))) < 1e-7:
+        return make_stereo_buffer(n)
+
+    sample_rate = max(8000, int(sr))
+
+    # 1) Cleanup: steep 95 Hz HPF, -38 dBFS smooth noise gate (8 ms / 85 ms), 4.5-7.5 kHz de-esser
+    cleaned = highpass_filter(mono, 95.0, order=4, sample_rate=sample_rate)
+    gated, gate_env = _vocal_noise_gate(
+        cleaned, sample_rate, threshold_db=-38.0, attack_ms=8.0, release_ms=85.0
+    )
+    if float(np.max(np.abs(gated))) < 1e-7:
+        return make_stereo_buffer(n)
+    deessed = _vocal_deesser(gated, sample_rate)
+
+    # 2) Aggressive 5:1 metal compression + 2.5-3.2 kHz presence clarity & low-mid mud trim
+    compressed = _vocal_compress(deessed, sample_rate, threshold_db=-20.0, ratio=5.0)
+    presence = biquad_bandpass(compressed, center_hz=2850.0, q_factor=1.35, sample_rate=sample_rate)
+    mud_cut = biquad_bandpass(compressed, center_hz=280.0, q_factor=1.2, sample_rate=sample_rate)
+    present = (
+        compressed + np.float32(0.46) * presence - np.float32(0.15) * mud_cut
+    ).astype(np.float32)
+
+    # 3) Warm asymmetric tube grit + width-modulated +/-9 cents / 14 ms stereo doubling & chorus
+    tube_wet = _tube_triode_stage(present, drive=1.55, bias=0.14)
+    gritty = (present * np.float32(0.66) + tube_wet * np.float32(0.34)).astype(np.float32)
+
+    width = _resolve_width_curve(double_width_curve, n)
+    gritty_f64 = gritty.astype(np.float64)
+    dbl_l = _micro_pitch_shift_channel(
+        gritty_f64, cents=+9.0, base_delay_ms=11.0, sample_rate=sample_rate
+    )
+    dbl_r = _micro_pitch_shift_channel(
+        gritty_f64, cents=-9.0, base_delay_ms=17.0, sample_rate=sample_rate
+    )
+    doubler = highpass_filter(
+        np.column_stack((dbl_l, dbl_r)).astype(np.float32),
+        220.0,
+        order=2,
+        sample_rate=sample_rate,
+    )
+    chorused = effect_stereo_chorus(
+        doubler, rate=0.55, depth_ms=2.4, mix=0.38, sample_rate=sample_rate
+    )
+    center = np.column_stack((gritty, gritty)).astype(np.float32)
+    widened = (center + chorused * (width[:, np.newaxis] * np.float32(0.56))).astype(np.float32)
+
+    # 4) Subtle short room ambience + tempo-synced dotted-eighth delay throw tucked under phrases
+    room_wet = stereo_reverb_swell(
+        widened, wet_curve=1.0, feedback=0.58, damp=0.58, sample_rate=sample_rate
+    )
+    room_wet = lowpass_filter(
+        highpass_filter(room_wet, 280.0, order=2, sample_rate=sample_rate),
+        4800.0,
+        order=2,
+        sample_rate=sample_rate,
+    )
+    delayed_full = effect_dotted_delay(
+        center, bpm=float(bpm), mix=1.0, feedback=0.34, cutoff_hz=2600.0, sample_rate=sample_rate
+    )
+    delay_wet = (delayed_full - center * np.float32(0.75)).astype(np.float32)
+    tail_duck = (1.0 - 0.55 * gate_env).astype(np.float32)[:, np.newaxis]
+
+    # Blend subtle room & ducked delay throw scaled gently with width so narrow mode stays tight
+    space_scale = (np.float32(0.45) + np.float32(0.55) * width)[:, np.newaxis]
+    combined = (
+        widened
+        + room_wet * np.float32(0.11) * space_scale
+        + delay_wet * np.float32(0.16) * tail_duck * space_scale
+    ).astype(np.float32)
+
+    # Transparent soft peak ceiling guard (< 0.94) preventing clipping without coloring quiet tails
+    peak = float(np.max(np.abs(combined)))
+    if peak > 0.92:
+        clipped = soft_clip(combined * np.float32(0.92 / peak), drive=1.25)
+        c_peak = float(np.max(np.abs(clipped)))
+        combined = (
+            clipped * np.float32(0.92 / c_peak) if c_peak > 0.92 else clipped
+        ).astype(np.float32)
+    return combined.astype(np.float32)

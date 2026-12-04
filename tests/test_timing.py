@@ -51,6 +51,9 @@ from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
 from tracks.iron_furnace import config as iron_cfg  # noqa: E402
 from tracks.iron_furnace import patterns as iron_patterns  # noqa: E402
 from tracks.iron_furnace import song as iron_song  # noqa: E402
+from tracks.iron_furnace_vocal import config as iron_vox_cfg  # noqa: E402
+from tracks.iron_furnace_vocal import patterns as iron_vox_patterns  # noqa: E402
+from tracks.iron_furnace_vocal import song as iron_vox_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -103,6 +106,7 @@ def test_registry_and_cli_defaults():
         "hearthvale_village",
         "hearthvale_ashes",
         "iron_furnace",
+        "iron_furnace_vocal",
         "carioca_bounce",
         "carioca_bounce_slowed",
         "carioca_bounce_ultra_slowed",
@@ -126,6 +130,7 @@ def test_registry_and_cli_defaults():
     assert get_track("hearthvale_village").name == "hearthvale_village"
     assert get_track("hearthvale_ashes").name == "hearthvale_ashes"
     assert get_track("iron_furnace").name == "iron_furnace"
+    assert get_track("iron_furnace_vocal").name == "iron_furnace_vocal"
     assert get_track("carioca_bounce").name == "carioca_bounce"
     assert get_track("carioca_bounce_slowed").name == "carioca_bounce_slowed"
     assert get_track("carioca_bounce_ultra_slowed").name == "carioca_bounce_ultra_slowed"
@@ -2939,3 +2944,135 @@ def test_fractured_revelation_timing_harmony_counterpoint_and_map():
     assert parsed_fr.track == "fractured_revelation"
     assert parsed_fr.render is True
     assert parsed_fr.stems is True
+
+
+def test_metal_vocal_dsp_and_iron_furnace_vocal(tmp_path: Path, monkeypatch):
+    """Verify process_metal_vocals DSP chain and iron_furnace_vocal 7-layer track & fallback."""
+    sr = config.SAMPLE_RATE
+
+    # 1) process_metal_vocals: exact silence preservation & -38 dBFS noise gate
+    silent_in = np.zeros(sr // 2, dtype=np.float32)
+    silent_out = synth.process_metal_vocals(silent_in, sr=sr, bpm=172.0)
+    assert silent_out.shape == (sr // 2, 2)
+    assert silent_out.dtype == np.float32
+    assert float(np.max(np.abs(silent_out))) == 0.0
+
+    rng = np.random.default_rng(707)
+    floor_noise = (rng.standard_normal(sr) * (10.0 ** (-46.0 / 20.0))).astype(np.float32)
+    gated_noise = synth.process_metal_vocals(floor_noise, sr=sr, bpm=172.0)
+    assert float(np.max(np.abs(gated_noise))) < 1e-4, "Noise below -38 dBFS must be cleanly gated"
+
+    # 2) process_metal_vocals: non-clipping, HPF rumble removal & stereo widening
+    n_vox = sr
+    t = np.arange(n_vox, dtype=np.float64) / float(sr)
+    rumble = 0.25 * np.sin(2.0 * np.pi * 45.0 * t)
+    voice_sig = (
+        rumble
+        + 0.35 * np.sin(2.0 * np.pi * 240.0 * t)
+        + 0.20 * np.sin(2.0 * np.pi * 720.0 * t)
+        + 0.10 * np.sin(2.0 * np.pi * 2850.0 * t)
+    ).astype(np.float32)
+    narrow_out = synth.process_metal_vocals(voice_sig, sr=sr, bpm=172.0, double_width_curve=0.0)
+    wide_out = synth.process_metal_vocals(voice_sig, sr=sr, bpm=172.0, double_width_curve=1.0)
+    for out in (narrow_out, wide_out):
+        assert out.shape == (n_vox, 2)
+        assert out.dtype == np.float32
+        assert np.isfinite(out).all()
+        assert float(np.max(np.abs(out))) <= 0.96, "Processed vocals must not clip"
+
+    narrow_side = float(np.sqrt(np.mean((narrow_out[:, 0] - narrow_out[:, 1]) ** 2)))
+    wide_side = float(np.sqrt(np.mean((wide_out[:, 0] - wide_out[:, 1]) ** 2)))
+    assert wide_side > narrow_side * 4.0, "Chorus stereo widening must boost L-R side energy"
+
+    # Verify 95 Hz HPF strongly removes 45 Hz rumble relative to 240-3200 Hz vocal energy
+    mid_vox = 0.5 * (narrow_out[:, 0] + narrow_out[:, 1])
+    spec = np.abs(np.fft.rfft(mid_vox.astype(np.float64))) ** 2
+    freqs = np.fft.rfftfreq(n_vox, d=1.0 / float(sr))
+    rumble_e = float(np.sum(spec[freqs < 70.0]))
+    vocal_e = float(np.sum(spec[(freqs >= 180.0) & (freqs <= 4000.0)]))
+    assert vocal_e > rumble_e * 25.0
+
+    # Verify pure-NumPy fallback path when scipy_signal is unavailable
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    np_out = synth.process_metal_vocals(voice_sig[: sr // 4], sr=sr, bpm=172.0, double_width_curve=0.8)
+    assert np_out.shape == (sr // 4, 2)
+    assert np.isfinite(np_out).all()
+    assert float(np.max(np.abs(np_out))) <= 0.96
+    monkeypatch.undo()
+
+    # 3) iron_furnace_vocal config, registry, visualizer fallback & player color
+    assert iron_vox_cfg.TRACK_ID == "iron_furnace_vocal"
+    assert iron_vox_cfg.BPM == iron_cfg.BPM == 172
+    assert iron_vox_cfg.TOTAL_BARS == iron_cfg.TOTAL_BARS == 152
+    assert iron_vox_cfg.TOTAL_SAMPLES == iron_cfg.TOTAL_SAMPLES == 9_352_864
+    assert len(iron_vox_cfg.TRACK_NAMES) == 7
+    assert "lead_vocals" in iron_vox_cfg.TRACK_NAMES
+    assert "lead_vocals" in player.TRACK_COLORS
+    assert cli_main.resolve_visualizer_module("iron_furnace_vocal") == "visualizer_default"
+
+    # 4) Section-automated stereo width curve: tighter in verses, massive in choruses/callouts
+    w_curve = iron_vox_patterns.build_vocal_double_width_curve()
+    assert w_curve.shape == (iron_vox_cfg.TOTAL_SAMPLES,)
+    verse_mid = float(w_curve[iron_vox_cfg.bar_to_sample(24)])
+    chorus_mid = float(w_curve[iron_vox_cfg.bar_to_sample(56)])
+    callout_mid = float(w_curve[iron_vox_cfg.bar_to_sample(118)])
+    final_mid = float(w_curve[iron_vox_cfg.bar_to_sample(135)])
+    assert verse_mid < 0.30
+    assert chorus_mid >= 0.90
+    assert callout_mid >= 0.90
+    assert final_mid >= 0.95
+
+    # 5) Safe silent fallback when input/lead_vocals.wav is absent (CI / fresh clone safety)
+    missing_wav = tmp_path / "does_not_exist_lead_vocals.wav"
+    raw_fb, loaded_raw = iron_vox_patterns.load_lead_vocals_mono(missing_wav, total_samples=4096)
+    assert loaded_raw is False
+    assert raw_fb.shape == (4096,)
+    assert float(np.max(np.abs(raw_fb))) == 0.0
+
+    proc_fb, loaded_proc = iron_vox_patterns.render_processed_lead_vocals(
+        missing_wav, total_samples=4096
+    )
+    assert loaded_proc is False
+    assert proc_fb.shape == (4096, 2)
+    assert float(np.max(np.abs(proc_fb))) == 0.0
+
+    # 6) Vocal-driven sidechain ducking (~2.5-3.5 dB on guitars when vocals active, none when silent)
+    n_test = sr
+    t_s = np.arange(n_test, dtype=np.float32) / float(sr)
+    tone = (0.35 * np.sin(2.0 * np.pi * 330.0 * t_s)).astype(np.float32)
+    stereo_tone = np.column_stack((tone, tone))
+    base_stems = {name: np.zeros((n_test, 2), dtype=np.float32) for name in iron_vox_cfg.TRACK_NAMES}
+    base_stems["guitar_left"][:] = stereo_tone
+    base_stems["guitar_right"][:] = stereo_tone
+    base_stems["lead_guitar"][:] = stereo_tone
+    base_stems["drums_metal"][:] = stereo_tone
+
+    stems_no_vox, _ = iron_vox_song.mix_vocal_and_instrumental_stems(base_stems)
+    active_stems = {k: v.copy() for k, v in base_stems.items()}
+    active_stems["lead_vocals"][sr // 4 : (3 * sr) // 4] = stereo_tone[sr // 4 : (3 * sr) // 4]
+    stems_with_vox, _ = iron_vox_song.mix_vocal_and_instrumental_stems(active_stems)
+
+    sl = slice(sr // 3, (2 * sr) // 3)
+    for g_name in ("guitar_left", "guitar_right", "lead_guitar"):
+        rms_dry = float(np.sqrt(np.mean(stems_no_vox[g_name][sl] ** 2)))
+        rms_ducked = float(np.sqrt(np.mean(stems_with_vox[g_name][sl] ** 2)))
+        duck_db = 20.0 * math.log10(rms_ducked / rms_dry)
+        assert -3.6 <= duck_db <= -2.2, f"Expected ~2.5-3.5 dB duck on {g_name}, got {duck_db:.2f} dB"
+
+    # 7) Arrangement map & CLI parsing
+    vmap = iron_vox_song.build_arrangement_map()
+    assert vmap["track_name"] == "iron_furnace_vocal"
+    assert vmap["audio_file"] == "master.ogg"
+    assert vmap["bpm"] == 172
+    assert vmap["total_bars"] == 152
+    assert vmap["tracks"] == list(iron_vox_cfg.TRACK_NAMES)
+    assert len(vmap["bars"]) == 152
+    assert {ev.kind for ev in player.extract_timeline_events(vmap)} == {
+        "automation",
+        "cutout",
+        "turnaround",
+    }
+    parsed_iv = cli_main.parse_args(["--track", "iron_furnace_vocal", "--render", "--stems"])
+    assert parsed_iv.track == "iron_furnace_vocal"
+    assert parsed_iv.render is True
+    assert parsed_iv.stems is True
