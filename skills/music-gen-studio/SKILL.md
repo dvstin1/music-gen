@@ -131,7 +131,7 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      table (`song.py`).
    - Register the new `TrackSpec` in `tracks/__init__.py` and add layer colors in `player.py`.
 3. **Visualizer & Video Export (`visualizer_<track_name>.py` / `visualizer_default.py` + `main.py`):**
-   - Wire custom track visualizers into `main.py` `VISUALIZER_MODULES` (`bird_bath`, `evening_bike_ride`, `skeleton`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`) so `--track <name> --visualize` and
+   - Wire custom track visualizers into `main.py` `VISUALIZER_MODULES` (`bird_bath`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`) so `--track <name> --visualize` and
      `--export-video` use them; any track without a dedicated entry automatically falls back via
      `resolve_visualizer_module()` to `visualizer_default.py` (Harmonic Interference Orbs).
    - Read audio via `audio_io.load_audio_stereo_and_mono()` from `track_master_ogg()` and any

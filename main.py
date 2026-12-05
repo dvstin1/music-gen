@@ -21,6 +21,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "bird_bath": "visualizer_bird_bath",
     "evening_bike_ride": "visualizer_evening_bike_ride",
     "skeleton": "visualizer_skeleton",
+    "skeleton_extended": "visualizer_skeleton_extended",
     "when_the_ssh_drops": "visualizer_when_the_ssh_drops",
     "when_the_ssh_drops_vocal": "visualizer_when_the_ssh_drops",
 }
@@ -117,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
                 in (
                     "evening_bike_ride",
                     "skeleton",
+                    "skeleton_extended",
                     "when_the_ssh_drops",
                     "when_the_ssh_drops_vocal",
                 )

@@ -86,6 +86,7 @@ import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
+import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
 
@@ -138,7 +139,7 @@ def test_registry_and_cli_defaults():
     assert get_track("carioca_bounce_extended").name == "carioca_bounce_extended"
     assert get_track("fractured_revelation").name == "fractured_revelation"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
-    assert "skeleton_extended" not in cli_main.VISUALIZER_MODULES
+    assert cli_main.VISUALIZER_MODULES["skeleton_extended"] == "visualizer_skeleton_extended"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -1264,7 +1265,10 @@ def test_split_licensing_and_spdx_headers():
             assert "# SPDX-License-Identifier: GPL-3.0-or-later" in top_lines, (
                 f"Expected GPL-3.0-or-later SPDX header in {rel}"
             )
-        elif rel.startswith("tracks/") or rel == "visualizer_when_the_ssh_drops.py":
+        elif rel.startswith("tracks/") or rel in (
+            "visualizer_skeleton_extended.py",
+            "visualizer_when_the_ssh_drops.py",
+        ):
             assert "# SPDX-License-Identifier: CC-BY-SA-4.0" in top_lines, (
                 f"Expected CC-BY-SA-4.0 SPDX header in {rel}"
             )
@@ -1471,6 +1475,10 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     assert cli_main.resolve_visualizer_module("bird_bath") == "visualizer_bird_bath"
     assert cli_main.resolve_visualizer_module("evening_bike_ride") == "visualizer_evening_bike_ride"
     assert cli_main.resolve_visualizer_module("skeleton") == "visualizer_skeleton"
+    assert (
+        cli_main.resolve_visualizer_module("skeleton_extended")
+        == "visualizer_skeleton_extended"
+    )
     assert cli_main.resolve_visualizer_module("when_the_ssh_drops") == "visualizer_when_the_ssh_drops"
     assert (
         cli_main.resolve_visualizer_module("when_the_ssh_drops_vocal")
@@ -1486,7 +1494,6 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
         "crimson_horizon",
         "submerged_signal",
         "abyssal_pulse",
-        "skeleton_extended",
         "future_unregistered_track",
     ):
         assert cli_main.resolve_visualizer_module(fallback_track) == "visualizer_default"
@@ -3260,5 +3267,188 @@ def test_when_the_ssh_drops_office_visualizer_storyboard_geometry_and_flickers(m
 
         surf_ss2 = r_ss2.render_frame(int(np.argmin(np.abs(audio_data.bar_float - 92.0))))
         assert surf_ss2.get_size() == (320, 240)
+    finally:
+        pygame.quit()
+
+
+def test_skeleton_extended_visualizer_choreography_and_spatial_layout(monkeypatch):
+    # 1) Shared-core inheritance & CLI registration (zero code duplication)
+    assert cli_main.resolve_visualizer_module("skeleton_extended") == "visualizer_skeleton_extended"
+    assert cli_main._load_visualizer("skeleton_extended") is skel_ext_vis
+    assert issubclass(skel_ext_vis.SkeletonExtendedRenderer, skel_vis.SkeletonRenderer)
+
+    # Pulled-back camera (~33% farther from hero) & wider FOV than standard skeleton
+    assert skel_ext_vis.EXT_CAM_DIST / skel_ext_vis.STD_CAM_DIST >= 1.28
+    assert skel_ext_vis.EXT_FOCAL < skel_ext_vis.STD_FOCAL
+
+    # 2) Exact world anchor coordinates & zero fire overlap / limb collision spacing (>= 1.5)
+    fire = skel_ext_vis.EXT_FIRE_POS
+    hero = skel_ext_vis.EXT_HERO_POS
+    mound_l = skel_ext_vis.EXT_MOUND_LEFT_POS
+    mound_r = skel_ext_vis.EXT_MOUND_RIGHT_POS
+    flank_l = skel_ext_vis.EXT_FLANK_LEFT_POS
+    flank_r = skel_ext_vis.EXT_FLANK_RIGHT_POS
+
+    assert np.allclose(fire, [0.0, 0.0, 0.0])
+    assert np.allclose(hero, [0.0, 0.0, 2.15])
+    assert np.allclose(mound_l, [-2.45, 0.0, 0.55])
+    assert np.allclose(mound_r, [2.45, 0.0, 0.55])
+    assert np.allclose(flank_l, [-1.65, 0.0, 2.15])
+    assert np.allclose(flank_r, [1.65, 0.0, 2.15])
+
+    def _xz_dist(a, b) -> float:
+        return math.hypot(float(a[0]) - float(b[0]), float(a[2]) - float(b[2]))
+
+    # Clear grass gap between bonfire (r=0.85) and both dirt mounds (r=0.65)
+    min_fire_mound_clearance = skel_ext_vis.EXT_FIRE_RADIUS + skel_ext_vis.EXT_MOUND_RADIUS + 0.8
+    assert _xz_dist(mound_l, fire) > min_fire_mound_clearance
+    assert _xz_dist(mound_r, fire) > min_fire_mound_clearance
+    assert _xz_dist(hero, fire) > skel_ext_vis.EXT_FIRE_RADIUS + 1.0
+    assert math.isclose(_xz_dist(flank_l, hero), 1.65, abs_tol=1e-5)
+    assert math.isclose(_xz_dist(flank_r, hero), 1.65, abs_tol=1e-5)
+    assert _xz_dist(flank_l, flank_r) >= 3.29
+
+    # 3) Sweep full normalized timeline verifying smooth phase transitions & non-clipping paths
+    st_solo = skel_ext_vis.evaluate_extended_choreography(0.20)
+    st_mound = skel_ext_vis.evaluate_extended_choreography(0.45)
+    st_emerge = skel_ext_vis.evaluate_extended_choreography(0.505)
+    st_walk = skel_ext_vis.evaluate_extended_choreography(0.555)
+    st_trio = skel_ext_vis.evaluate_extended_choreography(0.70)
+
+    assert st_solo.phase == "solo" and st_solo.mound_rise == 0.0 and st_solo.flank_visible is False
+    assert (
+        st_mound.phase == "mound_rise"
+        and 0.0 < st_mound.mound_rise < 1.0
+        and st_mound.dirt_speck_intensity > 0.5
+        and st_mound.flank_visible is False
+    )
+    assert (
+        st_emerge.phase == "emerge"
+        and st_emerge.mound_rise == 1.0
+        and st_emerge.flank_visible is True
+        and 0.0 < st_emerge.emerge_progress < 1.0
+        and np.allclose(st_emerge.left_pos, [-2.45, 0.0, 0.55])
+        and np.allclose(st_emerge.right_pos, [2.45, 0.0, 0.55])
+    )
+    assert (
+        st_walk.phase == "walk"
+        and st_walk.flank_visible is True
+        and -2.45 < st_walk.left_pos[0] < -1.65
+        and 0.55 < st_walk.left_pos[2] < 2.15
+        and 1.65 < st_walk.right_pos[0] < 2.45
+        and 0.55 < st_walk.right_pos[2] < 2.15
+    )
+    assert (
+        st_trio.phase == "trio"
+        and st_trio.flank_visible is True
+        and np.allclose(st_trio.left_pos, [-1.65, 0.0, 2.15])
+        and np.allclose(st_trio.right_pos, [1.65, 0.0, 2.15])
+        and math.isclose(st_trio.left_yaw, math.pi, abs_tol=1e-6)
+        and math.isclose(st_trio.right_yaw, math.pi, abs_tol=1e-6)
+    )
+
+    prev_l = None
+    prev_r = None
+    for t_n in np.linspace(0.0, 1.0, 1001):
+        st = skel_ext_vis.evaluate_extended_choreography(float(t_n))
+        if st.flank_visible:
+            # Never touch bonfire and always keep >= 1.5 spacing from hero & each other
+            assert _xz_dist(st.left_pos, fire) >= skel_ext_vis.EXT_FIRE_RADIUS + 1.2
+            assert _xz_dist(st.right_pos, fire) >= skel_ext_vis.EXT_FIRE_RADIUS + 1.2
+            assert _xz_dist(st.left_pos, st.hero_pos) >= 1.5
+            assert _xz_dist(st.right_pos, st.hero_pos) >= 1.5
+            assert _xz_dist(st.left_pos, st.right_pos) >= 3.0
+            if prev_l is not None and prev_r is not None:
+                assert _xz_dist(st.left_pos, prev_l) < 0.08
+                assert _xz_dist(st.right_pos, prev_r) < 0.08
+            prev_l = st.left_pos
+            prev_r = st.right_pos
+
+    # Verify mirrored trio dance poses share beat bounce & keep inner shoulder rolls compact
+    base_p = skel_vis._evaluate_routine(skel_vis.ROUTINE_SIDESTEP, 2.25, 4.5, 0.8, 0.7, 0.6)
+    p_hero = skel_ext_vis.compute_trio_pose(base_p, 0, 2.25, 4.5, 0.7, 0.6)
+    p_left = skel_ext_vis.compute_trio_pose(base_p, -1, 2.25, 4.5, 0.7, 0.6)
+    p_right = skel_ext_vis.compute_trio_pose(base_p, 1, 2.25, 4.5, 0.7, 0.6)
+    assert math.isclose(p_hero.hip_y, p_left.hip_y, abs_tol=1e-6)
+    assert math.isclose(p_hero.hip_y, p_right.hip_y, abs_tol=1e-6)
+    assert abs(p_left.l_sh_roll) <= 0.52 and abs(p_right.r_sh_roll) <= 0.52
+    assert math.isclose(p_left.pelvis_yaw, p_right.pelvis_yaw, abs_tol=1e-6)
+    assert not math.isclose(p_left.l_sh_pitch, p_left.r_sh_pitch, abs_tol=1e-3)
+
+    # 4) Headless Pygame renderer smoke check across solo -> mound -> emerge -> walk -> trio
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    amap = skel_ext_song.build_arrangement_map()
+    sr_fast = 200
+    n_fast = int(round(skel_ext_song.TOTAL_DURATION_SECONDS * sr_fast))
+    dummy_master = np.full(n_fast, 0.12, dtype=np.float32)
+    dummy_bass = np.full(n_fast, 0.55, dtype=np.float32)
+    bar_sec = skel_cfg.SAMPLES_PER_BAR / float(skel_cfg.SAMPLE_RATE)
+    for drop_s, drop_e in skel_ext_song.BASS_DROPOUT_RANGES:
+        i0 = int(round((drop_s - 1) * bar_sec * sr_fast))
+        i1 = int(round(drop_e * bar_sec * sr_fast))
+        dummy_bass[i0:i1] = 0.0
+
+    sdata = skel_ext_vis.extract_skeleton_audio_data(
+        dummy_master,
+        sr_fast,
+        amap,
+        bass_mono=dummy_bass,
+        cowbell_mono=dummy_master,
+        drums_mono=dummy_master,
+    )
+    assert sdata.total_bars == 192
+    fsim = skel_ext_vis.simulate_bonfire(sdata)
+    # Verify bonfire smolders in Bass Dropout I (Bars 49-64) and erupts in Peak Climax (Bars 129-160)
+    f_drop1 = int(round(56.0 * bar_sec * skel_ext_vis.FPS))
+    f_climax = int(round(140.0 * bar_sec * skel_ext_vis.FPS))
+    assert float(fsim.fire_power[f_drop1]) < float(fsim.fire_power[f_climax]) * 0.55
+
+    pygame.init()
+    try:
+        renderer = skel_ext_vis.SkeletonExtendedRenderer(pygame, sdata, fsim)
+        assert renderer.extended_mode is True
+
+        face_counts: dict[str, int] = {}
+        for label, t_norm in (
+            ("solo", 0.15),
+            ("mound_rise", 0.45),
+            ("emerge", 0.51),
+            ("walk", 0.555),
+            ("trio", 0.72),
+        ):
+            f_idx = int(round(t_norm * (sdata.total_frames - 1)))
+            batch, ch = renderer.build_frame_batch(f_idx)
+            assert ch is not None and ch.phase == label
+            face_counts[label] = len(batch.faces)
+            surf = renderer.render_frame(f_idx)
+            assert surf.get_size() == (skel_ext_vis.NATIVE_W, skel_ext_vis.NATIVE_H)
+            arr = pygame.surfarray.array3d(surf)
+            assert arr.shape == (skel_ext_vis.NATIVE_W, skel_ext_vis.NATIVE_H, 3)
+            assert float(np.std(arr)) > 8.0
+
+        # Mounds add geometry over solo; 3 skeletons in trio add substantially more geometry
+        assert face_counts["mound_rise"] > face_counts["solo"]
+        assert face_counts["trio"] > face_counts["mound_rise"] + 300
+
+        # Verify all 5 key world anchors project comfortably inside the 320x240 frame
+        f_trio = int(round(0.72 * (sdata.total_frames - 1)))
+        cam_pos, cam_rot = renderer._camera_for_frame(f_trio)
+        for anchor in (
+            np.array([0.0, 0.8, 0.0], dtype=np.float32),
+            np.array([-2.45, 0.25, 0.55], dtype=np.float32),
+            np.array([2.45, 0.25, 0.55], dtype=np.float32),
+            np.array([-1.65, 1.0, 2.15], dtype=np.float32),
+            np.array([0.0, 1.0, 2.15], dtype=np.float32),
+            np.array([1.65, 1.0, 2.15], dtype=np.float32),
+        ):
+            cv = (anchor - cam_pos) @ cam_rot.T
+            assert float(cv[2]) > 2.0
+            px = (float(cv[0]) / float(cv[2])) * skel_ext_vis.EXT_FOCAL + skel_ext_vis.NATIVE_W * 0.5
+            py = -(float(cv[1]) / float(cv[2])) * skel_ext_vis.EXT_FOCAL + skel_ext_vis.NATIVE_H * 0.5
+            assert 20.0 <= px <= skel_ext_vis.NATIVE_W - 20.0
+            assert 20.0 <= py <= skel_ext_vis.NATIVE_H - 20.0
     finally:
         pygame.quit()

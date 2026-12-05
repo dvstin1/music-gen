@@ -49,6 +49,30 @@ ROUTINE_RAVE_PUMP: int = 2    # Hands-Up Rave Pump
 ROUTINE_SHUFFLE: int = 3      # Double-Time Footwork Shuffle
 ROUTINE_DROPOUT_SWAY: int = 4 # Dropout Breakdown Sway (Bars 17-32)
 
+# Extended mode (3-skeleton trio + dirt mounds) world anchors & pulled-back framing.
+# Forward (toward camera) is +Z; bonfire sits at world origin behind the hero skeleton.
+EXT_FIRE_POS: np.ndarray = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+EXT_FIRE_RADIUS: float = 0.85
+EXT_HERO_POS: np.ndarray = np.array([0.0, 0.0, 2.15], dtype=np.float32)
+EXT_MOUND_LEFT_POS: np.ndarray = np.array([-2.45, 0.0, 0.55], dtype=np.float32)
+EXT_MOUND_RIGHT_POS: np.ndarray = np.array([2.45, 0.0, 0.55], dtype=np.float32)
+EXT_MOUND_RADIUS: float = 0.65
+EXT_FLANK_LEFT_POS: np.ndarray = np.array([-1.65, 0.0, 2.15], dtype=np.float32)
+EXT_FLANK_RIGHT_POS: np.ndarray = np.array([1.65, 0.0, 2.15], dtype=np.float32)
+EXT_MOON_DIR: np.ndarray = np.array([-0.36, 0.74, 0.57], dtype=np.float32)
+EXT_MOON_DIR = EXT_MOON_DIR / float(np.linalg.norm(EXT_MOON_DIR))
+
+STD_FOCAL: float = 275.0
+EXT_FOCAL: float = 235.0
+STD_CAM_DIST: float = 4.35
+EXT_CAM_DIST: float = 5.80  # ~33% pulled back from hero skeleton + wider FOV
+
+# Extended choreography normalized timeline boundaries (t_norm in [0, 1])
+EXT_MOUND_START_NORM: float = 0.42
+EXT_EMERGE_START_NORM: float = 0.48
+EXT_WALK_START_NORM: float = 0.53
+EXT_TRIO_START_NORM: float = 0.58
+
 
 # ---------------------------------------------------------------------------
 # Dual-Rate (1x & 2x) Audio Feature Extraction
@@ -64,12 +88,38 @@ class SkeletonAudioData:
     bpm: float
     beat_1x: np.ndarray        # (F,) continuous 1x quarter-note beat phase
     beat_2x: np.ndarray        # (F,) continuous 2x double-time eighth-note phase
-    bar_float: np.ndarray      # (F,) continuous 0-based bar position (0..48)
-    in_dropout: np.ndarray     # (F,) bool mask for Bars 17-32 bass dropout
+    bar_float: np.ndarray      # (F,) continuous 0-based bar position (0..total_bars)
+    in_dropout: np.ndarray     # (F,) bool mask for bass dropout bars
     bass_rms: np.ndarray       # (F,) [0..1] smoothed 1x bass envelope (stem_reese_bass.ogg)
     bass_pulse: np.ndarray     # (F,) [0..1] punchy 1x bass impact envelope
     high_rms: np.ndarray       # (F,) [0..1] 2x high-band energy (>2.2 kHz)
     high_flux: np.ndarray      # (F,) [0..1] 2x high-transient onset spikes
+    total_bars: int = 48
+    is_chorus: np.ndarray | None = None
+    cowbell_rms: np.ndarray | None = None
+    drums_rms: np.ndarray | None = None
+
+
+def _compute_stem_rms_frames(
+    mono: np.ndarray | None,
+    total_frames: int,
+    hop: int,
+) -> np.ndarray | None:
+    """Compute normalized, lightly smoothed per-frame RMS from an optional mono stem."""
+    if mono is None or mono.shape[0] == 0:
+        return None
+    raw = np.zeros(total_frames, dtype=np.float32)
+    n_samples = mono.shape[0]
+    for f in range(total_frames):
+        s0 = f * hop
+        s1 = min(n_samples, s0 + hop)
+        if s1 > s0:
+            seg = mono[s0:s1]
+            raw[f] = float(np.sqrt(np.mean(seg * seg)))
+    p_val = float(np.percentile(raw, 97.0)) if raw.size else 1.0
+    normed = np.clip(raw / max(1e-6, p_val), 0.0, 1.0).astype(np.float32)
+    kernel = np.array([0.20, 0.50, 0.30], dtype=np.float32)
+    return np.convolve(normed, kernel, mode="same").astype(np.float32)
 
 
 def extract_skeleton_audio_data(
@@ -77,8 +127,10 @@ def extract_skeleton_audio_data(
     sr: int,
     amap: dict,
     bass_mono: np.ndarray | None = None,
+    cowbell_mono: np.ndarray | None = None,
+    drums_mono: np.ndarray | None = None,
 ) -> SkeletonAudioData:
-    """Compute deterministic 30 FPS dual-rate (1x/2x) audio envelopes from master & bass stem."""
+    """Compute deterministic 30 FPS dual-rate (1x/2x) audio envelopes from master & stems."""
     duration_sec = master_mono.shape[0] / float(sr)
     total_frames = max(1, int(round(duration_sec * FPS)))
     hop = max(1, int(round(sr / float(FPS))))
@@ -88,8 +140,32 @@ def extract_skeleton_audio_data(
     beat_1x = (t_arr * (bpm / 60.0)).astype(np.float32)
     beat_2x = (beat_1x * 2.0).astype(np.float32)
     bar_float = (beat_1x * 0.25).astype(np.float32)
-    # Bars 17-32 (1-based) == 0-based bar_float in [16.0, 32.0)
-    in_dropout = (bar_float >= 16.0) & (bar_float < 32.0)
+
+    bars_meta = amap.get("bars", [])
+    total_bars = int(amap.get("total_bars", len(bars_meta) or 48))
+    if bars_meta:
+        dropout_bar_flags = np.array(
+            [
+                (not bool(b.get("tracks", {}).get("reese_bass", {}).get("active", True)))
+                and ("dropout" in str(b.get("section", "")).lower())
+                for b in bars_meta
+            ],
+            dtype=bool,
+        )
+        chorus_bar_flags = np.array(
+            [
+                bool(b.get("tracks", {}).get("chorus_hook", {}).get("active", False))
+                for b in bars_meta
+            ],
+            dtype=bool,
+        )
+        bar_indices = np.clip(np.floor(bar_float).astype(np.int32), 0, len(bars_meta) - 1)
+        in_dropout = dropout_bar_flags[bar_indices]
+        is_chorus = chorus_bar_flags[bar_indices]
+    else:
+        # Bars 17-32 (1-based) == 0-based bar_float in [16.0, 32.0)
+        in_dropout = (bar_float >= 16.0) & (bar_float < 32.0)
+        is_chorus = (np.floor(bar_float).astype(np.int32) % 16) >= 12
 
     use_stem = bass_mono is not None and bass_mono.shape[0] > 0
     raw_bass = np.zeros(total_frames, dtype=np.float32)
@@ -135,6 +211,13 @@ def extract_skeleton_audio_data(
     high_rms = np.convolve(hi_n, k_pulse, mode="same").astype(np.float32)
     high_flux = np.clip(flux_n, 0.0, 1.0).astype(np.float32)
 
+    cowbell_rms = _compute_stem_rms_frames(cowbell_mono, total_frames, hop)
+    if cowbell_rms is None:
+        cowbell_rms = high_rms.copy()
+    drums_rms = _compute_stem_rms_frames(drums_mono, total_frames, hop)
+    if drums_rms is None:
+        drums_rms = bass_pulse.copy()
+
     return SkeletonAudioData(
         duration_sec=duration_sec,
         total_frames=total_frames,
@@ -147,6 +230,10 @@ def extract_skeleton_audio_data(
         bass_pulse=bass_pulse,
         high_rms=high_rms,
         high_flux=high_flux,
+        total_bars=total_bars,
+        is_chorus=is_chorus,
+        cowbell_rms=cowbell_rms,
+        drums_rms=drums_rms,
     )
 
 
@@ -168,11 +255,15 @@ class BonfireParticleSim:
     inner_flicker: np.ndarray  # (F,) [0..1] 2x rapid inner yellow flame flicker
 
 
-def simulate_bonfire(audio: SkeletonAudioData) -> BonfireParticleSim:
+def simulate_bonfire(
+    audio: SkeletonAudioData,
+    extended_mode: bool = False,
+) -> BonfireParticleSim:
     """Deterministically simulate 1x bass-driven bonfire power & 2x smoke/ember particles."""
     rng = np.random.default_rng(14099)
     n_frames = audio.total_frames
     dt = 1.0 / float(FPS)
+    fire_origin = np.array([0.0, 0.22, 0.0], dtype=np.float32) if extended_mode else FIRE_POS
 
     fire_power = np.zeros(n_frames, dtype=np.float32)
     inner_flicker = np.zeros(n_frames, dtype=np.float32)
@@ -202,13 +293,26 @@ def simulate_bonfire(audio: SkeletonAudioData) -> BonfireParticleSim:
         # 1x beat pulse + bass RMS controls primary flame height & firelight surge
         beat_thump = max(0.0, math.cos(2.0 * math.pi * b1)) ** 2
         if dropout:
-            # Bars 17-32 bass dropout: low glowing smolder (rising slightly during Bars 29-32 riser)
-            riser = max(0.0, (bar_pos - 28.0) / 4.0) * 0.28
+            if extended_mode:
+                lookahead = min(n_frames - 1, f + int(4.0 * FPS))
+                near_end = 1.0 if not bool(audio.in_dropout[lookahead]) else 0.0
+                riser = 0.26 * near_end
+            else:
+                # Bars 17-32 bass dropout: low glowing smolder (rising during Bars 29-32 riser)
+                riser = max(0.0, (bar_pos - 28.0) / 4.0) * 0.28
             target_power = 0.30 + 0.10 * hi_r + 0.08 * beat_thump + riser
         else:
-            # Block 3 (Bars 33-48) erupts even bigger on the bass return!
-            block3_boost = 0.24 if bar_pos >= 32.0 else 0.0
-            target_power = 0.68 + 0.44 * bass_r + 0.28 * bass_p + 0.14 * beat_thump + block3_boost
+            if extended_mode:
+                if 128.0 <= bar_pos < 160.0 or 176.0 <= bar_pos < 184.0:
+                    block_boost = 0.28
+                elif bar_pos >= 64.0:
+                    block_boost = 0.16
+                else:
+                    block_boost = 0.0
+            else:
+                # Block 3 (Bars 33-48) erupts even bigger on the bass return!
+                block_boost = 0.24 if bar_pos >= 32.0 else 0.0
+            target_power = 0.68 + 0.44 * bass_r + 0.28 * bass_p + 0.14 * beat_thump + block_boost
 
         alpha = 0.28 if target_power > cur_power else 0.14
         cur_power = cur_power + (target_power - cur_power) * alpha
@@ -223,9 +327,9 @@ def simulate_bonfire(audio: SkeletonAudioData) -> BonfireParticleSim:
         smoke_accum += smoke_rate * dt
         while smoke_accum >= 1.0:
             smoke_accum -= 1.0
-            sx = float(FIRE_POS[0] + rng.uniform(-0.34, 0.34))
-            sy = float(FIRE_POS[1] + 0.75 + 0.45 * cur_power)
-            sz = float(FIRE_POS[2] + rng.uniform(-0.30, 0.30))
+            sx = float(fire_origin[0] + rng.uniform(-0.34, 0.34))
+            sy = float(fire_origin[1] + 0.75 + 0.45 * cur_power)
+            sz = float(fire_origin[2] + rng.uniform(-0.30, 0.30))
             vx = float(rng.uniform(-0.22, 0.36))
             vy = float(rng.uniform(0.85, 1.35) * (0.75 + 0.35 * cur_power))
             vz = float(rng.uniform(-0.14, 0.24))
@@ -238,9 +342,9 @@ def simulate_bonfire(audio: SkeletonAudioData) -> BonfireParticleSim:
         ember_accum += ember_rate * dt
         while ember_accum >= 1.0:
             ember_accum -= 1.0
-            ex = float(FIRE_POS[0] + rng.uniform(-0.42, 0.42))
-            ey = float(FIRE_POS[1] + 0.35 + rng.uniform(0.0, 0.55 * cur_power))
-            ez = float(FIRE_POS[2] + rng.uniform(-0.40, 0.40))
+            ex = float(fire_origin[0] + rng.uniform(-0.42, 0.42))
+            ey = float(fire_origin[1] + 0.35 + rng.uniform(0.0, 0.55 * cur_power))
+            ez = float(fire_origin[2] + rng.uniform(-0.40, 0.40))
             evx = float(rng.uniform(-0.55, 0.72))
             evy = float(rng.uniform(1.5, 2.7) * (0.75 + 0.35 * cur_power))
             evz = float(rng.uniform(-0.38, 0.38))
@@ -747,7 +851,28 @@ def _evaluate_routine(
     )
 
 
-def compute_skeleton_pose(audio: SkeletonAudioData, f: int) -> SkeletonPose:
+def _smoothstep(val: float) -> float:
+    """Clamp val to [0, 1] and apply C1 cubic Hermite smoothstep."""
+    u = max(0.0, min(1.0, float(val)))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def routine_for_bar_extended(bar_idx: int, in_dropout: bool, is_chorus: bool) -> int:
+    """Map any 0-based bar index across 192-bar skeleton_extended to a dance routine."""
+    if in_dropout:
+        # Last 2 bars of a 16-bar dropout rise into hands-up rave pump!
+        return ROUTINE_RAVE_PUMP if (bar_idx % 16) >= 14 else ROUTINE_DROPOUT_SWAY
+    if is_chorus:
+        return ROUTINE_RAVE_PUMP
+    cycle = (ROUTINE_BOUNCE, ROUTINE_SIDESTEP, ROUTINE_SHUFFLE)
+    return cycle[(bar_idx // 4) % len(cycle)]
+
+
+def compute_skeleton_pose(
+    audio: SkeletonAudioData,
+    f: int,
+    extended_mode: bool = False,
+) -> SkeletonPose:
     """Compute smoothly crossfaded articulated pose across cycling routines at frame f."""
     b1 = float(audio.beat_1x[f])
     b2 = float(audio.beat_2x[f])
@@ -756,28 +881,442 @@ def compute_skeleton_pose(audio: SkeletonAudioData, f: int) -> SkeletonPose:
     bass_p = float(audio.bass_pulse[f])
     hi_f = float(audio.high_flux[f])
 
-    bar_i = max(0, min(47, int(math.floor(bar_f))))
-    cur_r = routine_for_bar(bar_i)
-    pose_cur = _evaluate_routine(cur_r, b1, b2, bass_r, bass_p, hi_f)
+    if not extended_mode:
+        bar_i = max(0, min(47, int(math.floor(bar_f))))
+        cur_r = routine_for_bar(bar_i)
+        pose_cur = _evaluate_routine(cur_r, b1, b2, bass_r, bass_p, hi_f)
+        if bar_i > 0:
+            prev_r = routine_for_bar(bar_i - 1)
+            frac_in_bar = bar_f - float(bar_i)
+            if prev_r != cur_r and frac_in_bar < 0.35:
+                u = frac_in_bar / 0.35
+                w = 0.5 * (1.0 - math.cos(math.pi * u))
+                pose_prev = _evaluate_routine(prev_r, b1, b2, bass_r, bass_p, hi_f)
+                return _lerp_pose(pose_prev, pose_cur, w)
+        return pose_cur
 
-    # Smooth cosine transition over the first 0.35 bars (~1.4 beats) whenever routine changes
+    max_bar = max(1, int(audio.total_bars)) - 1
+    bar_i = max(0, min(max_bar, int(math.floor(bar_f))))
+    drop_f = bool(audio.in_dropout[f])
+    chor_f = bool(audio.is_chorus[f]) if audio.is_chorus is not None else ((bar_i % 16) >= 12)
+    cur_r = routine_for_bar_extended(bar_i, drop_f, chor_f)
+    cowbell_r = (
+        float(audio.cowbell_rms[f])
+        if audio.cowbell_rms is not None
+        else float(audio.high_rms[f])
+    )
+    drums_r = float(audio.drums_rms[f]) if audio.drums_rms is not None else bass_p
+    eff_hi = min(1.0, hi_f * 0.65 + cowbell_r * 0.55)
+    eff_bp = min(1.0, bass_p * 0.65 + drums_r * 0.45)
+    pose_cur = _evaluate_routine(cur_r, b1, b2, bass_r, eff_bp, eff_hi)
+
     if bar_i > 0:
-        prev_r = routine_for_bar(bar_i - 1)
+        prev_f = max(0, f - int(round((60.0 / max(1.0, audio.bpm)) * 4.0 * FPS)))
+        prev_drop = bool(audio.in_dropout[prev_f])
+        prev_chor = (
+            bool(audio.is_chorus[prev_f])
+            if audio.is_chorus is not None
+            else (((bar_i - 1) % 16) >= 12)
+        )
+        prev_r = routine_for_bar_extended(bar_i - 1, prev_drop, prev_chor)
         frac_in_bar = bar_f - float(bar_i)
         if prev_r != cur_r and frac_in_bar < 0.35:
             u = frac_in_bar / 0.35
             w = 0.5 * (1.0 - math.cos(math.pi * u))
-            pose_prev = _evaluate_routine(prev_r, b1, b2, bass_r, bass_p, hi_f)
+            pose_prev = _evaluate_routine(prev_r, b1, b2, bass_r, eff_bp, eff_hi)
             return _lerp_pose(pose_prev, pose_cur, w)
     return pose_cur
+
+
+@dataclass(frozen=True)
+class ExtendedChoreographyState:  # pylint: disable=too-many-instance-attributes
+    """Deterministic mid-track emergence & 3-skeleton trio choreography state."""
+
+    t_norm: float
+    phase: str  # "solo", "mound_rise", "emerge", "walk", "trio"
+    mound_rise: float
+    dirt_speck_intensity: float
+    flank_visible: bool
+    hero_pos: tuple[float, float, float]
+    hero_yaw: float
+    left_pos: tuple[float, float, float]
+    right_pos: tuple[float, float, float]
+    left_yaw: float
+    right_yaw: float
+    emerge_progress: float
+    walk_progress: float
+    trio_blend: float
+
+
+def evaluate_extended_choreography(t_norm: float) -> ExtendedChoreographyState:
+    """Evaluate exact spatial positions, headings, and stage progress for t_norm in [0, 1]."""
+    t_n = max(0.0, min(1.0, float(t_norm)))
+    hero_pos = (float(EXT_HERO_POS[0]), float(EXT_HERO_POS[1]), float(EXT_HERO_POS[2]))
+    hero_yaw = math.pi  # Facing +Z toward the pulled-back extended camera
+
+    l_start = (
+        float(EXT_MOUND_LEFT_POS[0]),
+        float(EXT_MOUND_LEFT_POS[1]),
+        float(EXT_MOUND_LEFT_POS[2]),
+    )
+    r_start = (
+        float(EXT_MOUND_RIGHT_POS[0]),
+        float(EXT_MOUND_RIGHT_POS[1]),
+        float(EXT_MOUND_RIGHT_POS[2]),
+    )
+    l_end = (
+        float(EXT_FLANK_LEFT_POS[0]),
+        float(EXT_FLANK_LEFT_POS[1]),
+        float(EXT_FLANK_LEFT_POS[2]),
+    )
+    r_end = (
+        float(EXT_FLANK_RIGHT_POS[0]),
+        float(EXT_FLANK_RIGHT_POS[1]),
+        float(EXT_FLANK_RIGHT_POS[2]),
+    )
+
+    # Local forward (0, 0, -1) rotated by _rot_y(yaw) points along (-sin(yaw), 0, -cos(yaw)).
+    # Left walks (+0.80, +1.60); Right walks (-0.80, +1.60).
+    walk_angle = math.atan2(abs(l_end[0] - l_start[0]), abs(l_end[2] - l_start[2]))
+    left_walk_yaw = math.pi + walk_angle
+    right_walk_yaw = math.pi - walk_angle
+
+    if t_n < EXT_MOUND_START_NORM:
+        return ExtendedChoreographyState(
+            t_norm=t_n,
+            phase="solo",
+            mound_rise=0.0,
+            dirt_speck_intensity=0.0,
+            flank_visible=False,
+            hero_pos=hero_pos,
+            hero_yaw=hero_yaw,
+            left_pos=l_start,
+            right_pos=r_start,
+            left_yaw=left_walk_yaw,
+            right_yaw=right_walk_yaw,
+            emerge_progress=0.0,
+            walk_progress=0.0,
+            trio_blend=0.0,
+        )
+
+    if t_n < EXT_EMERGE_START_NORM:
+        u = (t_n - EXT_MOUND_START_NORM) / (EXT_EMERGE_START_NORM - EXT_MOUND_START_NORM)
+        rise = _smoothstep(u)
+        specks = math.sin(math.pi * max(0.0, min(1.0, u)))
+        return ExtendedChoreographyState(
+            t_norm=t_n,
+            phase="mound_rise",
+            mound_rise=rise,
+            dirt_speck_intensity=specks,
+            flank_visible=False,
+            hero_pos=hero_pos,
+            hero_yaw=hero_yaw,
+            left_pos=l_start,
+            right_pos=r_start,
+            left_yaw=left_walk_yaw,
+            right_yaw=right_walk_yaw,
+            emerge_progress=0.0,
+            walk_progress=0.0,
+            trio_blend=0.0,
+        )
+
+    if t_n < EXT_WALK_START_NORM:
+        u = (t_n - EXT_EMERGE_START_NORM) / (EXT_WALK_START_NORM - EXT_EMERGE_START_NORM)
+        return ExtendedChoreographyState(
+            t_norm=t_n,
+            phase="emerge",
+            mound_rise=1.0,
+            dirt_speck_intensity=max(0.0, 1.0 - 0.55 * u),
+            flank_visible=True,
+            hero_pos=hero_pos,
+            hero_yaw=hero_yaw,
+            left_pos=l_start,
+            right_pos=r_start,
+            left_yaw=left_walk_yaw,
+            right_yaw=right_walk_yaw,
+            emerge_progress=u,
+            walk_progress=0.0,
+            trio_blend=0.0,
+        )
+
+    if t_n < EXT_TRIO_START_NORM:
+        u = (t_n - EXT_WALK_START_NORM) / (EXT_TRIO_START_NORM - EXT_WALK_START_NORM)
+        s = _smoothstep(u)
+        lx = l_start[0] + (l_end[0] - l_start[0]) * s
+        lz = l_start[2] + (l_end[2] - l_start[2]) * s
+        rx = r_start[0] + (r_end[0] - r_start[0]) * s
+        rz = r_start[2] + (r_end[2] - r_start[2]) * s
+
+        # Smoothly turn to face forward (+Z) during final 30% of the walk
+        turn_w = _smoothstep((u - 0.70) / 0.30)
+        lyaw = left_walk_yaw * (1.0 - turn_w) + hero_yaw * turn_w
+        ryaw = right_walk_yaw * (1.0 - turn_w) + hero_yaw * turn_w
+        trio_w = _smoothstep((u - 0.80) / 0.20)
+        return ExtendedChoreographyState(
+            t_norm=t_n,
+            phase="walk",
+            mound_rise=1.0,
+            dirt_speck_intensity=max(0.0, 0.45 * (1.0 - 2.2 * u)),
+            flank_visible=True,
+            hero_pos=hero_pos,
+            hero_yaw=hero_yaw,
+            left_pos=(lx, 0.0, lz),
+            right_pos=(rx, 0.0, rz),
+            left_yaw=lyaw,
+            right_yaw=ryaw,
+            emerge_progress=1.0,
+            walk_progress=u,
+            trio_blend=trio_w,
+        )
+
+    return ExtendedChoreographyState(
+        t_norm=t_n,
+        phase="trio",
+        mound_rise=1.0,
+        dirt_speck_intensity=0.0,
+        flank_visible=True,
+        hero_pos=hero_pos,
+        hero_yaw=hero_yaw,
+        left_pos=l_end,
+        right_pos=r_end,
+        left_yaw=hero_yaw,
+        right_yaw=hero_yaw,
+        emerge_progress=1.0,
+        walk_progress=1.0,
+        trio_blend=1.0,
+    )
+
+
+def _pose_emerge_from_mound(u: float, side: int, b1: float) -> SkeletonPose:
+    """Procedural pull-out pose: hands claw mound rim -> heave torso -> stand clear."""
+    p = max(0.0, min(1.0, float(u)))
+    # Subtle natural timing offset between left (-1) and right (+1) skeleton
+    wobble = 0.08 * math.sin(2.0 * math.pi * b1 + side * 1.1)
+
+    if p < 0.35:
+        # Phase 2a: Arms reach up & forward to grip mound rim as skull breaches the earth
+        s = _smoothstep(p / 0.35)
+        hip_y = -1.12 + 0.90 * s
+        sh_p = 2.35 - 0.90 * s
+        elb = 0.55 + 0.45 * s
+        torso_p = 0.26 + 0.16 * s
+        head_p = -0.32 + 0.20 * s
+        hip_p = 0.55
+        knee = 1.05
+    elif p < 0.75:
+        # Phase 2b: Push down on rim, heave ribcage and pelvis clear of the mound
+        s = _smoothstep((p - 0.35) / 0.40)
+        hip_y = -0.22 + 1.02 * s
+        sh_p = 1.45 - 1.15 * s
+        elb = 1.00 - 0.62 * s
+        torso_p = 0.42 - 0.24 * s
+        head_p = -0.12 + 0.12 * s
+        hip_p = 0.55 - 0.30 * s
+        knee = 1.05 - 0.60 * s
+    else:
+        # Phase 2c: Pull legs clear, stand upright on mound rim ready to step forward
+        s = _smoothstep((p - 0.75) / 0.25)
+        hip_y = 0.80 + 0.14 * s
+        sh_p = 0.30 - 0.10 * s
+        elb = 0.38 + 0.14 * s
+        torso_p = 0.18 - 0.08 * s
+        head_p = 0.0
+        hip_p = 0.25 - 0.10 * s
+        knee = 0.45 - 0.20 * s
+
+    return SkeletonPose(
+        hip_x=0.0,
+        hip_y=hip_y,
+        pelvis_yaw=0.08 * side * (1.0 - p),
+        pelvis_roll=0.06 * wobble,
+        torso_pitch=torso_p,
+        torso_yaw=-0.10 * side * math.sin(math.pi * p),
+        torso_roll=0.05 * wobble,
+        head_pitch=head_p,
+        head_yaw=0.14 * side * math.sin(math.pi * p),
+        head_roll=0.08 * wobble,
+        jaw_open=0.12 * math.sin(math.pi * p),
+        l_sh_pitch=sh_p + 0.08 * side,
+        l_sh_roll=0.42,
+        l_elbow=elb,
+        l_wrist_snap=0.18 * wobble,
+        r_sh_pitch=sh_p - 0.08 * side,
+        r_sh_roll=-0.42,
+        r_elbow=elb,
+        r_wrist_snap=-0.18 * wobble,
+        l_hip_pitch=hip_p,
+        l_hip_roll=0.16,
+        l_knee=knee,
+        r_hip_pitch=hip_p,
+        r_hip_roll=-0.16,
+        r_knee=knee,
+    )
+
+
+def _pose_walk_forward(u: float, side: int) -> SkeletonPose:
+    """Clean 2-step procedural walk cycle stepping off mound rim to dance formation."""
+    p = max(0.0, min(1.0, float(u)))
+    # 2 full stride cycles (4 alternating steps) with subtle left/right stagger
+    phase = 2.0 * math.pi * 2.0 * p + (0.45 if side > 0 else 0.0)
+    stride = math.sin(phase)
+    # Smooth step-down from mound rim during initial 25% of walk
+    rim_drop = 0.14 * (1.0 - _smoothstep(p / 0.25))
+    # Damp stride amplitude slightly at arrival for seamless handoff into dance
+    amp = 1.0 - 0.55 * _smoothstep((p - 0.80) / 0.20)
+    st = stride * amp
+
+    return SkeletonPose(
+        hip_x=0.04 * st,
+        hip_y=0.94 + rim_drop + 0.05 * abs(st),
+        pelvis_yaw=0.12 * st,
+        pelvis_roll=-0.06 * st,
+        torso_pitch=0.11,
+        torso_yaw=-0.16 * st,
+        torso_roll=0.06 * st,
+        head_pitch=-0.04,
+        head_yaw=0.08 * st,
+        head_roll=-0.04 * st,
+        jaw_open=0.06,
+        l_sh_pitch=0.18 - 0.54 * st,
+        l_sh_roll=0.30,
+        l_elbow=0.58 + 0.25 * max(0.0, -st),
+        l_wrist_snap=0.10 * st,
+        r_sh_pitch=0.18 + 0.54 * st,
+        r_sh_roll=-0.30,
+        r_elbow=0.58 + 0.25 * max(0.0, st),
+        r_wrist_snap=-0.10 * st,
+        l_hip_pitch=0.14 + 0.60 * st,
+        l_hip_roll=0.12,
+        l_knee=0.22 + 0.72 * max(0.0, st),
+        r_hip_pitch=0.14 - 0.60 * st,
+        r_hip_roll=-0.12,
+        r_knee=0.22 + 0.72 * max(0.0, -st),
+    )
+
+
+def compute_trio_pose(
+    base_pose: SkeletonPose,
+    side: int,
+    b1: float,
+    b2: float,
+    cowbell_r: float,
+    hi_f: float,
+) -> SkeletonPose:
+    """Adapt hero dance pose for center (0) or mirrored left (-1) / right (+1) dancers.
+
+    All three share the 1x beat bounce and 2x cowbell head-nods while flanking dancers
+    mirror arm/step choreography and keep inner arm rolls compact for zero limb clipping.
+    """
+    nod_accent = math.sin(2.0 * math.pi * b2) * (0.06 + 0.14 * cowbell_r + 0.08 * hi_f)
+    jaw_accent = 0.08 * cowbell_r
+
+    if side == 0:
+        return SkeletonPose(
+            hip_x=max(-0.15, min(0.15, base_pose.hip_x * 0.40)),
+            hip_y=base_pose.hip_y,
+            hip_z=base_pose.hip_z,
+            pelvis_yaw=base_pose.pelvis_yaw,
+            pelvis_roll=base_pose.pelvis_roll,
+            torso_pitch=base_pose.torso_pitch,
+            torso_yaw=base_pose.torso_yaw,
+            torso_roll=base_pose.torso_roll,
+            head_pitch=base_pose.head_pitch + nod_accent,
+            head_yaw=base_pose.head_yaw,
+            head_roll=base_pose.head_roll,
+            jaw_open=min(0.55, base_pose.jaw_open + jaw_accent),
+            l_sh_pitch=base_pose.l_sh_pitch,
+            l_sh_roll=min(0.82, max(0.18, base_pose.l_sh_roll)),
+            l_elbow=base_pose.l_elbow,
+            l_wrist_snap=base_pose.l_wrist_snap,
+            r_sh_pitch=base_pose.r_sh_pitch,
+            r_sh_roll=max(-0.82, min(-0.18, base_pose.r_sh_roll)),
+            r_elbow=base_pose.r_elbow,
+            r_wrist_snap=base_pose.r_wrist_snap,
+            l_hip_pitch=base_pose.l_hip_pitch,
+            l_hip_roll=min(0.24, base_pose.l_hip_roll),
+            l_knee=base_pose.l_knee,
+            r_hip_pitch=base_pose.r_hip_pitch,
+            r_hip_roll=max(-0.24, base_pose.r_hip_roll),
+            r_knee=base_pose.r_knee,
+        )
+
+    # Flanking dancer (side == -1 left, side == +1 right):
+    # Note: Skeleton faces +Z via _rot_y(pi), so local -X (l_sh) maps to world +X (toward
+    # center for left dancer, outward for right dancer) and local +X (r_sh) maps to world -X!
+    outer_boost = 0.28 * (0.5 + 0.5 * math.sin(math.pi * b1 + (0.0 if side < 0 else math.pi)))
+    outer_boost += 0.22 * cowbell_r
+    step_var = 0.14 * math.sin(2.0 * math.pi * b1) * side
+
+    # Mirror L/R arm & leg motion relative to hero, keeping the inner arm compact (<= 0.52)
+    # and lifting the outer arm dynamically for a lively V-framed trio silhouette.
+    if side < 0:
+        # Left dancer (-1.65): outer is -X (local +X = r_arm), inner is +X (local -X = l_arm)
+        l_sh_p = base_pose.r_sh_pitch * 0.92
+        r_sh_p = base_pose.l_sh_pitch + outer_boost
+        l_sh_r = min(0.50, abs(base_pose.r_sh_roll) * 0.62)
+        r_sh_r = -min(0.86, abs(base_pose.l_sh_roll) + 0.14)
+    else:
+        # Right dancer (+1.65): outer is +X (local -X = l_arm), inner is -X (local +X = r_arm)
+        l_sh_p = base_pose.r_sh_pitch + outer_boost
+        r_sh_p = base_pose.l_sh_pitch * 0.92
+        l_sh_r = min(0.86, abs(base_pose.r_sh_roll) + 0.14)
+        r_sh_r = -min(0.50, abs(base_pose.l_sh_roll) * 0.62)
+
+    return SkeletonPose(
+        hip_x=max(-0.12, min(0.12, -base_pose.hip_x * 0.32)),
+        hip_y=base_pose.hip_y,
+        hip_z=base_pose.hip_z,
+        pelvis_yaw=-base_pose.pelvis_yaw * 0.85,
+        pelvis_roll=-base_pose.pelvis_roll * 0.85,
+        torso_pitch=base_pose.torso_pitch,
+        torso_yaw=-base_pose.torso_yaw * 0.85,
+        torso_roll=-base_pose.torso_roll * 0.85,
+        head_pitch=base_pose.head_pitch + nod_accent * 1.1,
+        head_yaw=-base_pose.head_yaw * 0.90,
+        head_roll=-base_pose.head_roll * 0.90,
+        jaw_open=min(0.55, base_pose.jaw_open + jaw_accent),
+        l_sh_pitch=l_sh_p,
+        l_sh_roll=l_sh_r,
+        l_elbow=base_pose.r_elbow,
+        l_wrist_snap=-base_pose.r_wrist_snap,
+        r_sh_pitch=r_sh_p,
+        r_sh_roll=r_sh_r,
+        r_elbow=base_pose.l_elbow,
+        r_wrist_snap=-base_pose.l_wrist_snap,
+        l_hip_pitch=max(0.05, base_pose.r_hip_pitch + step_var),
+        l_hip_roll=min(0.22, abs(base_pose.r_hip_roll)),
+        l_knee=max(0.15, base_pose.r_knee + max(0.0, step_var)),
+        r_hip_pitch=max(0.05, base_pose.l_hip_pitch - step_var),
+        r_hip_roll=-min(0.22, abs(base_pose.l_hip_roll)),
+        r_knee=max(0.15, base_pose.l_knee + max(0.0, -step_var)),
+    )
+
+
+def _clip_segment_above_y(
+    p0: np.ndarray,
+    p1: np.ndarray,
+    min_y: float,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Clip 3D segment p0->p1 against horizontal plane y >= min_y."""
+    y0, y1 = float(p0[1]), float(p1[1])
+    if y0 < min_y and y1 < min_y:
+        return None
+    if y0 >= min_y and y1 >= min_y:
+        return p0, p1
+    t = (min_y - y0) / (y1 - y0)
+    cut = (p0 + (p1 - p0) * np.float32(t)).astype(np.float32)
+    return (cut, p1) if y0 < min_y else (p0, cut)
 
 
 def append_dancing_skeleton(
     batch: PolyBatch,
     pose: SkeletonPose,
     fire_power: float,
+    world_pos: tuple[float, float, float] | np.ndarray = (0.0, 0.0, 0.0),
+    world_yaw: float = 0.0,
+    clip_below_y: float | None = None,
 ) -> None:
-    """Append hierarchical articulated low-poly 3D skeleton facing the camera (-Z)."""
+    """Append hierarchical articulated low-poly 3D skeleton at world_pos rotated by world_yaw."""
     bone_c = (232, 224, 206)
     bone_shade = (206, 196, 178)
     joint_c = (218, 208, 188)
@@ -789,13 +1328,58 @@ def append_dancing_skeleton(
         18,
     )
 
-    hip = np.array([pose.hip_x, pose.hip_y, pose.hip_z], dtype=np.float32)
-    r_pelvis = _euler_xyz(0.0, pose.pelvis_yaw, pose.pelvis_roll)
+    def _emit_box(
+        center: np.ndarray,
+        rot: np.ndarray,
+        sx: float,
+        sy: float,
+        sz: float,
+        color: tuple[int, int, int],
+        emissive: bool = False,
+        bias: float = 0.0,
+        rim: float = 0.0,
+    ) -> None:
+        if clip_below_y is not None and float(center[1]) + sy * 0.5 < clip_below_y:
+            return
+        batch.add_oriented_box(
+            center, rot, sx, sy, sz, color, emissive=emissive, bias=bias, rim=rim
+        )
+
+    def _emit_bone(
+        p0: np.ndarray,
+        p1: np.ndarray,
+        radius: float,
+        color: tuple[int, int, int],
+        bias: float = 0.0,
+        rim: float = 0.9,
+    ) -> None:
+        if clip_below_y is not None:
+            clipped = _clip_segment_above_y(p0, p1, clip_below_y)
+            if clipped is None:
+                return
+            p0, p1 = clipped
+        batch.add_bone_segment(p0, p1, radius, color, bias=bias, rim=rim)
+
+    def _emit_octa(
+        center: np.ndarray,
+        radius: float,
+        color: tuple[int, int, int],
+        rim: float = 0.0,
+    ) -> None:
+        if clip_below_y is not None and float(center[1]) + radius < clip_below_y:
+            return
+        batch.add_octahedron(center, radius, color, rim=rim)
+
+    origin = np.asarray(world_pos, dtype=np.float32)
+    r_world = _rot_y(world_yaw) if abs(world_yaw) > 1e-6 else np.eye(3, dtype=np.float32)
+    hip_local = np.array([pose.hip_x, pose.hip_y, pose.hip_z], dtype=np.float32)
+    hip = origin + r_world @ hip_local
+    r_pelvis = r_world @ _euler_xyz(0.0, pose.pelvis_yaw, pose.pelvis_roll)
     r_torso = r_pelvis @ _euler_xyz(pose.torso_pitch, pose.torso_yaw, pose.torso_roll)
 
     # 1) Pelvis (iliac crest + sacrum)
-    batch.add_oriented_box(hip, r_pelvis, 0.36, 0.14, 0.18, bone_shade, rim=0.95)
-    batch.add_oriented_box(
+    _emit_box(hip, r_pelvis, 0.36, 0.14, 0.18, bone_shade, rim=0.95)
+    _emit_box(
         hip + r_pelvis @ np.array([0.0, -0.06, 0.0], dtype=np.float32),
         r_pelvis,
         0.22,
@@ -806,23 +1390,20 @@ def append_dancing_skeleton(
     )
 
     # 2) Spine (4 stacked low-poly vertebrae up to chest & neck)
-    spine_pts = []
-    for i in range(5):
+    for i in range(4):
         y_off = 0.08 + i * 0.135
         pt = hip + r_torso @ np.array([0.0, y_off, 0.02 * math.sin(i * 0.7)], dtype=np.float32)
-        spine_pts.append(pt)
-        if i < 4:
-            batch.add_oriented_box(pt, r_torso, 0.09, 0.085, 0.09, bone_shade, rim=0.95)
+        _emit_box(pt, r_torso, 0.09, 0.085, 0.09, bone_shade, rim=0.95)
 
     chest_c = hip + r_torso @ np.array([0.0, 0.44, 0.0], dtype=np.float32)
     neck_base = hip + r_torso @ np.array([0.0, 0.64, 0.0], dtype=np.float32)
     neck_top = hip + r_torso @ np.array([0.0, 0.76, -0.01], dtype=np.float32)
-    batch.add_bone_segment(neck_base, neck_top, 0.042, bone_shade, rim=0.90)
+    _emit_bone(neck_base, neck_top, 0.042, bone_shade, rim=0.90)
 
     # 3) Ribcage (sternum + 4 pairs of angled 3D curved ribs framing hollow dark chest)
     sternum_top = chest_c + r_torso @ np.array([0.0, 0.14, -0.14], dtype=np.float32)
     sternum_bot = chest_c + r_torso @ np.array([0.0, -0.12, -0.13], dtype=np.float32)
-    batch.add_bone_segment(sternum_top, sternum_bot, 0.036, bone_c, rim=0.95)
+    _emit_bone(sternum_top, sternum_bot, 0.036, bone_c, rim=0.95)
 
     for r_i in range(4):
         ry = 0.12 - r_i * 0.085
@@ -832,23 +1413,23 @@ def append_dancing_skeleton(
         front_anchor = chest_c + r_torso @ np.array([0.0, ry - 0.015, -rd], dtype=np.float32)
         for side in (-1.0, 1.0):
             side_mid = chest_c + r_torso @ np.array([side * rw, ry - 0.01, -0.03], dtype=np.float32)
-            batch.add_bone_segment(spine_anchor, side_mid, 0.024, bone_c, rim=1.0)
-            batch.add_bone_segment(side_mid, front_anchor, 0.023, bone_c, rim=0.95)
+            _emit_bone(spine_anchor, side_mid, 0.024, bone_c, rim=1.0)
+            _emit_bone(side_mid, front_anchor, 0.023, bone_c, rim=0.95)
 
     # 4) Clavicles & Shoulders
     sh_l = neck_base + r_torso @ np.array([-0.28, -0.03, 0.0], dtype=np.float32)
     sh_r = neck_base + r_torso @ np.array([0.28, -0.03, 0.0], dtype=np.float32)
-    batch.add_bone_segment(neck_base, sh_l, 0.030, bone_c, rim=1.0)
-    batch.add_bone_segment(neck_base, sh_r, 0.030, bone_c, rim=1.0)
-    batch.add_octahedron(sh_l, 0.055, joint_c, rim=0.95)
-    batch.add_octahedron(sh_r, 0.055, joint_c, rim=0.95)
+    _emit_bone(neck_base, sh_l, 0.030, bone_c, rim=1.0)
+    _emit_bone(neck_base, sh_r, 0.030, bone_c, rim=1.0)
+    _emit_octa(sh_l, 0.055, joint_c, rim=0.95)
+    _emit_octa(sh_r, 0.055, joint_c, rim=0.95)
 
     # 5) Skull (cranium, cheekbones, articulated chattering jaw, recessed eye sockets & nose!)
     r_head = r_torso @ _euler_xyz(pose.head_pitch, pose.head_yaw, pose.head_roll)
     skull_c = neck_top + r_head @ np.array([0.0, 0.17, -0.01], dtype=np.float32)
-    batch.add_oriented_box(skull_c, r_head, 0.27, 0.25, 0.27, bone_c, rim=1.05)
+    _emit_box(skull_c, r_head, 0.27, 0.25, 0.27, bone_c, rim=1.05)
     # Rounded low-poly skull crown cap
-    batch.add_oriented_box(
+    _emit_box(
         skull_c + r_head @ np.array([0.0, 0.13, 0.01], dtype=np.float32),
         r_head,
         0.22,
@@ -857,8 +1438,8 @@ def append_dancing_skeleton(
         bone_c,
         rim=1.05,
     )
-    # Upper jaw / teeth ridge facing -Z (toward camera)
-    batch.add_oriented_box(
+    # Upper jaw / teeth ridge facing local -Z
+    _emit_box(
         skull_c + r_head @ np.array([0.0, -0.10, -0.11], dtype=np.float32),
         r_head,
         0.16,
@@ -871,17 +1452,17 @@ def append_dancing_skeleton(
     jaw_c = skull_c + r_head @ np.array(
         [0.0, -0.175 - 0.05 * pose.jaw_open, -0.095], dtype=np.float32
     )
-    batch.add_oriented_box(
+    _emit_box(
         jaw_c, r_head @ _rot_x(0.35 * pose.jaw_open), 0.15, 0.055, 0.11, bone_shade, rim=0.85
     )
-    # Recessed dark eye sockets + subtle fiery ember pupils + dark nasal cavity (front face = -Z)
+    # Recessed dark eye sockets + subtle fiery ember pupils + dark nasal cavity
     for ex in (-0.068, 0.068):
         eye_pos = skull_c + r_head @ np.array([ex, 0.02, -0.136], dtype=np.float32)
-        batch.add_oriented_box(eye_pos, r_head, 0.072, 0.068, 0.022, socket_c, emissive=True, bias=-0.04)
+        _emit_box(eye_pos, r_head, 0.072, 0.068, 0.022, socket_c, emissive=True, bias=-0.04)
         glint_pos = skull_c + r_head @ np.array([ex, 0.018, -0.146], dtype=np.float32)
-        batch.add_oriented_box(glint_pos, r_head, 0.026, 0.026, 0.010, eye_glint, emissive=True, bias=-0.06)
+        _emit_box(glint_pos, r_head, 0.026, 0.026, 0.010, eye_glint, emissive=True, bias=-0.06)
     nose_pos = skull_c + r_head @ np.array([0.0, -0.042, -0.138], dtype=np.float32)
-    batch.add_oriented_box(nose_pos, r_head, 0.036, 0.046, 0.018, socket_c, emissive=True, bias=-0.04)
+    _emit_box(nose_pos, r_head, 0.036, 0.046, 0.018, socket_c, emissive=True, bias=-0.04)
 
     # 6) Articulated Arms (Left & Right)
     upper_arm_len = 0.33
@@ -890,8 +1471,6 @@ def append_dancing_skeleton(
         (-1.0, sh_l, pose.l_sh_pitch, pose.l_sh_roll, pose.l_elbow, pose.l_wrist_snap),
         (1.0, sh_r, pose.r_sh_pitch, pose.r_sh_roll, pose.r_elbow, pose.r_wrist_snap),
     ):
-        # Local arm down is -Y: _rot_z(-sh_r) abducts outward (-X for left, +X for right),
-        # and _rot_x(+sh_p) swings forward (-Z toward camera) & up (+Y overhead)!
         r_uarm = r_torso @ _rot_x(sh_p) @ _rot_z(-sh_r)
         elbow = sh_pos + r_uarm @ np.array([0.0, -upper_arm_len, 0.0], dtype=np.float32)
         r_farm = r_uarm @ _rot_x(elb_f)
@@ -899,13 +1478,12 @@ def append_dancing_skeleton(
         r_hand = r_farm @ _rot_x(w_snap)
         hand_c = wrist + r_hand @ np.array([0.0, -0.075, 0.0], dtype=np.float32)
 
-        batch.add_bone_segment(sh_pos, elbow, 0.034, bone_c, rim=1.0)
-        batch.add_octahedron(elbow, 0.044, joint_c, rim=0.95)
-        batch.add_bone_segment(elbow, wrist, 0.028, bone_c, rim=1.0)
-        batch.add_oriented_box(hand_c, r_hand, 0.085, 0.115, 0.055, bone_shade, rim=0.95)
-        # Bony thumb/knuckle accent
+        _emit_bone(sh_pos, elbow, 0.034, bone_c, rim=1.0)
+        _emit_octa(elbow, 0.044, joint_c, rim=0.95)
+        _emit_bone(elbow, wrist, 0.028, bone_c, rim=1.0)
+        _emit_box(hand_c, r_hand, 0.085, 0.115, 0.055, bone_shade, rim=0.95)
         knuckle = hand_c + r_hand @ np.array([-side * 0.045, -0.02, -0.02], dtype=np.float32)
-        batch.add_octahedron(knuckle, 0.026, bone_c, rim=0.9)
+        _emit_octa(knuckle, 0.026, bone_c, rim=0.9)
 
     # 7) Articulated Legs (Left & Right)
     thigh_len = 0.44
@@ -915,22 +1493,104 @@ def append_dancing_skeleton(
         (1.0, pose.r_hip_pitch, pose.r_hip_roll, pose.r_knee),
     ):
         hip_j = hip + r_pelvis @ np.array([side * 0.155, -0.05, 0.0], dtype=np.float32)
-        # _rot_z(-h_r) abducts wide stance outward; _rot_x(+h_p) lifts thigh forward (-Z);
-        # _rot_x(-k_flex) bends shin naturally backward (+Z) underneath the knee!
         r_thigh = r_pelvis @ _rot_x(h_p) @ _rot_z(-h_r)
         knee = hip_j + r_thigh @ np.array([0.0, -thigh_len, 0.0], dtype=np.float32)
         r_shin = r_thigh @ _rot_x(-k_flex)
         ankle = knee + r_shin @ np.array([0.0, -shin_len, 0.0], dtype=np.float32)
-        # Clamp foot cleanly above ground plane Y >= 0.04
-        if ankle[1] < 0.05:
+        # Clamp foot cleanly above ground plane Y >= 0.05 when standing/dancing above ground
+        if clip_below_y is None and ankle[1] < 0.05:
             ankle = np.array([ankle[0], 0.05, ankle[2]], dtype=np.float32)
         foot_c = ankle + r_pelvis @ np.array([0.0, -0.025, -0.075], dtype=np.float32)
 
-        batch.add_octahedron(hip_j, 0.050, joint_c, rim=0.90)
-        batch.add_bone_segment(hip_j, knee, 0.042, bone_c, rim=0.95)
-        batch.add_octahedron(knee, 0.048, joint_c, rim=0.95)
-        batch.add_bone_segment(knee, ankle, 0.034, bone_c, rim=0.95)
-        batch.add_oriented_box(foot_c, r_pelvis, 0.095, 0.052, 0.21, bone_shade, rim=0.85)
+        _emit_octa(hip_j, 0.050, joint_c, rim=0.90)
+        _emit_bone(hip_j, knee, 0.042, bone_c, rim=0.95)
+        _emit_octa(knee, 0.048, joint_c, rim=0.95)
+        _emit_bone(knee, ankle, 0.034, bone_c, rim=0.95)
+        _emit_box(foot_c, r_pelvis, 0.095, 0.052, 0.21, bone_shade, rim=0.85)
+
+
+def append_dirt_mound(
+    batch: PolyBatch,
+    center_xz: tuple[float, float],
+    rise: float,
+    radius: float = EXT_MOUND_RADIUS,
+    t_sec: float = 0.0,
+    speck_intensity: float = 0.0,
+    seed: int = 101,
+) -> None:
+    """Append a low-poly faceted dirt mound rising from below y=0 with rising dirt specks."""
+    r_frac = max(0.0, min(1.0, float(rise)))
+    if r_frac <= 0.005:
+        return
+
+    cx, cz = float(center_xz[0]), float(center_xz[1])
+    eff_r = radius * (0.52 + 0.48 * r_frac)
+    peak_y = 0.46 * r_frac
+    base_y = -0.08 * (1.0 - r_frac)
+
+    # Outer faceted soil slope (8 sides, slightly asymmetrical peak)
+    peak_pt = np.array(
+        [cx + 0.03 * math.sin(seed), peak_y, cz - 0.02 * math.cos(seed)],
+        dtype=np.float32,
+    )
+    batch.add_cone(
+        np.array([cx, base_y, cz], dtype=np.float32),
+        peak_pt,
+        radius=eff_r,
+        sides=8,
+        color=(74, 54, 38),
+        bias=0.7,
+        rim=0.25,
+    )
+    # Disturbed darker earth crown ring
+    batch.add_cone(
+        np.array([cx, base_y + 0.12 * r_frac, cz], dtype=np.float32),
+        np.array([cx - 0.02, peak_y * 1.06, cz + 0.03], dtype=np.float32),
+        radius=eff_r * 0.64,
+        sides=6,
+        color=(58, 42, 30),
+        bias=0.55,
+        rim=0.20,
+    )
+
+    # Protruding low-poly dirt clods / broken turf rim chunks
+    n_clods = 6
+    for i in range(n_clods):
+        ang = 2.0 * math.pi * i / float(n_clods) + 0.35 * (seed % 5)
+        dist_r = eff_r * (0.64 + 0.18 * ((i + seed) % 2))
+        clod_x = cx + math.cos(ang) * dist_r
+        clod_z = cz + math.sin(ang) * dist_r
+        clod_y = (0.09 + 0.05 * (i % 2)) * r_frac
+        clod_rad = (0.09 + 0.03 * (i % 3)) * r_frac
+        col = (88, 66, 46) if i % 2 == 0 else (64, 48, 34)
+        batch.add_octahedron(
+            np.array([clod_x, clod_y, clod_z], dtype=np.float32),
+            clod_rad,
+            col,
+            bias=0.45,
+            rim=0.20,
+        )
+
+    # Subtle rising dirt specks erupting from mound rim during formation & emergence
+    if speck_intensity > 0.01:
+        n_specks = 8
+        for i in range(n_specks):
+            cycle = (t_sec * (0.95 + 0.18 * (i % 3)) + i * 0.37 + seed * 0.13) % 1.0
+            ang = 2.0 * math.pi * (i / float(n_specks)) + 0.5 * math.sin(t_sec + i)
+            rad_off = eff_r * (0.28 + 0.45 * cycle)
+            sx = cx + math.cos(ang) * rad_off
+            sz = cz + math.sin(ang) * rad_off
+            # Parabolic rise & drift
+            sy = peak_y * 0.55 + (1.05 * cycle - 0.55 * cycle * cycle) * speck_intensity
+            s_rad = (0.026 + 0.014 * (i % 2)) * (1.0 - 0.45 * cycle) * speck_intensity
+            if s_rad > 0.008 and sy > 0.02:
+                batch.add_octahedron(
+                    np.array([sx, sy, sz], dtype=np.float32),
+                    s_rad,
+                    (96, 72, 52) if i % 2 == 0 else (76, 56, 40),
+                    bias=-0.08,
+                    rim=0.25,
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -945,11 +1605,16 @@ def append_night_clearing_and_bonfire(
     inner_flicker: float,
     smokes: list[tuple[float, float, float, float, float]],
     embers: list[tuple[float, float, float, float, float]],
+    extended_mode: bool = False,
 ) -> None:
     """Append dark moonlit field, grass/stone tufts, burning bonfire, flames & smoke puffs."""
     # 1) Segmented low-poly dark night ground plane (segments let point-light falloff shine!)
-    gx_vals = np.linspace(-10.0, 10.0, 11)
-    gz_vals = np.linspace(-3.5, 11.5, 10)
+    if extended_mode:
+        gx_vals = np.linspace(-12.0, 12.0, 13)
+        gz_vals = np.linspace(-9.5, 6.5, 11)
+    else:
+        gx_vals = np.linspace(-10.0, 10.0, 11)
+        gz_vals = np.linspace(-3.5, 11.5, 10)
     for ix in range(len(gx_vals) - 1):
         for iz in range(len(gz_vals) - 1):
             x0, x1 = float(gx_vals[ix]), float(gx_vals[ix + 1])
@@ -961,12 +1626,19 @@ def append_night_clearing_and_bonfire(
             v3 = batch.add_v(x0, 0.0, z1)
             batch.add_quad(v0, v1, v2, v3, col, bias=18.0)
 
-    # 2) Low-poly grass tufts & field stones scattered around the clearing
-    tuft_coords = (
-        (-2.6, -1.2), (-3.8, 0.8), (-2.1, 2.2), (-4.4, 3.6),
-        (2.5, -1.0), (3.6, 0.6), (2.2, 2.5), (4.5, 3.4),
-        (-1.6, 4.8), (1.8, 5.1), (-3.2, 5.8), (3.1, 6.0),
-    )
+    # 2) Low-poly grass tufts & field stones scattered cleanly around the clearing perimeter
+    if extended_mode:
+        tuft_coords = (
+            (-4.8, 2.8), (-4.2, -1.2), (-3.8, 3.6), (-5.4, 0.4),
+            (4.8, 2.6), (4.2, -1.0), (3.8, 3.5), (5.4, 0.6),
+            (-2.0, -3.2), (2.2, -3.0), (-4.0, -3.8), (4.0, -3.6),
+        )
+    else:
+        tuft_coords = (
+            (-2.6, -1.2), (-3.8, 0.8), (-2.1, 2.2), (-4.4, 3.6),
+            (2.5, -1.0), (3.6, 0.6), (2.2, 2.5), (4.5, 3.4),
+            (-1.6, 4.8), (1.8, 5.1), (-3.2, 5.8), (3.1, 6.0),
+        )
     for idx, (tx, tz) in enumerate(tuft_coords):
         sway = 0.06 * math.sin(t_sec * 1.9 + idx * 1.3)
         h = 0.24 + 0.08 * (idx % 3)
@@ -981,11 +1653,17 @@ def append_night_clearing_and_bonfire(
                 bias=1.5,
             )
 
-    # 3) Distant low-poly pine trees framing the background clearing
-    pine_coords = (
-        (-6.8, 8.6, 2.8), (-4.8, 9.4, 3.2), (-2.9, 10.2, 2.6),
-        (2.8, 10.0, 2.7), (4.9, 9.2, 3.3), (6.9, 8.4, 2.9),
-    )
+    # 3) Distant low-poly pine trees framing the background clearing behind the bonfire
+    if extended_mode:
+        pine_coords = (
+            (-7.4, -5.8, 3.1), (-5.2, -6.8, 3.5), (-3.0, -7.6, 2.9),
+            (3.0, -7.5, 3.0), (5.3, -6.6, 3.6), (7.5, -5.6, 3.2),
+        )
+    else:
+        pine_coords = (
+            (-6.8, 8.6, 2.8), (-4.8, 9.4, 3.2), (-2.9, 10.2, 2.6),
+            (2.8, 10.0, 2.7), (4.9, 9.2, 3.3), (6.9, 8.4, 2.9),
+        )
     for px, pz, ph in pine_coords:
         batch.add_cone(
             np.array([px, 0.3, pz], dtype=np.float32),
@@ -1004,14 +1682,18 @@ def append_night_clearing_and_bonfire(
             bias=7.8,
         )
 
-    # 4) Stone-Ring Bonfire Pit & Crossed Burning Logs (at FIRE_POS)
-    fx, _, fz = float(FIRE_POS[0]), float(FIRE_POS[1]), float(FIRE_POS[2])
+    # 4) Stone-Ring Bonfire Pit & Crossed Burning Logs
+    fire_anchor = EXT_FIRE_POS if extended_mode else FIRE_POS
+    fx, _, fz = float(fire_anchor[0]), float(fire_anchor[1]), float(fire_anchor[2])
+    ring_r = 0.74 if extended_mode else 0.90
+    coal_r = 0.62 if extended_mode else 0.72
+    log_r = 0.58 if extended_mode else 0.68
     n_stones = 10
     for i in range(n_stones):
         ang = 2.0 * math.pi * i / float(n_stones)
-        sx = fx + math.cos(ang) * 0.90
-        sz = fz + math.sin(ang) * 0.90
-        s_rad = 0.17 + 0.03 * (i % 2)
+        sx = fx + math.cos(ang) * ring_r
+        sz = fz + math.sin(ang) * ring_r
+        s_rad = (0.11 + 0.02 * (i % 2)) if extended_mode else (0.17 + 0.03 * (i % 2))
         batch.add_octahedron(
             np.array([sx, 0.09, sz], dtype=np.float32),
             s_rad,
@@ -1026,7 +1708,7 @@ def append_night_clearing_and_bonfire(
     batch.add_cone(
         np.array([fx, 0.02, fz], dtype=np.float32),
         np.array([fx, 0.24, fz], dtype=np.float32),
-        radius=0.72,
+        radius=coal_r,
         sides=7,
         color=coal_c,
         emissive=True,
@@ -1036,8 +1718,14 @@ def append_night_clearing_and_bonfire(
     # 5 crossed charred logs arranged in a low-poly bonfire pyramid
     for i in range(5):
         ang = 2.0 * math.pi * i / 5.0 + 0.25
-        p0 = np.array([fx + math.cos(ang) * 0.68, 0.07, fz + math.sin(ang) * 0.68], dtype=np.float32)
-        p1 = np.array([fx - math.cos(ang) * 0.16, 0.56, fz - math.sin(ang) * 0.16], dtype=np.float32)
+        p0 = np.array(
+            [fx + math.cos(ang) * log_r, 0.07, fz + math.sin(ang) * log_r],
+            dtype=np.float32,
+        )
+        p1 = np.array(
+            [fx - math.cos(ang) * 0.16, 0.56, fz - math.sin(ang) * 0.16],
+            dtype=np.float32,
+        )
         batch.add_bone_segment(p0, p1, 0.068, (54, 34, 24), bias=0.4, rim=0.5)
 
     # 5) Multi-layered Animated Bonfire Flames (1x bass height + 2x rapid inner flicker!)
@@ -1137,17 +1825,23 @@ def append_night_clearing_and_bonfire(
 
 
 class SkeletonRenderer:
-    """Retro 320x240 flat-shaded 3D renderer with dual-rate animation & firelight."""
+    """Retro 320x240 flat-shaded 3D renderer with dual-rate animation & firelight.
+
+    Supports both classic single-skeleton mode (``extended_mode=False``) and
+    pulled-back 3-skeleton dirt-mound emergence mode (``extended_mode=True``).
+    """
 
     def __init__(
         self,
         pygame_mod,
         audio: SkeletonAudioData,
         fire_sim: BonfireParticleSim,
+        extended_mode: bool = False,
     ) -> None:
         self.pg = pygame_mod
         self.audio = audio
         self.fire_sim = fire_sim
+        self.extended_mode = bool(extended_mode)
         self.canvas = pygame_mod.Surface((NATIVE_W, NATIVE_H))
 
         rng = np.random.default_rng(77140)
@@ -1202,10 +1896,28 @@ class SkeletonRenderer:
         self.pg.draw.polygon(self.canvas, (12, 17, 22), tree_pts)
 
     def _camera_for_frame(self, f: int) -> tuple[np.ndarray, np.ndarray]:
-        """Subtle orbiting handheld camera zooming slightly closer during Bars 17-32 dropout."""
+        """Compute orbiting handheld camera (pulled back ~33% with wider FOV in extended mode)."""
         t = f / float(FPS)
         bar_f = float(self.audio.bar_float[f])
         bass_p = float(self.audio.bass_pulse[f])
+        up_w = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+
+        if self.extended_mode:
+            drop_blend = 1.0 if bool(self.audio.in_dropout[f]) else 0.0
+            cam_x = 0.40 * math.sin(t * 0.26)
+            cam_y = 2.15 + 0.07 * math.sin(t * 0.52) - 0.03 * bass_p
+            cam_z = float(EXT_HERO_POS[2]) + EXT_CAM_DIST - 0.32 * drop_blend + 0.08 * bass_p
+            cam_pos = np.array([cam_x, cam_y, cam_z], dtype=np.float32)
+            target = np.array([0.0, 1.12, 1.35], dtype=np.float32)
+
+            fwd = target - cam_pos
+            fwd /= float(np.linalg.norm(fwd))
+            # Camera at +Z looking toward -Z: fwd x up_w puts -X on screen-left, +X on right
+            right = np.cross(fwd, up_w)
+            right /= float(np.linalg.norm(right))
+            up = np.cross(right, fwd)
+            rot = np.stack((right, up, fwd), axis=0).astype(np.float32)
+            return cam_pos, rot
 
         # Smooth dramatic push-in during Bars 17-32 bass dropout, snap back on Bar 33!
         if 16.0 <= bar_f < 32.0:
@@ -1215,19 +1927,124 @@ class SkeletonRenderer:
 
         cam_x = 0.55 * math.sin(t * 0.34)
         cam_y = 1.62 + 0.08 * math.sin(t * 0.62) - 0.03 * bass_p
-        cam_z = -4.35 + 0.55 * drop_blend - 0.08 * bass_p
+        cam_z = -STD_CAM_DIST + 0.55 * drop_blend - 0.08 * bass_p
 
         cam_pos = np.array([cam_x, cam_y, cam_z], dtype=np.float32)
         target = np.array([0.0, 1.24, 0.35], dtype=np.float32)
 
         fwd = target - cam_pos
         fwd /= float(np.linalg.norm(fwd))
-        up_w = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         right = np.cross(up_w, fwd)
         right /= float(np.linalg.norm(right))
         up = np.cross(fwd, right)
         rot = np.stack((right, up, fwd), axis=0).astype(np.float32)
         return cam_pos, rot
+
+    def choreography_at(self, frame_idx: int) -> ExtendedChoreographyState | None:
+        """Return extended choreography state for frame_idx (None in standard mode)."""
+        if not self.extended_mode:
+            return None
+        f = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
+        denom = float(max(1, self.audio.total_frames - 1))
+        return evaluate_extended_choreography(f / denom)
+
+    def build_frame_batch(
+        self,
+        frame_idx: int,
+    ) -> tuple[PolyBatch, ExtendedChoreographyState | None]:
+        """Build the 3D scene PolyBatch for frame_idx without rasterizing."""
+        f = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
+        t = f / float(FPS)
+        fire_p = float(self.fire_sim.fire_power[f])
+        flick = float(self.fire_sim.inner_flicker[f])
+
+        batch = PolyBatch()
+        append_night_clearing_and_bonfire(
+            batch,
+            t_sec=t,
+            fire_power=fire_p,
+            inner_flicker=flick,
+            smokes=self.fire_sim.smoke_frames[f],
+            embers=self.fire_sim.ember_frames[f],
+            extended_mode=self.extended_mode,
+        )
+
+        if not self.extended_mode:
+            pose = compute_skeleton_pose(self.audio, f, extended_mode=False)
+            append_dancing_skeleton(batch, pose, fire_power=fire_p)
+            return batch, None
+
+        choreo = self.choreography_at(f)
+        assert choreo is not None
+        b1 = float(self.audio.beat_1x[f])
+        b2 = float(self.audio.beat_2x[f])
+        hi_f = float(self.audio.high_flux[f])
+        cowbell_r = (
+            float(self.audio.cowbell_rms[f])
+            if self.audio.cowbell_rms is not None
+            else float(self.audio.high_rms[f])
+        )
+
+        # Low-poly faceted dirt mounds flanking the bonfire
+        if choreo.mound_rise > 0.0:
+            append_dirt_mound(
+                batch,
+                (float(EXT_MOUND_LEFT_POS[0]), float(EXT_MOUND_LEFT_POS[2])),
+                rise=choreo.mound_rise,
+                radius=EXT_MOUND_RADIUS,
+                t_sec=t,
+                speck_intensity=choreo.dirt_speck_intensity,
+                seed=101,
+            )
+            append_dirt_mound(
+                batch,
+                (float(EXT_MOUND_RIGHT_POS[0]), float(EXT_MOUND_RIGHT_POS[2])),
+                rise=choreo.mound_rise,
+                radius=EXT_MOUND_RADIUS,
+                t_sec=t,
+                speck_intensity=choreo.dirt_speck_intensity,
+                seed=202,
+            )
+
+        base_pose = compute_skeleton_pose(self.audio, f, extended_mode=True)
+        hero_pose = compute_trio_pose(base_pose, 0, b1, b2, cowbell_r, hi_f)
+        append_dancing_skeleton(
+            batch,
+            hero_pose,
+            fire_power=fire_p,
+            world_pos=choreo.hero_pos,
+            world_yaw=choreo.hero_yaw,
+        )
+
+        if choreo.flank_visible:
+            for side, pos_w, yaw_w in (
+                (-1, choreo.left_pos, choreo.left_yaw),
+                (1, choreo.right_pos, choreo.right_yaw),
+            ):
+                trio_p = compute_trio_pose(base_pose, side, b1, b2, cowbell_r, hi_f)
+                clip_y: float | None = None
+                if choreo.phase == "emerge":
+                    flank_pose = _pose_emerge_from_mound(choreo.emerge_progress, side, b1)
+                    clip_y = -0.02
+                elif choreo.phase == "walk":
+                    walk_p = _pose_walk_forward(choreo.walk_progress, side)
+                    flank_pose = (
+                        _lerp_pose(walk_p, trio_p, choreo.trio_blend)
+                        if choreo.trio_blend > 0.0
+                        else walk_p
+                    )
+                else:
+                    flank_pose = trio_p
+                append_dancing_skeleton(
+                    batch,
+                    flank_pose,
+                    fire_power=fire_p,
+                    world_pos=pos_w,
+                    world_yaw=yaw_w,
+                    clip_below_y=clip_y,
+                )
+
+        return batch, choreo
 
     def render_frame(self, frame_idx: int):
         """Render frame_idx onto the 320x240 Surface and return it."""
@@ -1238,18 +2055,7 @@ class SkeletonRenderer:
 
         self._draw_night_sky(t, fire_p)
         cam_pos, cam_rot = self._camera_for_frame(f)
-
-        batch = PolyBatch()
-        append_night_clearing_and_bonfire(
-            batch,
-            t_sec=t,
-            fire_power=fire_p,
-            inner_flicker=flick,
-            smokes=self.fire_sim.smoke_frames[f],
-            embers=self.fire_sim.ember_frames[f],
-        )
-        pose = compute_skeleton_pose(self.audio, f)
-        append_dancing_skeleton(batch, pose, fire_power=fire_p)
+        batch, _ = self.build_frame_batch(f)
 
         # Vectorized 3D projection, dual moonlight + flickering bonfire point-light, painter's sort
         verts = np.array(batch.verts, dtype=np.float32)
@@ -1276,7 +2082,7 @@ class SkeletonRenderer:
         bias = bias[valid]
         rim_w = rim_w[valid]
 
-        focal = 275.0
+        focal = EXT_FOCAL if self.extended_mode else STD_FOCAL
         zs = tri_v[:, :, 2]
         # Retro early-2000s integer vertex snapping!
         sx = np.round((tri_v[:, :, 0] / zs) * focal + (NATIVE_W * 0.5))
@@ -1299,19 +2105,21 @@ class SkeletonRenderer:
         sy = sy[in_view].astype(np.int32)
 
         # Dual lighting:
-        # 1) Cool silver-blue moonlight from front-above so skeleton silhouette stays crisp
-        n_moon = np.abs(normals @ MOON_DIR)
+        # 1) Cool silver-blue moonlight from front-above so skeleton silhouettes stay crisp
+        moon_dir = EXT_MOON_DIR if self.extended_mode else MOON_DIR
+        n_moon = np.abs(normals @ moon_dir)
         moon_rgb = (0.24 + 0.42 * n_moon)[:, np.newaxis] * np.array(
             [0.72, 0.82, 1.04], dtype=np.float32
         )
 
-        # 2) Warm flickering orange bonfire point-light behind the skeleton!
+        # 2) Warm flickering orange bonfire point-light behind the skeleton(s)!
+        fire_anchor = EXT_FIRE_POS if self.extended_mode else FIRE_POS
         tri_center = w_tri.mean(axis=1)
         light_pos = np.array(
             [
-                FIRE_POS[0] + 0.12 * math.sin(t * 14.0),
+                float(fire_anchor[0]) + 0.12 * math.sin(t * 14.0),
                 0.85 + 0.55 * fire_p + 0.18 * flick,
-                FIRE_POS[2],
+                float(fire_anchor[2]),
             ],
             dtype=np.float32,
         )
@@ -1336,8 +2144,9 @@ class SkeletonRenderer:
 
         # Subtle dark midnight distance fog
         depths = tri_v[:, :, 2].mean(axis=1)
+        fog_start = 7.3 if self.extended_mode else 5.5
         fog_col = np.array([18.0 + 8.0 * fire_p, 20.0 + 4.0 * fire_p, 32.0], dtype=np.float32)
-        fog_f = np.clip((depths - 5.5) / 11.5, 0.0, 0.72)[:, np.newaxis]
+        fog_f = np.clip((depths - fog_start) / 11.5, 0.0, 0.72)[:, np.newaxis]
         fog_f = np.where(emissive[:, np.newaxis], fog_f * 0.25, fog_f)
         final_rgb = np.clip(lit * (1.0 - fog_f) + fog_col * fog_f, 0.0, 255.0).astype(np.uint8)
 
@@ -1361,11 +2170,21 @@ class SkeletonRenderer:
 # ---------------------------------------------------------------------------
 
 
+def _load_optional_stem_mono(track_name: str, layer_name: str) -> np.ndarray | None:
+    """Load an optional mono stem OGG if present on disk."""
+    stem_path = track_stem_ogg(track_name, layer_name)
+    if not stem_path.exists():
+        return None
+    _, mono, _ = load_audio_stereo_and_mono(stem_path, sample_rate=SAMPLE_RATE)
+    return mono
+
+
 def _load_skeleton_pipeline(
     pygame_mod,
     track_name: str = "skeleton",
+    extended_mode: bool = False,
 ) -> tuple[SkeletonRenderer, np.ndarray, int, Path]:
-    """Load master.ogg, optional stem_reese_bass.ogg, arrangement_map.json, & pre-simulate."""
+    """Load master.ogg, optional stems, arrangement_map.json, & pre-simulate."""
     audio_path = track_master_ogg(track_name)
     map_path = track_map_path(track_name)
     if not audio_path.exists() or not map_path.exists():
@@ -1377,18 +2196,27 @@ def _load_skeleton_pipeline(
         amap = json.load(fh)
     stereo, master_mono, sr = load_audio_stereo_and_mono(audio_path, sample_rate=SAMPLE_RATE)
 
-    bass_stem_path = track_stem_ogg(track_name, "reese_bass")
-    bass_mono = None
-    if bass_stem_path.exists():
-        _, bass_mono, _ = load_audio_stereo_and_mono(bass_stem_path, sample_rate=SAMPLE_RATE)
+    bass_mono = _load_optional_stem_mono(track_name, "reese_bass")
+    cowbell_mono = _load_optional_stem_mono(track_name, "grunge_cowbell") if extended_mode else None
+    drums_mono = _load_optional_stem_mono(track_name, "drums_phonk") if extended_mode else None
 
-    audio_data = extract_skeleton_audio_data(master_mono, sr, amap, bass_mono=bass_mono)
-    fire_sim = simulate_bonfire(audio_data)
-    renderer = SkeletonRenderer(pygame_mod, audio_data, fire_sim)
+    audio_data = extract_skeleton_audio_data(
+        master_mono,
+        sr,
+        amap,
+        bass_mono=bass_mono,
+        cowbell_mono=cowbell_mono,
+        drums_mono=drums_mono,
+    )
+    fire_sim = simulate_bonfire(audio_data, extended_mode=extended_mode)
+    renderer = SkeletonRenderer(pygame_mod, audio_data, fire_sim, extended_mode=extended_mode)
     return renderer, stereo, sr, audio_path
 
 
-def run_visualizer(track_name: str = "skeleton") -> int:
+def run_visualizer(
+    track_name: str = "skeleton",
+    extended_mode: bool = False,
+) -> int:
     """Launch 960x720 live preview synced to output/<track>/master.ogg."""
     import pygame
 
@@ -1397,15 +2225,20 @@ def run_visualizer(track_name: str = "skeleton") -> int:
     try:
         pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 1024)
         pygame.init()
-        renderer, stereo, sr, _ = _load_skeleton_pipeline(pygame, track_name)
+        renderer, stereo, sr, _ = _load_skeleton_pipeline(
+            pygame, track_name, extended_mode=extended_mode
+        )
     except FileNotFoundError as exc:
         print(exc)
         return 1
 
     screen = pygame.display.set_mode((PREVIEW_W, PREVIEW_H))
-    pygame.display.set_caption(
-        f"Skeleton — Retro 3D Visualizer ({NATIVE_W}x{NATIVE_H} -> {PREVIEW_W}x{PREVIEW_H})"
+    title = (
+        "Skeleton Extended — Trio 3D Visualizer"
+        if extended_mode
+        else "Skeleton — Retro 3D Visualizer"
     )
+    pygame.display.set_caption(f"{title} ({NATIVE_W}x{NATIVE_H} -> {PREVIEW_W}x{PREVIEW_H})")
     clock = pygame.time.Clock()
     deck = Deck(pygame, stereo, sample_rate=sr)
     deck.play()
@@ -1447,6 +2280,7 @@ def export_video(
     track_name: str = "skeleton",
     output_path: Path | None = None,
     max_duration: float | None = None,
+    extended_mode: bool = False,
 ) -> int:
     """Deterministically render 30 FPS frames at 1280x960 and pipe into ffmpeg MP4."""
     if shutil.which("ffmpeg") is None:
@@ -1461,7 +2295,9 @@ def export_video(
 
     pygame.init()
     try:
-        renderer, _, _, audio_path = _load_skeleton_pipeline(pygame, track_name)
+        renderer, _, _, audio_path = _load_skeleton_pipeline(
+            pygame, track_name, extended_mode=extended_mode
+        )
     except FileNotFoundError as exc:
         print(exc)
         pygame.quit()
@@ -1565,6 +2401,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--track", default="skeleton", help="Track name (default: skeleton)"
     )
     parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="Enable extended 3-skeleton dirt-mound emergence choreography & pulled-back framing.",
+    )
+    parser.add_argument(
         "--export-video",
         action="store_true",
         help="Export 1280x960 30 FPS MP4 via ffmpeg instead of live preview.",
@@ -1581,9 +2422,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint when running visualizer_skeleton.py directly."""
     args = _parse_args(argv)
+    use_ext = bool(args.extended or args.track == "skeleton_extended")
     if args.export_video:
-        return export_video(track_name=args.track, max_duration=args.duration)
-    return run_visualizer(track_name=args.track)
+        return export_video(
+            track_name=args.track,
+            max_duration=args.duration,
+            extended_mode=use_ext,
+        )
+    return run_visualizer(track_name=args.track, extended_mode=use_ext)
 
 
 if __name__ == "__main__":
