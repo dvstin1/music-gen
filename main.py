@@ -18,6 +18,7 @@ SHARED_SOURCES = ("config.py", "audio_io.py", "synth.py", "groovebox.py")
 DEFAULT_VISUALIZER_MODULE: str = "visualizer_default"
 
 VISUALIZER_MODULES: dict[str, str] = {
+    "sunset_remastered": "visualizer_sunset_remastered",
     "bird_bath": "visualizer_bird_bath",
     "evening_bike_ride": "visualizer_evening_bike_ride",
     "skeleton": "visualizer_skeleton",
@@ -73,6 +74,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--export-video",
+        "--render-video",
+        dest="export_video",
         action="store_true",
         help="Export a 1280x960 30 FPS MP4 video via ffmpeg to output/<track>/<track>.mp4",
     )
@@ -116,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             export_stems=(
                 args.track
                 in (
+                    "sunset_remastered",
                     "evening_bike_ride",
                     "skeleton",
                     "skeleton_extended",

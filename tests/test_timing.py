@@ -87,6 +87,7 @@ import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
+import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
 import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
 
@@ -1472,6 +1473,7 @@ def test_studio_deck_stem_mixer_loop_and_headless_render(monkeypatch):
 
 def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     # 1) Dedicated visualizers stay mapped; all other tracks resolve to visualizer_default
+    assert cli_main.resolve_visualizer_module("sunset_remastered") == "visualizer_sunset_remastered"
     assert cli_main.resolve_visualizer_module("bird_bath") == "visualizer_bird_bath"
     assert cli_main.resolve_visualizer_module("evening_bike_ride") == "visualizer_evening_bike_ride"
     assert cli_main.resolve_visualizer_module("skeleton") == "visualizer_skeleton"
@@ -1486,7 +1488,6 @@ def test_default_visualizer_fallback_and_headless_render(monkeypatch):
     )
     for fallback_track in (
         "sunset",
-        "sunset_remastered",
         "sunlit_cruise",
         "baile_phonk",
         "baile_phonk_slow",
@@ -3451,4 +3452,135 @@ def test_skeleton_extended_visualizer_choreography_and_spatial_layout(monkeypatc
             assert 20.0 <= px <= skel_ext_vis.NATIVE_W - 20.0
             assert 20.0 <= py <= skel_ext_vis.NATIVE_H - 20.0
     finally:
+        pygame.quit()
+
+
+def test_sunset_remastered_coastal_visualizer_headless_and_spectrum(monkeypatch):
+    import tracemalloc  # noqa: E402
+
+    # 1) Dedicated CLI registration & video/preview argument contracts
+    assert cli_main.resolve_visualizer_module("sunset_remastered") == "visualizer_sunset_remastered"
+    assert cli_main._load_visualizer("sunset_remastered") is sunset_rem_vis
+    cli_args = cli_main.parse_args(["--track", "sunset_remastered", "--render-video"])
+    assert cli_args.track == "sunset_remastered" and cli_args.export_video is True
+
+    vis_args = sunset_rem_vis._parse_args(
+        [
+            "--render-video",
+            "--width",
+            "1280",
+            "--height",
+            "960",
+            "--fps",
+            "30",
+            "--quality",
+            "export",
+            "--duration",
+            "2.0",
+        ]
+    )
+    assert vis_args.export_video is True
+    assert vis_args.width == 1280 and vis_args.height == 960
+    assert vis_args.fps == 30 and vis_args.quality == "export"
+
+    prev_args = sunset_rem_vis._parse_args(["--preview", "--quality", "preview"])
+    assert prev_args.preview is True and prev_args.export_video is False
+
+    # 2) Quality presets: export ocean mesh >= 40,000 tris & static geometry builds cleanly
+    p_prev = sunset_rem_vis.get_quality_preset("preview")
+    p_exp = sunset_rem_vis.get_quality_preset("export")
+    assert p_exp.ocean_triangle_count >= 40000
+    assert p_prev.ocean_triangle_count < p_exp.ocean_triangle_count
+
+    dither = sunset_rem_vis.build_bayer_dither_map(240, 320)
+    assert dither.shape == (240, 320)
+    assert abs(float(np.mean(dither))) < 0.08
+
+    # 3) Multi-band FFT spectrum extraction with contrasting quiet vs rich multi-band frames
+    sr_test = 8000
+    dur_s = 4.0
+    n_s = int(sr_test * dur_s)
+    t_s = np.arange(n_s, dtype=np.float32) / float(sr_test)
+    # First 2s quiet low hum; last 2s energetic multi-band chord + bright cowbell/hat harmonics
+    quiet_sig = 0.03 * np.sin(2.0 * math.pi * 65.0 * t_s)
+    loud_sig = (
+        0.45 * np.sin(2.0 * math.pi * 70.0 * t_s)
+        + 0.35 * np.sin(2.0 * math.pi * 440.0 * t_s)
+        + 0.30 * np.sin(2.0 * math.pi * 1320.0 * t_s)
+        + 0.28 * np.sin(2.0 * math.pi * 2950.0 * t_s)
+    )
+    master_mono = np.where(t_s < 2.0, quiet_sig, loud_sig).astype(np.float32)
+    amap = sunset_rem_song.build_arrangement_map()
+    audio_data = sunset_rem_vis.extract_sunset_audio_data(
+        master_mono,
+        sr_test,
+        amap,
+        fps=15,
+        stem_monos={"bass": master_mono * 0.6, "cowbell_lead": master_mono * 0.5},
+    )
+    assert audio_data.spectrum_bands.shape == (audio_data.total_frames, sunset_rem_vis.N_SPECTRUM_BANDS)
+    assert np.isfinite(audio_data.spectrum_bands).all()
+    assert "bass" in audio_data.loaded_stems and "cowbell_lead" in audio_data.loaded_stems
+
+    f_quiet = int(round(0.8 * audio_data.fps))
+    f_loud = int(round(3.1 * audio_data.fps))
+    assert float(np.mean(audio_data.spectrum_bands[f_loud])) > (
+        float(np.mean(audio_data.spectrum_bands[f_quiet])) + 0.18
+    )
+
+    # 4) Headless initialization, high-detail mesh bounds, flat memory, locked camera & ripples
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    tracemalloc.start()
+    try:
+        r_exp = sunset_rem_vis.SunsetCoastalRenderer(
+            pygame, audio_data, width=320, height=240, quality="export"
+        )
+        assert r_exp.ocean.triangle_count >= 40000
+        assert r_exp.static_scene.far_seastacks.faces.shape[0] > 400
+        assert r_exp.static_scene.right_headland.faces.shape[0] > 5000
+        assert r_exp.static_scene.foreground_beach.faces.shape[0] > 2000
+        assert r_exp.total_triangles >= 55000
+
+        # Verify strictly locked-off tripod camera across arbitrary frames (zero drift/shake)
+        c0_pos, c0_tgt, c0_rot = r_exp.camera_state_for_frame(0)
+        for fi in (1, f_quiet, f_loud, audio_data.total_frames - 1):
+            ci_pos, ci_tgt, ci_rot = r_exp.camera_state_for_frame(fi)
+            assert np.array_equal(ci_pos, c0_pos)
+            assert np.array_equal(ci_tgt, c0_tgt)
+            assert np.array_equal(ci_rot, c0_rot)
+
+        # Render quiet vs energetic frame and verify spectrum-locked ripple amplitude jumps cleanly
+        surf_q = r_exp.render_frame(f_quiet)
+        rip_q = r_exp.last_ripple_rms
+        assert surf_q.get_size() == (320, 240)
+        arr_q = pygame.surfarray.array3d(surf_q)
+        assert arr_q.shape == (320, 240, 3)
+        assert float(np.std(arr_q)) > 15.0
+
+        mem_before, _ = tracemalloc.get_traced_memory()
+        surf_l = r_exp.render_frame(f_loud)
+        rip_l = r_exp.last_ripple_rms
+        assert surf_l.get_size() == (320, 240)
+        assert rip_l > rip_q * 1.35
+
+        # Memory remains safely bounded & flat across repeated frames (compiled static geometry)
+        for fi in range(f_loud, min(audio_data.total_frames, f_loud + 4)):
+            r_exp.render_frame(fi)
+        mem_after, mem_peak = tracemalloc.get_traced_memory()
+        assert (mem_after - mem_before) < 4 * 1024 * 1024
+        assert mem_peak < 220 * 1024 * 1024
+
+        # Verify responsive preview preset initializes cleanly too
+        r_prev = sunset_rem_vis.SunsetCoastalRenderer(
+            pygame, audio_data, width=320, height=240, quality="preview"
+        )
+        assert r_prev.ocean.triangle_count < r_exp.ocean.triangle_count
+        surf_p = r_prev.render_frame(f_loud)
+        assert surf_p.get_size() == (320, 240)
+    finally:
+        tracemalloc.stop()
         pygame.quit()
