@@ -58,6 +58,7 @@ from tracks.motifs import (  # noqa: E402
     crimson_horizon_v1_hook,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
+    trackside_farewell_v1_melody,
     upbeat_chiptune_lead,
 )
 from tracks.skeleton import config as skel_cfg  # noqa: E402
@@ -3619,13 +3620,37 @@ def test_trackside_farewell_timing_harmony_and_nylon_voice():
     assert len(amap["turnarounds"]) >= 4
     assert len(amap["cutouts"]) >= 2
 
-    # 3) HarmonyTrack transitions cleanly: F Major/D Dorian -> D Blues (Section B) -> Fmaj9 Outro
-    assert trackside_cfg.chord_name_at(1) == "Fmaj9"
+    # 3) HarmonyTrack transitions cleanly: Yacht-Soul F Major -> D Blues (Section B) -> Open F Outro
+    assert trackside_cfg.chord_name_at(1) == "Fmaj7"
+    assert trackside_cfg.chord_name_at(2) == "Dm7"
+    assert trackside_cfg.chord_name_at(3) == "Bbmaj7"
+    assert trackside_cfg.chord_name_at(4) == "Csus4"
     assert trackside_cfg.chord_name_at(39) == "D7#9"
     assert trackside_cfg.chord_name_at(43) == "G9"
     assert trackside_cfg.chord_name_at(47) == "A7#9"
-    assert trackside_cfg.chord_name_at(60) == "Fmaj9"
-    assert trackside_cfg.chord_name_at(81) == "Fmaj9"
+    assert trackside_cfg.chord_name_at(56) == "A7"
+    assert trackside_cfg.chord_name_at(59) == "D7"
+    assert trackside_cfg.chord_name_at(60) == "Fmaj7"
+    assert trackside_cfg.chord_name_at(81) == "F"
+    assert set(n[:-1] for n in trackside_cfg.chord_notes_at(81)) == {"F", "C", "A"}
+
+    # 3b) Strictly consonant F Major Pentatonic 4-bar call-and-response hook & Bridge climb
+    pent = trackside_patterns.F_MAJOR_PENTATONIC_CLASSES
+    assert pent == frozenset({"F", "G", "A", "C", "D"})
+    for _, _, note_s, _, _ in trackside_patterns.CORE_PENTATONIC_HOOK:
+        assert note_s[:-1] in pent
+    for _, _, note_s, _, _ in trackside_patterns.BRASS_RESPONSE_HOOK:
+        assert note_s[:-1] in pent
+    for events in trackside_patterns.BRIDGE_PENTATONIC_CLIMB.values():
+        for _, note_s, _, _ in events:
+            assert note_s[:-1] in pent
+
+    # 3c) Archived v1 melody motif integrity
+    assert trackside_farewell_v1_melody.ROOT_NOTE == "F"
+    assert trackside_farewell_v1_melody.TEMPO_BPM == 108
+    assert len(trackside_farewell_v1_melody.RHODES_INTRO_V1) == 11
+    assert len(trackside_farewell_v1_melody.SRV_SOLO_ENDING_V1) >= 12
+    assert len(trackside_farewell_v1_melody.NYLON_OUTRO_V1) == 8
 
     # 4) Deterministic classical nylon-string guitar DSP voice in synth.py
     n1 = synth.synth_nylon_guitar(trackside_cfg.freq_of("A3"), duration=0.8, velocity=0.85, seed=7301)
@@ -3635,13 +3660,14 @@ def test_trackside_farewell_timing_harmony_and_nylon_voice():
     assert 0.35 < float(np.max(np.abs(n1))) <= 1.0
     assert float(np.sqrt(np.mean(n1[-800:] ** 2))) < float(np.sqrt(np.mean(n1[:4000] ** 2))) * 0.5
 
-    # 5) Verify CC-BY-SA-4.0 SPDX headers across track package & visualizer
+    # 5) Verify CC-BY-SA-4.0 SPDX headers across track package, archived motif & visualizer
     root = Path(__file__).resolve().parent.parent
     for rel in (
         "tracks/trackside_farewell/__init__.py",
         "tracks/trackside_farewell/config.py",
         "tracks/trackside_farewell/patterns.py",
         "tracks/trackside_farewell/song.py",
+        "tracks/motifs/trackside_farewell_v1_melody.py",
         "visualizer_trackside_farewell.py",
     ):
         head = (root / rel).read_text(encoding="utf-8")[:240]

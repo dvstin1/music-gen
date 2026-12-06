@@ -60,15 +60,16 @@ for _oct in range(1, 7):
     for _extra in ("F#", "Gb", "Ab", "G#", "C#", "Db", "Eb", "B"):
         SCALE_TABLE[f"{_extra}{_oct}"] = note_to_freq(f"{_extra}{_oct}")
 
-# Warm 1970s Bob James Fender Rhodes jazz-fusion chord voicings (F Major / D Dorian)
+# Clean, warm Yacht-Soul / F Major Pentatonic chord voicings (no dissonant 9th/cluster clashes)
 FUSION_VOICINGS: dict[str, tuple[str, ...]] = {
-    "Fmaj9": ("F3", "A3", "C4", "E4", "G4"),
-    "Em7": ("E3", "G3", "B3", "D4", "G4"),
-    "Dm9": ("D3", "F3", "A3", "C4", "E4"),
-    "Bbmaj7": ("Bb2", "D3", "F3", "A3", "D4"),
-    "C13sus4": ("C3", "F3", "G3", "Bb3", "D4", "A4"),
-    "Gm9": ("G3", "Bb3", "D4", "F4", "A4"),
+    "Fmaj7": ("F3", "A3", "C4", "E4"),
+    "Dm7": ("D3", "F3", "A3", "C4"),
+    "Bbmaj7": ("Bb2", "D3", "F3", "A3"),
+    "Csus4": ("C3", "F3", "G3", "C4"),
+    "C": ("C3", "E3", "G3", "C4"),
+    "Gm7": ("G3", "Bb3", "D4", "F4"),
     "Am7": ("A3", "C4", "E4", "G4"),
+    "F": ("F2", "C3", "F3", "A3", "C4", "F4"),
 }
 
 # Gritty D Blues / Mixolydian chord voicings for Section B (Trackside Adrenaline)
@@ -76,75 +77,78 @@ BLUES_VOICINGS: dict[str, tuple[str, ...]] = {
     "D7#9": ("D3", "F#3", "C4", "F4", "A4"),
     "G9": ("G3", "B3", "D4", "F4", "A4"),
     "A7#9": ("A3", "C#4", "G4", "C5"),
-    "D7": ("D3", "F#3", "A3", "C4", "E4"),
+    "A7": ("A3", "C#4", "E4", "G4"),
+    "D7": ("D3", "F#3", "A3", "C4"),
 }
 
 ALL_VOICINGS: dict[str, tuple[str, ...]] = {**FUSION_VOICINGS, **BLUES_VOICINGS}
 
 # Bass root notes per chord symbol (sub fundamental octave 1-2)
 CHORD_BASS_ROOTS: dict[str, str] = {
-    "Fmaj9": "F1",
-    "Em7": "E1",
-    "Dm9": "D2",
+    "Fmaj7": "F1",
+    "Dm7": "D2",
     "Bbmaj7": "Bb1",
-    "C13sus4": "C2",
-    "Gm9": "G1",
+    "Csus4": "C2",
+    "C": "C2",
+    "Gm7": "G1",
     "Am7": "A1",
+    "F": "F1",
     "D7#9": "D2",
     "G9": "G1",
     "A7#9": "A1",
+    "A7": "A1",
     "D7": "D2",
 }
 
 # Bar-by-bar 81-bar harmonic roadmap (1-based bar indices 1..81):
-#   Intro (1-11):   Warm Bob James Fmaj9 -> Em7 -> Dm9 -> Bbmaj7 -> C13sus4
-#   A1 (12-25):     1970s Jazz-Fusion pocket cycles in F Major / D Dorian
-#   Bridge (26-38): Rising momentum building to dominant A7#9 / D blues pivot at Bar 38
-#   B (39-59):      21 bars of Stevie Ray Vaughan Texas D Blues / Mixolydian
-#   A2 (60-72):     Triumphant golden-hour return to F Major / D Dorian
-#   C (73-81):      Fade-out (73-74) into solo classical nylon Fmaj9 -> Bbmaj7 -> Fmaj9
+#   Intro (1-11):   Warm Yacht-Soul Fmaj7 -> Dm7 -> Bbmaj7 -> Csus4 / C
+#   A1 (12-25):     Catchy 4-bar F Major Pentatonic Yacht-Soul cycles
+#   Bridge (26-38): Rising pentatonic anticipation (C->D->F->G->A) pivoting on A7 -> D Blues
+#   B (39-59):      21 bars of Stevie Ray Vaughan Texas D Blues / Mixolydian resolving cleanly on D7
+#   A2 (60-72):     Triumphant golden-hour return of the 4-bar Fmaj7 -> Dm7 -> Bbmaj7 -> Csus4 / C hook
+#   C (73-81):      Fade-out (73-74) -> solo nylon echoing the 4-bar hook -> open F - C - A - F home
 BAR_CHORD_PROGRESSION: tuple[str, ...] = (
     # Intro: Morning at the Shop (Bars 1-11, 11 bars)
-    "Fmaj9",
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Csus4",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
+    "C",
+    "Fmaj7",
+    "Bbmaj7",
+    "C",
     # Section A1: The Shop & Van (Bars 12-25, 14 bars)
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Csus4",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
-    "Dm9",
+    "C",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
+    "Csus4",
+    "Fmaj7",
+    "C",
     # Bridge: Highway to the Circuit (Bars 26-38, 13 bars)
     "Bbmaj7",
-    "Am7",
-    "Gm9",
-    "C13sus4",
-    "Dm9",
-    "Em7",
-    "Fmaj9",
+    "C",
+    "Dm7",
+    "Fmaj7",
     "Bbmaj7",
-    "Gm9",
-    "C13sus4",
-    "Dm9",
-    "G9",
-    "A7#9",
+    "C",
+    "Am7",
+    "Dm7",
+    "Gm7",
+    "Am7",
+    "Bbmaj7",
+    "Csus4",
+    "A7",
     # Section B: Trackside Adrenaline — D Blues / Mixolydian (Bars 39-59, 21 bars)
     "D7#9",
     "D7#9",
@@ -163,34 +167,34 @@ BAR_CHORD_PROGRESSION: tuple[str, ...] = (
     "G9",
     "G9",
     "D7#9",
-    "A7#9",
+    "A7",
     "G9",
     "D7",
-    "C13sus4",
+    "D7",
     # Section A2: Golden-Hour Paddock (Bars 60-72, 13 bars)
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
-    "Em7",
-    "Dm9",
+    "Csus4",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
+    "C",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
+    "Csus4",
+    "C",
     # Section C: Retirement Outro (Bars 73-81, 9 bars)
-    "Fmaj9",
+    "Fmaj7",
     "Bbmaj7",
-    "Fmaj9",
-    "Dm9",
+    "Fmaj7",
+    "Dm7",
     "Bbmaj7",
-    "C13sus4",
-    "Fmaj9",
+    "Csus4",
+    "Fmaj7",
     "Bbmaj7",
-    "Fmaj9",
+    "F",
 )
 
 assert len(BAR_CHORD_PROGRESSION) == TOTAL_BARS

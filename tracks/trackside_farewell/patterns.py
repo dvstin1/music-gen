@@ -722,28 +722,88 @@ def render_bass_tracks() -> tuple[np.ndarray, np.ndarray]:
 
 
 # ---------------------------------------------------------------------------
-# 3. Warm 1970s Bob James Fender Rhodes Electric Piano
+# Shared Catchy 4-Bar F Major Pentatonic Yacht-Soul Hook (F, G, A, C, D Only)
+# ---------------------------------------------------------------------------
+
+F_MAJOR_PENTATONIC_CLASSES: frozenset[str] = frozenset({"F", "G", "A", "C", "D"})
+
+# Core 4-bar call-and-response melody over Fmaj7 -> Dm7 -> Bbmaj7 -> Csus4 / C:
+#   Tuple format: (bar_in_4, step, note_name, dur_steps, gain)
+#   Strictly consonant F Major Pentatonic intervals (stepwise warmth + uplifting 5th/6th leaps)
+#   with open breathing space on Bars 1 & 3 for the brass/synth response.
+CORE_PENTATONIC_HOOK: tuple[tuple[int, float, str, float, float], ...] = (
+    # Bar 0 (Fmaj7): Bright singing call ascending A4 -> C5 -> D5 -> C5
+    (0, 0.0, "A4", 3.0, 0.48),
+    (0, 3.0, "C5", 3.0, 0.52),
+    (0, 6.0, "D5", 4.0, 0.56),
+    (0, 10.0, "C5", 3.2, 0.48),
+    # Bar 1 (Dm7): Warm stepwise settle A4 -> G4 -> F4 (open space steps 10..16 for brass answer)
+    (1, 0.0, "A4", 3.8, 0.50),
+    (1, 4.0, "G4", 2.0, 0.44),
+    (1, 6.0, "F4", 4.0, 0.50),
+    # Bar 2 (Bbmaj7): Uplifting major-6th leap F4 -> D5 -> C5 -> A4
+    (2, 0.0, "F4", 2.4, 0.46),
+    (2, 2.5, "D5", 4.5, 0.56),
+    (2, 7.0, "C5", 3.0, 0.50),
+    (2, 10.0, "A4", 3.8, 0.50),
+    # Bar 3 (Csus4 / C): Singing dominant lift G4 -> A4 -> C5 (open space steps 11..16 for answer)
+    (3, 0.0, "G4", 3.8, 0.48),
+    (3, 4.0, "A4", 2.4, 0.46),
+    (3, 6.5, "C5", 4.5, 0.54),
+)
+
+# Warm brass/synth call-and-response answers sitting cleanly inside the Bar 1 & Bar 3 pockets
+BRASS_RESPONSE_HOOK: tuple[tuple[int, float, str, float, float], ...] = (
+    (1, 10.0, "A4", 2.0, 0.34),
+    (1, 12.0, "C5", 3.4, 0.38),
+    (3, 11.0, "G4", 1.8, 0.34),
+    (3, 13.0, "A4", 1.4, 0.36),
+    (3, 14.5, "C5", 1.5, 0.40),
+)
+
+# Bridge (Bars 26-38) clean rising F Major Pentatonic anticipation: C -> D -> F -> G -> A
+BRIDGE_PENTATONIC_CLIMB: dict[int, tuple[tuple[float, str, float, float], ...]] = {
+    26: ((0.0, "C5", 5.0, 0.44), (8.0, "D5", 4.5, 0.46)),
+    27: ((0.0, "C5", 4.5, 0.44), (8.0, "G4", 4.0, 0.42), (12.0, "C5", 3.5, 0.46)),
+    28: ((0.0, "D5", 5.0, 0.48), (8.0, "C5", 3.5, 0.44), (12.0, "D5", 3.5, 0.48)),
+    29: ((0.0, "F5", 5.5, 0.50), (8.0, "C5", 4.5, 0.46)),
+    30: ((0.0, "D5", 4.5, 0.48), (6.0, "F5", 5.5, 0.52)),
+    31: ((0.0, "G5", 5.5, 0.52), (8.0, "F5", 4.5, 0.48)),
+    32: ((0.0, "G5", 4.5, 0.50), (6.0, "F5", 4.0, 0.48), (10.0, "D5", 4.5, 0.48)),
+    33: ((0.0, "F5", 5.5, 0.52), (8.0, "G5", 5.5, 0.54)),
+    34: ((0.0, "F5", 4.5, 0.50), (6.0, "G5", 6.0, 0.54)),
+    35: ((0.0, "G5", 4.5, 0.52), (6.0, "A5", 6.0, 0.56)),
+    36: ((0.0, "F5", 3.5, 0.52), (4.0, "G5", 4.0, 0.54), (8.0, "A5", 6.0, 0.58)),
+    37: ((0.0, "G5", 4.5, 0.56), (6.0, "A5", 8.0, 0.60)),
+    38: ((0.0, "A5", 8.0, 0.60),),
+}
+
+# ---------------------------------------------------------------------------
+# 3. Warm 1970s Yacht-Soul Fender Rhodes Electric Piano
 # ---------------------------------------------------------------------------
 
 
+def _hook_notes_for_bar_in_4(
+    bar_in_4: int,
+) -> tuple[tuple[float, str, float, float], ...]:
+    """Return the Rhodes F Major Pentatonic hook events for cycle bar_in_4 in 0..3."""
+    return tuple(
+        (st, note_n, dur_st, g_n)
+        for b4, st, note_n, dur_st, g_n in CORE_PENTATONIC_HOOK
+        if b4 == bar_in_4
+    )
+
+
 def render_rhodes_track() -> np.ndarray:
-    """Render warm Bob James Fender Rhodes chords, comping & sunrise voicings."""
-    # pylint: disable=too-many-locals,too-many-branches
+    """Render warm Yacht-Soul Fender Rhodes chords, 4-bar pentatonic hook & sunrise voicings."""
+    # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     buf = make_stereo_buffer(TOTAL_SAMPLES)
 
-    # Gentle nostalgic sunrise Rhodes melody motif for Intro (Bars 1-11) & golden-hour A2 lift
-    intro_bell_notes: dict[int, tuple[tuple[int, str, float, float], ...]] = {
-        1: ((0, "G4", 6.0, 0.42), (8, "A4", 4.0, 0.46), (12, "C5", 4.0, 0.50)),
-        2: ((0, "A4", 8.0, 0.44), (10, "G4", 6.0, 0.40)),
-        3: ((0, "G4", 6.0, 0.42), (8, "E4", 6.0, 0.38)),
-        4: ((0, "F4", 6.0, 0.45), (8, "A4", 4.0, 0.48), (12, "G4", 4.0, 0.42)),
-        5: ((0, "D4", 6.0, 0.40), (8, "F4", 6.0, 0.46)),
-        6: ((0, "G4", 8.0, 0.46), (10, "A4", 6.0, 0.44)),
-        7: ((0, "C5", 6.0, 0.52), (8, "A4", 4.0, 0.46), (12, "G4", 4.0, 0.44)),
-        8: ((0, "G4", 6.0, 0.42), (8, "B4", 4.0, 0.44), (12, "A4", 4.0, 0.42)),
-        9: ((0, "A4", 6.0, 0.46), (8, "F4", 4.0, 0.42), (12, "E4", 4.0, 0.40)),
-        10: ((0, "D4", 6.0, 0.44), (8, "F4", 4.0, 0.46), (12, "A4", 4.0, 0.48)),
-        11: ((0, "G4", 8.0, 0.48), (10, "A4", 6.0, 0.52)),
+    # Gentle sunrise lift phrase for Intro Bars 9-11 leading cleanly into Section A1 downbeat
+    intro_lift_notes: dict[int, tuple[tuple[float, str, float, float], ...]] = {
+        9: ((0.0, "A4", 4.0, 0.46), (4.0, "C5", 4.0, 0.50), (8.0, "D5", 5.0, 0.52)),
+        10: ((0.0, "D5", 4.5, 0.50), (6.0, "C5", 4.0, 0.48), (10.0, "A4", 4.5, 0.46)),
+        11: ((0.0, "G4", 4.5, 0.48), (6.0, "A4", 3.5, 0.50), (10.0, "C5", 5.0, 0.54)),
     }
 
     for bar_num in range(1, TOTAL_BARS + 1):
@@ -754,29 +814,35 @@ def render_rhodes_track() -> np.ndarray:
         c_freqs = [freq_of(n) for n in chord_notes_at(bar_num)]
 
         if 1 <= bar_num <= 11:
-            # Intro: Lush warm rolled Rhodes chords + nostalgic morning melody bell notes
+            # Intro: Warm sustained Yacht-Soul Rhodes chords + singable 4-bar F Major Pentatonic hook
             chord_sig = synth_epiano_chord(
                 c_freqs, duration=step_duration_s(15.5), cutoff_hz=2350.0, sample_rate=SAMPLE_RATE
             )
-            mix_into(buf, chord_sig, b_start, gain=0.66)
-            if bar_num in intro_bell_notes:
-                for st_m, note_m, dur_m, g_m in intro_bell_notes[bar_num]:
-                    bell = synth_epiano_chord(
-                        (freq_of(note_m),),
-                        duration=step_duration_s(dur_m),
-                        cutoff_hz=2950.0,
-                        sample_rate=SAMPLE_RATE,
-                    )
-                    mix_into(buf, bell, b_start + step_to_sample(st_m), gain=g_m, pan=0.14)
+            mix_into(buf, chord_sig, b_start, gain=0.64)
+            mel_events = (
+                _hook_notes_for_bar_in_4((bar_num - 1) % 4)
+                if bar_num <= 8
+                else intro_lift_notes[bar_num]
+            )
+            for st_m, note_m, dur_m, g_m in mel_events:
+                bell = synth_epiano_chord(
+                    (freq_of(note_m),),
+                    duration=step_duration_s(dur_m),
+                    cutoff_hz=2950.0,
+                    sample_rate=SAMPLE_RATE,
+                )
+                pos = b_start + int(round((st_m / 16.0) * SAMPLES_PER_BAR))
+                mix_into(buf, bell, pos, gain=g_m * 0.92, pan=0.14)
 
         elif (12 <= bar_num <= 25) or (60 <= bar_num <= 72):
-            # Section A1 & A2: Classic 70s Bob James syncopated Rhodes comping
+            # Section A1 & A2: Warm syncopated Yacht-Soul Rhodes comping + memorable 4-bar hook!
             is_a2 = bar_num >= 60
-            g_scale = 1.08 if is_a2 else 1.0
+            rel_bar = (bar_num - 60) if is_a2 else (bar_num - 12)
+            g_scale = 1.06 if is_a2 else 1.0
             comp_hits = (
-                ((0, 5.2, 0.62), (6, 3.6, 0.52), (10, 4.8, 0.58))
-                if (bar_num % 2 == 0)
-                else ((0, 4.5, 0.60), (6, 2.8, 0.48), (10, 3.2, 0.54), (14, 2.2, 0.46))
+                ((0, 5.4, 0.58), (6, 3.6, 0.48), (10, 4.8, 0.54))
+                if (rel_bar % 2 == 0)
+                else ((0, 4.6, 0.56), (6, 3.0, 0.46), (10, 3.4, 0.50))
             )
             c_hum = humanize_grid(
                 [st for st, _, _ in comp_hits],
@@ -791,32 +857,63 @@ def render_rhodes_track() -> np.ndarray:
                 sig = synth_epiano_chord(
                     c_freqs,
                     duration=step_duration_s(dur_st),
-                    cutoff_hz=2650.0 if is_a2 else 2450.0,
+                    cutoff_hz=2600.0 if is_a2 else 2420.0,
                     sample_rate=SAMPLE_RATE,
                 )
                 mix_into(buf, sig, b_start + off, gain=g_c * vel_m * g_scale)
 
-            # Triumphant top-octave Rhodes motif in Golden-Hour Paddock (A2)
-            if is_a2 and ((bar_num - 60) % 2 == 0):
-                top_f = max(c_freqs) * 2.0
-                if top_f > 1100.0:
-                    top_f *= 0.5
-                mel = synth_epiano_chord(
-                    (top_f,), duration=step_duration_s(6.5), cutoff_hz=3200.0, sample_rate=SAMPLE_RATE
+            # Repeating 4-bar F Major Pentatonic Rhodes call motif (Bars 12-23 & Bars 60-71)
+            if rel_bar < 12:
+                bar_in_4 = rel_bar % 4
+                for st_m, note_m, dur_m, g_m in _hook_notes_for_bar_in_4(bar_in_4):
+                    hz = freq_of(note_m)
+                    # Gentle octave sparkle on the golden-hour A2 reprise
+                    mel_freqs = (hz, hz * 2.0) if (is_a2 and hz < 520.0) else (hz,)
+                    mel = synth_epiano_chord(
+                        mel_freqs,
+                        duration=step_duration_s(dur_m),
+                        cutoff_hz=3150.0 if is_a2 else 2900.0,
+                        sample_rate=SAMPLE_RATE,
+                    )
+                    pos = b_start + int(round((st_m / 16.0) * SAMPLES_PER_BAR))
+                    mix_into(buf, mel, pos, gain=g_m * (0.94 if is_a2 else 0.86), pan=-0.12)
+            elif bar_num in (24, 25, 72):
+                # Warm soulful turnaround tag into Bridge (24-25) or Section C (72)
+                tag = (
+                    ((0.0, "A4", 4.0, 0.48), (6.0, "C5", 4.5, 0.50), (11.0, "A4", 4.0, 0.46))
+                    if bar_num == 24
+                    else ((0.0, "G4", 4.5, 0.48), (6.0, "A4", 4.0, 0.50), (10.5, "C5", 4.5, 0.52))
                 )
-                mix_into(buf, mel, b_start + step_to_sample(2), gain=0.40, pan=-0.16)
+                for st_m, note_m, dur_m, g_m in tag:
+                    mel = synth_epiano_chord(
+                        (freq_of(note_m),),
+                        duration=step_duration_s(dur_m),
+                        cutoff_hz=2950.0,
+                        sample_rate=SAMPLE_RATE,
+                    )
+                    pos = b_start + int(round((st_m / 16.0) * SAMPLES_PER_BAR))
+                    mix_into(buf, mel, pos, gain=g_m * 0.88, pan=-0.10)
 
         elif 26 <= bar_num <= 38:
-            # Bridge: Swelling sustained Rhodes driving up the highway
-            cut = 2200.0 + 950.0 * ((bar_num - 26) / 12.0)
+            # Bridge: Clean rising Rhodes chords + F Major Pentatonic climb (C -> D -> F -> G -> A)
+            cut = 2250.0 + 950.0 * ((bar_num - 26) / 12.0)
             sig1 = synth_epiano_chord(
                 c_freqs, duration=step_duration_s(9.5), cutoff_hz=cut, sample_rate=SAMPLE_RATE
             )
             sig2 = synth_epiano_chord(
                 c_freqs, duration=step_duration_s(6.0), cutoff_hz=cut * 1.08, sample_rate=SAMPLE_RATE
             )
-            mix_into(buf, sig1, b_start, gain=0.58)
-            mix_into(buf, sig2, b_start + step_to_sample(10), gain=0.48)
+            mix_into(buf, sig1, b_start, gain=0.56)
+            mix_into(buf, sig2, b_start + step_to_sample(10), gain=0.46)
+            for st_m, note_m, dur_m, g_m in BRIDGE_PENTATONIC_CLIMB.get(bar_num, ()):
+                mel = synth_epiano_chord(
+                    (freq_of(note_m),),
+                    duration=step_duration_s(dur_m),
+                    cutoff_hz=min(3400.0, cut + 650.0),
+                    sample_rate=SAMPLE_RATE,
+                )
+                pos = b_start + int(round((st_m / 16.0) * SAMPLES_PER_BAR))
+                mix_into(buf, mel, pos, gain=g_m * 0.82, pan=0.12)
 
         elif 39 <= bar_num <= 59:
             # Section B: Tucked-back warm gritty electric-piano/organ shuffle chops under SRV solo
@@ -847,79 +944,102 @@ def render_rhodes_track() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 4. Warm 70s Fusion Brass Stabs & Bridge Analog String Swells
+# 4. Warm Yacht-Soul Brass Call-and-Response & Bridge Analog String Swells
 # ---------------------------------------------------------------------------
 
 
+def _mix_horn_notes(  # pylint: disable=too-many-arguments
+    buf: np.ndarray,
+    b_start: int,
+    events: tuple[tuple[float, str, float, float], ...],
+    *,
+    velocity: float,
+    cutoff_hz: float,
+    gain_scale: float,
+    pan: float,
+) -> None:
+    """Mix warm octave-doubled pentatonic horn/synth notes into stereo buffer."""
+    for st_s, note_s, dur_s, g_s in events:
+        hz = freq_of(note_s)
+        horn = synth_80s_polysynth(
+            (hz * 0.5, hz),
+            duration=step_duration_s(dur_s),
+            velocity=velocity,
+            sample_rate=SAMPLE_RATE,
+        )
+        horn = lowpass_filter(horn, cutoff_hz, order=2, sample_rate=SAMPLE_RATE)
+        pos = b_start + int(round((st_s / 16.0) * SAMPLES_PER_BAR))
+        mix_into(buf, horn, pos, gain=g_s * gain_scale, pan=pan)
+
+
 def render_brass_strings_track() -> np.ndarray:
-    """Render subtle warm brass/synth stabs (A1/A2) and lush swelling analog strings (Bridge/A2)."""
+    """Render F Major Pentatonic brass call-and-response hooks (A1/A2) & rising strings (Bridge)."""
+    # pylint: disable=too-many-locals
     buf = make_stereo_buffer(TOTAL_SAMPLES)
+    resp_by_bar: dict[int, tuple[tuple[float, str, float, float], ...]] = {
+        b4: tuple((st, n, d, g) for bb, st, n, d, g in BRASS_RESPONSE_HOOK if bb == b4)
+        for b4 in range(4)
+    }
 
     for bar_num in range(1, TOTAL_BARS + 1):
         b_idx = bar_num - 1
         b_start = bar_to_sample(b_idx)
         c_freqs = [freq_of(n) for n in chord_notes_at(bar_num)]
 
-        # Section A1 (Bars 12-25): Subtle warm 70s brass/synth punctuation stabs every 2 bars
+        # Section A1 (Bars 12-25): Warm 4-bar call-and-response brass answers in the open spaces!
         if 12 <= bar_num <= 25:
             rel = bar_num - 12
-            if rel % 2 == 1:
-                stab_freqs = c_freqs[1:4] if len(c_freqs) >= 4 else c_freqs
-                for st_s, dur_s, vel_s in ((10, 1.8, 0.72), (14, 2.2, 0.80)):
-                    stab = synth_80s_polysynth(
-                        stab_freqs,
-                        duration=step_duration_s(dur_s),
-                        velocity=vel_s,
-                        sample_rate=SAMPLE_RATE,
-                    )
-                    stab = lowpass_filter(stab, 2450.0, order=2, sample_rate=SAMPLE_RATE)
-                    mix_into(buf, stab, b_start + step_to_sample(st_s), gain=0.30, pan=0.20)
+            if rel < 12:
+                _mix_horn_notes(
+                    buf, b_start, resp_by_bar[rel % 4],
+                    velocity=0.80, cutoff_hz=2450.0, gain_scale=1.0, pan=0.20,
+                )
+            elif bar_num == 25:
+                _mix_horn_notes(
+                    buf, b_start, ((8.0, "G4", 2.4, 0.34), (11.0, "A4", 2.0, 0.36), (13.5, "C5", 2.2, 0.40)),
+                    velocity=0.84, cutoff_hz=2600.0, gain_scale=1.0, pan=0.18,
+                )
 
-        # Bridge (Bars 26-38): Swelling lush analog strings building from shop to circuit
+        # Bridge (Bars 26-38): Lush consonant analog strings + rising F Major Pentatonic brass lift
         elif 26 <= bar_num <= 38:
             br_u = (bar_num - 26) / 12.0
-            str_cut = 1350.0 + 1650.0 * br_u
-            str_gain = 0.34 + 0.30 * br_u
             str_sig = synth_analog_strings(
-                c_freqs[:4],
+                c_freqs[:3],
                 duration=step_duration_s(16.2),
-                cutoff_hz=str_cut,
+                cutoff_hz=1400.0 + 1650.0 * br_u,
                 sample_rate=SAMPLE_RATE,
             )
-            mix_into(buf, str_sig, b_start, gain=str_gain)
-
-            # Brass lift stabs in final 4 bars of Bridge (Bars 35-38)
-            if bar_num >= 35:
-                stab = synth_80s_polysynth(
-                    c_freqs[1:4],
-                    duration=step_duration_s(3.2),
-                    velocity=0.86,
-                    sample_rate=SAMPLE_RATE,
+            mix_into(buf, str_sig, b_start, gain=0.34 + 0.30 * br_u)
+            if bar_num >= 34:
+                _mix_horn_notes(
+                    buf, b_start, BRIDGE_PENTATONIC_CLIMB.get(bar_num, ()),
+                    velocity=0.86, cutoff_hz=2850.0, gain_scale=0.64, pan=-0.18,
                 )
-                stab = lowpass_filter(stab, 2900.0, order=2, sample_rate=SAMPLE_RATE)
-                mix_into(buf, stab, b_start + step_to_sample(12), gain=0.36, pan=-0.18)
 
-        # Section A2 (Bars 60-72): Golden-hour triumphant strings bloom + joyful brass stabs
+        # Section A2 (Bars 60-72): Golden-hour triumphant strings bloom + joyful call-and-response brass
         elif 60 <= bar_num <= 72:
             rel = bar_num - 60
             str_sig = synth_analog_strings(
-                c_freqs[:4],
+                c_freqs[:3],
                 duration=step_duration_s(16.2),
                 cutoff_hz=2250.0,
                 sample_rate=SAMPLE_RATE,
             )
-            mix_into(buf, str_sig, b_start, gain=0.38)
-            if rel % 2 == 0 or bar_num >= 70:
-                stab_freqs = c_freqs[1:4] if len(c_freqs) >= 4 else c_freqs
-                for st_s, dur_s, vel_s in ((6, 1.6, 0.78), (12, 2.8, 0.86)):
-                    stab = synth_80s_polysynth(
-                        stab_freqs,
-                        duration=step_duration_s(dur_s),
-                        velocity=vel_s,
-                        sample_rate=SAMPLE_RATE,
-                    )
-                    stab = lowpass_filter(stab, 2750.0, order=2, sample_rate=SAMPLE_RATE)
-                    mix_into(buf, stab, b_start + step_to_sample(st_s), gain=0.34, pan=0.22)
+            mix_into(buf, str_sig, b_start, gain=0.36)
+            if rel < 12:
+                _mix_horn_notes(
+                    buf, b_start, resp_by_bar[rel % 4],
+                    velocity=0.84, cutoff_hz=2750.0, gain_scale=1.06, pan=0.22,
+                )
+            elif bar_num == 72:
+                horn = synth_80s_polysynth(
+                    (freq_of("G4") * 0.5, freq_of("G4"), freq_of("C5")),
+                    duration=step_duration_s(6.0),
+                    velocity=0.76,
+                    sample_rate=SAMPLE_RATE,
+                )
+                horn = lowpass_filter(horn, 2350.0, order=2, sample_rate=SAMPLE_RATE)
+                mix_into(buf, horn, b_start + step_to_sample(8), gain=0.34, pan=0.16)
 
     buf = highpass_filter(buf, 170.0, order=2, sample_rate=SAMPLE_RATE)
     buf = stereo_reverb_swell(buf, wet_curve=0.20, feedback=0.72, damp=0.48, sample_rate=SAMPLE_RATE)
@@ -1045,28 +1165,34 @@ def render_srv_lead_guitar_track() -> np.ndarray:
         (54, 5.0, "F4", 2.0, "open", 0.96, 0.5, 0.0, False),
         (54, 7.6, "G4", 2.2, "accent", 1.04, 0.0, 0.24, True),
         (54, 10.6, "A4", 4.2, "accent", 1.06, 0.0, 0.34, False),
-        # Phrase 5 (Bars 55-59, Heroic Trackside Climax -> Smooth Resolve into Golden Hour A2)
+        # Phrase 5 (Bars 55-59, Heroic Trackside Climax -> Pure Chord-Tone Resolve into Fmaj7 A2)
         (55, 0.0, "D5", 2.2, "accent", 1.12, 0.0, 0.22, True),
         (55, 2.6, "C5", 1.6, "open", 1.02, 0.0, 0.0, False),
         (55, 4.6, "D5", 2.2, "accent", 1.10, 2.0, 0.34, False),
         (55, 7.4, "F5", 3.2, "accent", 1.14, 0.5, 0.38, False),
         (55, 11.2, "D5", 3.8, "open", 1.06, 0.0, 0.34, False),
-        (56, 0.0, "E5", 3.4, "accent", 1.12, 0.0, 0.36, False),
-        (56, 4.0, "D5", 2.0, "open", 1.02, 0.0, 0.22, False),
-        (56, 6.6, "C5", 2.2, "open", 1.04, 1.0, 0.26, False),
-        (56, 9.6, "A4", 4.8, "accent", 1.06, 0.0, 0.34, False),
-        (57, 0.0, "G4", 3.0, "accent", 1.06, 2.0, 0.34, False),
-        (57, 3.6, "F4", 2.2, "open", 0.96, 0.5, 0.20, False),
-        (57, 6.4, "D4", 3.4, "accent", 1.02, 0.0, 0.28, True),
-        (57, 11.0, "A4", 2.0, "open", 0.98, 0.0, 0.20, False),
-        (57, 13.4, "C5", 2.2, "open", 1.02, 0.0, 0.22, False),
-        (58, 0.0, "D5", 4.2, "accent", 1.10, 0.0, 0.38, False),
-        (58, 5.2, "C5", 2.2, "open", 0.98, 0.0, 0.24, False),
-        (58, 8.0, "A4", 3.0, "open", 0.96, 0.0, 0.28, False),
-        (58, 11.6, "G4", 3.8, "open", 0.94, 0.0, 0.30, False),
-        (59, 0.0, "A4", 4.5, "open", 0.96, 0.0, 0.34, False),
-        (59, 5.5, "G4", 4.0, "open", 0.90, 0.0, 0.30, False),
-        (59, 10.5, "F4", 5.2, "open", 0.86, 0.0, 0.26, False),
+        # Bar 56 (A7 = A, C#, E, G): Every held tone & double-stop strictly on A7 chord tones
+        (56, 0.0, "E5", 2.8, "accent", 1.10, 0.0, 0.34, False),
+        (56, 3.4, "C#5", 2.2, "open", 1.04, 0.0, 0.22, False),
+        (56, 6.2, "A4", 2.4, "accent", 1.06, 0.0, 0.26, True),
+        (56, 9.4, "G4", 2.0, "open", 1.00, 0.0, 0.20, False),
+        (56, 12.0, "A4", 3.2, "accent", 1.06, 0.0, 0.30, False),
+        # Bar 57 (G9 = G, B, D, F, A): Clean G9 chord tones & whole-step bend A4->B4
+        (57, 0.0, "G4", 2.4, "accent", 1.06, 0.0, 0.24, True),
+        (57, 3.0, "A4", 2.2, "open", 1.04, 2.0, 0.26, False),
+        (57, 5.8, "D5", 3.2, "accent", 1.08, 0.0, 0.34, False),
+        (57, 9.6, "B4", 2.2, "open", 1.02, 0.0, 0.24, False),
+        (57, 12.4, "A4", 2.6, "open", 1.00, 0.0, 0.24, False),
+        # Bar 58 (D7 = D, F#, A, C): Triumphant singing climb bending cleanly onto tonic D5
+        (58, 0.0, "F#4", 2.2, "accent", 1.04, 0.0, 0.20, False),
+        (58, 2.6, "D4", 2.4, "accent", 1.06, 0.0, 0.26, True),
+        (58, 5.6, "C5", 3.8, "accent", 1.10, 2.0, 0.36, False),
+        (58, 10.0, "A4", 2.0, "open", 1.02, 0.0, 0.22, False),
+        (58, 12.6, "C5", 2.8, "accent", 1.08, 2.0, 0.32, False),
+        # Bar 59 (D7): Soaring tonic D5 -> octave D6 bend (C6 +2st -> D6) with 2-beat decay tail
+        # handing off cleanly on pure D into Fmaj7 at Bar 60 with zero pitch clash!
+        (59, 0.0, "D5", 3.4, "accent", 1.12, 0.0, 0.34, False),
+        (59, 3.8, "C6", 4.4, "accent", 1.08, 2.0, 0.38, False),
     )
 
     for b_num, st_f, note_s, dur_st, art, vel, bend_st, vib_d, is_ds in solo_phrases:
@@ -1121,7 +1247,7 @@ def render_srv_lead_guitar_track() -> np.ndarray:
 
 
 def render_nylon_guitar_track() -> np.ndarray:
-    """Render intimate solo classical nylon-string guitar arpeggio resolving cleanly on Fmaj9."""
+    """Render solo classical nylon outro echoing the 4-bar pentatonic hook & open F-C-A-F home."""
     # pylint: disable=too-many-locals
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     rng = np.random.default_rng(7950)
@@ -1129,118 +1255,128 @@ def render_nylon_guitar_track() -> np.ndarray:
     # Fingerpicked classical nylon guitar arpeggio patterns across Bars 73-81:
     #   (bar_num, tuple of (step_float, note_name, dur_steps, vel, pan))
     outro_bars: tuple[tuple[int, tuple[tuple[float, str, float, float, float], ...]], ...] = (
-        # Bar 73 (Fmaj9): Soft entry emerging as electric band fades out
+        # Bar 73 (Fmaj7): Gentle classical entry emerging as electric band fades out
         (
             73,
             (
-                (0.0, "F2", 8.0, 0.72, -0.06),
-                (2.0, "C3", 6.0, 0.60, -0.04),
-                (4.0, "A3", 6.0, 0.66, 0.04),
-                (6.0, "E4", 6.0, 0.70, 0.08),
-                (8.0, "G4", 7.0, 0.76, 0.10),
-                (10.0, "E4", 5.0, 0.64, 0.06),
-                (12.0, "C4", 5.0, 0.60, 0.02),
-                (14.0, "A3", 4.0, 0.58, 0.00),
+                (0.0, "F2", 9.0, 0.72, -0.06),
+                (2.0, "C3", 6.5, 0.60, -0.04),
+                (4.0, "A3", 6.5, 0.66, 0.04),
+                (6.0, "C4", 6.0, 0.68, 0.06),
+                (8.0, "F4", 7.0, 0.74, 0.10),
+                (10.0, "C4", 5.5, 0.62, 0.06),
+                (12.0, "A3", 5.0, 0.60, 0.02),
+                (14.0, "C4", 4.5, 0.58, 0.04),
             ),
         ),
         # Bar 74 (Bbmaj7): Warm plagal warmth as drums/bass finish fading
         (
             74,
             (
-                (0.0, "Bb2", 8.0, 0.76, -0.06),
-                (2.0, "F3", 6.0, 0.64, -0.02),
-                (4.0, "A3", 6.0, 0.70, 0.04),
-                (6.0, "D4", 6.0, 0.76, 0.08),
-                (8.0, "F4", 7.5, 0.82, 0.10),
-                (10.0, "D4", 5.0, 0.68, 0.06),
-                (12.0, "A3", 5.0, 0.64, 0.02),
+                (0.0, "Bb2", 9.0, 0.76, -0.06),
+                (2.0, "F3", 6.5, 0.64, -0.02),
+                (4.0, "D4", 6.5, 0.72, 0.06),
+                (6.0, "F4", 6.5, 0.76, 0.08),
+                (8.0, "A4", 7.5, 0.80, 0.10),
+                (10.0, "F4", 5.5, 0.68, 0.06),
+                (12.0, "D4", 5.0, 0.64, 0.02),
                 (14.0, "F3", 4.5, 0.60, -0.02),
             ),
         ),
-        # Bar 75 (Fmaj9): Intimate pure solo spotlight — singing top melody on nylon treble strings
+        # Bar 75 (Fmaj7): Pure solo spotlight echoing Bar 0 of the F Major Pentatonic hook (A4-C5-D5-C5)
         (
             75,
             (
-                (0.0, "F2", 10.0, 0.86, -0.08),
-                (2.0, "C3", 7.0, 0.70, -0.04),
-                (4.0, "A3", 7.0, 0.74, 0.03),
-                (6.0, "C4", 6.0, 0.72, 0.06),
-                (8.0, "G4", 8.0, 0.88, 0.10),
-                (10.0, "E4", 6.0, 0.74, 0.06),
-                (12.0, "A4", 6.5, 0.86, 0.12),
-                (14.0, "G4", 5.0, 0.76, 0.08),
+                (0.0, "F2", 11.0, 0.86, -0.08),
+                (0.15, "A4", 4.5, 0.86, 0.10),
+                (1.5, "C3", 7.0, 0.66, -0.04),
+                (3.0, "C5", 4.5, 0.88, 0.12),
+                (4.5, "A3", 6.5, 0.68, 0.02),
+                (6.0, "D5", 5.5, 0.90, 0.14),
+                (8.0, "C4", 6.0, 0.68, 0.04),
+                (10.0, "C5", 5.5, 0.84, 0.12),
+                (12.5, "A3", 5.0, 0.64, 0.02),
             ),
         ),
-        # Bar 76 (Dm9): Bittersweet nostalgic turn
+        # Bar 76 (Dm7): Echoing Bar 1 of the hook (A4-G4-F4 + gentle answer A4-C5)
         (
             76,
             (
-                (0.0, "D2", 10.0, 0.86, -0.08),
-                (2.0, "A2", 7.0, 0.70, -0.04),
-                (4.0, "F3", 7.0, 0.74, 0.02),
-                (6.0, "C4", 6.0, 0.74, 0.06),
-                (8.0, "E4", 8.0, 0.86, 0.10),
-                (10.0, "C4", 6.0, 0.72, 0.06),
-                (12.0, "F4", 6.5, 0.84, 0.10),
-                (14.0, "E4", 5.0, 0.74, 0.08),
+                (0.0, "D2", 11.0, 0.86, -0.08),
+                (0.15, "A4", 5.0, 0.86, 0.10),
+                (2.0, "A2", 7.0, 0.66, -0.04),
+                (4.0, "G4", 3.5, 0.80, 0.08),
+                (4.2, "F3", 6.5, 0.66, 0.00),
+                (6.0, "F4", 5.5, 0.86, 0.08),
+                (8.0, "C4", 6.0, 0.68, 0.04),
+                (10.0, "A4", 3.5, 0.82, 0.10),
+                (12.5, "C5", 4.5, 0.86, 0.12),
             ),
         ),
-        # Bar 77 (Bbmaj7): Warm sunset glow
+        # Bar 77 (Bbmaj7): Echoing Bar 2 of the hook (F4 -> uplifting 6th D5 -> C5 -> A4)
         (
             77,
             (
-                (0.0, "Bb2", 10.0, 0.88, -0.08),
-                (2.0, "F3", 7.0, 0.72, -0.04),
-                (4.0, "A3", 7.0, 0.76, 0.03),
-                (6.0, "D4", 6.5, 0.80, 0.08),
-                (8.0, "F4", 8.5, 0.90, 0.12),
-                (10.0, "D4", 6.0, 0.74, 0.06),
-                (12.0, "C4", 6.0, 0.76, 0.04),
-                (14.0, "A3", 5.5, 0.70, 0.02),
+                (0.0, "Bb2", 11.0, 0.88, -0.08),
+                (0.15, "F4", 3.8, 0.82, 0.08),
+                (1.5, "F3", 7.0, 0.68, -0.04),
+                (2.5, "D5", 5.8, 0.92, 0.14),
+                (4.8, "D4", 6.5, 0.70, 0.04),
+                (7.0, "C5", 4.5, 0.86, 0.12),
+                (8.5, "F3", 6.0, 0.66, -0.02),
+                (10.0, "A4", 5.8, 0.86, 0.10),
+                (13.0, "D4", 5.0, 0.66, 0.02),
             ),
         ),
-        # Bar 78 (C13sus4): Tender suspended pause before coming home
+        # Bar 78 (Csus4): Echoing Bar 3 of the hook (G4 -> A4 -> C5, tender suspension)
         (
             78,
             (
-                (0.0, "C2", 10.0, 0.84, -0.08),
-                (2.0, "G2", 7.0, 0.68, -0.04),
-                (4.0, "F3", 7.0, 0.74, 0.02),
-                (6.0, "Bb3", 7.0, 0.76, 0.06),
-                (8.0, "D4", 8.0, 0.84, 0.10),
-                (10.0, "A4", 7.0, 0.86, 0.12),
-                (12.0, "G4", 7.0, 0.78, 0.08),
-                (14.0, "E4", 6.0, 0.72, 0.04),
+                (0.0, "C2", 11.0, 0.84, -0.08),
+                (0.15, "G4", 5.0, 0.84, 0.08),
+                (2.0, "G2", 7.0, 0.66, -0.04),
+                (4.0, "A4", 3.8, 0.84, 0.10),
+                (4.2, "F3", 6.5, 0.68, 0.00),
+                (6.5, "C5", 6.0, 0.88, 0.12),
+                (9.0, "G3", 6.0, 0.66, 0.02),
+                (11.5, "A4", 4.0, 0.78, 0.10),
+                (14.0, "G4", 4.0, 0.74, 0.08),
             ),
         ),
-        # Bar 79 (Fmaj9 -> gentle ritardando feel into Bbmaj7)
+        # Bar 79 (Fmaj7): Gentle ritardando — progressively wider note spacing echoing the hook
         (
             79,
             (
-                (0.0, "F2", 10.0, 0.86, -0.08),
-                (2.2, "C3", 7.5, 0.70, -0.04),
-                (4.4, "A3", 7.5, 0.74, 0.03),
-                (6.6, "E4", 7.5, 0.78, 0.08),
-                (8.8, "G4", 9.0, 0.84, 0.10),
-                (11.4, "E4", 7.0, 0.70, 0.06),
-                (13.8, "C4", 6.5, 0.66, 0.02),
+                (0.0, "F2", 12.0, 0.86, -0.08),
+                (0.2, "A4", 5.5, 0.84, 0.10),
+                (2.6, "C3", 8.0, 0.66, -0.04),
+                (5.4, "C5", 6.0, 0.84, 0.12),
+                (8.4, "D5", 6.5, 0.86, 0.14),
+                (11.8, "C5", 6.5, 0.80, 0.10),
+                (14.6, "A3", 6.0, 0.68, 0.04),
             ),
         ),
-        # Bar 80 (Bbmaj7 -> final rolled Fmaj9 home cadence on beat 3!)
+        # Bar 80 (Bbmaj7): Deeper ritardando — warm unhurried plagal sigh stepping home
         (
             80,
             (
-                (0.0, "Bb2", 7.5, 0.80, -0.08),
-                (2.0, "F3", 6.5, 0.68, -0.02),
-                (4.0, "A3", 6.5, 0.72, 0.04),
-                (6.0, "D4", 6.5, 0.76, 0.08),
-                # Final warm rolled Fmaj9 chord ringing smoothly across Bar 80 beat 3 -> Bar 81 end
-                (8.0, "F2", 22.0, 0.88, -0.10),
-                (8.22, "C3", 21.5, 0.76, -0.06),
-                (8.44, "F3", 21.0, 0.74, -0.02),
-                (8.66, "A3", 20.5, 0.78, 0.03),
-                (8.88, "E4", 20.0, 0.80, 0.07),
-                (9.12, "G4", 19.8, 0.84, 0.12),
+                (0.0, "Bb2", 12.0, 0.84, -0.08),
+                (3.2, "F3", 9.0, 0.68, -0.02),
+                (6.8, "D4", 8.5, 0.76, 0.04),
+                (10.6, "A4", 7.5, 0.82, 0.10),
+                (13.8, "G4", 5.5, 0.74, 0.08),
+            ),
+        ),
+        # Bar 81 (F): Pure, warm, open F - C - A - F home chord (zero dissonant upper extensions!)
+        (
+            81,
+            (
+                (0.00, "F2", 15.8, 0.88, -0.10),
+                (0.35, "C3", 15.4, 0.76, -0.06),
+                (0.70, "F3", 15.0, 0.76, -0.02),
+                (1.05, "A3", 14.6, 0.80, 0.04),
+                (1.40, "C4", 14.2, 0.78, 0.08),
+                (1.80, "F4", 13.8, 0.86, 0.12),
             ),
         ),
     )
@@ -1280,6 +1416,10 @@ def render_nylon_guitar_track() -> np.ndarray:
 
 
 __all__ = [
+    "BRASS_RESPONSE_HOOK",
+    "BRIDGE_PENTATONIC_CLIMB",
+    "CORE_PENTATONIC_HOOK",
+    "F_MAJOR_PENTATONIC_CLASSES",
     "render_bass_tracks",
     "render_brass_strings_track",
     "render_drums_track",
