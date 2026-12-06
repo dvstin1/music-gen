@@ -150,6 +150,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "brass_strings": (116, 198, 255),
     "srv_lead_guitar": (255, 86, 94),
     "nylon_guitar": (124, 236, 168),
+    # Cold Dominion (138 BPM D Phrygian/Locrian Dark Phonk)
+    "drums_surgical": (228, 66, 78),
+    "perc_industrial": (196, 178, 120),
+    "sub_chop": (112, 82, 238),
+    "synth_chop_bass": (176, 68, 224),
+    "thin_obsidian_lead": (98, 214, 232),
+    "gated_resin_pad": (86, 148, 216),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

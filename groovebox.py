@@ -14,18 +14,21 @@ from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
     acoustic_drum_kit_mix,
     amp_cab_sim,
+    bitcrush,
     dj_varispeed_render,
     drive_ramp,
     effect_beat_repeat,
     effect_reverse_swell,
     effect_speaker_flavor,
     effect_tape_stop,
+    formant_filter_morph,
     highpass_filter,
     highpass_sweep,
     lowpass_filter,
     lowpass_sweep,
     make_stereo_buffer,
     mix_into,
+    morphing_synth_voice,
     multiband_split,
     parallel_drum_glue,
     resonant_lowpass,
@@ -39,6 +42,7 @@ from synth import (
     synth_metal_guitar,
     synth_pancadao_snare,
     to_stereo,
+    trance_gate_chopper,
     transient_shaper,
 )
 
@@ -3155,15 +3159,579 @@ class PercussionBreakBuilder:  # pylint: disable=too-many-instance-attributes
         )
 
 
+# ---------------------------------------------------------------------------
+# 20. Synchronized Multi-Parameter Macro Automation (`EnvelopeMorphMacro`)
+# ---------------------------------------------------------------------------
+
+
+class EnvelopeMorphMacro:  # pylint: disable=too-many-instance-attributes
+    """Synchronized 4-to-16 bar multi-parameter automation macro for dark evolving patterns.
+
+    Generates phase-aligned per-sample automation curves for filter cutoff (Hz), saturation
+    drive, bitcrush grit, and stereo width so repeating synth-bass and pad patterns evolve
+    menacingly across multi-bar phrases.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        cutoff_range: tuple[float, float] = (320.0, 920.0),
+        drive_range: tuple[float, float] = (1.45, 3.25),
+        grit_range: tuple[float, float] = (0.04, 0.42),
+        width_range: tuple[float, float] = (0.85, 1.42),
+        seed: int = 6301,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.cutoff_range = (max(60.0, float(cutoff_range[0])), max(60.0, float(cutoff_range[1])))
+        self.drive_range = (max(0.5, float(drive_range[0])), max(0.5, float(drive_range[1])))
+        self.grit_range = (
+            float(np.clip(grit_range[0], 0.0, 1.0)),
+            float(np.clip(grit_range[1], 0.0, 1.0)),
+        )
+        self.width_range = (
+            float(np.clip(width_range[0], 0.0, 2.0)),
+            float(np.clip(width_range[1], 0.0, 2.0)),
+        )
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def generate(
+        self,
+        bars: int = 8,
+        *,
+        shape: str = "tension",
+        cycles: float = 1.0,
+        phase_offset: float = 0.0,
+    ) -> dict[str, np.ndarray]:
+        """Generate synchronized multi-parameter automation curves across ``bars``."""
+        n = max(1, int(bars)) * self.samples_per_bar
+        u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+        mode = str(shape).strip().lower()
+        cyc = max(0.25, float(cycles))
+
+        if mode == "ramp":
+            w = 0.5 * (1.0 - np.cos(np.pi * u))
+        elif mode == "tension":
+            # Sinister slow-burn acceleration culminating at phrase end
+            w = np.power(u, 1.65)
+        elif mode == "arch":
+            w = np.sin(np.pi * np.mod(u * cyc + float(phase_offset), 1.0)) ** 1.2
+        elif mode == "pulse":
+            macro = 0.5 * (1.0 - np.cos(np.pi * u))
+            bar_ripple = 0.5 * (1.0 - np.cos(2.0 * np.pi * u * max(1.0, float(bars) * 0.5)))
+            w = np.clip(0.74 * macro + 0.26 * bar_ripple, 0.0, 1.0)
+        elif mode == "decay":
+            w = 1.0 - 0.5 * (1.0 - np.cos(np.pi * u))
+        else:
+            raise ValueError(
+                f"Unknown macro shape {shape!r}; expected 'tension', 'ramp', 'arch', 'pulse', or 'decay'"
+            )
+
+        c0, c1 = self.cutoff_range
+        d0, d1 = self.drive_range
+        g0, g1 = self.grit_range
+        w0, w1 = self.width_range
+
+        cutoff_hz = (c0 * np.power(c1 / c0, w)).astype(np.float32)
+        drive = (d0 + (d1 - d0) * w).astype(np.float32)
+        grit = (g0 + (g1 - g0) * np.power(w, 1.25)).astype(np.float32)
+        width = (w0 + (w1 - w0) * w).astype(np.float32)
+
+        return {
+            "progress": w.astype(np.float32),
+            "cutoff_hz": cutoff_hz,
+            "drive": drive,
+            "bitcrush_grit": grit,
+            "stereo_width": width,
+        }
+
+    def apply(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        audio: np.ndarray,
+        curves: dict[str, np.ndarray],
+        *,
+        sub_mono_hz: float = 120.0,
+        crush_bits: int = 6,
+        crush_decimate: int = 3,
+        sample_rate: Optional[int] = None,
+    ) -> np.ndarray:
+        """Apply synchronized cutoff, drive, bitcrush grit & stereo-width curves to stereo audio."""
+        sr = int(sample_rate) if sample_rate is not None else self.sample_rate
+        stereo = to_stereo(np.asarray(audio, dtype=np.float32))
+        n = stereo.shape[0]
+        if n == 0:
+            return make_stereo_buffer(0)
+
+        def _align(arr: Optional[np.ndarray], default_val: float) -> np.ndarray:
+            if arr is None or arr.size == 0:
+                return np.full(n, default_val, dtype=np.float32)
+            flat = np.asarray(arr, dtype=np.float32).ravel()
+            if flat.shape[0] == n:
+                return flat
+            x_dst = np.linspace(0.0, float(flat.shape[0] - 1), n, dtype=np.float64)
+            return np.interp(x_dst, np.arange(flat.shape[0], dtype=np.float64), flat).astype(np.float32)
+
+        cutoff_c = _align(curves.get("cutoff_hz"), self.cutoff_range[1])
+        drive_c = _align(curves.get("drive"), self.drive_range[0])
+        grit_c = np.clip(_align(curves.get("bitcrush_grit"), 0.0), 0.0, 1.0)
+        width_c = np.clip(_align(curves.get("stereo_width"), 1.0), 0.0, 2.0)
+
+        # 1) Time-varying lowpass filter following cutoff_c in smooth 4-bar or 1-bar segments
+        c_min = float(np.min(cutoff_c))
+        c_max = float(np.max(cutoff_c))
+        work = stereo.copy()
+        if c_min < sr * 0.42:
+            seg_step = max(2048, self.samples_per_bar // 4)
+            for s0 in range(0, n, seg_step):
+                s1 = min(n, s0 + seg_step)
+                f_start = float(cutoff_c[s0])
+                f_end = float(cutoff_c[s1 - 1])
+                if abs(f_end - f_start) < 2.0:
+                    work[s0:s1] = lowpass_filter(work[s0:s1], f_start, order=2, sample_rate=sr)
+                else:
+                    work[s0:s1] = lowpass_sweep(work[s0:s1], f_start, f_end, order=2, sample_rate=sr)
+
+        # 2) Continuous drive ramp saturation
+        if float(np.max(drive_c)) > 1.02:
+            work = drive_ramp(work, drive_c, sample_rate=sr)
+
+        # 3) Blended bitcrush grit automation
+        if float(np.max(grit_c)) > 1e-4:
+            crushed = bitcrush(
+                work, bits=max(3, int(crush_bits)), decimate=max(1, int(crush_decimate))
+            )
+            crushed = lowpass_filter(
+                crushed, cutoff_hz=min(6200.0, max(1800.0, c_max * 2.4)), order=2, sample_rate=sr
+            )
+            gm = grit_c[:, np.newaxis]
+            work = (work * (np.float32(1.0) - gm * np.float32(0.45)) + crushed * gm).astype(np.float32)
+
+        # 4) Phase-safe Mid/Side stereo width automation keeping < sub_mono_hz strictly mono
+        if float(np.max(np.abs(width_c - 1.0))) > 1e-3:
+            low, mid, high = multiband_split(
+                work, low_hz=max(40.0, float(sub_mono_hz)), high_hz=2600.0, order=2, sample_rate=sr
+            )
+            low_mono = (0.5 * (low[:, 0] + low[:, 1])).astype(np.float32)
+            low_st = np.column_stack((low_mono, low_mono))
+            upper = (mid + high).astype(np.float32)
+            u_mid = 0.5 * (upper[:, 0] + upper[:, 1])
+            u_side = 0.5 * (upper[:, 0] - upper[:, 1]) * width_c
+            upper_st = np.column_stack((u_mid + u_side, u_mid - u_side)).astype(np.float32)
+            work = (low_st + upper_st).astype(np.float32)
+
+        return work.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 21. Surgical Choppy Dark Phonk Bass Sequencer (`ChopBassNote`, `ChopBassSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChopBassNote:
+    """Single surgical dark-phonk chop bass event with explicit silence gap & end-of-note morph."""
+
+    step: float
+    note: Any
+    duration_steps: float = 1.5
+    velocity: float = 1.0
+    gate_gap_ms: Optional[float] = None
+    cutoff_start_hz: Optional[float] = None
+    cutoff_end_hz: Optional[float] = None
+    drive_start: Optional[float] = None
+    drive_end: Optional[float] = None
+    pitch_snarl_st: float = 0.0
+
+
+def _coerce_chop_note(item: Any) -> ChopBassNote:
+    """Coerce a ChopBassNote or compact tuple into a ChopBassNote instance."""
+    if isinstance(item, ChopBassNote):
+        return item
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        step = float(item[0])
+        note = item[1]
+        dur = float(item[2]) if len(item) > 2 else 1.5
+        vel = float(item[3]) if len(item) > 3 else 1.0
+        gap_ms = float(item[4]) if len(item) > 4 and item[4] is not None else None
+        snarl_st = float(item[5]) if len(item) > 5 and item[5] is not None else 0.0
+        return ChopBassNote(
+            step=step,
+            note=note,
+            duration_steps=dur,
+            velocity=vel,
+            gate_gap_ms=gap_ms,
+            pitch_snarl_st=snarl_st,
+        )
+    raise TypeError(f"Unsupported ChopBassNote item: {item!r}")
+
+
+class ChopBassSequencer:  # pylint: disable=too-many-instance-attributes
+    """Surgical, choppy dark phonk synth bass engine with razor silence gaps & per-step morphs.
+
+    Renders strictly mono ``< 115 Hz`` sub punches (``render_sub``) and heavily synthetic
+    saturated ``120-750 Hz`` synth-bass stabs (``render_mid_growl``) with explicit inter-note
+    ``gate_gap_ms`` (15-45 ms) dead-stop silence windows and per-step end-of-note cutoff,
+    saturation drive, and downward pitch-snarl morphs.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        default_gate_gap_ms: float = 28.0,
+        punch_hz: float = 96.0,
+        punch_ms: float = 16.0,
+        sub_cutoff_hz: float = 115.0,
+        mid_hp_hz: float = 120.0,
+        mid_lp_hz: float = 750.0,
+        base_drive: float = 2.8,
+        detune_cents: float = 8.5,
+        seed: int = 6201,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.steps_per_bar = max(1, int(steps_per_bar))
+        self.default_gate_gap_ms = float(np.clip(default_gate_gap_ms, 15.0, 45.0))
+        self.punch_hz = max(0.0, float(punch_hz))
+        self.punch_ms = max(0.0, float(punch_ms))
+        self.sub_cutoff_hz = float(sub_cutoff_hz)
+        self.mid_hp_hz = max(60.0, float(mid_hp_hz))
+        self.mid_lp_hz = max(self.mid_hp_hz + 80.0, float(mid_lp_hz))
+        self.base_drive = max(0.6, float(base_drive))
+        self.detune_cents = max(0.0, float(detune_cents))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _plan_spans(
+        self,
+        notes: Sequence[Any],
+        total_samples: int,
+    ) -> list[tuple[int, int, ChopBassNote, float]]:
+        """Plan exact non-overlapping active note spans enforcing inter-note gate_gap_ms."""
+        if total_samples <= 0 or not notes:
+            return []
+        parsed = sorted((_coerce_chop_note(item) for item in notes), key=lambda n: n.step)
+        raw_spans: list[tuple[int, int, ChopBassNote, float]] = []
+        for note_obj in parsed:
+            s0 = max(
+                0,
+                int(round((note_obj.step / float(self.steps_per_bar)) * float(self.samples_per_bar))),
+            )
+            dur_n = max(
+                16,
+                int(
+                    round(
+                        (max(0.125, note_obj.duration_steps) / float(self.steps_per_bar))
+                        * float(self.samples_per_bar)
+                    )
+                ),
+            )
+            s1 = min(total_samples, s0 + dur_n)
+            if s0 < total_samples and s1 > s0:
+                raw_spans.append((s0, s1, note_obj, _resolve_pitch_hz(note_obj.note)))
+
+        min_active = max(16, int(round(0.020 * float(self.sample_rate))))
+        planned: list[tuple[int, int, ChopBassNote, float]] = []
+        for idx, (s0, s1_raw, note_obj, f_hz) in enumerate(raw_spans):
+            next_s0 = raw_spans[idx + 1][0] if idx + 1 < len(raw_spans) else total_samples
+            slot_end = min(s1_raw, next_s0) if next_s0 > s0 else s1_raw
+            gap_ms = (
+                self.default_gate_gap_ms
+                if note_obj.gate_gap_ms is None
+                else float(np.clip(note_obj.gate_gap_ms, 0.0, 120.0))
+            )
+            gap_n = int(round(gap_ms * 0.001 * float(self.sample_rate)))
+            # Carve explicit dead-stop silence gap at the end of every note slot
+            if slot_end - s0 > min_active + gap_n:
+                s_active_end = slot_end - gap_n
+            else:
+                s_active_end = max(s0 + min(min_active, slot_end - s0), slot_end - gap_n // 2)
+            s_active_end = max(s0 + 8, min(slot_end, s_active_end))
+            planned.append((s0, s_active_end, note_obj, f_hz))
+        return planned
+
+    def _apply_cutouts(
+        self,
+        buf: np.ndarray,
+        cutouts_samples: Optional[Sequence[tuple[int, int]]],
+    ) -> None:
+        """Apply click-free dead-stop structural cutouts in-place."""
+        if not cutouts_samples:
+            return
+        n = buf.shape[0]
+        fade_n = max(4, int(round(0.003 * float(self.sample_rate))))
+        for c0_raw, c1_raw in cutouts_samples:
+            c0 = max(0, min(n, int(c0_raw)))
+            c1 = max(c0, min(n, int(c1_raw)))
+            if c1 <= c0:
+                continue
+            pre_f = min(c0, fade_n)
+            if pre_f >= 2:
+                ramp_dn = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, pre_f, dtype=np.float32)))
+                if buf.ndim == 2:
+                    buf[c0 - pre_f : c0] *= ramp_dn[:, np.newaxis]
+                else:
+                    buf[c0 - pre_f : c0] *= ramp_dn
+            buf[c0:c1] = 0.0
+            post_f = min(n - c1, fade_n)
+            if post_f >= 2:
+                ramp_up = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, post_f, dtype=np.float32)))
+                if buf.ndim == 2:
+                    buf[c1 : c1 + post_f] *= ramp_up[:, np.newaxis]
+                else:
+                    buf[c1 : c1 + post_f] *= ramp_up
+
+    def _note_gate_envelope(self, seg_len: int, velocity: float) -> np.ndarray:
+        """Build a tight punchy gate envelope with 2.5 ms Hann edges so notes stop dead."""
+        vel = float(np.clip(velocity, 0.08, 1.30))
+        env = np.full(seg_len, vel, dtype=np.float32)
+        atk_n = min(seg_len // 3, max(4, int(round(0.0028 * float(self.sample_rate)))))
+        rel_n = min(seg_len // 3, max(4, int(round(0.0032 * float(self.sample_rate)))))
+        if atk_n >= 2:
+            env[:atk_n] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, atk_n, dtype=np.float32)))
+        if rel_n >= 2:
+            env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+        return env
+
+    def _build_note_freq_curve(
+        self,
+        f_hz: float,
+        seg_len: int,
+        pitch_snarl_st: float,
+    ) -> np.ndarray:
+        """Build instantaneous frequency curve with beater punch & optional end-of-note pitch snarl."""
+        t = np.arange(seg_len, dtype=np.float64) / float(self.sample_rate)
+        f_curve = np.full(seg_len, float(f_hz), dtype=np.float64)
+
+        if self.punch_hz > f_hz and self.punch_ms > 0.5:
+            p_s = self.punch_ms * 0.001
+            f_curve += (self.punch_hz - f_hz) * np.exp(-t / max(0.002, p_s * 0.28))
+
+        if abs(pitch_snarl_st) > 1e-3 and seg_len >= 16:
+            # Snarl engages cleanly across the final 38% of each note for aggressive chop tail
+            u = np.linspace(0.0, 1.0, seg_len, dtype=np.float64)
+            tail_u = np.clip((u - 0.62) / 0.38, 0.0, 1.0)
+            snarl_shape = tail_u * tail_u * (3.0 - 2.0 * tail_u)
+            f_curve *= np.power(2.0, (float(pitch_snarl_st) * snarl_shape) / 12.0)
+
+        return f_curve
+
+    def render_sub(  # pylint: disable=too-many-locals
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        mono_stereo: bool = True,
+        cutouts_samples: Optional[Sequence[tuple[int, int]]] = None,
+    ) -> np.ndarray:
+        """Render strictly mono (< ``sub_cutoff_hz``) surgical sub-bass punches with dead gaps."""
+        total_samples = max(0, int(bars)) * self.samples_per_bar
+        if total_samples == 0:
+            return make_stereo_buffer(0) if mono_stereo else np.zeros(0, dtype=np.float32)
+
+        spans = self._plan_spans(notes, total_samples)
+        sub_mono = np.zeros(total_samples, dtype=np.float32)
+        if not spans:
+            return make_stereo_buffer(total_samples) if mono_stereo else sub_mono
+
+        for s0, s1, note_obj, f_hz in spans:
+            seg_len = s1 - s0
+            f_curve = self._build_note_freq_curve(f_hz, seg_len, note_obj.pitch_snarl_st)
+            phase = np.cumsum(f_curve) / float(self.sample_rate)
+            sine = np.sin(2.0 * np.pi * phase)
+            tri = 4.0 * np.abs((phase % 1.0) - 0.5) - 1.0
+            raw = (0.86 * sine + 0.14 * tri).astype(np.float32)
+            # Filter inside the note span, then apply razor gate envelope so inter-note gap is 0.0
+            sub_filt = lowpass_filter(
+                raw, cutoff_hz=self.sub_cutoff_hz, order=4, sample_rate=self.sample_rate
+            )
+            env = self._note_gate_envelope(seg_len, note_obj.velocity)
+            note_sig = soft_clip(sub_filt * env, drive=1.22) * np.float32(0.95)
+            # Re-zero final sample edges cleanly after soft_clip
+            sub_mono[s0:s1] = note_sig * (env > 0.0).astype(np.float32)
+
+        self._apply_cutouts(sub_mono, cutouts_samples)
+        if not mono_stereo:
+            return sub_mono.astype(np.float32)
+        return np.column_stack((sub_mono, sub_mono)).astype(np.float32)
+
+    def render_mid_growl(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        hp_hz: Optional[float] = None,
+        lp_hz: Optional[float] = None,
+        base_drive: Optional[float] = None,
+        detune_cents: Optional[float] = None,
+        macro_curves: Optional[dict[str, np.ndarray]] = None,
+        cutouts_samples: Optional[Sequence[tuple[int, int]]] = None,
+    ) -> np.ndarray:
+        """Render heavily synthetic, choppy 120-750 Hz dark phonk synth bass with step morphs."""
+        total_samples = max(0, int(bars)) * self.samples_per_bar
+        buf = make_stereo_buffer(total_samples)
+        if total_samples == 0:
+            return buf
+
+        spans = self._plan_spans(notes, total_samples)
+        if not spans:
+            return buf
+
+        hp = float(hp_hz) if hp_hz is not None else self.mid_hp_hz
+        lp = float(lp_hz) if lp_hz is not None else self.mid_lp_hz
+        drv_default = float(base_drive) if base_drive is not None else self.base_drive
+        det_cents = float(detune_cents) if detune_cents is not None else self.detune_cents
+        det_ratio = 2.0 ** (det_cents / 1200.0)
+        rng = np.random.default_rng(self.seed)
+
+        # Track exact active mask so macro automation never bleeds reverb/filter ring into gaps
+        gap_mask = np.zeros(total_samples, dtype=np.float32)
+
+        for idx, (s0, s1, note_obj, f_hz) in enumerate(spans):
+            seg_len = s1 - s0
+            f_curve = self._build_note_freq_curve(f_hz, seg_len, note_obj.pitch_snarl_st)
+            u = np.linspace(0.0, 1.0, seg_len, dtype=np.float64)
+
+            p_off = float(rng.uniform(0.0, 0.25)) if idx > 0 else 0.0
+            p_l = p_off + np.cumsum((f_curve * (1.0 / det_ratio)) / float(self.sample_rate))
+            p_r = p_off + np.cumsum((f_curve * det_ratio) / float(self.sample_rate))
+            p_oct = np.cumsum((f_curve * 2.0) / float(self.sample_rate))
+
+            # Synthetic dark phonk waveform: biting saw + morphing narrow PWM + FM fold grit
+            pw_curve = 0.24 + 0.16 * u
+            saw_l = 2.0 * (p_l % 1.0) - 1.0
+            saw_r = 2.0 * (p_r % 1.0) - 1.0
+            pwm_l = np.where((p_l % 1.0) < pw_curve, 1.0, -1.0)
+            pwm_r = np.where((p_r % 1.0) < pw_curve, 1.0, -1.0)
+            oct_rasp = np.sin(2.0 * np.pi * p_oct + 1.4 * np.sin(4.0 * np.pi * p_oct)) * 0.34
+
+            raw_st = np.column_stack(
+                (
+                    (0.48 * saw_l + 0.34 * pwm_l + oct_rasp).astype(np.float32),
+                    (0.48 * saw_r + 0.34 * pwm_r + oct_rasp).astype(np.float32),
+                )
+            )
+
+            # Per-step cutoff morph (start_hz -> end_hz, modulated by optional macro_curves)
+            macro_c_scale = 1.0
+            macro_d_scale = 1.0
+            if macro_curves is not None:
+                c_arr = macro_curves.get("cutoff_hz")
+                if c_arr is not None and c_arr.size > 0:
+                    c_idx = min(c_arr.size - 1, s0)
+                    macro_c_scale = float(c_arr[c_idx]) / max(100.0, lp)
+                d_arr = macro_curves.get("drive")
+                if d_arr is not None and d_arr.size > 0:
+                    d_idx = min(d_arr.size - 1, s0)
+                    macro_d_scale = float(d_arr[d_idx]) / max(0.5, drv_default)
+
+            c0 = float(
+                note_obj.cutoff_start_hz
+                if note_obj.cutoff_start_hz is not None
+                else lp * 0.72 * np.clip(macro_c_scale, 0.55, 1.35)
+            )
+            c1 = float(
+                note_obj.cutoff_end_hz
+                if note_obj.cutoff_end_hz is not None
+                else lp * 1.05 * np.clip(macro_c_scale, 0.55, 1.35)
+            )
+            c0 = float(np.clip(c0, hp + 60.0, min(1600.0, lp * 1.45)))
+            c1 = float(np.clip(c1, hp + 60.0, min(1800.0, lp * 1.65)))
+
+            band = highpass_filter(raw_st, cutoff_hz=hp, order=3, sample_rate=self.sample_rate)
+            band = lowpass_sweep(band, start_hz=c0, end_hz=c1, order=2, sample_rate=self.sample_rate)
+            band = resonant_lowpass(
+                band, cutoff_hz=min(lp * 1.15, max(c0, c1)), resonance=0.38, sample_rate=self.sample_rate
+            )
+
+            # Per-step end-of-note saturation drive morph
+            d0 = float(
+                note_obj.drive_start
+                if note_obj.drive_start is not None
+                else drv_default * np.clip(macro_d_scale, 0.65, 1.45)
+            )
+            d1 = float(
+                note_obj.drive_end
+                if note_obj.drive_end is not None
+                else (d0 * 1.32 if abs(note_obj.pitch_snarl_st) > 1e-3 else d0 * 1.12)
+            )
+            d_curve = np.linspace(max(0.6, d0), max(0.6, d1), seg_len, dtype=np.float32)
+            driven = drive_ramp(band, d_curve, sample_rate=self.sample_rate)
+            # Re-assert strict HPF after saturation so sub_chop (<115 Hz) stays clean
+            clean_mid = highpass_filter(driven, cutoff_hz=hp, order=2, sample_rate=self.sample_rate)
+
+            env = self._note_gate_envelope(seg_len, note_obj.velocity)
+            buf[s0:s1] = (clean_mid * env[:, np.newaxis] * np.float32(0.86)).astype(np.float32)
+            gap_mask[s0:s1] = np.where(env > 0.0, 1.0, 0.0).astype(np.float32)
+
+        # Optional EnvelopeMorphMacro grit & stereo-width evolution while preserving dead gaps
+        if macro_curves is not None:
+            grit_c = macro_curves.get("bitcrush_grit")
+            if grit_c is not None and grit_c.size > 0 and float(np.max(grit_c)) > 1e-4:
+                x_dst = np.linspace(0.0, float(grit_c.size - 1), total_samples, dtype=np.float64)
+                grit_aligned = np.interp(
+                    x_dst, np.arange(grit_c.size, dtype=np.float64), grit_c.ravel()
+                ).astype(np.float32)
+                crushed = bitcrush(buf, bits=6, decimate=3)
+                crushed = highpass_filter(
+                    lowpass_filter(crushed, cutoff_hz=min(1400.0, lp * 1.8), order=2, sample_rate=self.sample_rate),
+                    cutoff_hz=hp,
+                    order=2,
+                    sample_rate=self.sample_rate,
+                )
+                gm = np.clip(grit_aligned, 0.0, 0.65)[:, np.newaxis]
+                buf = (buf * (np.float32(1.0) - gm * np.float32(0.35)) + crushed * gm).astype(
+                    np.float32
+                )
+            width_c = macro_curves.get("stereo_width")
+            if width_c is not None and width_c.size > 0:
+                x_dst = np.linspace(0.0, float(width_c.size - 1), total_samples, dtype=np.float64)
+                w_aligned = np.clip(
+                    np.interp(x_dst, np.arange(width_c.size, dtype=np.float64), width_c.ravel()),
+                    0.3,
+                    1.8,
+                ).astype(np.float32)
+                mid_sig = 0.5 * (buf[:, 0] + buf[:, 1])
+                side_sig = 0.5 * (buf[:, 0] - buf[:, 1]) * w_aligned
+                buf = np.column_stack((mid_sig + side_sig, mid_sig - side_sig)).astype(np.float32)
+
+        # Re-enforce exact 0.0 dead-stop silence in inter-note gaps
+        buf *= gap_mask[:, np.newaxis]
+        self._apply_cutouts(buf, cutouts_samples)
+        return buf.astype(np.float32)
+
+    def render(
+        self,
+        notes: Sequence[Any],
+        bars: int = 1,
+        *,
+        mode: str = "sub",
+        macro_curves: Optional[dict[str, np.ndarray]] = None,
+        cutouts_samples: Optional[Sequence[tuple[int, int]]] = None,
+    ) -> np.ndarray:
+        """Render ``'sub'`` or ``'mid'`` choppy dark phonk bass buffer."""
+        if mode == "mid":
+            return self.render_mid_growl(
+                notes, bars=bars, macro_curves=macro_curves, cutouts_samples=cutouts_samples
+            )
+        return self.render_sub(notes, bars=bars, cutouts_samples=cutouts_samples)
+
+
 __all__ = [
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
     "CARIOCA_VELOCITY_ACCENTS",
     "CallResponseSequencer",
+    "ChopBassNote",
+    "ChopBassSequencer",
     "ChordSpan",
     "DEFAULT_VELOCITY_ACCENTS",
     "DoubleKickEngine",
     "DoubleKickHit",
+    "EnvelopeMorphMacro",
     "GlideBassNote",
     "GlideBassSequencer",
     "HarmonyTrack",
@@ -3188,8 +3756,10 @@ __all__ = [
     "effect_tape_stop",
     "euclidean_pattern",
     "eval_step_condition",
+    "formant_filter_morph",
     "humanize_grid",
     "morph_states",
+    "morphing_synth_voice",
     "multiband_split",
     "parallel_drum_glue",
     "render_choke_group",
@@ -3201,5 +3771,6 @@ __all__ = [
     "synth_baile_vocal_chop",
     "synth_cuica_perc",
     "synth_metal_guitar",
+    "trance_gate_chopper",
     "transient_shaper",
 ]

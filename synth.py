@@ -5013,3 +5013,444 @@ def synth_nylon_guitar(  # pylint: disable=too-many-arguments,too-many-locals
         shaped = shaped * np.float32((0.88 * vel) / peak)
     return soft_clip(shaped, drive=1.08).astype(np.float32)
 
+
+# =============================================================================
+# Batch 6: Rapid-Fire Gating & Continuous Sound-Morphing DSP
+# =============================================================================
+
+_GATE_DIVISIONS_PER_BAR: dict[str, int] = {
+    "1/4": 4,
+    "1/8": 8,
+    "1/8T": 12,
+    "1/16": 16,
+    "1/16T": 24,
+    "1/32": 32,
+}
+
+# Parallel F1/F2/F3 resonant cavity formant presets (Hz) for formant_filter_morph
+_FORMANT_MORPH_PRESETS: dict[str, tuple[float, float, float]] = {
+    "ah": (730.0, 1090.0, 2440.0),
+    "eh": (530.0, 1840.0, 2480.0),
+    "ee": (290.0, 2290.0, 3010.0),
+    "oh": (570.0, 840.0, 2410.0),
+    "oo": (310.0, 870.0, 2240.0),
+    "uh": (480.0, 1180.0, 2380.0),
+    "hollow": (340.0, 1120.0, 2680.0),
+    "dark": (260.0, 740.0, 1980.0),
+    "metal": (460.0, 1620.0, 3180.0),
+    "throat": (620.0, 1280.0, 2520.0),
+    "glass": (380.0, 2140.0, 3420.0),
+}
+
+
+def _parse_trance_gate_mask(step_mask: Optional[str | Sequence[int | float]]) -> list[float]:
+    """Parse a trance-gate step mask string ('x.xx.x..') or numeric sequence into [0, 1]."""
+    if step_mask is None:
+        return [1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+    if isinstance(step_mask, str):
+        parsed: list[float] = []
+        for ch in step_mask.strip():
+            if ch in (" ", "|", "_"):
+                continue
+            if ch in ("x", "X", "1"):
+                parsed.append(1.0)
+            elif ch in ("o", "O"):
+                parsed.append(0.65)
+            else:
+                parsed.append(0.0)
+        return parsed or [1.0]
+    vals = [float(np.clip(v, 0.0, 1.0)) for v in step_mask]
+    return vals or [1.0]
+
+
+def trance_gate_chopper(  # pylint: disable=too-many-arguments,too-many-locals
+    audio: np.ndarray,
+    samples_per_bar: int,
+    *,
+    division: str | int = "1/16",
+    step_mask: Optional[str | Sequence[int | float]] = None,
+    duty_cycle: float = 0.55,
+    fade_ms: float = 2.5,
+    pan_spread: float = 0.0,
+    depth: float = 1.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply sample-accurate, click-free rapid-fire rhythmic gating to pads, chords, or bass tails.
+
+    Parameters
+    ----------
+    audio:
+        Mono ``(N,)`` or stereo ``(N, 2)`` input audio array.
+    samples_per_bar:
+        Exact integer sample length of one 4/4 bar.
+    division:
+        Rhythmic grid division (``"1/16"``, ``"1/32"``, ``"1/16T"``, ``"1/8"``, ``"1/8T"``,
+        ``"1/4"``) or positive integer steps per bar.
+    step_mask:
+        Repeating gate mask as string (e.g. ``"x.xx.x.x"``) or sequence of weights in ``[0, 1]``.
+    duty_cycle:
+        Fraction of each step window kept open (clamped to ``[0.20, 0.85]``).
+    fade_ms:
+        Click-free Hann crossfade edge width in milliseconds (default ``2.5 ms``).
+    pan_spread:
+        Optional alternating stereo pan spread in ``[-1.0, 1.0]`` across active bursts.
+    depth:
+        Gate modulation depth in ``[0.0, 1.0]`` (``1.0`` chops completely to silence between hits).
+    """
+    stereo = to_stereo(np.asarray(audio, dtype=np.float32))
+    n = stereo.shape[0]
+    if n == 0:
+        return make_stereo_buffer(0)
+
+    spb = max(1, int(samples_per_bar))
+    if isinstance(division, int):
+        steps_per_bar = max(1, division)
+    else:
+        key = str(division).strip().upper()
+        if key not in _GATE_DIVISIONS_PER_BAR:
+            valid = ", ".join(sorted(_GATE_DIVISIONS_PER_BAR))
+            raise ValueError(f"Unknown gate division {division!r}; expected one of: {valid}")
+        steps_per_bar = _GATE_DIVISIONS_PER_BAR[key]
+
+    mask = _parse_trance_gate_mask(step_mask)
+    duty = float(np.clip(duty_cycle, 0.20, 0.85))
+    dep = float(np.clip(depth, 0.0, 1.0))
+    spread = float(np.clip(pan_spread, -1.0, 1.0))
+    fade_n_target = max(2, int(round(max(0.5, float(fade_ms)) * 0.001 * float(sample_rate))))
+
+    gate_l = np.full(n, 1.0 - dep, dtype=np.float32)
+    gate_r = np.full(n, 1.0 - dep, dtype=np.float32)
+
+    n_bars = (n + spb - 1) // spb
+    total_steps = n_bars * steps_per_bar
+    active_idx = 0
+
+    for st in range(total_steps):
+        s0 = (st * spb) // steps_per_bar
+        if s0 >= n:
+            break
+        s1_grid = ((st + 1) * spb) // steps_per_bar
+        step_len = max(4, s1_grid - s0)
+        weight = mask[st % len(mask)]
+        if weight <= 1e-4:
+            continue
+
+        open_len = min(n - s0, max(4, int(round(step_len * duty))))
+        if open_len < 4:
+            continue
+
+        win = np.full(open_len, weight, dtype=np.float32)
+        fn = min(fade_n_target, open_len // 2)
+        if fn >= 2:
+            hann_up = (0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fn, dtype=np.float32))))
+            win[:fn] *= hann_up
+            win[-fn:] *= hann_up[::-1]
+
+        if abs(spread) > 1e-4:
+            step_pan = spread if (active_idx % 2 == 1) else -spread
+            ang = (step_pan + 1.0) * (math.pi / 4.0)
+            g_l = float(math.cos(ang) * math.sqrt(2.0))
+            g_r = float(math.sin(ang) * math.sqrt(2.0))
+        else:
+            g_l = 1.0
+            g_r = 1.0
+        active_idx += 1
+
+        env_l = (1.0 - dep) + dep * win * np.float32(g_l)
+        env_r = (1.0 - dep) + dep * win * np.float32(g_r)
+        gate_l[s0 : s0 + open_len] = np.maximum(gate_l[s0 : s0 + open_len], env_l)
+        gate_r[s0 : s0 + open_len] = np.maximum(gate_r[s0 : s0 + open_len], env_r)
+
+    out = make_stereo_buffer(n)
+    out[:, 0] = stereo[:, 0] * gate_l
+    out[:, 1] = stereo[:, 1] * gate_r
+    return out.astype(np.float32)
+
+
+def _resolve_formant_triple(state: str | Sequence[float]) -> tuple[float, float, float]:
+    """Resolve a named formant vowel/cavity preset or 3-tuple of Hz frequencies."""
+    if isinstance(state, str):
+        key = state.strip().lower()
+        if key not in _FORMANT_MORPH_PRESETS:
+            valid = ", ".join(sorted(_FORMANT_MORPH_PRESETS))
+            raise ValueError(f"Unknown formant state {state!r}; expected one of: {valid}")
+        return _FORMANT_MORPH_PRESETS[key]
+    vals = tuple(float(v) for v in state)
+    if len(vals) != 3:
+        raise ValueError(
+            f"Formant state sequence must contain 3 Hz values (F1, F2, F3), got {vals!r}"
+        )
+    return (
+        max(120.0, vals[0]),
+        max(300.0, vals[1]),
+        max(800.0, vals[2]),
+    )
+
+
+def _biquad_bandpass_coeffs(
+    center_hz: float,
+    q_factor: float,
+    sample_rate: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return normalized RBJ constant-0dB-peak biquad bandpass (b, a) arrays."""
+    nyq = 0.5 * float(sample_rate)
+    fc = float(np.clip(center_hz, 40.0, nyq * 0.94))
+    q = max(0.4, float(q_factor))
+    w0 = 2.0 * math.pi * fc / float(sample_rate)
+    alpha = math.sin(w0) / (2.0 * q)
+    a0 = 1.0 + alpha
+    b = np.array([alpha / a0, 0.0, -alpha / a0], dtype=np.float64)
+    a = np.array([1.0, (-2.0 * math.cos(w0)) / a0, (1.0 - alpha) / a0], dtype=np.float64)
+    return b, a
+
+
+def formant_filter_morph(  # pylint: disable=too-many-arguments,too-many-locals
+    audio: np.ndarray,
+    start_state: str | Sequence[float] = "oo",
+    end_state: str | Sequence[float] = "eh",
+    *,
+    q_factor: float = 4.6,
+    mix: float = 0.85,
+    curve: str = "cosine",
+    dry_highpass_hz: float = 120.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Time-varying parallel F1/F2/F3 resonant cavity filter morphing across a note or phrase.
+
+    Sweeps three parallel RBJ bandpass formant cavities exponentially from ``start_state`` to
+    ``end_state`` (named vowel/cavity presets like ``"oo"``, ``"ah"``, ``"eh"``, ``"ee"``,
+    ``"hollow"``, ``"dark"``, ``"metal"``, ``"glass"``, or explicit ``(F1, F2, F3)`` Hz tuples).
+    Works seamlessly with or without SciPy.
+    """
+    arr = np.asarray(audio, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.copy()
+
+    f_start = _resolve_formant_triple(start_state)
+    f_end = _resolve_formant_triple(end_state)
+    q_base = max(0.8, float(q_factor))
+    q_bands = (q_base * 0.90, q_base * 1.12, q_base * 1.30)
+    band_gains = (1.15, 1.05, 0.78)
+    wet_m = float(np.clip(mix, 0.0, 1.0))
+
+    def _eval_morph_u(progress: float) -> float:
+        p = float(np.clip(progress, 0.0, 1.0))
+        c_key = str(curve).strip().lower()
+        if c_key == "cosine":
+            return 0.5 * (1.0 - math.cos(math.pi * p))
+        if c_key == "linear":
+            return p
+        if c_key == "exp":
+            return p * p
+        if c_key == "arch":
+            return math.sin(math.pi * p)
+        raise ValueError(
+            f"Unknown morph curve {curve!r}; expected 'cosine', 'linear', 'exp', or 'arch'"
+        )
+
+    if scipy_signal is not None:
+        chunk_size = 512
+        num_chunks = max(1, (n + chunk_size - 1) // chunk_size)
+        wet = np.zeros_like(arr, dtype=np.float32)
+        zi_states: list[Optional[np.ndarray]] = [None, None, None]
+
+        for c_idx in range(num_chunks):
+            s0 = c_idx * chunk_size
+            s1 = min(n, s0 + chunk_size)
+            u = _eval_morph_u((s0 + 0.5 * (s1 - s0)) / max(1.0, float(n)))
+            seg = arr[s0:s1]
+            acc = np.zeros_like(seg, dtype=np.float64)
+            for b_i in range(3):
+                fc = f_start[b_i] * ((f_end[b_i] / f_start[b_i]) ** u)
+                b_c, a_c = _biquad_bandpass_coeffs(fc, q_bands[b_i], sample_rate)
+                if zi_states[b_i] is None:
+                    zi_states[b_i] = (
+                        np.zeros((2, arr.shape[1]), dtype=np.float64)
+                        if arr.ndim == 2
+                        else np.zeros(2, dtype=np.float64)
+                    )
+                filt_seg, zi_next = scipy_signal.lfilter(b_c, a_c, seg, axis=0, zi=zi_states[b_i])
+                zi_states[b_i] = zi_next
+                acc += filt_seg * band_gains[b_i]
+            wet[s0:s1] = acc.astype(np.float32)
+    else:
+        # Pure-NumPy 50% overlap-add Hann-windowed parallel biquad response sweep
+        frame_size = 2048 if n >= 4096 else 512
+        hop = frame_size // 2
+        n_fft = frame_size * 2
+        window = (
+            0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(frame_size) / float(frame_size)))
+        ).astype(np.float64)
+        freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+        z_inv = np.exp(-1j * 2.0 * np.pi * freqs / float(sample_rate))
+        z_inv2 = z_inv * z_inv
+
+        pad_left = hop
+        pad_right = frame_size
+        if arr.ndim == 1:
+            padded = np.pad(arr.astype(np.float64), (pad_left, pad_right))
+            out_acc = np.zeros(padded.shape[0] + frame_size, dtype=np.float64)
+        else:
+            padded = np.pad(arr.astype(np.float64), ((pad_left, pad_right), (0, 0)))
+            out_acc = np.zeros((padded.shape[0] + frame_size, arr.shape[1]), dtype=np.float64)
+
+        num_frames = (padded.shape[0] - frame_size) // hop + 1
+        for f_idx in range(num_frames):
+            pos = f_idx * hop
+            center = pos + hop - pad_left
+            u = _eval_morph_u(center / max(1.0, float(n - 1)))
+            h_sum = np.zeros_like(z_inv, dtype=np.complex128)
+            for b_i in range(3):
+                fc = f_start[b_i] * ((f_end[b_i] / f_start[b_i]) ** u)
+                b_c, a_c = _biquad_bandpass_coeffs(fc, q_bands[b_i], sample_rate)
+                h_band = (b_c[0] + b_c[1] * z_inv + b_c[2] * z_inv2) / (
+                    a_c[0] + a_c[1] * z_inv + a_c[2] * z_inv2
+                )
+                h_sum += h_band * band_gains[b_i]
+
+            if arr.ndim == 1:
+                chunk = padded[pos : pos + frame_size] * window
+                out_acc[pos : pos + n_fft] += np.fft.irfft(
+                    np.fft.rfft(chunk, n=n_fft) * h_sum, n=n_fft
+                )
+            else:
+                chunk = padded[pos : pos + frame_size] * window[:, np.newaxis]
+                out_acc[pos : pos + n_fft] += np.fft.irfft(
+                    np.fft.rfft(chunk, n=n_fft, axis=0) * h_sum[:, np.newaxis],
+                    n=n_fft,
+                    axis=0,
+                )
+
+        wet = out_acc[pad_left : pad_left + n].astype(np.float32)
+
+    if dry_highpass_hz > 20.0:
+        wet = highpass_filter(
+            wet, cutoff_hz=float(dry_highpass_hz), order=2, sample_rate=sample_rate
+        )
+
+    # Preserve input loudness smoothly while letting formant cavities color the timbre
+    in_rms = float(np.sqrt(np.mean(arr.astype(np.float64) ** 2)))
+    wet_rms = float(np.sqrt(np.mean(wet.astype(np.float64) ** 2)))
+    if in_rms > 1e-6 and wet_rms > 1e-6:
+        wet = wet * np.float32(min(2.4, in_rms / wet_rms))
+
+    out = arr * np.float32(1.0 - wet_m) + wet * np.float32(wet_m)
+    return out.astype(np.float32)
+
+
+def morphing_synth_voice(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.65,
+    *,
+    pitch_bend_st: float = -1.5,
+    bend_curve: float = 1.6,
+    start_cutoff_hz: float = 3400.0,
+    end_cutoff_hz: float = 920.0,
+    resonance_q: float = 3.2,
+    end_drive: float = 2.8,
+    end_bitcrush_bits: int = 6,
+    end_decimate: int = 3,
+    bitcrush_mix: float = 0.42,
+    morph_curve: float = 1.35,
+    attack_s: float = 0.008,
+    release_s: float = 0.065,
+    seed: int = 6101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a note whose timbre & pitch continuously morph from attack to release.
+
+    Morphs smoothly across each note's duration from a thin glassy sine/bell ping attack
+    into a saturated resonant bandpass-swept saw/PWM rasp with optional downward pitch bend
+    (e.g. ``-1`` to ``-3 st``) and a bitcrushed grit tail. Deterministic via ``seed``.
+    """
+    dur = max(0.03, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+    f0 = max(40.0, float(freq))
+
+    # 1) Continuous pitch curve with optional downward bend (-1 to -3 st) + micro-drift
+    rng = np.random.default_rng(int(seed))
+    drift_cents = float(rng.uniform(-3.0, 3.0))
+    bend_u = np.power(u, max(0.35, float(bend_curve)))
+    f_curve = f0 * np.power(2.0, (float(pitch_bend_st) * bend_u + drift_cents / 100.0) / 12.0)
+    phase = np.cumsum(f_curve) / float(sample_rate)
+    frac = phase % 1.0
+
+    # 2) Start voice: thin glassy sine/bell ping attack
+    fm_ping = 0.65 * np.exp(-t / max(0.025, dur * 0.22)) * np.sin(2.0 * np.pi * (phase * 3.01))
+    glass_core = (
+        0.66 * np.sin(2.0 * np.pi * phase + fm_ping)
+        + 0.24 * np.sin(2.0 * np.pi * (phase * 2.0)) * np.exp(-t / max(0.06, dur * 0.45))
+        + 0.14 * np.sin(2.0 * np.pi * (phase * 4.03)) * np.exp(-t / max(0.03, dur * 0.20))
+    ).astype(np.float32)
+
+    # 3) End voice: saturated resonant bandpass-swept saw/PWM rasp + bitcrush grit tail
+    pw = 0.28 + 0.14 * np.sin(2.0 * np.pi * 2.4 * t + float(rng.uniform(0.0, 2.0 * math.pi)))
+    saw = 2.0 * frac - 1.0
+    pwm = np.where(frac < pw, 1.0, -1.0)
+    det_phase = np.cumsum((f_curve * 1.0045) / float(sample_rate))
+    saw_det = 2.0 * (det_phase % 1.0) - 1.0
+    rasp_raw = (0.48 * saw + 0.34 * pwm + 0.18 * saw_det).astype(np.float32)
+
+    # Swept resonant bandpass + lowpass cavity sculpting the rasp tail
+    c0 = float(np.clip(start_cutoff_hz, 160.0, sample_rate * 0.44))
+    c1 = float(np.clip(end_cutoff_hz, 160.0, sample_rate * 0.44))
+    rasp_bp = formant_filter_morph(
+        rasp_raw,
+        start_state=(max(200.0, c0 * 0.45), c0, min(sample_rate * 0.43, c0 * 1.65)),
+        end_state=(max(180.0, c1 * 0.45), c1, min(sample_rate * 0.43, c1 * 1.85)),
+        q_factor=max(1.2, float(resonance_q)),
+        mix=0.78,
+        curve="linear",
+        dry_highpass_hz=180.0,
+        sample_rate=sample_rate,
+    )
+    rasp_lp = lowpass_sweep(
+        rasp_bp,
+        start_hz=max(c0 * 1.2, 1200.0),
+        end_hz=max(c1 * 1.35, 650.0),
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    morph_w = np.power(u, max(0.25, float(morph_curve))).astype(np.float32)
+    drive_curve = (1.0 + (max(1.0, float(end_drive)) - 1.0) * morph_w).astype(np.float32)
+    rasp_sat = drive_ramp(rasp_lp, drive_curve, sample_rate=sample_rate)
+
+    # Bitcrush grit blooming progressively into the tail
+    grit_m = float(np.clip(bitcrush_mix, 0.0, 0.95))
+    if grit_m > 1e-4:
+        crushed = bitcrush(
+            rasp_sat,
+            bits=max(3, int(end_bitcrush_bits)),
+            decimate=max(1, int(end_decimate)),
+        )
+        crushed = lowpass_filter(crushed, cutoff_hz=5400.0, order=2, sample_rate=sample_rate)
+        tail_grit = np.power(morph_w, 1.45) * np.float32(grit_m)
+        rasp_final = (
+            rasp_sat * (np.float32(1.0) - tail_grit * np.float32(0.55)) + crushed * tail_grit
+        )
+    else:
+        rasp_final = rasp_sat
+
+    # 4) Continuous glassy -> saturated-rasp timbre morph
+    morphed = glass_core * (np.float32(1.0) - morph_w) + rasp_final * morph_w
+    morphed = highpass_filter(morphed, cutoff_hz=175.0, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(float(attack_s), dur * 0.22),
+        decay_s=min(0.16, dur * 0.35),
+        sustain=0.74,
+        release_s=min(float(release_s), dur * 0.30),
+        sample_rate=sample_rate,
+    )
+    shaped = soft_clip(morphed * env, drive=1.18)
+    peak = float(np.max(np.abs(shaped)))
+    if peak > 1e-6:
+        shaped = shaped * np.float32(0.84 / max(0.84, peak))
+    return shaped.astype(np.float32)
+
+

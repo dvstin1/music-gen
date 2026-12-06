@@ -279,6 +279,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "trackside_farewell" / "song.py",
         ),
     ),
+    "cold_dominion": TrackSpec(
+        name="cold_dominion",
+        title="Cold Dominion (138 BPM Dark Phonk)",
+        module_path="tracks.cold_dominion.song",
+        source_files=(
+            _TRACKS_DIR / "cold_dominion" / "config.py",
+            _TRACKS_DIR / "cold_dominion" / "patterns.py",
+            _TRACKS_DIR / "cold_dominion" / "song.py",
+        ),
+    ),
 }
 
 

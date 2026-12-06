@@ -33,6 +33,9 @@ from tracks.baile_phonk import song_slow as baile_slow_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import patterns as bath_patterns  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
+from tracks.cold_dominion import config as cold_cfg  # noqa: E402
+from tracks.cold_dominion import patterns as cold_patterns  # noqa: E402
+from tracks.cold_dominion import song as cold_song  # noqa: E402
 from tracks.crimson_horizon import config as crimson_cfg  # noqa: E402
 from tracks.crimson_horizon import patterns as crimson_patterns  # noqa: E402
 from tracks.crimson_horizon import song as crimson_song  # noqa: E402
@@ -87,6 +90,7 @@ from tracks.when_the_ssh_drops_vocal import config as ssh_vox_cfg  # noqa: E402
 from tracks.when_the_ssh_drops_vocal import patterns as ssh_vox_patterns  # noqa: E402
 from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
+import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
@@ -121,6 +125,7 @@ def test_registry_and_cli_defaults():
         "carioca_bounce_extended",
         "fractured_revelation",
         "trackside_farewell",
+        "cold_dominion",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1275,6 +1280,7 @@ def test_split_licensing_and_spdx_headers():
                 f"Expected GPL-3.0-or-later SPDX header in {rel}"
             )
         elif rel.startswith("tracks/") or rel in (
+            "visualizer_cold_dominion.py",
             "visualizer_skeleton_extended.py",
             "visualizer_when_the_ssh_drops.py",
         ):
@@ -3774,3 +3780,274 @@ def test_trackside_farewell_visualizer_headless_and_triangle_budget(monkeypatch)
         assert r_exp.last_triangle_count > tris_early_paddock + 10_000
     finally:
         pygame.quit()
+
+
+def test_batch6_dsp_groovebox_and_cold_dominion_track():
+    sr = config.SAMPLE_RATE
+    spb = cold_cfg.SAMPLES_PER_BAR
+
+    # 1) trance_gate_chopper: click-free rapid-fire 1/16, 1/32, 1/16T gating & stereo pan_spread
+    n_1bar = spb
+    t = np.arange(n_1bar, dtype=np.float32) / float(sr)
+    drone = synth.to_stereo(0.45 * np.sin(2.0 * math.pi * 220.0 * t))
+    gated_16 = synth.trance_gate_chopper(
+        drone,
+        spb,
+        division="1/16",
+        step_mask="x.x.x.x.",
+        duty_cycle=0.50,
+        fade_ms=2.5,
+        pan_spread=0.55,
+        depth=1.0,
+    )
+    gated_32 = synth.trance_gate_chopper(
+        drone, spb, division="1/32", step_mask="x.xx", duty_cycle=0.45, fade_ms=2.5, depth=1.0
+    )
+    gated_16t = synth.trance_gate_chopper(
+        drone, spb, division="1/16T", step_mask="x.x", duty_cycle=0.55, fade_ms=2.5, depth=1.0
+    )
+    for arr in (gated_16, gated_32, gated_16t):
+        assert arr.dtype == np.float32
+        assert arr.shape == (n_1bar, 2)
+        assert np.isfinite(arr).all()
+        assert float(np.max(np.abs(arr))) > 0.25
+    # Silent step 1 in "x.x.x.x." must be completely gated to 0.0
+    st1_s0 = spb // 16 + 150
+    st1_s1 = (2 * spb) // 16 - 150
+    assert float(np.max(np.abs(gated_16[st1_s0:st1_s1]))) < 1e-6
+    # pan_spread creates alternating L/R stereo contrast on active bursts
+    assert float(np.max(np.abs(gated_16[:, 0] - gated_16[:, 1]))) > 0.15
+
+    # 2) morphing_synth_voice: deterministic continuous glassy -> saturated rasp + downward bend
+    mv1 = synth.morphing_synth_voice(
+        cold_cfg.freq_of("D4"),
+        duration=0.75,
+        pitch_bend_st=-2.0,
+        end_drive=3.0,
+        bitcrush_mix=0.45,
+        seed=6101,
+    )
+    mv2 = synth.morphing_synth_voice(
+        cold_cfg.freq_of("D4"),
+        duration=0.75,
+        pitch_bend_st=-2.0,
+        end_drive=3.0,
+        bitcrush_mix=0.45,
+        seed=6101,
+    )
+    assert mv1.dtype == np.float32 and mv1.ndim == 1
+    assert np.array_equal(mv1, mv2)
+    assert np.isfinite(mv1).all()
+    assert 0.25 < float(np.max(np.abs(mv1))) <= 1.0
+
+    # 3) formant_filter_morph: sweeping F1/F2/F3 cavities shifts spectral centroid cleanly
+    saw = (2.0 * ((110.0 * t) % 1.0) - 1.0).astype(np.float32) * 0.45
+    fm_st = synth.formant_filter_morph(
+        synth.to_stereo(saw), start_state="dark", end_state="glass", q_factor=4.8, mix=1.0, curve="linear"
+    )
+    assert fm_st.dtype == np.float32 and fm_st.shape == (n_1bar, 2) and np.isfinite(fm_st).all()
+    q_len = n_1bar // 4
+    freqs_q = np.fft.rfftfreq(q_len, d=1.0 / float(sr))
+    spec_start = np.abs(np.fft.rfft(fm_st[:q_len, 0]))
+    spec_end = np.abs(np.fft.rfft(fm_st[-q_len:, 0]))
+    c_start = float(np.sum(freqs_q * spec_start) / max(1e-6, float(np.sum(spec_start))))
+    c_end = float(np.sum(freqs_q * spec_end) / max(1e-6, float(np.sum(spec_end))))
+    assert c_end > c_start * 1.25 and (c_end - c_start) > 400.0
+
+    # 4) EnvelopeMorphMacro: synchronized 8-bar cutoff/drive/grit/width curves
+    macro = groovebox.EnvelopeMorphMacro(
+        spb,
+        cutoff_range=(320.0, 920.0),
+        drive_range=(1.4, 3.2),
+        grit_range=(0.05, 0.45),
+        width_range=(0.85, 1.40),
+    )
+    curves = macro.generate(bars=8, shape="tension")
+    assert set(curves.keys()) == {"progress", "cutoff_hz", "drive", "bitcrush_grit", "stereo_width"}
+    for arr in curves.values():
+        assert arr.shape == (8 * spb,) and arr.dtype == np.float32 and np.isfinite(arr).all()
+    assert curves["cutoff_hz"][-1] > curves["cutoff_hz"][0] * 2.5
+    assert curves["drive"][-1] > curves["drive"][0] * 2.0
+    assert curves["bitcrush_grit"][-1] > curves["bitcrush_grit"][0] * 5.0
+    assert curves["stereo_width"][-1] > curves["stereo_width"][0] * 1.5
+    applied = macro.apply(drone, macro.generate(bars=1, shape="ramp"))
+    assert applied.shape == drone.shape and np.isfinite(applied).all()
+
+    # 5) ChopBassSequencer: strictly mono <115 Hz sub, 120-750 Hz mid & explicit dead-stop gate_gap_ms
+    seq = groovebox.ChopBassSequencer(spb, default_gate_gap_ms=32.0)
+    chop_notes = [
+        groovebox.ChopBassNote(0, "D1", 2.0, 1.0, gate_gap_ms=34.0, pitch_snarl_st=-1.5),
+        groovebox.ChopBassNote(2, "Eb1", 2.0, 0.95, gate_gap_ms=34.0, drive_start=2.4, drive_end=3.6),
+    ]
+    sub_b = seq.render_sub(chop_notes, bars=1, mono_stereo=True)
+    mid_b = seq.render_mid_growl(chop_notes, bars=1, macro_curves=macro.generate(bars=1, shape="ramp"))
+    assert sub_b.shape == (spb, 2) and mid_b.shape == (spb, 2)
+    assert np.isfinite(sub_b).all() and np.isfinite(mid_b).all()
+    # Sub must be strictly mono (L == R)
+    assert np.allclose(sub_b[:, 0], sub_b[:, 1], atol=1e-6)
+    # Inter-note dead silence gap right before step 2 must be exact 0.0
+    step2_pos = (2 * spb) // 16
+    gap_check_start = step2_pos - int(round(0.024 * sr))
+    gap_check_end = step2_pos - int(round(0.004 * sr))
+    assert float(np.max(np.abs(sub_b[gap_check_start:gap_check_end]))) == 0.0
+    assert float(np.max(np.abs(mid_b[gap_check_start:gap_check_end]))) == 0.0
+
+    # 6) cold_dominion timing (138 BPM, 156 bars, ~271.3s), harmony, patterns, mix & arrangement map
+    assert cold_cfg.BPM == 138
+    assert cold_cfg.SAMPLES_PER_BEAT == 19173
+    assert cold_cfg.SAMPLES_PER_BAR == 76692
+    assert cold_cfg.TOTAL_BARS == 156
+    assert cold_cfg.TOTAL_SAMPLES == 76692 * 156
+    assert 271.25 <= cold_cfg.TOTAL_DURATION_SECONDS <= 271.35
+    assert len(cold_cfg.TRACK_NAMES) == 6
+    for layer in cold_cfg.TRACK_NAMES:
+        assert layer in player.TRACK_COLORS
+    # Thin obsidian lead sits ~-7 dB below lead drums/bass
+    lead_ratio_db = 20.0 * math.log10(
+        cold_song.TRACK_MIX_GAINS["thin_obsidian_lead"] / cold_song.TRACK_MIX_GAINS["drums_surgical"]
+    )
+    assert -8.5 <= lead_ratio_db <= -6.0
+
+    harm = cold_cfg.HARMONY_TRACK
+    assert [harm.chord_at(b).name for b in (1, 2, 3, 4)] == [
+        "Dm(addb9)",
+        "Ebmaj7#11",
+        "Bbmaj7",
+        "A7sus4(b9)",
+    ]
+
+    # Motif contains D4 -> Eb4 -> D4 -> Bb3 -> A3 -> Ab3 -> G3
+    motif_notes = [n for _, _, _, n, _, _ in cold_patterns.THIN_OBSIDIAN_MOTIF_A[:7]]
+    assert motif_notes == ["D4", "Eb4", "D4", "Bb3", "A3", "Ab3", "G3"]
+
+    d_clip, sc_clip = cold_patterns.drums_surgical_loop(4, mode="drop1")
+    p_clip = cold_patterns.perc_industrial_loop(4, mode="drop1")
+    s_clip, m_clip = cold_patterns.chop_bass_pair_bars(4, mode="drop1")
+    l_clip = cold_patterns.thin_obsidian_lead_loop(8, variant="a")
+    g_clip = cold_patterns.gated_resin_pad_loop(4, mode="gate32")
+    for arr, exp_bars in (
+        (d_clip, 4),
+        (sc_clip, 4),
+        (p_clip, 4),
+        (s_clip, 4),
+        (m_clip, 4),
+        (l_clip, 8),
+        (g_clip, 4),
+    ):
+        assert arr.dtype == np.float32
+        assert arr.shape == (spb * exp_bars, 2)
+        assert np.isfinite(arr).all()
+        assert float(np.max(np.abs(arr))) > 0.02
+
+    drive_curve = cold_song.build_bass_drive_curve()
+    assert drive_curve.shape == (cold_cfg.TOTAL_SAMPLES,)
+    assert float(np.min(drive_curve)) >= 1.42 - 1e-5
+    assert float(np.max(drive_curve)) <= 1.62 + 1e-5
+
+    amap = cold_song.build_arrangement_map()
+    assert amap["track_name"] == "cold_dominion"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 156
+    assert amap["duration_formatted"] == "04:31"
+    assert len(amap["sections"]) == 7
+    assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == (
+        (1, 16),
+        (17, 32),
+        (33, 64),
+        (65, 88),
+        (89, 120),
+        (121, 140),
+        (141, 156),
+    )
+    assert set(cold_song.ARRANGEMENT_GRID) == set(cold_cfg.TRACK_NAMES)
+
+
+def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
+    # 1) CLI wiring & visualizer registration
+    assert cli_main.resolve_visualizer_module("cold_dominion") == "visualizer_cold_dominion"
+    assert cli_main._load_visualizer("cold_dominion") is cold_vis
+    cli_args = cli_main.parse_args(["--track", "cold_dominion", "--export-video"])
+    assert cli_args.track == "cold_dominion" and cli_args.export_video is True
+
+    # 2) Build synthetic audio with repeated loud snare/gate spikes every 0.5s across 20s
+    sr_fast = 4000
+    dur_s = 20.0
+    n_s = int(sr_fast * dur_s)
+    t_s = np.arange(n_s, dtype=np.float32) / float(sr_fast)
+    master = (0.18 * np.sin(2.0 * math.pi * 68.0 * t_s)).astype(np.float32)
+    drums = np.zeros(n_s, dtype=np.float32)
+    pad = np.zeros(n_s, dtype=np.float32)
+    bass = (0.35 * np.sin(2.0 * math.pi * 55.0 * t_s)).astype(np.float32)
+
+    # Inject sharp snare & gate peaks every 0.5s so cooldown guard is actively stress-tested
+    for hit_idx in range(4, 38):
+        p0 = int(hit_idx * 0.5 * sr_fast)
+        p1 = min(n_s, p0 + int(0.08 * sr_fast))
+        drums[p0:p1] = 0.95
+        pad[p0:p1] = 0.90 * np.sin(2.0 * math.pi * 920.0 * t_s[p0:p1])
+
+    amap = cold_song.build_arrangement_map()
+    adata = cold_vis.extract_cold_dominion_audio_data(
+        master + drums * 0.4 + pad * 0.3,
+        sr_fast,
+        amap,
+        fps=30,
+        bass_mono=bass,
+        pad_mono=pad,
+        drums_mono=drums,
+    )
+    assert adata.total_frames == 600
+    assert set(adata.loaded_stems) == {"bass", "drums_surgical", "gated_resin_pad"}
+
+    # 3) Verify angle-cut cooldown >= 2.0s (strictly >= 2.4s configured) & brief 0.35-0.75s snaps
+    cuts = cold_vis.plan_camera_cuts(adata)
+    assert len(cuts) >= 4
+    for prev_cut, next_cut in zip(cuts, cuts[1:]):
+        gap_sec = next_cut.start_sec - prev_cut.start_sec
+        assert gap_sec >= 2.0, f"Camera cut cooldown violated: {gap_sec:.3f}s"
+        assert gap_sec >= cold_vis.MIN_CUT_COOLDOWN_SEC - 1e-4
+    for c in cuts:
+        dur = c.end_sec - c.start_sec
+        assert 0.30 <= dur <= 0.78
+        assert c.angle_name in cold_vis.ALT_ANGLE_NAMES
+
+    # 4) Verify dark VHS screen-tearing/glitch post-FX produces visible displacement & zero white flash
+    sim = cold_vis.simulate_ash_and_embers(adata)
+    assert float(np.max(sim.glitch_intensity)) > 0.35
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        renderer = cold_vis.ColdDominionRenderer(pygame, adata, sim, cuts, width=320, height=240)
+        assert renderer.static_data["faces"].shape[0] > 400
+
+        # Render orbital frame, alternate close-up cut frame & peak glitch frame
+        cut_f = cuts[0].start_frame + 2
+        glitch_f = int(np.argmax(sim.glitch_intensity))
+        for fi in (0, cut_f, glitch_f):
+            surf = renderer.render_frame(fi)
+            assert surf.get_size() == (320, 240)
+            arr = pygame.surfarray.array3d(surf)
+            assert arr.shape == (320, 240, 3)
+            assert float(np.std(arr)) > 8.0
+            # Photosensitivity guard: zero bright/white full-screen flash
+            assert float(np.mean(arr)) < 115.0
+            assert int(np.max(arr)) <= 224
+
+        # Confirm cut frame actually activates an alternate close-up angle
+        renderer.render_frame(cut_f)
+        assert renderer.last_angle_name == cuts[0].angle_name
+
+        # Confirm VHS post-FX visibly alters pixels via tearing/RGB offset when glitch_level is high
+        base_img = np.zeros((240, 320, 3), dtype=np.uint8)
+        base_img[:, 120:200, :] = (110, 140, 160)
+        glitched_hi = cold_vis.apply_vhs_glitch_postfx(base_img, glitch_level=0.88, frame_idx=42, bass_pulse=0.8)
+        assert glitched_hi.shape == base_img.shape
+        assert not np.array_equal(glitched_hi, base_img)
+        assert int(np.max(glitched_hi)) <= 224
+    finally:
+        pygame.quit()
+
