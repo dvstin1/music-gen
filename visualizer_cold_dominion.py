@@ -45,10 +45,19 @@ CUT_DURATION_MAX_SEC: float = 0.70
 CUT_RETURN_BLEND_SEC: float = 0.18
 
 ALT_ANGLE_NAMES: tuple[str, ...] = (
-    "low_jaw_ash",
-    "eye_socket_macro",
-    "overhead_tilt",
+    "wide_castle_gate",
+    "front_teeth_macro",
+    "cheekbone_three_quarter",
 )
+
+# Scene spatial anchors (Y-up, camera in +Z looking toward -Z castle entrance)
+SKULL_ANCHOR: np.ndarray = np.array([-0.44, 0.14, 0.42], dtype=np.float32)
+SKULL_BURIAL_EULER: tuple[float, float, float] = (0.14, 0.24, -0.22)  # (pitch_x, yaw_y, roll_z)
+CASTLE_ARCH_CENTER_X: float = 0.45
+CASTLE_WALL_Z: float = -5.65
+TORCH_LEFT_POS: np.ndarray = np.array([CASTLE_ARCH_CENTER_X - 1.92, 2.02, CASTLE_WALL_Z + 0.56], dtype=np.float32)
+TORCH_RIGHT_POS: np.ndarray = np.array([CASTLE_ARCH_CENTER_X + 1.92, 2.02, CASTLE_WALL_Z + 0.56], dtype=np.float32)
+COURTYARD_FIRE_POS: np.ndarray = np.array([CASTLE_ARCH_CENTER_X, 0.35, CASTLE_WALL_Z - 4.35], dtype=np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -296,39 +305,57 @@ def plan_camera_cuts(
 
 @dataclass
 class AshEmberSimulation:
-    """Deterministic per-frame floating grey ash flakes, embers & VHS glitch intensity."""
+    """Deterministic per-frame floating grey ash flakes, embers, smoke & VHS glitch intensity."""
 
     # ash: (x, y, z, radius, shade_grey)
     # embers: (x, y, z, radius, glow_intensity)
+    # smoke: (x, y, z, radius, shade_grey)
     ash_frames: list[list[tuple[float, float, float, float, float]]]
     ember_frames: list[list[tuple[float, float, float, float, float]]]
     glitch_intensity: np.ndarray  # (F,) [0..1] dark VHS tear/tracking/pixelation drive
     ember_bed_glow: np.ndarray    # (F,) [0..1] sub-bass-driven ember underglow
+    smoke_frames: list[list[tuple[float, float, float, float, float]]]
+    torch_flicker: np.ndarray     # (F, 3) [0.65..1.20] left torch, right torch, courtyard fire
 
 
 def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
-    """Deterministically simulate drifting grey ash flakes, faint embers & VHS glitch curve."""
+    """Deterministically simulate drifting ash, torch/courtyard embers, smoke & VHS glitch curve."""
     rng = np.random.default_rng(13866)
     n_frames = audio.total_frames
     dt = 1.0 / float(max(1, audio.fps))
 
     glitch_intensity = np.zeros(n_frames, dtype=np.float32)
     ember_bed_glow = np.zeros(n_frames, dtype=np.float32)
+    torch_flicker = np.zeros((n_frames, 3), dtype=np.float32)
     ash_frames: list[list[tuple[float, float, float, float, float]]] = []
     ember_frames: list[list[tuple[float, float, float, float, float]]] = []
+    smoke_frames: list[list[tuple[float, float, float, float, float]]] = []
 
     # Active ash flakes: [x, y, z, vx, vy, vz, age, max_age, rad, phase]
     ashes: list[list[float]] = []
     # Active rising embers: [x, y, z, vx, vy, vz, age, max_age, rad, phase]
     embers: list[list[float]] = []
+    # Active courtyard smoke puffs: [x, y, z, vx, vy, vz, age, max_age, rad, phase]
+    smokes: list[list[float]] = []
 
-    # Pre-seed ambient ash flakes so frame 0 already has atmosphere
+    sx0, sy0, sz0 = float(SKULL_ANCHOR[0]), float(SKULL_ANCHOR[1]), float(SKULL_ANCHOR[2])
+    cx0, cy0, cz0 = (
+        float(COURTYARD_FIRE_POS[0]),
+        float(COURTYARD_FIRE_POS[1]),
+        float(COURTYARD_FIRE_POS[2]),
+    )
+    torch_origins = (
+        (float(TORCH_LEFT_POS[0]), float(TORCH_LEFT_POS[1]) + 0.30, float(TORCH_LEFT_POS[2])),
+        (float(TORCH_RIGHT_POS[0]), float(TORCH_RIGHT_POS[1]) + 0.30, float(TORCH_RIGHT_POS[2])),
+    )
+
+    # Pre-seed ambient ash flakes & courtyard smoke so frame 0 already has atmosphere
     for _ in range(28):
         ashes.append(
             [
-                float(rng.uniform(-2.2, 2.2)),
-                float(rng.uniform(-0.3, 1.8)),
-                float(rng.uniform(-1.6, 1.6)),
+                float(rng.uniform(-2.6, 2.8)),
+                float(rng.uniform(-0.2, 2.2)),
+                float(rng.uniform(-4.5, 2.0)),
                 float(rng.uniform(-0.18, 0.24)),
                 float(rng.uniform(0.08, 0.28)),
                 float(rng.uniform(-0.12, 0.14)),
@@ -339,11 +366,30 @@ def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
             ]
         )
 
+    for _ in range(14):
+        smokes.append(
+            [
+                cx0 + float(rng.uniform(-1.1, 1.1)),
+                cy0 + float(rng.uniform(0.6, 3.6)),
+                cz0 + float(rng.uniform(-0.7, 0.7)),
+                float(rng.uniform(-0.12, 0.22)),
+                float(rng.uniform(0.35, 0.65)),
+                float(rng.uniform(-0.10, 0.10)),
+                float(rng.uniform(0.0, 3.5)),
+                float(rng.uniform(4.2, 6.8)),
+                float(rng.uniform(0.24, 0.44)),
+                float(rng.uniform(0.0, 6.28)),
+            ]
+        )
+
     ash_acc = 0.0
     emb_acc = 0.0
+    torch_emb_acc = 0.0
+    smoke_acc = 0.0
     cur_bed = 0.20
 
     for f in range(n_frames):
+        t = f * dt
         b1 = float(audio.beat_1x[f])
         b2 = float(audio.beat_2x[f])
         bass_r = float(audio.bass_rms[f])
@@ -359,6 +405,20 @@ def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
         cur_bed = cur_bed + (target_bed - cur_bed) * alpha
         ember_bed_glow[f] = float(np.clip(cur_bed, 0.12, 0.92))
 
+        # Organic multi-rate flicker for left wall torch, right wall torch & courtyard fire
+        flick_base = 0.84 + 0.14 * bass_r + 0.10 * hi_f
+        fl_l = flick_base + 0.11 * math.sin(t * 7.3 + 0.4) + 0.06 * math.sin(t * 15.7)
+        fl_r = flick_base + 0.11 * math.sin(t * 6.8 + 2.1) + 0.06 * math.cos(t * 14.3)
+        fl_c = (
+            0.82
+            + 0.18 * cur_bed
+            + 0.10 * math.sin(t * 4.9 + 1.3)
+            + 0.05 * math.sin(2.0 * math.pi * b2)
+        )
+        torch_flicker[f, 0] = float(np.clip(fl_l, 0.65, 1.22))
+        torch_flicker[f, 1] = float(np.clip(fl_r, 0.65, 1.22))
+        torch_flicker[f, 2] = float(np.clip(fl_c, 0.65, 1.22))
+
         # Rapid-fire gated_resin_pad bursts + heavy bass impacts drive dark VHS glitch intensity
         gate_drive = max(0.0, gate_r * 0.72 + gate_f * 0.95 - 0.34)
         bass_drive = max(0.0, bass_p * 0.85 - 0.52)
@@ -371,10 +431,10 @@ def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
             ash_acc -= 1.0
             ashes.append(
                 [
-                    float(rng.uniform(-2.1, 2.1)),
-                    float(rng.uniform(-0.32, 0.35)),
-                    float(rng.uniform(-1.4, 1.5)),
-                    float(rng.uniform(-0.22, 0.28)),
+                    sx0 + float(rng.uniform(-2.2, 2.8)),
+                    float(rng.uniform(-0.32, 0.45)),
+                    sz0 + float(rng.uniform(-4.8, 1.5)),
+                    float(rng.uniform(-0.20, 0.26)),
                     float(rng.uniform(0.10, 0.34)),
                     float(rng.uniform(-0.14, 0.14)),
                     0.0,
@@ -384,23 +444,79 @@ def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
                 ]
             )
 
-        # Spawn faint rising red/orange embers on sub-bass hits & 2x flux
-        emb_acc += (1.6 + 6.5 * bass_p + 3.0 * hi_f) * dt
+        # Spawn faint rising red/orange embers around foreground skull mound on sub-bass hits
+        emb_acc += (1.6 + 6.0 * bass_p + 2.5 * hi_f) * dt
         while emb_acc >= 1.0:
             emb_acc -= 1.0
             ang = float(rng.uniform(0.0, 2.0 * math.pi))
-            dist = float(rng.uniform(0.35, 1.45))
+            dist = float(rng.uniform(0.35, 1.35))
             embers.append(
                 [
-                    math.cos(ang) * dist,
-                    float(rng.uniform(-0.22, 0.06)),
-                    math.sin(ang) * dist,
+                    sx0 + math.cos(ang) * dist,
+                    sy0 + float(rng.uniform(-0.32, -0.05)),
+                    sz0 + math.sin(ang) * dist,
                     float(rng.uniform(-0.16, 0.20)),
                     float(rng.uniform(0.35, 0.82) * (0.7 + 0.5 * cur_bed)),
                     float(rng.uniform(-0.14, 0.14)),
                     0.0,
-                    float(rng.uniform(1.4, 2.8)),
+                    float(rng.uniform(1.4, 2.6)),
                     float(rng.uniform(0.016, 0.028)),
+                    float(rng.uniform(0.0, 6.28)),
+                ]
+            )
+
+        # Spawn rising embers from twin wall torches & distant burning courtyard
+        torch_emb_acc += (5.5 + 6.5 * hi_f + 4.0 * bass_p) * dt
+        while torch_emb_acc >= 1.0:
+            torch_emb_acc -= 1.0
+            pick = int(rng.integers(0, 3))
+            if pick < 2:
+                ox, oy, oz = torch_origins[pick]
+                embers.append(
+                    [
+                        ox + float(rng.uniform(-0.09, 0.09)),
+                        oy + float(rng.uniform(-0.04, 0.14)),
+                        oz + float(rng.uniform(-0.08, 0.08)),
+                        float(rng.uniform(-0.18, 0.26)),
+                        float(rng.uniform(0.65, 1.25)),
+                        float(rng.uniform(-0.12, 0.16)),
+                        0.0,
+                        float(rng.uniform(1.2, 2.4)),
+                        float(rng.uniform(0.024, 0.044)),
+                        float(rng.uniform(0.0, 6.28)),
+                    ]
+                )
+            else:
+                embers.append(
+                    [
+                        cx0 + float(rng.uniform(-1.35, 1.35)),
+                        cy0 + float(rng.uniform(0.20, 0.95)),
+                        cz0 + float(rng.uniform(-0.85, 0.85)),
+                        float(rng.uniform(-0.22, 0.30)),
+                        float(rng.uniform(0.75, 1.45)),
+                        float(rng.uniform(-0.16, 0.16)),
+                        0.0,
+                        float(rng.uniform(1.8, 3.2)),
+                        float(rng.uniform(0.036, 0.068)),
+                        float(rng.uniform(0.0, 6.28)),
+                    ]
+                )
+
+        # Spawn slow-drifting dark courtyard smoke plumes behind the archway
+        smoke_acc += (2.4 + 2.0 * bass_r) * dt
+        while smoke_acc >= 1.0:
+            smoke_acc -= 1.0
+            smokes.append(
+                [
+                    cx0 + float(rng.uniform(-1.05, 1.05)),
+                    cy0 + float(rng.uniform(0.45, 0.90)),
+                    cz0 + float(rng.uniform(-0.65, 0.55)),
+                    float(rng.uniform(-0.10, 0.24)),
+                    float(rng.uniform(0.38, 0.68)),
+                    float(rng.uniform(-0.08, 0.10)),
+                    0.0,
+                    float(rng.uniform(4.2, 6.4)),
+                    float(rng.uniform(0.22, 0.42)),
                     float(rng.uniform(0.0, 6.28)),
                 ]
             )
@@ -431,17 +547,36 @@ def simulate_ash_and_embers(audio: ColdDominionAudioData) -> AshEmberSimulation:
             e[0] += (e[3] + 0.22 * math.sin(e[6] * 4.5 + e[9])) * dt
             e[1] += e[4] * (1.0 - 0.30 * life) * dt
             e[2] += e[5] * dt
-            glow = max(0.0, (1.0 - life * life) * (0.45 + 0.55 * cur_bed))
+            glow = max(0.0, (1.0 - life * life) * (0.55 + 0.45 * cur_bed))
             next_emb.append(e)
-            e_snap.append((e[0], e[1], e[2], e[8] * (1.0 - 0.35 * life), glow))
-        embers = next_emb[-24:]
-        ember_frames.append(e_snap[-24:])
+            e_snap.append((e[0], e[1], e[2], e[8] * (1.0 - 0.32 * life), glow))
+        embers = next_emb[-44:]
+        ember_frames.append(e_snap[-44:])
+
+        next_smoke: list[list[float]] = []
+        s_snap: list[tuple[float, float, float, float, float]] = []
+        for s in smokes:
+            s[6] += dt
+            if s[6] >= s[7]:
+                continue
+            life = s[6] / s[7]
+            s[0] += (s[3] + 0.18 * math.sin(s[6] * 1.2 + s[9])) * dt
+            s[1] += s[4] * dt
+            s[2] += s[5] * dt
+            rad = s[8] * (0.78 + 0.75 * life)
+            shade = float(np.clip(math.sin(math.pi * life), 0.12, 0.90))
+            next_smoke.append(s)
+            s_snap.append((s[0], s[1], s[2], rad, shade))
+        smokes = next_smoke[-18:]
+        smoke_frames.append(s_snap[-18:])
 
     return AshEmberSimulation(
         ash_frames=ash_frames,
         ember_frames=ember_frames,
         glitch_intensity=glitch_intensity,
         ember_bed_glow=ember_bed_glow,
+        smoke_frames=smoke_frames,
+        torch_flicker=torch_flicker,
     )
 
 
@@ -606,6 +741,34 @@ class StaticMesh:
                 ember_react=ember_react, bias=bias,
             )
 
+    def add_cone(  # pylint: disable=too-many-arguments
+        self,
+        base_center: tuple[float, float, float],
+        tip_pos: tuple[float, float, float],
+        radius: float,
+        sides: int,
+        color: tuple[int, int, int],
+        *,
+        emissive: bool = False,
+        rim: float = 0.0,
+        ember_react: float = 0.0,
+        bias: float = 0.0,
+    ) -> None:
+        """Append a faceted low-poly cone (ideal for flickering torch & courtyard flames)."""
+        bx, by, bz = base_center
+        ring = []
+        for i in range(max(3, int(sides))):
+            ang = 2.0 * math.pi * i / float(max(3, int(sides)))
+            ring.append(self.add_v(bx + math.cos(ang) * radius, by, bz + math.sin(ang) * radius))
+        tip = self.add_v(tip_pos[0], tip_pos[1], tip_pos[2])
+        n_ring = len(ring)
+        for i, v_i in enumerate(ring):
+            v_j = ring[(i + 1) % n_ring]
+            self.add_tri(
+                v_i, v_j, tip, color, emissive=emissive, rim=rim,
+                ember_react=ember_react, bias=bias,
+            )
+
     def transform(self, rot: np.ndarray, offset: tuple[float, float, float]) -> None:
         """Transform all currently stored vertices in-place by rotation + translation."""
         if not self.verts:
@@ -652,46 +815,49 @@ def _lerp_rgb(
     )
 
 
+def skull_forward_direction() -> np.ndarray:
+    """Return unit world-space forward direction (+Z local) of the partially buried skull."""
+    rx, ry, rz = SKULL_BURIAL_EULER
+    rot = (_rot_y(ry) @ _rot_x(rx) @ _rot_z(rz)).astype(np.float32)
+    fwd = rot @ np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    return (fwd / max(1e-6, float(np.linalg.norm(fwd)))).astype(np.float32)
+
+
 def _orbit_recess_depth(theta: float, u_lat: float) -> tuple[float, float]:
-    """Return (carve_depth, rim_proximity) for the angled rounded-trapezoidal eye sockets."""
+    """Return (carve_depth, rim_proximity) for deeply carved rounded-trapezoidal eye sockets."""
     abs_t = abs(theta)
-    # Distinct sockets seated cleanly below the brow ridge and separated by the nasal bridge
-    dt = abs_t - 0.375
-    du = u_lat - 0.555
-    # Menacing inward brow slant (inner upper corner dips toward nasal bridge)
-    ang = -0.24
+    dt = abs_t - 0.365
+    du = u_lat - 0.560
+    # Slight brooding medial slant under a flat horizontal supraorbital bar
+    ang = -0.14
     ca, sa = math.cos(ang), math.sin(ang)
     rx = dt * ca - du * sa
     ry = dt * sa + du * ca
 
-    # Rounded trapezoid: slightly wider across upper orbit, tapering gently toward lower cheek
-    width_taper = 1.0 - 0.18 * max(-1.0, min(1.0, ry / 0.072))
-    ax = 0.148 * width_taper
+    width_taper = 1.0 - 0.16 * max(-1.0, min(1.0, ry / 0.070))
+    ax = 0.146 * width_taper
     ay = 0.068
-    dist = ((abs(rx) / ax) ** 2.8 + (abs(ry) / ay) ** 2.8) ** (1.0 / 2.8)
+    dist = ((abs(rx) / ax) ** 2.9 + (abs(ry) / ay) ** 2.9) ** (1.0 / 2.9)
     if dist < 1.0:
         wall = 1.0 - dist ** 2.6
         return 0.27 * wall, 1.0 - dist
-    if dist < 1.35:
-        rim_u = 1.0 - (dist - 1.0) / 0.35
+    if dist < 1.38:
+        rim_u = 1.0 - (dist - 1.0) / 0.38
         return 0.0, -rim_u
     return 0.0, 0.0
 
 
 def _nasal_recess_depth(theta: float, u_lat: float) -> tuple[float, float]:
-    """Return (carve_depth, rim_proximity) for the inverted-heart piriform nasal cavity."""
+    """Return (carve_depth, rim_proximity) for the crisp triangular piriform nasal cavity."""
     abs_t = abs(theta)
-    v = (u_lat - 0.615) / 0.145
-    if not (0.610 <= u_lat <= 0.770 and 0.0 <= v <= 1.0):
+    v = (u_lat - 0.618) / 0.142
+    if not (0.612 <= u_lat <= 0.768 and 0.0 <= v <= 1.0):
         return 0.0, 0.0
 
-    # Piriform / inverted-heart half-width: sharp top apex -> twin rounded lower lobes
-    lobe_profile = (0.16 + 0.88 * math.sin(math.pi * min(1.0, v * 0.90)) ** 0.78) * (
-        1.0 - 0.20 * max(0.0, (v - 0.82) / 0.18) ** 2
-    )
-    half_w = 0.132 * lobe_profile
-    # Anterior nasal spine notch at bottom center for unmistakable inverted-heart skull nose
-    spine_lift = 0.18 * math.exp(-((abs_t / 0.040) ** 2)) * max(0.0, (v - 0.74) / 0.26)
+    # Clean triangular piriform opening widening cleanly to twin lower lobes
+    lobe_profile = (0.14 + 0.90 * (v ** 0.85)) * (1.0 - 0.22 * max(0.0, (v - 0.84) / 0.16) ** 2)
+    half_w = 0.128 * lobe_profile
+    spine_lift = 0.18 * math.exp(-((abs_t / 0.036) ** 2)) * max(0.0, (v - 0.76) / 0.24)
     if v > 1.0 - spine_lift:
         return 0.0, -0.6
 
@@ -704,25 +870,25 @@ def _nasal_recess_depth(theta: float, u_lat: float) -> tuple[float, float]:
                 * math.sin(math.pi * max(0.06, min(0.94, v))) ** 0.45
             )
             return depth, 1.0 - ratio
-        if ratio < 1.36:
-            return 0.0, -(1.0 - (ratio - 1.0) / 0.36)
+        if ratio < 1.38:
+            return 0.0, -(1.0 - (ratio - 1.0) / 0.38)
     return 0.0, 0.0
 
 
 def _add_zygomatic_arch(mesh: StaticMesh, side: float) -> None:
-    """Sculpt a sleek, thin curved faceted zygomatic arch anchored flush into malar & temporal bone."""
-    bone_hi = (152, 160, 168)
-    bone_mid = (118, 126, 134)
+    """Sculpt a prominent, cleanly separated cheekbone & zygomatic arch sweeping to the temple."""
+    bone_hi = (158, 166, 173)
+    bone_mid = (122, 130, 138)
     bone_lo = (68, 74, 82)
 
-    # Delicate tapered arch sweeping cleanly from outer malar cheekbone into temporal root
+    # Pronounced malar cheekbone corner bowing cleanly across the pinched temporal fossa
     pts = [
-        (side * 0.36, 0.12, 0.32, 0.036, 0.024),
-        (side * 0.46, 0.11, 0.22, 0.028, 0.018),
-        (side * 0.49, 0.11, 0.08, 0.024, 0.016),
-        (side * 0.48, 0.13, -0.08, 0.022, 0.015),
-        (side * 0.44, 0.15, -0.22, 0.024, 0.016),
-        (side * 0.36, 0.17, -0.32, 0.028, 0.018),
+        (side * 0.35, 0.13, 0.36, 0.044, 0.028),
+        (side * 0.47, 0.12, 0.25, 0.036, 0.022),
+        (side * 0.51, 0.11, 0.09, 0.028, 0.018),
+        (side * 0.49, 0.13, -0.07, 0.024, 0.016),
+        (side * 0.44, 0.15, -0.22, 0.026, 0.017),
+        (side * 0.36, 0.17, -0.32, 0.030, 0.019),
     ]
     rings: list[list[int]] = []
     for px, py, pz, hy, hx in pts:
@@ -741,11 +907,10 @@ def _add_zygomatic_arch(mesh: StaticMesh, side: float) -> None:
         for k in range(4):
             kn = (k + 1) % 4
             if side > 0.0:
-                mesh.add_quad(r0[k], r0[kn], r1[kn], r1[k], face_cols[k], rim=1.08)
+                mesh.add_quad(r0[k], r0[kn], r1[kn], r1[k], face_cols[k], rim=1.12)
             else:
-                mesh.add_quad(r0[kn], r0[k], r1[k], r1[kn], face_cols[k], rim=1.08)
+                mesh.add_quad(r0[kn], r0[k], r1[k], r1[kn], face_cols[k], rim=1.12)
 
-    # Watertight end caps inside cheekbone & temporal bone
     if side > 0.0:
         mesh.add_quad(rings[0][3], rings[0][2], rings[0][1], rings[0][0], bone_lo, rim=0.2)
         mesh.add_quad(rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3], bone_lo, rim=0.2)
@@ -770,29 +935,29 @@ def _add_sculpted_tooth(  # pylint: disable=too-many-arguments,too-many-locals
     is_canine: bool = False,
     shade_shift: int = 0,
 ) -> None:
-    """Sculpt an individual weathered low-poly tapered upper tooth prism on the maxilla arch."""
+    """Sculpt a tidy, slightly weathered low-poly tapered upper tooth prism on the U-arch maxilla."""
     root_col = (84, 90, 96)
     crown_col = (
-        max(115, min(188, 162 + shade_shift)),
-        max(120, min(192, 168 + shade_shift)),
-        max(124, min(196, 173 + shade_shift)),
+        max(115, min(188, 160 + shade_shift)),
+        max(120, min(192, 166 + shade_shift)),
+        max(124, min(196, 171 + shade_shift)),
     )
     side_col = (
-        max(78, min(168, 126 + shade_shift)),
-        max(82, min(172, 132 + shade_shift)),
-        max(86, min(176, 138 + shade_shift)),
+        max(78, min(168, 122 + shade_shift)),
+        max(82, min(172, 128 + shade_shift)),
+        max(86, min(176, 134 + shade_shift)),
     )
 
     hw_top = width * 0.44
-    hw_mid = width * 0.49
-    hw_bot = width * (0.18 if is_canine else 0.40)
+    hw_mid = width * 0.48
+    hw_bot = width * (0.20 if is_canine else 0.41)
     hd_top = depth * 0.46
     hd_mid = depth * 0.50
-    hd_bot = depth * (0.18 if is_canine else 0.24)
+    hd_bot = depth * (0.18 if is_canine else 0.25)
 
-    y0 = 0.042              # Root seated seamlessly up into alveolar maxilla bone
-    y1 = -height * 0.36     # Upper enamel bulge
-    y2 = -height            # Chiseled incisal edge / canine cusp
+    y0 = 0.044
+    y1 = -height * 0.36
+    y2 = -height
 
     local_rings = (
         (
@@ -829,15 +994,15 @@ def _add_sculpted_tooth(  # pylint: disable=too-many-arguments,too-many-locals
         kn = (k + 1) % 4
         col_top = _lerp_rgb(root_col, crown_col, 0.72 if k == 0 else 0.35)
         mesh.add_quad(
-            ring_ids[0][k], ring_ids[0][kn], ring_ids[1][kn], ring_ids[1][k], col_top, rim=0.95
+            ring_ids[0][k], ring_ids[0][kn], ring_ids[1][kn], ring_ids[1][k], col_top, rim=0.92
         )
         col_bot = crown_col if k == 0 else side_col
         mesh.add_quad(
-            ring_ids[1][k], ring_ids[1][kn], ring_ids[2][kn], ring_ids[2][k], col_bot, rim=1.10
+            ring_ids[1][k], ring_ids[1][kn], ring_ids[2][kn], ring_ids[2][k], col_bot, rim=1.08
         )
 
     mesh.add_quad(
-        ring_ids[2][0], ring_ids[2][1], ring_ids[2][2], ring_ids[2][3], side_col, rim=0.85
+        ring_ids[2][0], ring_ids[2][1], ring_ids[2][2], ring_ids[2][3], side_col, rim=0.82
     )
     mesh.add_quad(
         ring_ids[0][3], ring_ids[0][2], ring_ids[0][1], ring_ids[0][0], root_col, rim=0.20
@@ -845,36 +1010,31 @@ def _add_sculpted_tooth(  # pylint: disable=too-many-arguments,too-many-locals
 
 
 def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
-    """Sculpt a unified, watertight, anatomically faceted low-poly human skull.
+    """Sculpt a unified, watertight, anatomically refined low-poly human skull.
 
     Local space: skull faces +Z, +Y up, +X screen-right when viewed from +Z.
-    Replaces box primitives with a continuous sculpted cranial/facial mesh featuring
-    elongated cranium (~1.25x depth/width), pinched temporal fossae, integrated sloped
-    brow ridge, deep recessed rounded-trapezoidal eye sockets, narrow nasal bridge &
-    inverted-heart piriform nasal cavity, flared cheekbones with thin sweeping zygomatic
-    arches, and a narrow U-shaped maxilla (~55% cranium width) fitted with 8 individual
-    weathered low-poly upper tooth prisms (no detached mandible).
+    Features a flattened horizontal supraorbital brow bar (no central triangular beak),
+    naturally rounded human occiput, deep carved rounded-trapezoidal eye sockets with
+    crisp beveled rims, clean piriform nasal cavity, sculpted cheekbones & zygomatic arches
+    over deeply pinched temples, and a tidy U-curved maxilla with 10 weathered upper teeth.
     """
     mesh = StaticMesh()
 
-    # Aged bone/ivory & recess palette
-    bone_hi = (158, 166, 173)    # #9ea6ad exposed bone facets
+    bone_hi = (158, 166, 173)    # #9ea6ad exposed aged bone facets
     bone_mid = (130, 138, 145)   # mid cranial & facial planes
     bone_lo = (108, 115, 122)    # #6c737a weathered slopes & crevices
-    bone_rim = (76, 84, 92)      # crisp orbital & nasal rim bevels
-    bone_dark = (43, 48, 54)     # #2b3036 deep rim walls & dirt-contact underside
+    bone_rim = (84, 92, 100)     # crisp beveled orbital & nasal rims
+    bone_dark = (43, 48, 54)     # #2b3036 deep recesses & dirt-contact underside
     orbit_void = (9, 11, 14)     # #090b0e deep hollow eye socket interior
     nasal_void = (8, 9, 12)      # #08090c deep piriform nasal cavity interior
 
-    # Non-uniform symmetric longitude columns: dense on front face, faceted on rear cranium
     front_half = np.linspace(0.0, 1.18, 14, dtype=np.float64)
-    rear_half = np.linspace(1.18, math.pi, 8, dtype=np.float64)[1:]
+    rear_half = np.linspace(1.18, math.pi, 9, dtype=np.float64)[1:]
     pos_thetas = np.concatenate((front_half, rear_half))
     neg_thetas = -pos_thetas[1:-1][::-1]
-    thetas = np.concatenate((neg_thetas, pos_thetas))  # 40 symmetric columns in (-pi, pi]
+    thetas = np.concatenate((neg_thetas, pos_thetas))  # 42 symmetric columns in (-pi, pi]
     n_lon = int(thetas.shape[0])
 
-    # Non-uniform latitude rings: crisp facets on dome, dense across brow/orbits/nose/maxilla
     u_rings = (
         0.07, 0.14, 0.22, 0.30, 0.37,
         0.42, 0.46, 0.495, 0.53, 0.565,
@@ -884,7 +1044,6 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
     n_lat = len(u_rings)
 
     ring_ids: list[list[int]] = []
-    # Store per-vertex metadata (orbit_depth, nasal_depth, rim_prox, ao_shade, y_local, ridge_boost)
     v_meta: list[tuple[float, float, float, float, float, float]] = []
 
     def _add_sculpted_v(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -902,13 +1061,13 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
 
     for u in u_rings:
         row: list[int] = []
-        phi = math.pi * (0.50 - 0.94 * u)
+        phi = math.pi * (0.50 - 0.93 * u)
         cp = max(0.04, math.cos(phi))
         sp = math.sin(phi)
 
-        # Elongated cranium (z ~ 1.25x width): rx=0.58, rz=0.73, ry=0.58
+        # Natural human cranial proportions (z ~ 1.24x width): rx=0.58, rz=0.72, ry=0.58
         rx_base = 0.58
-        rz_base = 0.73
+        rz_base = 0.72
         ry_base = 0.58
 
         for theta in thetas:
@@ -916,7 +1075,7 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
             ct = math.cos(float(theta))
             abs_t = abs(float(theta))
             front_w = max(0.0, ct) ** 1.35
-            rear_w = max(0.0, -ct) ** 1.4
+            rear_w = max(0.0, -ct) ** 1.3
 
             x = rx_base * cp * st
             y = 0.40 + ry_base * sp
@@ -925,111 +1084,116 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
             ao_val = 0.0
             ridge_boost = 0.0
 
-            # 1) Parietal dome & subtle occipital bulge at rear cranium
+            # 1) Rounded human cranium & natural full occiput (no pointy rear cone!)
             if u < 0.36:
-                dome_taper = 1.0 - 0.05 * ((1.0 - u / 0.36) ** 2) * (1.0 - abs(st))
+                dome_taper = 1.0 - 0.04 * ((1.0 - u / 0.36) ** 2) * (1.0 - abs(st))
                 x *= dome_taper
-            if ct < -0.35 and 0.24 <= u <= 0.68:
-                occ_bell = math.exp(-((u - 0.46) / 0.16) ** 2) * ((-ct - 0.35) / 0.65)
-                z -= 0.095 * occ_bell
+            if ct < -0.25 and 0.18 <= u <= 0.74:
+                # Full smooth occipital curve rounding out the back of the head naturally
+                occ_round = math.sin(math.pi * (u - 0.18) / 0.56) ** 0.85
+                occ_rear = ((-ct - 0.25) / 0.75) ** 0.9
+                z -= 0.085 * occ_round * occ_rear
+                y += 0.035 * occ_round * occ_rear
 
-            # 2) Inward temporal fossa pinch just behind outer brow
-            if 0.64 <= abs_t <= 1.52 and 0.34 <= u <= 0.72:
-                t_u = math.sin(math.pi * (u - 0.34) / 0.38)
-                t_a = math.sin(math.pi * (abs_t - 0.64) / 0.88)
-                pinch = 0.18 * t_u * t_a
+            # 2) Deep inward temporal fossa pinch behind outer brow (separates zygomatic arch!)
+            if 0.62 <= abs_t <= 1.54 and 0.34 <= u <= 0.76:
+                t_u = math.sin(math.pi * (u - 0.34) / 0.42)
+                t_a = math.sin(math.pi * (abs_t - 0.62) / 0.92)
+                pinch = 0.22 * t_u * t_a
                 x *= 1.0 - pinch
-                ao_val += 0.42 * t_u * t_a
+                ao_val += 0.50 * t_u * t_a
 
-            # 3) Integrated sloped supraorbital brow ridge (dips slightly toward nasal bridge)
-            brow_center_u = 0.460 - 0.030 * min(1.0, abs_t / 0.55)
-            if abs_t < 0.85 and abs(u - brow_center_u) < 0.095:
-                brow_u = math.exp(-((u - brow_center_u) / 0.038) ** 2)
-                brow_a = math.cos(0.5 * math.pi * min(1.0, abs_t / 0.85)) ** 0.65
-                brow_ridge = (
-                    (0.118 + 0.038 * math.sin(math.pi * min(1.0, abs_t / 0.60))) * brow_u * brow_a
+            # 3) Flattened horizontal supraorbital brow bar across both orbits (NO central beak!)
+            if abs_t < 0.88 and 0.34 <= u <= 0.56:
+                # Flatten the central forehead curvature so brow runs straight horizontally
+                flat_center = math.exp(-((abs_t / 0.34) ** 2)) * math.sin(
+                    math.pi * (u - 0.34) / 0.22
                 )
-                z += brow_ridge
-                ridge_boost = max(ridge_boost, 0.9 * brow_u * brow_a)
-                if abs_t < 0.14:
-                    z -= 0.018 * brow_u * (1.0 - abs_t / 0.14)
+                z -= 0.068 * flat_center
 
-            # 4) Gently flatten front face plane below brow so orbits & nasal cavity read crisply
-            if ct > 0.45 and 0.48 <= u <= 0.78:
-                flat_w = ((ct - 0.45) / 0.55) * math.sin(math.pi * (u - 0.48) / 0.30)
-                z -= 0.055 * flat_w
+            brow_center_u = 0.468
+            if abs_t < 0.84 and abs(u - brow_center_u) < 0.085:
+                brow_u = math.exp(-((u - brow_center_u) / 0.036) ** 2)
+                # Peaks directly over left & right orbits (|theta| ~ 0.36), slightly recessed at glabella
+                orbit_arch = 0.58 + 0.52 * math.exp(-(((abs_t - 0.37) / 0.24) ** 2))
+                brow_a = math.cos(0.5 * math.pi * min(1.0, abs_t / 0.84)) ** 0.65
+                z += 0.082 * orbit_arch * brow_u * brow_a
+                ridge_boost = max(ridge_boost, 0.88 * brow_u * brow_a)
 
-            # 5) Prominent flared cheekbones & lateral orbital pillar (strong 3/4 profile framing)
-            if 0.44 <= abs_t <= 1.02 and 0.58 <= u <= 0.76:
-                ck_u = math.exp(-((u - 0.670) / 0.058) ** 2)
-                ck_a = math.exp(-((abs_t - 0.67) / 0.18) ** 2)
-                x += math.copysign(0.105 * ck_u * ck_a, st)
-                z += 0.072 * ck_u * ck_a
-                ridge_boost = max(ridge_boost, 0.85 * ck_u * ck_a)
+            # 4) Gently flatten upper facial plane below brow so sockets & nose sit in crisp relief
+            if ct > 0.45 and 0.49 <= u <= 0.78:
+                flat_w = ((ct - 0.45) / 0.55) * math.sin(math.pi * (u - 0.49) / 0.29)
+                z -= 0.052 * flat_w
+
+            # 5) Prominent flared cheekbones & crisp lateral orbital pillar (strong 3/4 relief)
+            if 0.44 <= abs_t <= 1.00 and 0.58 <= u <= 0.75:
+                ck_u = math.exp(-((u - 0.665) / 0.054) ** 2)
+                ck_a = math.exp(-((abs_t - 0.66) / 0.16) ** 2)
+                x += math.copysign(0.118 * ck_u * ck_a, st)
+                z += 0.082 * ck_u * ck_a
+                ridge_boost = max(ridge_boost, 0.92 * ck_u * ck_a)
             if 0.50 <= abs_t <= 0.68 and 0.47 <= u <= 0.66:
                 pil_u = math.sin(math.pi * (u - 0.47) / 0.19)
-                pil_a = math.exp(-((abs_t - 0.57) / 0.07) ** 2)
-                z += 0.045 * pil_u * pil_a
-                x += math.copysign(0.028 * pil_u * pil_a, st)
-                ridge_boost = max(ridge_boost, 0.75 * pil_u * pil_a)
+                pil_a = math.exp(-((abs_t - 0.56) / 0.07) ** 2)
+                z += 0.052 * pil_u * pil_a
+                x += math.copysign(0.032 * pil_u * pil_a, st)
+                ridge_boost = max(ridge_boost, 0.82 * pil_u * pil_a)
 
-            # 6) Sharp lower skull taper: wide cranium -> flared cheeks -> narrow U-shaped maxilla
+            # 6) Lower skull taper: rounded occipital base at rear, clean U-curved maxilla in front
             if u > 0.67:
                 low_w = min(1.0, (u - 0.67) / 0.23)
                 smooth_low = low_w * low_w * (3.0 - 2.0 * low_w)
 
-                # Rear & mastoid skull base curves cleanly inward & upward
-                base_pinch = 1.0 - 0.58 * smooth_low * (0.45 + 0.55 * rear_w)
+                base_pinch = 1.0 - 0.54 * smooth_low * (0.42 + 0.58 * rear_w)
                 x *= base_pinch
-                y += 0.19 * smooth_low * rear_w
-                z += 0.22 * smooth_low * rear_w
+                y += 0.21 * smooth_low * rear_w
+                z += 0.18 * smooth_low * rear_w
 
-                # Front face tapers into narrow U-shaped maxilla (~54% of cranium width)
                 if abs_t < 1.12:
                     max_u = min(1.0, (u - 0.69) / 0.20)
                     arch_ang = min(1.0, abs_t / 1.02) * (math.pi * 0.54)
-                    u_x = math.copysign(0.310 * math.sin(arch_ang), st)
-                    u_z = 0.31 + 0.305 * math.cos(arch_ang)
-                    u_y = 0.03 - 0.205 * max_u
+                    u_x = math.copysign(0.305 * math.sin(arch_ang), st)
+                    u_z = 0.30 + 0.295 * math.cos(arch_ang)
+                    u_y = 0.025 - 0.195 * max_u
 
                     blend_front = front_w * (smooth_low ** 0.85)
                     x = x * (1.0 - blend_front) + u_x * blend_front
                     z = z * (1.0 - blend_front) + u_z * blend_front
                     y = y * (1.0 - 0.72 * blend_front) + u_y * (0.72 * blend_front)
 
-                # Sub-zygomatic undercut beneath cheekbones sharpens the iconic skull silhouette
-                if 0.44 <= abs_t <= 1.24:
-                    sub_ck = math.sin(math.pi * (abs_t - 0.44) / 0.80) * smooth_low
-                    x *= 1.0 - 0.27 * sub_ck
-                    ao_val += 0.48 * sub_ck
+                # Deep sub-malar hollow directly beneath cheekbones so cheek never reads as a slab
+                if 0.42 <= abs_t <= 1.24:
+                    sub_ck = math.sin(math.pi * (abs_t - 0.42) / 0.82) * smooth_low
+                    x *= 1.0 - 0.30 * sub_ck
+                    z -= 0.042 * sub_ck * front_w
+                    ao_val += 0.56 * sub_ck
 
-            # 7) Narrow protruding nasal bridge cleanly dividing the two eye sockets
-            if abs_t < 0.17 and 0.46 <= u <= 0.62:
-                nb_u = math.sin(math.pi * (u - 0.46) / 0.16)
-                nb_a = (1.0 - abs_t / 0.17) ** 1.2
-                z += 0.082 * nb_u * nb_a
-                ridge_boost = max(ridge_boost, 0.95 * nb_u * nb_a)
+            # 7) Narrow protruding nasal bridge separating the two eye sockets
+            if abs_t < 0.15 and 0.48 <= u <= 0.62:
+                nb_u = math.sin(math.pi * (u - 0.48) / 0.14)
+                nb_a = (1.0 - abs_t / 0.15) ** 1.25
+                z += 0.068 * nb_u * nb_a
+                ridge_boost = max(ridge_boost, 0.92 * nb_u * nb_a)
 
-            # 8) Carve deep angled rounded-trapezoidal eye sockets directly into the facial mesh
+            # 8) Carve deep eye sockets with crisp beveled orbital rims
             orb_d, orb_rim = _orbit_recess_depth(float(theta), u)
             if orb_d > 0.0:
                 z -= orb_d
                 x += math.copysign(-0.020 * orb_d, st)
                 ao_val = max(ao_val, 0.96)
             elif orb_rim < 0.0:
-                z += 0.024 * (-orb_rim)
-                ridge_boost = max(ridge_boost, 0.55 * (-orb_rim))
+                z += 0.032 * (-orb_rim)
+                ridge_boost = max(ridge_boost, 0.72 * (-orb_rim))
 
-            # 9) Carve inverted-heart piriform nasal cavity directly into the facial mesh
+            # 9) Carve crisp triangular piriform nasal cavity
             nas_d, nas_rim = _nasal_recess_depth(float(theta), u)
             if nas_d > 0.0:
                 z -= nas_d
                 ao_val = max(ao_val, 0.98)
             elif nas_rim < 0.0:
-                z += 0.016 * (-nas_rim)
-                ridge_boost = max(ridge_boost, 0.50 * (-nas_rim))
+                z += 0.018 * (-nas_rim)
+                ridge_boost = max(ridge_boost, 0.55 * (-nas_rim))
 
-            # Close bottom ring neatly into recessed dark palatal / cranial base
             if u >= 0.93:
                 cap_w = (u - 0.93) / 0.05
                 x *= 1.0 - 0.44 * cap_w
@@ -1044,7 +1208,6 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
             )
         ring_ids.append(row)
 
-    # Watertight top crown pole & recessed dark palatal/base pole
     top_v = _add_sculpted_v(0.0, 0.985, -0.10, 0.0, 0.0, 0.0, 0.0, 0.4)
     bot_v = _add_sculpted_v(0.0, -0.08, 0.13, 0.0, 0.0, 0.0, 0.95, 0.0)
 
@@ -1061,19 +1224,16 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
         avg_y = sum(m[4] for m in metas) / float(len(metas))
         avg_ridge = sum(m[5] for m in metas) / float(len(metas))
 
-        # Pitch-dark hollow eye sockets (#090b0e) & piriform nasal cavity (#08090c)
         if n_orb >= 2 or max_orb > 0.11:
             return orbit_void, True, 0.03
         if n_nas >= 2 or max_nas > 0.10:
             return nasal_void, True, 0.02
-        # Crisp orbital/nasal rim bevel faces keep socket outline razor sharp without bleeding dark
         if n_orb == 1 or n_nas == 1:
-            return bone_rim, False, 0.65
+            return bone_rim, False, 0.72
 
-        # Dirt-contact underside darkening + subtle recess ambient occlusion
         dirt_dark = float(np.clip((-0.05 - avg_y) / 0.22, 0.0, 0.78))
         shade_t = float(
-            np.clip(avg_ao * 0.62 + dirt_dark * 0.65 - avg_ridge * 0.34, 0.0, 1.0)
+            np.clip(avg_ao * 0.60 + dirt_dark * 0.65 - avg_ridge * 0.36, 0.0, 1.0)
         )
 
         if shade_t < 0.45:
@@ -1083,7 +1243,6 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
         else:
             col = _lerp_rgb(bone_lo, bone_dark, (shade_t - 0.78) / 0.22)
 
-        # Subtle deterministic low-poly facet weathering variation
         grain = ((seed_idx * 37) % 13) - 6
         col = (
             max(34, min(182, col[0] + grain)),
@@ -1093,13 +1252,11 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
         rim_weight = max(0.35, 1.08 - 0.50 * shade_t)
         return col, False, rim_weight
 
-    # Crown triangle fan
     for j in range(n_lon):
         jn = (j + 1) % n_lon
         col, is_em, rim_w = _face_color_and_props((ring_ids[0][j], ring_ids[0][jn], top_v), j)
         mesh.add_tri(ring_ids[0][j], ring_ids[0][jn], top_v, col, emissive=is_em, rim=rim_w)
 
-    # Continuous sculpted skull body quads
     for i in range(n_lat - 1):
         for j in range(n_lon):
             jn = (j + 1) % n_lon
@@ -1112,43 +1269,42 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
             mesh.add_tri(v00, v01, v11, c_a, emissive=em_a, rim=r_a)
             mesh.add_tri(v00, v11, v10, c_b, emissive=em_b, rim=r_b)
 
-    # Watertight recessed bottom palatal/base cap
     last_ring = ring_ids[-1]
     for j in range(n_lon):
         jn = (j + 1) % n_lon
         mesh.add_tri(last_ring[jn], last_ring[j], bot_v, bone_dark, rim=0.12)
 
     # Subtle recessed bony nasal septum inside the piriform aperture
-    sep_t = mesh.add_v(0.0, 0.11, 0.49)
-    sep_b = mesh.add_v(0.0, -0.02, 0.50)
-    sep_in_t = mesh.add_v(0.0, 0.10, 0.39)
-    sep_in_b = mesh.add_v(0.0, -0.02, 0.40)
+    sep_t = mesh.add_v(0.0, 0.11, 0.48)
+    sep_b = mesh.add_v(0.0, -0.02, 0.49)
+    sep_in_t = mesh.add_v(0.0, 0.10, 0.38)
+    sep_in_b = mesh.add_v(0.0, -0.02, 0.39)
     mesh.add_quad(sep_t, sep_b, sep_in_b, sep_in_t, bone_dark, rim=0.12)
 
-    # Sweeping thin angled zygomatic arches anchored flush into malar & temporal bone
     _add_zygomatic_arch(mesh, -1.0)
     _add_zygomatic_arch(mesh, +1.0)
 
-    # 8 individual slightly weathered/uneven low-poly upper tooth prisms flush under narrow maxilla
+    # 10 tidy, slightly weathered low-poly upper tooth prisms seated cleanly into U-curved maxilla
     tooth_specs = (
-        # (angle_rad, width, height, depth, tilt_x, tilt_z, is_canine, shade_shift)
-        (-0.82, 0.054, 0.088, 0.048, 0.04, -0.04, False, -10),  # Left premolar
-        (-0.57, 0.052, 0.114, 0.050, 0.06, -0.03, True, 4),     # Left canine (pointed)
-        (-0.34, 0.049, 0.098, 0.046, 0.07, -0.02, False, -5),   # Left lateral incisor
-        (-0.11, 0.060, 0.108, 0.048, 0.08, 0.02, False, 8),     # Left central incisor
-        (0.11, 0.060, 0.104, 0.048, 0.08, -0.03, False, 3),     # Right central incisor (slightly worn)
-        (0.34, 0.049, 0.095, 0.046, 0.07, 0.03, False, -7),     # Right lateral incisor
-        (0.57, 0.052, 0.118, 0.050, 0.06, 0.04, True, 6),       # Right canine (sharp cusp)
-        (0.82, 0.054, 0.084, 0.048, 0.04, 0.04, False, -12),    # Right premolar
+        (-1.04, 0.048, 0.072, 0.044, 0.03, -0.03, False, -14),  # Left molar
+        (-0.80, 0.050, 0.084, 0.046, 0.04, -0.03, False, -9),   # Left premolar
+        (-0.56, 0.050, 0.108, 0.048, 0.05, -0.02, True, 4),     # Left canine
+        (-0.33, 0.048, 0.094, 0.045, 0.06, -0.01, False, -4),   # Left lateral incisor
+        (-0.11, 0.056, 0.102, 0.047, 0.07, 0.01, False, 8),     # Left central incisor
+        (0.11, 0.056, 0.099, 0.047, 0.07, -0.02, False, 3),     # Right central incisor
+        (0.33, 0.048, 0.091, 0.045, 0.06, 0.02, False, -6),     # Right lateral incisor
+        (0.56, 0.050, 0.112, 0.048, 0.05, 0.03, True, 6),       # Right canine
+        (0.80, 0.050, 0.080, 0.046, 0.04, 0.03, False, -11),    # Right premolar
+        (1.04, 0.048, 0.070, 0.044, 0.03, 0.02, False, -15),    # Right molar
     )
     for ang, tw, th, td, tx, tz, canine, sh in tooth_specs:
         _add_sculpted_tooth(
             mesh,
             angle=ang,
-            arch_rx=0.254,
-            arch_rz=0.242,
-            arch_z0=0.326,
-            y_gum=-0.148,
+            arch_rx=0.252,
+            arch_rz=0.238,
+            arch_z0=0.318,
+            y_gum=-0.145,
             width=tw,
             height=th,
             depth=td,
@@ -1158,21 +1314,64 @@ def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
             shade_shift=sh,
         )
 
-    # Brooding tilt & natural partial burial into the dark dirt/ash mound (no detached mandible)
-    burial_rot = (_rot_y(0.28) @ _rot_x(0.18) @ _rot_z(-0.32)).astype(np.float32)
-    mesh.transform(burial_rot, (0.04, 0.18, -0.02))
+    rx, ry, rz = SKULL_BURIAL_EULER
+    burial_rot = (_rot_y(ry) @ _rot_x(rx) @ _rot_z(rz)).astype(np.float32)
+    mesh.transform(
+        burial_rot,
+        (float(SKULL_ANCHOR[0]), float(SKULL_ANCHOR[1]), float(SKULL_ANCHOR[2])),
+    )
     return mesh
 
 
 def build_dirt_mound_and_embers() -> StaticMesh:  # pylint: disable=too-many-locals
-    """Build the dark irregular dirt/ash mound burying the skull + faint sub-bass ember bed."""
+    """Build foreground dirt/ash/rubble mound around the skull + dark approach ground to castle."""
     mesh = StaticMesh()
     rng = np.random.default_rng(13801)
+    sx0, sz0 = float(SKULL_ANCHOR[0]), float(SKULL_ANCHOR[2])
 
-    # Radial faceted terrain mound centered under/around the partially buried skull
-    n_rings = 7
+    dirt_palette = ((28, 25, 27), (35, 31, 33), (42, 37, 38), (24, 22, 25))
+    ash_palette = ((64, 66, 72), (78, 80, 86))
+    road_palette = ((38, 39, 44), (46, 47, 52), (32, 33, 38))
+    rubble_palette = ((58, 60, 66), (48, 50, 56), (70, 72, 78))
+
+    # 1) Broad night-time approach road & courtyard ground plane (z = +4.2 back to -13.0)
+    gx_vals = np.linspace(-9.2, 10.2, 15)
+    gz_vals = np.linspace(4.2, -13.0, 15)
+    g_grid: list[list[int]] = []
+    for rz, gz in enumerate(gz_vals):
+        row_v: list[int] = []
+        for rx, gx in enumerate(gx_vals):
+            dist_skull = math.hypot(gx - sx0, gz - sz0)
+            undul = float(rng.uniform(-0.04, 0.04)) if dist_skull > 1.8 else 0.0
+            # Slight downward depression right under mound so mound sits cleanly above ground
+            gy = -0.47 + undul - (0.04 if dist_skull < 2.1 else 0.0)
+            row_v.append(mesh.add_v(float(gx), gy, float(gz)))
+        g_grid.append(row_v)
+
+    for rz in range(len(gz_vals) - 1):
+        for rx in range(len(gx_vals) - 1):
+            mx = 0.5 * (float(gx_vals[rx]) + float(gx_vals[rx + 1]))
+            mz = 0.5 * (float(gz_vals[rz]) + float(gz_vals[rz + 1]))
+            on_road = abs(mx - CASTLE_ARCH_CENTER_X) < 1.65 and mz < 2.5
+            col = (
+                road_palette[(rx + rz) % len(road_palette)]
+                if on_road
+                else dirt_palette[(rx * 3 + rz) % len(dirt_palette)]
+            )
+            mesh.add_quad(
+                g_grid[rz][rx],
+                g_grid[rz][rx + 1],
+                g_grid[rz + 1][rx + 1],
+                g_grid[rz + 1][rx],
+                col,
+                rim=0.08 if on_road else 0.04,
+                bias=0.62,
+            )
+
+    # 2) Radial faceted dirt/ash mound centered directly beneath SKULL_ANCHOR
+    n_rings = 6
     n_seg = 22
-    radii = (0.35, 0.78, 1.25, 1.85, 2.65, 3.80, 5.40)
+    radii = (0.32, 0.72, 1.18, 1.78, 2.50, 3.35)
     rings: list[list[int]] = []
 
     for r_idx, rad in enumerate(radii):
@@ -1180,29 +1379,26 @@ def build_dirt_mound_and_embers() -> StaticMesh:  # pylint: disable=too-many-loc
         for s_idx in range(n_seg):
             ang = 2.0 * math.pi * s_idx / float(n_seg)
             jitter_r = rad * float(rng.uniform(0.92, 1.08))
-            x = math.cos(ang) * jitter_r
-            z = math.sin(ang) * jitter_r
-            # Mound rises around the skull base, higher on lower-right to bury the right maxilla/jaw
-            mound_h = 0.24 * math.exp(-(rad * rad) / 2.2) - 0.34
-            bury_bias = 0.16 * max(0.0, math.cos(ang - 0.55)) * math.exp(-rad * 0.55)
-            rough = float(rng.uniform(-0.07, 0.08)) * (1.0 if r_idx < 5 else 0.5)
+            x = sx0 + math.cos(ang) * jitter_r
+            z = sz0 + math.sin(ang) * jitter_r
+            # Mound rises softly beneath the skull base and tapers down to approach road (-0.45)
+            mound_h = 0.43 * math.exp(-(rad * rad) / 2.15) - 0.45
+            bury_bias = 0.12 * max(0.0, math.cos(ang - 1.15)) * math.exp(-rad * 0.62)
+            rough = float(rng.uniform(-0.05, 0.06)) * (1.0 if r_idx < 4 else 0.4)
             y = mound_h + bury_bias + rough
             row.append(mesh.add_v(x, y, z))
         rings.append(row)
 
-    center_v = mesh.add_v(0.0, -0.04, 0.0)
-    dirt_palette = ((28, 25, 26), (34, 30, 31), (42, 37, 36), (24, 22, 24))
-    ash_palette = ((64, 66, 70), (78, 80, 84))
-
+    center_v = mesh.add_v(sx0, -0.01, sz0)
     for s_idx in range(n_seg):
         sn = (s_idx + 1) % n_seg
         col = dirt_palette[s_idx % len(dirt_palette)]
-        mesh.add_tri(center_v, rings[0][s_idx], rings[0][sn], col, rim=0.22, bias=0.18)
+        mesh.add_tri(center_v, rings[0][s_idx], rings[0][sn], col, rim=0.22, bias=0.20)
 
     for r_idx in range(n_rings - 1):
         for s_idx in range(n_seg):
             sn = (s_idx + 1) % n_seg
-            is_ash_patch = (r_idx in (1, 2)) and ((s_idx + r_idx) % 5 == 0)
+            is_ash_patch = (r_idx in (1, 2)) and ((s_idx + r_idx) % 4 == 0)
             col = (
                 ash_palette[(s_idx + r_idx) % len(ash_palette)]
                 if is_ash_patch
@@ -1214,31 +1410,400 @@ def build_dirt_mound_and_embers() -> StaticMesh:  # pylint: disable=too-many-loc
                 rings[r_idx + 1][sn],
                 rings[r_idx + 1][s_idx],
                 col,
-                rim=0.25 if r_idx < 3 else 0.10,
-                bias=0.15 + 0.04 * r_idx,
+                rim=0.24 if r_idx < 3 else 0.09,
+                bias=0.18 + 0.04 * r_idx,
             )
 
-    # Scattered dark dirt clods / ash stones & faint sub-bass-reactive ember coals in crevices
-    for i in range(24):
+    # 3) Scattered stone rubble chunks & dark ash clods around mound and castle approach
+    for i in range(28):
         ang = float(rng.uniform(0.0, 2.0 * math.pi))
-        dist = float(rng.uniform(0.58, 2.25))
-        cx = math.cos(ang) * dist
-        cz = math.sin(ang) * dist
-        cy = -0.14 - 0.08 * dist + float(rng.uniform(-0.02, 0.06))
-        rad = float(rng.uniform(0.05, 0.13))
-        col = ash_palette[i % 2] if i % 4 == 0 else dirt_palette[i % len(dirt_palette)]
-        mesh.add_octahedron((cx, cy, cz), rad, col, rim=0.35, bias=0.12)
+        dist = float(rng.uniform(0.62, 2.45))
+        cx = sx0 + math.cos(ang) * dist
+        cz = sz0 + math.sin(ang) * dist
+        cy = -0.24 - 0.08 * min(dist, 2.2) + float(rng.uniform(-0.02, 0.06))
+        rad = float(rng.uniform(0.055, 0.14))
+        col = rubble_palette[i % len(rubble_palette)] if i % 3 == 0 else dirt_palette[i % len(dirt_palette)]
+        mesh.add_octahedron((cx, cy, cz), rad, col, rim=0.35, bias=0.10)
 
-    # 18 faint red/orange smoldering ember coals nestled in the ash crevices around the skull
+    # Larger fallen ashlar stone rubble flanking the road between foreground mound & castle wall
+    road_rubble = (
+        (-2.25, -0.34, -2.30, (0.48, 0.26, 0.36), 0.35),
+        (-1.75, -0.36, -3.55, (0.42, 0.22, 0.32), -0.42),
+        (2.45, -0.33, -2.55, (0.56, 0.28, 0.40), 0.28),
+        (2.15, -0.36, -3.90, (0.44, 0.24, 0.34), -0.55),
+        (-2.95, -0.31, -4.40, (0.62, 0.32, 0.44), 0.18),
+        (3.25, -0.32, -4.35, (0.58, 0.30, 0.42), -0.25),
+        (1.05, -0.38, -0.65, (0.28, 0.16, 0.24), 0.62),
+        (-1.55, -0.35, 0.92, (0.30, 0.18, 0.25), -0.38),
+    )
+    for idx, (rx, ry, rz, sz, yaw) in enumerate(road_rubble):
+        mesh.add_box(
+            (rx, ry, rz),
+            sz,
+            rubble_palette[idx % len(rubble_palette)],
+            rot=_rot_y(yaw),
+            rim=0.28,
+            bias=0.14,
+        )
+
+    # 4) 18 faint red/orange smoldering ember coals nestled in the ash crevices around the skull
     for i in range(18):
         ang = float(rng.uniform(-0.4, 2.0 * math.pi - 0.4))
-        dist = float(rng.uniform(0.55, 1.75))
-        ex = math.cos(ang) * dist
-        ez = math.sin(ang) * dist
-        ey = -0.10 - 0.06 * dist + float(rng.uniform(-0.01, 0.04))
-        rad = float(rng.uniform(0.026, 0.052))
+        dist = float(rng.uniform(0.54, 1.62))
+        ex = sx0 + math.cos(ang) * dist
+        ez = sz0 + math.sin(ang) * dist
+        ey = -0.18 - 0.08 * min(dist, 1.5) + float(rng.uniform(-0.01, 0.04))
+        rad = float(rng.uniform(0.025, 0.048))
         col = (195, 58, 18) if i % 2 == 0 else (162, 34, 14)
         mesh.add_octahedron((ex, ey, ez), rad, col, emissive=True, ember_react=1.0, bias=-0.04)
+
+    return mesh
+
+
+def _add_wall_torch_sconce(mesh: StaticMesh, tip_pos: np.ndarray, wall_face_z: float) -> None:
+    """Add wrought-iron wall bracket, handle, fire-basket & glowing coal core at ``tip_pos``."""
+    tx, ty, tz = float(tip_pos[0]), float(tip_pos[1]), float(tip_pos[2])
+    iron_dark = (26, 28, 33)
+    iron_edge = (46, 50, 58)
+    ember_core = (212, 82, 22)
+
+    # Wall backplate bolted onto stone buttress pier
+    mesh.add_box((tx, ty - 0.22, wall_face_z + 0.03), (0.20, 0.46, 0.06), iron_dark, rim=0.22, bias=-0.04)
+    # Angled iron strut arm reaching forward from wall plate to torch shaft
+    arm_z = 0.5 * (wall_face_z + tz)
+    arm_len = max(0.14, tz - wall_face_z)
+    mesh.add_box(
+        (tx, ty - 0.22, arm_z),
+        (0.07, 0.07, arm_len),
+        iron_edge,
+        rot=_rot_x(-0.32),
+        rim=0.28,
+        bias=-0.05,
+    )
+    # Tapered torch shaft & brazier basket
+    mesh.add_box((tx, ty - 0.24, tz), (0.08, 0.54, 0.08), iron_dark, rot=_rot_x(0.10), rim=0.25, bias=-0.05)
+    mesh.add_box((tx, ty + 0.02, tz), (0.24, 0.14, 0.24), iron_edge, rim=0.35, bias=-0.06)
+    mesh.add_box((tx, ty + 0.10, tz), (0.28, 0.05, 0.28), iron_dark, rim=0.30, bias=-0.06)
+    # Glowing coal core nestled inside the wrought-iron basket
+    mesh.add_octahedron((tx, ty + 0.13, tz), 0.105, ember_core, emissive=True, ember_react=0.45, bias=-0.07)
+
+
+def _add_archway_and_voussoirs(  # pylint: disable=too-many-locals
+    mesh: StaticMesh,
+    arch_cx: float,
+    wall_z: float,
+    arch_hw: float,
+    spring_y: float,
+    rng: np.random.Generator,
+) -> None:
+    """Build recessed stone barrel-vault tunnel and 13 trapezoidal voussoir wedge stones + keystone."""
+    tunnel_depth = 1.35
+    z_front = wall_z
+    z_back = wall_z - tunnel_depth
+    n_v = 13
+    r_in = arch_hw
+    r_out = arch_hw + 0.44
+    stone_light = (84, 86, 92)
+    stone_mid = (66, 68, 75)
+    stone_dark = (50, 52, 58)
+    vault_col = (44, 44, 50)
+
+    # Inner vertical archway jambs (left & right stone walls inside the gateway passage)
+    for side in (-1.0, 1.0):
+        jx = arch_cx + side * r_in
+        a = mesh.add_v(jx, -0.48, z_front)
+        b = mesh.add_v(jx, spring_y, z_front)
+        c = mesh.add_v(jx, spring_y, z_back)
+        d = mesh.add_v(jx, -0.48, z_back)
+        mesh.add_quad(a, b, c, d, vault_col, rim=0.14, bias=0.05)
+        # Decorative ashlar jamb quoins flanking the opening face
+        for q_idx in range(6):
+            qy0 = -0.46 + q_idx * ((spring_y + 0.46) / 6.0)
+            qy1 = qy0 + ((spring_y + 0.46) / 6.0) - 0.03
+            qw = 0.42 if q_idx % 2 == 0 else 0.30
+            qx_c = jx + side * (qw * 0.5 + 0.02)
+            col = stone_light if q_idx % 2 == 0 else stone_mid
+            mesh.add_box(
+                (qx_c, 0.5 * (qy0 + qy1), z_front + 0.09),
+                (qw, qy1 - qy0, 0.18),
+                col,
+                rim=0.22,
+                bias=0.01,
+            )
+
+    # Curved stone barrel-vault ceiling + 13 proud beveled voussoir wedge stones
+    for i in range(n_v):
+        t0 = math.pi * (i / float(n_v))
+        t1 = math.pi * ((i + 1) / float(n_v))
+        is_keystone = i == n_v // 2
+        ro = r_out + (0.16 if is_keystone else float(rng.uniform(-0.02, 0.03)))
+        zf = z_front + (0.24 if is_keystone else 0.17)
+
+        # Barrel-vault soffit quad spanning from z_front to z_back
+        ix0, iy0 = arch_cx - math.cos(t0) * r_in, spring_y + math.sin(t0) * r_in
+        ix1, iy1 = arch_cx - math.cos(t1) * r_in, spring_y + math.sin(t1) * r_in
+        sv0 = mesh.add_v(ix0, iy0, z_front + 0.02)
+        sv1 = mesh.add_v(ix1, iy1, z_front + 0.02)
+        sv2 = mesh.add_v(ix1, iy1, z_back)
+        sv3 = mesh.add_v(ix0, iy0, z_back)
+        mesh.add_quad(sv0, sv1, sv2, sv3, vault_col, rim=0.12, bias=0.04)
+
+        # Voussoir trapezoidal front wedge stone + inner intrados lip
+        ox0, oy0 = arch_cx - math.cos(t0) * ro, spring_y + math.sin(t0) * ro
+        ox1, oy1 = arch_cx - math.cos(t1) * ro, spring_y + math.sin(t1) * ro
+        v0 = mesh.add_v(ix0, iy0, zf)
+        v1 = mesh.add_v(ix1, iy1, zf)
+        v2 = mesh.add_v(ox1, oy1, zf)
+        v3 = mesh.add_v(ox0, oy0, zf)
+        v_col = stone_light if is_keystone else (stone_mid if i % 2 == 0 else stone_dark)
+        mesh.add_quad(v0, v1, v2, v3, v_col, rim=0.28 if is_keystone else 0.22, bias=-0.02)
+
+        # Recessed intrados step thickness between voussoir front and barrel-vault entrance
+        b0 = mesh.add_v(ix0, iy0, z_front)
+        b1 = mesh.add_v(ix1, iy1, z_front)
+        mesh.add_quad(b0, b1, v1, v0, stone_dark, rim=0.16, bias=-0.01)
+
+
+def build_castle_gate_environment() -> StaticMesh:  # pylint: disable=too-many-locals
+    """Build ruined night-time castle wall with staggered ashlar bricks, archway, torches & rubble."""
+    mesh = StaticMesh()
+    rng = np.random.default_rng(13842)
+
+    arch_cx = CASTLE_ARCH_CENTER_X
+    wall_z = CASTLE_WALL_Z
+    arch_hw = 1.48
+    spring_y = 1.78
+    wall_x_min = -7.8
+    wall_x_max = 8.7
+    wall_y_bot = -0.48
+    wall_y_top = 4.66
+
+    mortar_col = (24, 25, 30)
+    brick_palette = (
+        (60, 62, 68),
+        (52, 54, 60),
+        (70, 72, 78),
+        (46, 48, 54),
+        (66, 67, 72),
+        (56, 58, 65),
+    )
+
+    # 1) Dark mortar backing sheets (left wall, right wall, and upper spandrel wall above archway)
+    z_mort = wall_z - 0.05
+    # Left wall mortar backing
+    lx_in = arch_cx - arch_hw
+    mesh.add_quad(
+        mesh.add_v(wall_x_min, wall_y_bot, z_mort),
+        mesh.add_v(lx_in, wall_y_bot, z_mort),
+        mesh.add_v(lx_in, wall_y_top, z_mort),
+        mesh.add_v(wall_x_min, wall_y_top, z_mort),
+        mortar_col,
+        rim=0.05,
+        bias=0.18,
+    )
+    # Right wall mortar backing
+    rx_in = arch_cx + arch_hw
+    mesh.add_quad(
+        mesh.add_v(rx_in, wall_y_bot, z_mort),
+        mesh.add_v(wall_x_max, wall_y_bot, z_mort),
+        mesh.add_v(wall_x_max, wall_y_top, z_mort),
+        mesh.add_v(rx_in, wall_y_top, z_mort),
+        mortar_col,
+        rim=0.05,
+        bias=0.18,
+    )
+    # Upper spandrel mortar backing tracing around the semicircular arch top (keeps arch open!)
+    n_sp = 12
+    for i in range(n_sp):
+        t0 = math.pi * (i / float(n_sp))
+        t1 = math.pi * ((i + 1) / float(n_sp))
+        ax0, ay0 = arch_cx - math.cos(t0) * arch_hw, spring_y + math.sin(t0) * arch_hw
+        ax1, ay1 = arch_cx - math.cos(t1) * arch_hw, spring_y + math.sin(t1) * arch_hw
+        mesh.add_quad(
+            mesh.add_v(ax0, ay0, z_mort),
+            mesh.add_v(ax1, ay1, z_mort),
+            mesh.add_v(ax1, wall_y_top, z_mort),
+            mesh.add_v(ax0, wall_y_top, z_mort),
+            mortar_col,
+            rim=0.05,
+            bias=0.18,
+        )
+
+    # 2) Procedural staggered ashlar stone-brick courses across the entire curtain wall
+    n_rows = 12
+    row_h = (wall_y_top - wall_y_bot) / float(n_rows)
+    brick_w = 0.92
+    gap_x = 0.045
+    gap_y = 0.040
+
+    for row_idx in range(n_rows):
+        y0 = wall_y_bot + row_idx * row_h + gap_y * 0.5
+        y1 = wall_y_bot + (row_idx + 1) * row_h - gap_y * 0.5
+        y_mid = 0.5 * (y0 + y1)
+        stagger = (0.5 * brick_w) if (row_idx % 2 == 1) else 0.0
+        x_cur = wall_x_min - stagger
+
+        while x_cur < wall_x_max:
+            bx0 = max(wall_x_min, x_cur + gap_x * 0.5)
+            bx1 = min(wall_x_max, x_cur + brick_w - gap_x * 0.5)
+            x_cur += brick_w
+            if bx1 - bx0 < 0.14:
+                continue
+
+            # Clip/skip bricks intersecting the open stone archway
+            if y_mid < spring_y + arch_hw + 0.06:
+                if y_mid <= spring_y:
+                    open_hw = arch_hw + 0.04
+                else:
+                    dy_a = max(0.0, y_mid - spring_y)
+                    open_hw = math.sqrt(max(0.0, (arch_hw + 0.12) ** 2 - dy_a * dy_a))
+                open_l = arch_cx - open_hw
+                open_r = arch_cx + open_hw
+                if bx0 < open_r and bx1 > open_l:
+                    # Keep exterior side portion if brick extends well past the opening
+                    if bx0 < open_l - 0.18:
+                        bx1 = open_l
+                    elif bx1 > open_r + 0.18:
+                        bx0 = open_r
+                    else:
+                        continue
+
+            relief = float(rng.uniform(0.015, 0.085))
+            bz = wall_z + relief
+            base_c = brick_palette[int(rng.integers(0, len(brick_palette)))]
+            # Subtle soot darkening near archway top & ground dampness at bottom courses
+            damp = 0.84 if row_idx < 2 else (0.92 if row_idx > 9 else 1.0)
+            b_col = (
+                int(np.clip(base_c[0] * damp + int(rng.integers(-5, 6)), 24, 118)),
+                int(np.clip(base_c[1] * damp + int(rng.integers(-5, 6)), 25, 120)),
+                int(np.clip(base_c[2] * damp + int(rng.integers(-5, 6)), 28, 126)),
+            )
+            v0 = mesh.add_v(bx0, y0, bz)
+            v1 = mesh.add_v(bx1, y0, bz)
+            v2 = mesh.add_v(bx1, y1, bz)
+            v3 = mesh.add_v(bx0, y1, bz)
+            mesh.add_quad(v0, v1, v2, v3, b_col, rim=0.14, bias=0.06)
+
+    # 3) Parapet stringcourse ledge & battlements / crenellations along the top of the castle wall
+    mesh.add_box(
+        (0.5 * (wall_x_min + wall_x_max), wall_y_top + 0.04, wall_z + 0.10),
+        (wall_x_max - wall_x_min, 0.16, 0.42),
+        (72, 74, 80),
+        rim=0.22,
+        bias=0.02,
+    )
+    merlon_x = wall_x_min + 0.45
+    m_idx = 0
+    while merlon_x < wall_x_max - 0.35:
+        # Leave space where flanking gatehouse turret piers rise higher
+        if abs(merlon_x - (arch_cx - 2.02)) > 0.65 and abs(merlon_x - (arch_cx + 2.02)) > 0.65:
+            # Slight ruined weathering (one chipped merlon on far flank)
+            m_h = 0.34 if m_idx == 2 else float(rng.uniform(0.54, 0.64))
+            m_col = brick_palette[m_idx % len(brick_palette)]
+            mesh.add_box(
+                (merlon_x, wall_y_top + 0.12 + 0.5 * m_h, wall_z + 0.04),
+                (0.76, m_h, 0.48),
+                m_col,
+                rim=0.22,
+                bias=0.03,
+            )
+        merlon_x += 1.38
+        m_idx += 1
+
+    # 4) Twin gatehouse flanking stone buttress piers (holding the wall torches)
+    pier_z_front = wall_z + 0.42
+    for side in (-1.0, 1.0):
+        px = arch_cx + side * 1.98
+        # Solid masonry pier core rising slightly above curtain wall into a ruined turret cap
+        mesh.add_box(
+            (px, 2.38, wall_z + 0.06),
+            (0.92, 5.72, 0.72),
+            (54, 56, 62),
+            rim=0.18,
+            bias=0.05,
+        )
+        # Stacked proud stone courses on the front face of each pier so torchlight catches blocks
+        for p_row in range(11):
+            py = -0.22 + p_row * 0.48
+            pc = brick_palette[(p_row + (0 if side < 0 else 2)) % len(brick_palette)]
+            mesh.add_box(
+                (px, py, pier_z_front),
+                (0.86, 0.42, 0.08),
+                pc,
+                rim=0.20,
+                bias=0.01,
+            )
+        # Turret cap coping & twin crenellation teeth on top of each pier
+        mesh.add_box((px, 5.28, wall_z + 0.12), (1.06, 0.18, 0.86), (72, 74, 80), rim=0.24, bias=0.0)
+        for tooth in (-0.30, 0.30):
+            mesh.add_box(
+                (px + tooth, 5.56, wall_z + 0.12),
+                (0.32, 0.38, 0.58),
+                (62, 64, 70),
+                rim=0.22,
+                bias=0.0,
+            )
+
+    # 5) Recessed stone archway tunnel + 13 proud voussoirs & keystone
+    _add_archway_and_voussoirs(mesh, arch_cx, wall_z, arch_hw, spring_y, rng)
+
+    # 6) Twin wrought-iron wall torch sconces mounted on the left & right archway piers
+    _add_wall_torch_sconce(mesh, TORCH_LEFT_POS, pier_z_front)
+    _add_wall_torch_sconce(mesh, TORCH_RIGHT_POS, pier_z_front)
+
+    # 7) Ruined courtyard masonry silhouettes & smoldering fire bed visible through the archway
+    cy_sil = (22, 21, 26)
+    cy_mid = (34, 30, 34)
+    fx, fy, fz = (
+        float(COURTYARD_FIRE_POS[0]),
+        float(COURTYARD_FIRE_POS[1]),
+        float(COURTYARD_FIRE_POS[2]),
+    )
+
+    # Dark silhouetted rubble piles & jagged broken wall fragments flanking the courtyard fire
+    courtyard_ruins = (
+        # Left foreground courtyard rubble heap + broken jagged wall
+        (arch_cx - 1.38, 0.12, wall_z - 2.95, (1.15, 1.20, 0.85), 0.24, cy_sil),
+        (arch_cx - 0.82, -0.02, wall_z - 3.65, (0.98, 0.94, 0.78), -0.36, cy_mid),
+        # Right foreground courtyard collapsed pillar & rubble pile
+        (arch_cx + 1.32, 0.20, wall_z - 3.15, (1.10, 1.38, 0.82), -0.28, cy_sil),
+        (arch_cx + 0.78, -0.04, wall_z - 3.80, (0.94, 0.88, 0.72), 0.42, cy_mid),
+        # Silhouetted foreground rubble mound directly in front of the fire base (grounds flames)
+        (fx - 0.44, -0.08, fz + 0.92, (0.86, 0.82, 0.62), 0.46, cy_sil),
+        (fx + 0.48, -0.06, fz + 0.86, (0.88, 0.86, 0.60), -0.42, cy_sil),
+        (fx + 0.02, -0.22, fz + 1.05, (0.92, 0.56, 0.56), 0.18, cy_sil),
+        # Jagged ruined inner keep wall behind the fire (silhouetted against night sky)
+        (arch_cx - 1.05, 1.35, wall_z - 6.25, (1.85, 3.65, 0.65), 0.10, cy_sil),
+        (arch_cx + 1.15, 1.05, wall_z - 6.40, (1.65, 3.05, 0.65), -0.08, cy_sil),
+        (arch_cx + 0.05, 0.65, wall_z - 6.55, (1.45, 2.20, 0.60), 0.04, cy_sil),
+    )
+    for rx, ry, rz, sz, yaw, col in courtyard_ruins:
+        mesh.add_box((rx, ry, rz), sz, col, rot=_rot_y(yaw), rim=0.20, bias=0.08)
+
+    # Charred fallen timber beams & glowing ember rubble bed at COURTYARD_FIRE_POS
+    mesh.add_box(
+        (fx - 0.18, fy - 0.42, fz + 0.10),
+        (1.45, 0.16, 0.18),
+        (30, 22, 20),
+        rot=_rot_y(0.38) @ _rot_z(0.18),
+        rim=0.15,
+        bias=0.02,
+    )
+    mesh.add_box(
+        (fx + 0.24, fy - 0.38, fz - 0.08),
+        (1.30, 0.15, 0.17),
+        (28, 20, 18),
+        rot=_rot_y(-0.46) @ _rot_z(-0.22),
+        rim=0.15,
+        bias=0.02,
+    )
+    for i in range(14):
+        ex = fx + float(rng.uniform(-1.05, 1.05))
+        ez = fz + float(rng.uniform(-0.55, 0.65))
+        ey = fy - 0.56 + float(rng.uniform(0.0, 0.24))
+        rad = float(rng.uniform(0.10, 0.22))
+        col = (212, 74, 18) if i % 2 == 0 else (188, 44, 14)
+        mesh.add_octahedron((ex, ey, ez), rad, col, emissive=True, ember_react=0.72, bias=-0.02)
 
     return mesh
 
@@ -1327,7 +1892,7 @@ def apply_vhs_glitch_postfx(  # pylint: disable=too-many-locals
 
 
 class ColdDominionRenderer:  # pylint: disable=too-many-instance-attributes
-    """Low-key 3D buried skull renderer with creeping orbit, safe angle snaps & VHS glitch FX."""
+    """Low-key 3D buried skull & night castle gate renderer with safe angle snaps & VHS FX."""
 
     def __init__(
         self,
@@ -1347,69 +1912,93 @@ class ColdDominionRenderer:  # pylint: disable=too-many-instance-attributes
         self.height = max(120, int(height))
         self.canvas = pygame_mod.Surface((self.width, self.height))
 
-        # Precompile static skull + dirt mound + ember bed meshes once
+        # Precompile static ground/mound + ruined castle gate + sculpted skull meshes once
         combined = build_dirt_mound_and_embers()
+        combined.extend_from(build_castle_gate_environment())
         combined.extend_from(build_faceted_skull_mesh())
         self.static_data = combined.compile()
 
-        # Pre-render moody obsidian/slate sky backdrop surface
+        # Pre-render moody night sky backdrop with faint stars & deep courtyard horizon glow
         self.backdrop = self._build_backdrop()
         self.last_angle_name: str = "orbit"
         self.last_glitch_level: float = 0.0
 
     def _build_backdrop(self):
         surf = self.pg.Surface((self.width, self.height))
-        top_c = np.array([5.0, 8.0, 13.0], dtype=np.float32)
-        mid_c = np.array([11.0, 17.0, 24.0], dtype=np.float32)
-        bot_c = np.array([15.0, 14.0, 18.0], dtype=np.float32)
+        top_c = np.array([4.0, 6.0, 14.0], dtype=np.float32)
+        mid_c = np.array([10.0, 14.0, 24.0], dtype=np.float32)
+        bot_c = np.array([18.0, 12.0, 16.0], dtype=np.float32)
         step = 3
         for y in range(0, self.height, step):
             u = y / float(max(1, self.height - 1))
-            if u < 0.62:
-                k = u / 0.62
+            if u < 0.56:
+                k = u / 0.56
                 col = top_c * (1.0 - k) + mid_c * k
             else:
-                k = (u - 0.62) / 0.38
+                k = (u - 0.56) / 0.44
                 col = mid_c * (1.0 - k) + bot_c * k
             self.pg.draw.rect(
                 surf, (int(col[0]), int(col[1]), int(col[2])), (0, y, self.width, step)
             )
+
+        # Subtle dim pinprick night stars in upper sky (strictly low-key)
+        rng = np.random.default_rng(13899)
+        for _ in range(44):
+            sx = int(rng.integers(0, self.width))
+            sy = int(rng.integers(0, max(1, int(self.height * 0.46))))
+            br = int(rng.integers(38, 92))
+            self.pg.draw.rect(surf, (br - 8, br - 2, br + 12), (sx, sy, 1, 1))
+
+        # Subtle localized smoldering amber-crimson glow behind the castle courtyard horizon
+        gx = int(self.width * 0.54)
+        gy = int(self.height * 0.54)
+        for r_idx, rad in enumerate((110, 78, 48)):
+            glow_surf = self.pg.Surface((rad * 2, rad * 2), self.pg.SRCALPHA)
+            alpha = 18 + r_idx * 10
+            self.pg.draw.circle(glow_surf, (132, 38, 12, alpha), (rad, rad), rad)
+            surf.blit(glow_surf, (gx - rad, gy - rad))
         return surf
 
     def _base_orbital_camera(self, f: int) -> tuple[np.ndarray, np.ndarray, float]:
-        """Slow creeping orbital pan and subtle push-in around the partially buried skull."""
+        """Slow creeping front-3/4 orbital pan framing foreground skull & torch-lit castle gate."""
         t = f / float(max(1, self.audio.fps))
         u_song = f / float(max(1, self.audio.total_frames - 1))
         bass_r = float(self.audio.bass_rms[f])
 
-        # Slow creeping orbital sweep (+/-38 deg) with subtle push-in across sections
-        azim = 0.14 + 0.62 * math.sin(t * 0.14)
-        push_in = 0.22 * math.sin(math.pi * u_song) + 0.08 * math.sin(t * 0.27)
-        dist = 2.48 - push_in - 0.04 * bass_r
-        cam_x = math.sin(azim) * dist
-        cam_z = math.cos(azim) * dist
-        cam_y = 0.62 + 0.12 * math.sin(t * 0.19)
+        # Stay strictly in front-3/4 arc of the skull (-14 deg to +24 deg around +Z)
+        azim = 0.08 + 0.33 * math.sin(t * 0.13)
+        push_in = 0.18 * math.sin(math.pi * u_song) + 0.07 * math.sin(t * 0.25)
+        dist = 2.46 - push_in - 0.04 * bass_r
+
+        cam_x = float(SKULL_ANCHOR[0]) + math.sin(azim) * dist + 0.16
+        cam_z = float(SKULL_ANCHOR[2]) + math.cos(azim) * dist
+        cam_y = float(SKULL_ANCHOR[1]) + 0.50 + 0.10 * math.sin(t * 0.18)
 
         cam_pos = np.array([cam_x, cam_y, cam_z], dtype=np.float32)
-        target = np.array([0.02, 0.24, 0.08], dtype=np.float32)
+        # Aim slightly right/up of the skull so skull sits lower-left-center & castle gate towers behind
+        target = np.array([-0.14, 0.52, -0.45], dtype=np.float32)
         return cam_pos, target, 0.0
 
     def _alt_angle_camera(self, angle_name: str, t: float) -> tuple[np.ndarray, np.ndarray, float]:
-        """Return close-up alternate camera preset (pos, target, roll_rad)."""
-        if angle_name == "low_jaw_ash":
-            # Low ground-level macro looking up past ash & exposed upper teeth
-            pos = np.array([0.52 + 0.05 * math.sin(t * 1.4), 0.06, 1.72], dtype=np.float32)
-            tgt = np.array([0.02, 0.30, 0.24], dtype=np.float32)
-            return pos, tgt, 0.09
-        if angle_name == "eye_socket_macro":
-            # Tight brooding macro profile across hollow eye socket & cheekbone
-            pos = np.array([-1.28, 0.50 + 0.04 * math.cos(t * 1.2), 1.32], dtype=np.float32)
-            tgt = np.array([-0.08, 0.42, 0.36], dtype=np.float32)
-            return pos, tgt, -0.07
-        # overhead_tilt: brooding canted overhead shot looking down onto weathered cranium
-        pos = np.array([0.38, 1.92, 1.18], dtype=np.float32)
-        tgt = np.array([0.04, 0.26, 0.12], dtype=np.float32)
-        return pos, tgt, 0.18
+        """Return front/3/4/wide alternate camera preset (pos, target, roll_rad); never rear."""
+        if angle_name == "wide_castle_gate":
+            # Pulled-back wide establishing cut (~2.0x orbital distance) showing skull + full gate
+            pos = np.array([0.18 + 0.06 * math.sin(t * 0.8), 1.30, 5.02], dtype=np.float32)
+            tgt = np.array([0.12, 1.32, -2.55], dtype=np.float32)
+            return pos, tgt, 0.02
+        if angle_name == "front_teeth_macro":
+            # Tight low front close-up across ash, 10-tooth maxilla, nasal cavity & eye sockets
+            pos = SKULL_ANCHOR + np.array(
+                [0.24 + 0.04 * math.sin(t * 1.4), 0.10, 1.80], dtype=np.float32
+            )
+            tgt = SKULL_ANCHOR + np.array([0.00, 0.14, 0.15], dtype=np.float32)
+            return pos, tgt, 0.06
+        # cheekbone_three_quarter: front-3/4 cheekbone, brow & eye-socket profile framing castle gate
+        pos = SKULL_ANCHOR + np.array(
+            [-0.86, 0.38 + 0.04 * math.cos(t * 1.2), 1.78], dtype=np.float32
+        )
+        tgt = SKULL_ANCHOR + np.array([0.16, 0.24, -0.25], dtype=np.float32)
+        return pos, tgt, -0.05
 
     def camera_for_frame(self, f: int) -> tuple[np.ndarray, np.ndarray, str]:
         """Compute camera (pos, rot_matrix, angle_name) with smooth return after brief snaps."""
@@ -1456,33 +2045,110 @@ class ColdDominionRenderer:  # pylint: disable=too-many-instance-attributes
         return pos.astype(np.float32), rot, angle_name
 
     def _build_particle_mesh(self, f: int) -> dict[str, np.ndarray] | None:
-        """Build dynamic ash flakes and rising embers for frame f."""
+        """Build dynamic ash, embers, courtyard smoke & animated low-poly torch/courtyard flames."""
+        t = f / float(max(1, self.audio.fps))
         ashes = self.sim.ash_frames[f]
         embers = self.sim.ember_frames[f]
-        if not ashes and not embers:
-            return None
+        smokes = self.sim.smoke_frames[f]
+        fl_l, fl_r, fl_c = (
+            float(self.sim.torch_flicker[f, 0]),
+            float(self.sim.torch_flicker[f, 1]),
+            float(self.sim.torch_flicker[f, 2]),
+        )
+        hi_f = float(self.audio.high_flux[f])
+
         dyn = StaticMesh()
+
+        # 1) Twin wall torch low-poly flame cones (outer orange-red + inner amber-gold core)
+        for idx, (t_pos, fl) in enumerate(((TORCH_LEFT_POS, fl_l), (TORCH_RIGHT_POS, fl_r))):
+            tx, ty, tz = float(t_pos[0]), float(t_pos[1]) + 0.12, float(t_pos[2])
+            sway_x = (0.045 + 0.03 * hi_f) * math.sin(t * 9.2 + idx * 2.4)
+            sway_z = 0.03 * math.cos(t * 7.8 + idx * 1.7)
+            dyn.add_cone(
+                (tx, ty, tz),
+                (tx + sway_x, ty + 0.52 * fl, tz + sway_z),
+                0.14 * (0.90 + 0.12 * fl),
+                6,
+                (212, 84, 20),
+                emissive=True,
+                bias=-0.09,
+            )
+            dyn.add_cone(
+                (tx, ty + 0.02, tz + 0.01),
+                (tx + sway_x * 0.6, ty + 0.02 + 0.31 * fl, tz + 0.01 + sway_z * 0.6),
+                0.075 * (0.90 + 0.10 * fl),
+                5,
+                (222, 152, 38),
+                emissive=True,
+                bias=-0.10,
+            )
+
+        # 2) Burning courtyard fire tongues visible behind silhouetted rubble through the archway
+        fx, fy, fz = (
+            float(COURTYARD_FIRE_POS[0]),
+            float(COURTYARD_FIRE_POS[1]) - 0.56,
+            float(COURTYARD_FIRE_POS[2]),
+        )
+        courtyard_tongues = (
+            (-0.52, 0.05, 0.46, 1.68, 0.0),
+            (0.06, -0.10, 0.62, 2.15, 1.8),
+            (0.60, 0.08, 0.44, 1.56, 3.6),
+        )
+        for dx, dz, rad, h_base, ph in courtyard_tongues:
+            sway = 0.16 * math.sin(t * 5.6 + ph)
+            sway_z = 0.06 * math.cos(t * 4.7 + ph)
+            dyn.add_cone(
+                (fx + dx, fy, fz + dz),
+                (fx + dx + sway, fy + h_base * fl_c, fz + dz + sway_z),
+                rad * (0.92 + 0.10 * fl_c),
+                6,
+                (206, 66, 16),
+                emissive=True,
+                bias=-0.04,
+            )
+            dyn.add_cone(
+                (fx + dx, fy + 0.05, fz + dz + 0.04),
+                (fx + dx + sway * 0.6, fy + 0.05 + h_base * 0.64 * fl_c, fz + dz + 0.07),
+                rad * 0.54,
+                5,
+                (220, 128, 28),
+                emissive=True,
+                bias=-0.06,
+            )
+
+        # 3) Rising dark smoke plumes drifting upward inside the burning courtyard
+        for sx, sy, sz, rad, shade in smokes:
+            sv = int(26 + 22 * shade)
+            dyn.add_octahedron((sx, sy, sz), rad, (sv + 4, sv, sv + 2), emissive=False, rim=0.10, bias=0.06)
+
+        # 4) Drifting grey ash flakes & rising red/orange embers
         for ax, ay, az, rad, shade in ashes:
             g_val = int(74 + 78 * shade)
             dyn.add_octahedron((ax, ay, az), rad, (g_val, g_val + 4, g_val + 8), emissive=True, bias=-0.06)
         for ex, ey, ez, rad, glow in embers:
-            col = (int(210 * glow), int(68 * glow), int(18 * glow))
+            col = (int(214 * glow), int(78 * glow), int(18 * glow))
             dyn.add_octahedron((ex, ey, ez), rad, col, emissive=True, bias=-0.08)
+
         return dyn.compile()
 
     def render_frame(self, frame_idx: int):  # pylint: disable=too-many-locals
-        """Render frame_idx onto the native Pygame Surface with dark VHS post-FX."""
+        """Render frame_idx onto the native Pygame Surface with multi-light night shading & VHS FX."""
         f = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
         bed_glow = float(self.sim.ember_bed_glow[f])
         glitch_lvl = float(self.sim.glitch_intensity[f])
         bass_p = float(self.audio.bass_pulse[f])
+        fl_l, fl_r, fl_c = (
+            float(self.sim.torch_flicker[f, 0]),
+            float(self.sim.torch_flicker[f, 1]),
+            float(self.sim.torch_flicker[f, 2]),
+        )
 
         self.canvas.blit(self.backdrop, (0, 0))
         cam_pos, cam_rot, angle_name = self.camera_for_frame(f)
         self.last_angle_name = angle_name
         self.last_glitch_level = glitch_lvl
 
-        # Combine static skull/mound mesh with dynamic ash & embers
+        # Combine static skull/mound/castle mesh with dynamic torch flames, smoke, ash & embers
         st = self.static_data
         dyn = self._build_particle_mesh(f)
         if dyn is not None:
@@ -1543,16 +2209,16 @@ class ColdDominionRenderer:  # pylint: disable=too-many-instance-attributes
         sx = sx[in_view].astype(np.int32)
         sy = sy[in_view].astype(np.int32)
 
-        # Moody low-key lighting:
-        # 1) Cold upper-left slate key light
-        key_dir = np.array([-0.55, 0.72, 0.42], dtype=np.float32)
+        # Moody night-time multi-light shading:
+        # 1) Cold upper-left moonlight key light
+        key_dir = np.array([-0.48, 0.76, 0.44], dtype=np.float32)
         key_dir /= float(np.linalg.norm(key_dir))
         n_key = np.abs(normals @ key_dir)
-        key_rgb = (0.14 + 0.52 * n_key)[:, np.newaxis] * np.array(
-            [0.64, 0.74, 0.88], dtype=np.float32
+        key_rgb = (0.16 + 0.46 * n_key)[:, np.newaxis] * np.array(
+            [0.60, 0.72, 0.90], dtype=np.float32
         )
 
-        # 2) Crisp cyan/slate rim light wrapping silhouette edges of the skull & teeth
+        # 2) Crisp cyan/slate moonlight rim light wrapping silhouette edges of skull & masonry
         tri_center = w_tri.mean(axis=1)
         view_dir = cam_pos - tri_center
         view_dir /= np.maximum(1e-4, np.linalg.norm(view_dir, axis=1, keepdims=True))
@@ -1560,25 +2226,43 @@ class ColdDominionRenderer:  # pylint: disable=too-many-instance-attributes
         rim_dir = np.array([0.74, 0.44, -0.50], dtype=np.float32)
         rim_dir /= float(np.linalg.norm(rim_dir))
         rim_align = 0.45 + 0.55 * np.abs(normals @ rim_dir)
-        cyan_rim = (rim_w * (grazing ** 1.55) * rim_align * 0.82)[:, np.newaxis] * np.array(
-            [0.34, 0.86, 1.05], dtype=np.float32
+        cyan_rim = (rim_w * (grazing ** 1.55) * rim_align * 0.76)[:, np.newaxis] * np.array(
+            [0.32, 0.84, 1.02], dtype=np.float32
         )
 
-        # 3) Faint sub-bass-reactive red/orange ember underglow from the dirt mound
-        ember_pos = np.array([0.10, -0.18, 0.45], dtype=np.float32)
+        # 3) Foreground sub-bass-reactive ember underglow beneath the skull mound
+        ember_pos = SKULL_ANCHOR + np.array([0.14, -0.26, 0.14], dtype=np.float32)
         to_emb = ember_pos - tri_center
-        dist2 = np.sum(to_emb * to_emb, axis=1)
-        emb_atten = (0.36 * bed_glow) / (1.0 + 0.65 * dist2)
-        emb_rgb = emb_atten[:, np.newaxis] * np.array([1.25, 0.32, 0.08], dtype=np.float32)
+        dist2_e = np.sum(to_emb * to_emb, axis=1)
+        emb_atten = (0.34 * bed_glow) / (1.0 + 0.72 * dist2_e)
+        emb_rgb = emb_atten[:, np.newaxis] * np.array([1.25, 0.34, 0.08], dtype=np.float32)
 
-        emissive_scaled = colors * (0.45 + 0.75 * bed_glow * ember_react + (1.0 - ember_react))[:, np.newaxis]
-        lit = np.where(emissive[:, np.newaxis], emissive_scaled, colors * (key_rgb + cyan_rim + emb_rgb))
+        # 4) Twin flickering wall torch warm point lights illuminating masonry, voussoirs & skull rim
+        torch_col = np.array([1.45, 0.62, 0.16], dtype=np.float32)
+        tl_pos = TORCH_LEFT_POS + np.array([0.0, 0.28, 0.14], dtype=np.float32)
+        tr_pos = TORCH_RIGHT_POS + np.array([0.0, 0.28, 0.14], dtype=np.float32)
+        d2_l = np.sum((tl_pos - tri_center) ** 2, axis=1)
+        d2_r = np.sum((tr_pos - tri_center) ** 2, axis=1)
+        torch_atten = (1.36 * fl_l) / (1.0 + 0.42 * d2_l) + (1.36 * fl_r) / (1.0 + 0.42 * d2_r)
+        torch_rgb = torch_atten[:, np.newaxis] * torch_col
 
-        # Cold atmospheric fog blending distant dirt perimeter into obsidian darkness
+        # 5) Distant burning courtyard fire glow lighting the inner arch barrel-vault & rubble edges
+        cf_pos = COURTYARD_FIRE_POS + np.array([0.0, 0.75, 0.40], dtype=np.float32)
+        d2_c = np.sum((cf_pos - tri_center) ** 2, axis=1)
+        cf_atten = (1.85 * fl_c) / (1.0 + 0.22 * d2_c)
+        cf_rgb = cf_atten[:, np.newaxis] * np.array([1.38, 0.44, 0.10], dtype=np.float32)
+
+        total_light = key_rgb + cyan_rim + emb_rgb + torch_rgb + cf_rgb
+        emissive_scaled = colors * (
+            0.52 + 0.65 * bed_glow * ember_react + 0.92 * (1.0 - ember_react)
+        )[:, np.newaxis]
+        lit = np.where(emissive[:, np.newaxis], emissive_scaled, colors * total_light)
+
+        # Nocturnal atmospheric mist preserving castle masonry & distant courtyard glow
         depths = tri_v[:, :, 2].mean(axis=1)
-        fog_col = np.array([10.0, 14.0, 20.0], dtype=np.float32)
-        fog_f = np.clip((depths - 2.6) / 4.2, 0.0, 0.82)[:, np.newaxis]
-        fog_f = np.where(emissive[:, np.newaxis], fog_f * 0.35, fog_f)
+        fog_col = np.array([11.0, 14.0, 22.0], dtype=np.float32)
+        fog_f = np.clip((depths - 6.0) / 14.5, 0.0, 0.56)[:, np.newaxis]
+        fog_f = np.where(emissive[:, np.newaxis], fog_f * 0.22, fog_f)
         final_rgb = np.clip(lit * (1.0 - fog_f) + fog_col * fog_f, 0.0, 224.0).astype(np.uint8)
 
         order = np.argsort(-(depths + bias))

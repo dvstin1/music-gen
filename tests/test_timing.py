@@ -4000,6 +4000,11 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
     assert set(adata.loaded_stems) == {"bass", "drums_surgical", "gated_resin_pad"}
 
     # 3) Verify angle-cut cooldown >= 2.0s (strictly >= 2.4s configured) & brief 0.35-0.75s snaps
+    assert set(cold_vis.ALT_ANGLE_NAMES) == {
+        "wide_castle_gate",
+        "front_teeth_macro",
+        "cheekbone_three_quarter",
+    }
     cuts = cold_vis.plan_camera_cuts(adata)
     assert len(cuts) >= 4
     for prev_cut, next_cut in zip(cuts, cuts[1:]):
@@ -4014,6 +4019,8 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
     # 4) Verify dark VHS screen-tearing/glitch post-FX produces visible displacement & zero white flash
     sim = cold_vis.simulate_ash_and_embers(adata)
     assert float(np.max(sim.glitch_intensity)) > 0.35
+    assert sim.torch_flicker.shape == (adata.total_frames, 3)
+    assert len(sim.smoke_frames) == adata.total_frames
 
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
@@ -4026,19 +4033,48 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
         sv = skull_data["verts"]
         sc = skull_data["colors"]
         assert skull_data["faces"].shape[0] >= 1500
-        # Elongated cranium front-to-back (~1.25x width) & grounded into dirt mound (y_min < -0.10)
+        # Elongated cranium front-to-back & grounded into foreground dirt/ash mound
         x_span = float(sv[:, 0].max() - sv[:, 0].min())
         z_span = float(sv[:, 2].max() - sv[:, 2].min())
-        assert z_span / max(1e-5, x_span) >= 1.18
-        assert float(sv[:, 1].min()) < -0.10 and float(sv[:, 1].max()) > 0.95
+        assert z_span / max(1e-5, x_span) >= 1.08
+        assert float(sv[:, 1].min()) < -0.05 and float(sv[:, 1].max()) > 0.90
         # Contains dark recessed socket/nasal interior faces and aged bone facets
         dark_cavity_faces = np.all(sc <= np.array([15.0, 15.0, 18.0]), axis=1)
         assert int(np.sum(dark_cavity_faces)) >= 40
 
-        renderer = cold_vis.ColdDominionRenderer(pygame, adata, sim, cuts, width=320, height=240)
-        assert renderer.static_data["faces"].shape[0] > 1800
+        # Verify night-time castle gate environment (ashlar wall, archway voussoirs, torches & rubble)
+        castle_data = cold_vis.build_castle_gate_environment().compile()
+        cv = castle_data["verts"]
+        assert castle_data["faces"].shape[0] >= 800
+        # Spans wide curtain wall behind skull, rises to battlements, extends deep into courtyard
+        assert float(cv[:, 0].max() - cv[:, 0].min()) >= 14.0
+        assert float(cv[:, 1].max()) >= 5.0
+        assert float(cv[:, 2].min()) < cold_vis.CASTLE_WALL_Z - 4.0
 
-        # Render orbital frame, alternate close-up cut frame & peak glitch frame
+        renderer = cold_vis.ColdDominionRenderer(pygame, adata, sim, cuts, width=320, height=240)
+        assert renderer.static_data["faces"].shape[0] > 3500
+
+        # Verify ALL camera angles (base orbit + every alt preset) stay strictly front/3/4/wide
+        # with ZERO behind-the-skull angles, and wide_castle_gate pulls back >= 1.6x base distance
+        skull_fwd = cold_vis.skull_forward_direction()
+        orbit_dists: list[float] = []
+        for fi in range(0, adata.total_frames, 15):
+            o_pos, _, _ = renderer._base_orbital_camera(fi)
+            vec = o_pos - cold_vis.SKULL_ANCHOR
+            dist = float(np.linalg.norm(vec))
+            orbit_dists.append(dist)
+            assert float(np.dot(vec / dist, skull_fwd)) > 0.45, f"Rear camera detected on orbit frame {fi}"
+        avg_orbit_dist = float(np.mean(orbit_dists))
+
+        for preset in cold_vis.ALT_ANGLE_NAMES:
+            a_pos, _, _ = renderer._alt_angle_camera(preset, 3.0)
+            vec = a_pos - cold_vis.SKULL_ANCHOR
+            dist = float(np.linalg.norm(vec))
+            assert float(np.dot(vec / dist, skull_fwd)) > 0.45, f"Rear camera detected on preset {preset}"
+            if preset == "wide_castle_gate":
+                assert dist >= 1.6 * avg_orbit_dist
+
+        # Render orbital frame, alternate cut frame & peak glitch frame
         cut_f = cuts[0].start_frame + 2
         glitch_f = int(np.argmax(sim.glitch_intensity))
         for fi in (0, cut_f, glitch_f):
@@ -4056,7 +4092,7 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
             assert float(np.mean(arr)) < 115.0
             assert int(np.max(arr)) <= 224
 
-        # Confirm cut frame actually activates an alternate close-up angle
+        # Confirm cut frame actually activates an alternate angle
         renderer.render_frame(cut_f)
         assert renderer.last_angle_name == cuts[0].angle_name
 
