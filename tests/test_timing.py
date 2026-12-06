@@ -3659,16 +3659,23 @@ def test_trackside_farewell_visualizer_headless_and_triangle_budget(monkeypatch)
     vis_args = trackside_vis._parse_args(["--export-video", "--quality", "export", "--duration", "2.0"])
     assert vis_args.export_video is True and vis_args.quality == "export" and vis_args.duration == 2.0
 
-    # 2) Dynamic time-of-day lighting progression (Sunrise -> Midday -> Golden Hour -> Dusk w/ Desk Lamp)
+    # 2) Dynamic time-of-day lighting progression (Sunrise -> Midday -> Golden Hour -> Warm Lit Dusk)
     l_sunrise = trackside_vis.compute_time_of_day_lighting(5.0)
     l_midday = trackside_vis.compute_time_of_day_lighting(105.0, srv_rms=0.9)
     l_golden = trackside_vis.compute_time_of_day_lighting(148.0)
-    l_dusk_on = trackside_vis.compute_time_of_day_lighting(164.0, nylon_rms=0.6)
-    l_dusk_off = trackside_vis.compute_time_of_day_lighting(172.0, nylon_rms=0.8)
-    assert float(l_midday.sun_dir[1]) > float(l_sunrise.sun_dir[1]) > float(l_dusk_off.sun_dir[1])
+    l_dusk_early = trackside_vis.compute_time_of_day_lighting(164.0, nylon_rms=0.6)
+    l_dusk_late = trackside_vis.compute_time_of_day_lighting(172.0, nylon_rms=0.8)
+    assert float(l_midday.sun_dir[1]) > float(l_sunrise.sun_dir[1]) > float(l_dusk_late.sun_dir[1])
     assert float(l_golden.sky_hor[0]) > float(l_golden.sky_hor[2]) * 1.4
-    assert l_dusk_on.bay_lamp_level > 0.7 and l_dusk_off.bay_lamp_level < 0.05
-    assert l_dusk_off.desk_lamp_level > 0.9
+    assert l_dusk_early.bay_lamp_level > 0.7 and l_dusk_late.bay_lamp_level > 0.7
+    assert l_dusk_late.desk_lamp_level > 0.9
+    assert trackside_vis.CLOSING_TITLE == "Happy Retirement \u2014 Enjoy the Ride"
+    assert trackside_vis.CLOSING_SUBTITLE == "Next Stop: Every Track Day"
+
+    # 2b) Curvature-driven cornering lean physics & minimum 6-8s Section B camera shot holds
+    assert trackside_vis.circuit_corner_curvature(0.5, lane_offset=0.0) < -0.02
+    for t0, t1, *_ in trackside_vis.SECTION_B_SHOTS:
+        assert (t1 - t0) >= 6.0
 
     # 3) Headless Pygame rendering across all 6 storyboard scenes & triangle budget checks
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
@@ -3729,5 +3736,15 @@ def test_trackside_farewell_visualizer_headless_and_triangle_budget(monkeypatch)
             "a2_golden_paddock",
             "c_dusk_farewell",
         }
+        # Verify Section B bikes lean inward (positive roll for left-hand corner) & trees stay anchored at base
+        f_apex = int(round(105.0 * adata.fps))
+        assert float(np.max(r_exp.section_b_kin.bike_lean[:, f_apex])) > 0.25
+        assert float(np.min(r_exp.circuit_trees.sway_weight)) == 0.0
+        assert float(np.max(r_exp.circuit_trees.sway_weight)) > 0.35
+        # Verify paddock bikes & gear stay hidden until canopy reaches >= 85% deployed height
+        r_exp.render_frame(int(round(77.0 * adata.fps)))
+        tris_early_paddock = r_exp.last_triangle_count
+        r_exp.render_frame(int(round(82.0 * adata.fps)))
+        assert r_exp.last_triangle_count > tris_early_paddock + 10_000
     finally:
         pygame.quit()

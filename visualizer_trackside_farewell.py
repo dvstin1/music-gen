@@ -58,7 +58,7 @@ DEFAULT_TOTAL_BARS: int = 81
 DEFAULT_DURATION_SEC: float = 180.0
 
 CLOSING_TITLE: str = "Happy Retirement \u2014 Enjoy the Ride"
-CLOSING_SUBTITLE: str = "Trackside Farewell \u2022 Smooth Roads & Fresh Rubber Ahead"
+CLOSING_SUBTITLE: str = "Next Stop: Every Track Day"
 
 STEM_FILES: dict[str, tuple[str, ...]] = {
     "bass": ("stem_bass.ogg", "stem_sub_bass.ogg"),
@@ -906,29 +906,29 @@ def compute_time_of_day_lighting(
         ),
         (
             165.0,
-            (16.0, 22.0, 56.0),
-            (48.0, 42.0, 86.0),
-            (162.0, 82.0, 62.0),
-            (242.0, 134.0, 74.0),
-            3.5,
-            28.0,
-            (0.54, 0.34, 0.28),
-            (0.18, 0.20, 0.32),
-            (0.92, 0.46, 0.26),
-            (48.0, 42.0, 72.0),
+            (22.0, 30.0, 68.0),
+            (72.0, 56.0, 96.0),
+            (218.0, 110.0, 68.0),
+            (252.0, 168.0, 86.0),
+            4.5,
+            26.0,
+            (0.68, 0.42, 0.30),
+            (0.24, 0.24, 0.34),
+            (1.06, 0.56, 0.28),
+            (84.0, 60.0, 82.0),
         ),
         (
             180.0,
-            (10.0, 14.0, 38.0),
-            (26.0, 28.0, 64.0),
-            (112.0, 58.0, 52.0),
-            (214.0, 104.0, 60.0),
-            0.8,
-            30.0,
-            (0.30, 0.20, 0.22),
-            (0.11, 0.13, 0.24),
-            (0.76, 0.40, 0.24),
-            (28.0, 26.0, 50.0),
+            (14.0, 20.0, 52.0),
+            (46.0, 40.0, 78.0),
+            (184.0, 90.0, 62.0),
+            (242.0, 138.0, 70.0),
+            1.8,
+            28.0,
+            (0.46, 0.28, 0.24),
+            (0.17, 0.18, 0.28),
+            (0.94, 0.48, 0.26),
+            (54.0, 42.0, 68.0),
         ),
     )
 
@@ -965,8 +965,8 @@ def compute_time_of_day_lighting(
         solo_boost = 0.26 * _clamp(srv_rms, 0.0, 1.2)
         rim_col = rim_col + np.array([solo_boost * 1.15, solo_boost * 0.58, solo_boost * 0.14], dtype=np.float32)
 
-    # Interior shop lighting: overhead bay lights switch OFF cleanly at t ~ 167.2s (2:47.2)
-    # leaving only the cozy warm workbench desk lamp breathing gently with nylon_guitar!
+    # Interior shop lighting: stays warmly lit throughout Section C dusk (retiring from
+    # technical writing while continuing to run the tire shop and track-day weekends!)
     if tc < 58.0:
         bay_lamp = 0.92
         desk_lamp = 0.35
@@ -974,8 +974,8 @@ def compute_time_of_day_lighting(
         bay_lamp = 0.0
         desk_lamp = 0.0
     else:
-        bay_lamp = 0.84 * (1.0 - _smoothstep(166.8, 167.4, tc))
-        desk_lamp = 0.86 + 0.24 * _clamp(nylon_rms, 0.0, 1.2)
+        bay_lamp = 0.88
+        desk_lamp = 0.88 + 0.22 * _clamp(nylon_rms, 0.0, 1.2)
 
     return TimeOfDayLighting(
         sky_top=sky_top,
@@ -1236,6 +1236,74 @@ def _build_pressure_gauge_mesh() -> MeshData:
     return b.compile()
 
 
+def _build_paddock_stand_mesh() -> MeshData:
+    """Tubular steel rear paddock stand supporting a parked superbike rear axle."""
+    b = MeshBuilder()
+    stand_red = (198.0, 44.0, 40.0)
+    roller_dark = (34.0, 36.0, 42.0)
+    for sx in (-0.22, 0.22):
+        # Upright swingarm spool arms & lower ground skid rails
+        b.add_cylinder((sx, 0.34, -0.78), (sx, 0.04, -0.84), 0.018, 0.018, 6, stand_red, rim=0.40)
+        b.add_cylinder((sx, 0.04, -0.84), (sx, 0.04, -1.24), 0.018, 0.018, 6, stand_red, rim=0.40)
+        # Small dual caster wheels at rear bend
+        b.add_cylinder((sx - 0.03, 0.03, -0.86), (sx + 0.03, 0.03, -0.86), 0.035, 0.035, 8, roller_dark, rim=0.25)
+    # Rear lift crossbar handle
+    b.add_cylinder((-0.22, 0.04, -1.24), (0.22, 0.04, -1.24), 0.018, 0.018, 6, stand_red, rim=0.40)
+    return b.compile()
+
+
+def _build_workbench_writing_props_mesh(
+    lid_open_frac: float = 1.0,
+    book_open_frac: float = 1.0,
+) -> MeshData:
+    """Build articulated laptop & technical manuals/notebooks on the shop workbench (Section C)."""
+    # pylint: disable=too-many-locals
+    b = MeshBuilder()
+    chassis = (176.0, 182.0, 190.0)
+    key_dark = (38.0, 42.0, 48.0)
+
+    # 1) Articulated Laptop at (-1.35, 0.985, 5.38), hinge at Z = 5.52 facing -Z
+    lx, ly, lz = -1.35, 0.985, 5.38
+    b.add_box((lx, ly, lz), 0.44, 0.022, 0.30, chassis, rim=0.45)
+    b.add_box((lx, ly + 0.013, lz + 0.01), 0.38, 0.008, 0.16, key_dark, rim=0.25)
+    b.add_box((lx, ly + 0.013, lz - 0.10), 0.12, 0.008, 0.07, (124.0, 130.0, 140.0), rim=0.30)
+
+    lid_ang = _lerp(0.03, 1.72, _clamp(lid_open_frac, 0.0, 1.0))
+    lid_rot = _rot_x(lid_ang)
+    hinge = np.array([lx, ly + 0.014, lz + 0.145], dtype=np.float32)
+    lid_c = hinge + np.array([0.0, 0.012, -0.145], dtype=np.float32) @ lid_rot.T
+    b.add_box(tuple(lid_c), 0.44, 0.016, 0.29, chassis, rot=lid_rot, rim=0.48)
+    # Bright glowing technical-documentation screen on inner face (visible when open)
+    if lid_open_frac > 0.12:
+        scr_c = hinge + np.array([0.0, 0.002, -0.145], dtype=np.float32) @ lid_rot.T
+        b.add_box(tuple(scr_c), 0.39, 0.006, 0.24, (226.0, 238.0, 250.0), rot=lid_rot, emissive=True, rim=0.0)
+        for line_i, loff in enumerate((-0.20, -0.15, -0.10)):
+            bar_w = 0.30 if line_i != 2 else 0.21
+            bar_c = hinge + np.array([-0.02, -0.003, loff], dtype=np.float32) @ lid_rot.T
+            b.add_box(tuple(bar_c), bar_w, 0.005, 0.018, (64.0, 88.0, 128.0), rot=lid_rot, emissive=True, rim=0.0)
+
+    # 2) Stack of Technical Manuals & Spiral Notebooks at (-0.74, 0.985, 5.38)
+    mx, my, mz = -0.74, 0.985, 5.38
+    # Bottom navy-blue technical manual + cream page block
+    b.add_box((mx, my + 0.018, mz), 0.30, 0.044, 0.24, (44.0, 68.0, 116.0), rot=_rot_y(0.06), rim=0.35)
+    b.add_box((mx - 0.004, my + 0.018, mz - 0.006), 0.285, 0.032, 0.228, (238.0, 232.0, 218.0), rot=_rot_y(0.06), rim=0.22)
+    # Middle forest-teal reference binder
+    b.add_box((mx + 0.01, my + 0.060, mz - 0.01), 0.28, 0.040, 0.23, (46.0, 108.0, 98.0), rot=_rot_y(-0.08), rim=0.35)
+    b.add_box((mx + 0.006, my + 0.060, mz - 0.015), 0.265, 0.028, 0.218, (242.0, 238.0, 226.0), rot=_rot_y(-0.08), rim=0.22)
+    # Top notebook whose cover briskly folds shut
+    nb_y = my + 0.092
+    b.add_box((mx - 0.01, nb_y, mz + 0.01), 0.26, 0.022, 0.21, (244.0, 240.0, 228.0), rim=0.24)
+    cover_ang = _lerp(0.02, 2.35, _clamp(book_open_frac, 0.0, 1.0))
+    cov_rot = _rot_z(cover_ang)
+    spine = np.array([mx - 0.14, nb_y + 0.012, mz + 0.01], dtype=np.float32)
+    cov_c = spine + np.array([0.13, 0.006, 0.0], dtype=np.float32) @ cov_rot.T
+    b.add_box(tuple(cov_c), 0.26, 0.010, 0.215, (186.0, 62.0, 48.0), rot=cov_rot, rim=0.38)
+    # Pen resting beside manuals
+    b.add_cylinder((mx + 0.22, my + 0.008, mz - 0.08), (mx + 0.25, my + 0.008, mz + 0.09), 0.008, 0.008, 6, (34.0, 42.0, 56.0), rim=0.45)
+
+    return b.compile()
+
+
 def _build_character_mesh(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
     preset: QualityPreset,
     *,
@@ -1411,9 +1479,13 @@ def build_shop_static_scene(preset: QualityPreset) -> MeshData:
         b.add_box((0.0, 4.46, lz), 11.8, 0.14, 0.16, (88.0, 72.0, 56.0), rim=0.18)
         for lx in (-2.2, 2.2):
             b.add_box((lx, 4.30, lz), 1.4, 0.08, 0.24, (238.0, 240.0, 242.0), rim=0.25)
+            # Warm glowing underside fluorescent/LED diffuser strips (shop stays warmly lit at dusk!)
+            b.add_box((lx, 4.255, lz), 1.32, 0.025, 0.18, (255.0, 242.0, 212.0), emissive=True, rim=0.0)
 
     # 3) Interior Heavy Workbench, Pegboard Wall, Desk Lamp & Coffee Station (Back Wall Z ~ 5.4)
-    b.add_box((-1.2, 0.92, 5.45), 4.2, 0.10, 1.05, (158.0, 118.0, 74.0), rim=0.30)
+    # Segmented into 4 sections with positive depth bias so tabletop props (laptop/manuals/wheel) never Z-pop!
+    for seg_i in range(4):
+        b.add_box((-2.775 + seg_i * 1.05, 0.92, 5.45), 1.06, 0.10, 1.05, (158.0, 118.0, 74.0), rim=0.30, bias=0.45)
     for bx in (-3.1, -1.2, 0.7):
         for bz in (5.0, 5.88):
             b.add_box((bx, 0.45, bz), 0.10, 0.90, 0.10, (54.0, 58.0, 66.0), rim=0.22)
@@ -1451,7 +1523,27 @@ def build_shop_static_scene(preset: QualityPreset) -> MeshData:
     # Protective curved balancer hood
     b.add_box((2.58, 1.18, 2.4), 0.58, 0.10, 0.64, (214.0, 64.0, 52.0), rot=_rot_z(0.32), rim=0.45)
 
-    # 6) Tall High-Detail Stacks of Motorcycle Slick & Treaded Tires (Major Hero Detail!)
+    # 6) Tall High-Detail Stacks of Motorcycle Slick & Treaded Tires + Right-Wall Multi-Tier Rack!
+    # Multi-tier red/steel tire storage rack directly against the right-hand shop wall (X ~ 5.45)
+    # at the crew's tire-pickup waypoint so crew walk right up to actual tire piles & rack!
+    rack_red = (184.0, 48.0, 42.0)
+    rack_steel = (144.0, 150.0, 160.0)
+    for rz in (-2.7, -0.35, 2.0):
+        for rx in (5.05, 5.85):
+            b.add_cylinder((rx, 0.0, rz), (rx, 2.38, rz), 0.032, 0.032, 6, rack_red, rim=0.35)
+        for ry in (0.78, 1.56, 2.32):
+            b.add_cylinder((5.05, ry, rz), (5.85, ry, rz), 0.024, 0.024, 6, rack_red, rim=0.35)
+    for ry in (0.78, 1.56):
+        b.add_cylinder((5.18, ry, -2.75), (5.18, ry, 2.05), 0.026, 0.026, 6, rack_steel, rim=0.40)
+        b.add_cylinder((5.72, ry, -2.75), (5.72, ry, 2.05), 0.026, 0.026, 6, rack_steel, rim=0.40)
+    # Upright standing slick & treaded tires loaded across both tiers of the right-wall rack
+    rack_rot = _rot_x(math.pi * 0.5)
+    rack_z_slots = (-2.3, -1.45, -0.60, 0.25, 1.10, 1.72) if preset.shop_extra_stacks >= 2 else (-2.1, -0.7, 0.7, 1.6)
+    for tier_i, ty in enumerate((1.06, 1.84)):
+        for slot_i, rz in enumerate(rack_z_slots):
+            proto = tread_tire if ((tier_i + slot_i) % 2 == 1) else slick_tire
+            b.add_mesh(proto, pos=(5.45, ty, rz), rot=rack_rot)
+
     stack_specs = [
         # Left interior wall stacks (slicks & treaded street tires)
         (-5.1, -2.6, 5, False),
@@ -1461,12 +1553,12 @@ def build_shop_static_scene(preset: QualityPreset) -> MeshData:
         (-5.1, 1.6, 5, False),
         (-5.1, 2.7, 5, True),
         (-5.1, 3.8, 4, False),
-        # Right interior wall stacks
-        (5.1, -2.4, 5, True),
-        (5.1, -1.3, 6, False),
-        (5.1, -0.2, 5, True),
-        (5.1, 0.9, 5, False),
-        (5.1, 2.0, 4, True),
+        # Prominent tall stacks right in front of the right-hand tire rack (crew pickup zone!)
+        (4.35, -2.2, 5, True),
+        (4.35, -1.2, 6, False),
+        (4.35, -0.2, 5, True),
+        (4.35, 0.8, 6, False),
+        (4.35, 1.8, 5, True),
         (5.1, 3.5, 5, False),
         # Exterior display tire stacks flanking the bay entrance
         (-4.5, -6.2, 4, True),
@@ -1475,9 +1567,8 @@ def build_shop_static_scene(preset: QualityPreset) -> MeshData:
     if preset.shop_extra_stacks >= 2:
         stack_specs.extend(
             [
-                (-4.2, 4.4, 5, False),
-                (4.2, 4.4, 5, True),
-                (4.3, -3.5, 4, False),
+                (-4.2, 4.4, 4, False),
+                (4.2, 4.4, 4, True),
                 (-4.3, -3.6, 4, True),
                 (4.8, -6.1, 4, False),
             ]
@@ -1530,17 +1621,149 @@ def circuit_corner_pose(u: float, lane_offset: float = 0.0) -> tuple[np.ndarray,
     return np.array([x, y, z], dtype=np.float32), float(yaw), float(bank)
 
 
+def circuit_corner_curvature(u: float, lane_offset: float = 0.0) -> float:
+    """Compute signed XZ-plane track curvature kappa = (dT/ds) . R_right at spline parameter u.
+
+    Sign convention (consistent with local +Z forward, +X right, _rot_z(roll)):
+      - kappa < 0: track bends toward rider's LEFT (-X local) -> requires positive roll (> 0)
+        so bike & rider lean inward toward the left inside apex curbing.
+      - kappa > 0: track bends toward rider's RIGHT (+X local) -> requires negative roll (< 0)
+        so bike & rider lean inward toward the right inside apex curbing.
+    """
+    du = 1e-3
+    p_prev, _, _ = circuit_corner_pose(u - du, lane_offset=lane_offset)
+    p_curr, yaw, _ = circuit_corner_pose(u, lane_offset=lane_offset)
+    p_next, _, _ = circuit_corner_pose(u + du, lane_offset=lane_offset)
+
+    d0 = np.array([float(p_curr[0] - p_prev[0]), float(p_curr[2] - p_prev[2])], dtype=np.float64)
+    d1 = np.array([float(p_next[0] - p_curr[0]), float(p_next[2] - p_curr[2])], dtype=np.float64)
+    len0 = max(1e-7, float(np.linalg.norm(d0)))
+    len1 = max(1e-7, float(np.linalg.norm(d1)))
+    dt_ds = ((d1 / len1) - (d0 / len0)) / max(1e-7, 0.5 * (len0 + len1))
+    # Bike local +X (rider's right) in world XZ plane under _rot_y(yaw) is (cos(yaw), -sin(yaw))
+    return float(dt_ds[0] * math.cos(yaw) - dt_ds[1] * math.sin(yaw))
+
+
+def _circuit_hill_height(x: float, z: float) -> float:
+    """Deterministic rolling hill elevation at world (x, z) behind the road-racing circuit."""
+    rise = _clamp((z - 28.0) / 34.0, 0.0, 1.0)
+    return (
+        rise
+        * (
+            8.5
+            + 3.6 * math.sin(x * 0.085 + 0.5)
+            + 2.2 * math.cos(x * 0.16 - z * 0.09)
+            + 1.4 * math.sin(z * 0.14)
+        )
+        - 0.2
+    )
+
+
 def build_circuit_static_scene(preset: QualityPreset) -> MeshData:
-    """Build sweeping banked asphalt corner, curbing, Armco, tire barriers, hills & paddock."""
+    """Build continuous access road, paddock apron, banked corner, barriers & rolling hills."""
     # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     b = MeshBuilder()
-    rng = np.random.default_rng(8202)
     slick_tire = _build_single_tire_mesh(preset, treaded=False)
 
-    # 1) Broad racing complex infield grass & paddock tarmac apron (layered via depth bias!)
-    b.add_tiled_quad((-55.0, -0.06, -26.0), (55.0, -0.06, -26.0), (55.0, -0.06, 58.0), (-55.0, -0.06, 58.0), 14, 14, (74.0, 102.0, 58.0), rim=0.08, bias=4.5)
-    # Paddock tarmac pad (X in [-14, 14], Z in [-15, -1.5])
-    b.add_tiled_quad((-14.0, 0.01, -15.0), (14.0, 0.01, -15.0), (14.0, 0.01, -1.5), (-14.0, 0.01, -1.5), 10, 8, (72.0, 75.0, 82.0), rim=0.14, bias=2.2)
+    # 1) Broad racing complex infield grass, continuous asphalt access road & seamless paddock apron
+    b.add_tiled_quad(
+        (-68.0, -0.06, -32.0),
+        (62.0, -0.06, -32.0),
+        (62.0, -0.06, 60.0),
+        (-68.0, -0.06, 60.0),
+        16,
+        14,
+        (74.0, 102.0, 58.0),
+        rim=0.08,
+        bias=4.5,
+    )
+    # Continuous asphalt access road (X in [-64, +22], centerline Z = -12.8, width 6.0 m)
+    # running seamlessly from the far left of the transit scene all the way into the paddock apron!
+    b.add_tiled_quad(
+        (-64.0, 0.005, -16.6),
+        (22.0, 0.005, -16.6),
+        (22.0, 0.005, -15.8),
+        (-64.0, 0.005, -15.8),
+        18,
+        1,
+        (114.0, 110.0, 102.0),
+        rim=0.10,
+        bias=2.6,
+    )
+    b.add_tiled_quad(
+        (-64.0, 0.005, -9.8),
+        (-15.5, 0.005, -9.8),
+        (-15.5, 0.005, -9.0),
+        (-64.0, 0.005, -9.0),
+        12,
+        1,
+        (114.0, 110.0, 102.0),
+        rim=0.10,
+        bias=2.6,
+    )
+    b.add_tiled_quad(
+        (-64.0, 0.012, -15.8),
+        (22.0, 0.012, -15.8),
+        (22.0, 0.012, -9.8),
+        (-64.0, 0.012, -9.8),
+        24,
+        4,
+        (68.0, 71.0, 78.0),
+        rim=0.14,
+        bias=2.0,
+    )
+    # Subtle white road-shoulder edge markings & dashed amber access-road centerlines
+    b.add_tiled_quad(
+        (-64.0, 0.022, -15.62),
+        (20.0, 0.022, -15.62),
+        (20.0, 0.022, -15.46),
+        (-64.0, 0.022, -15.46),
+        20,
+        1,
+        (226.0, 228.0, 232.0),
+        rim=0.14,
+        bias=1.4,
+    )
+    b.add_tiled_quad(
+        (-64.0, 0.022, -10.14),
+        (-15.5, 0.022, -10.14),
+        (-15.5, 0.022, -9.98),
+        (-64.0, 0.022, -9.98),
+        12,
+        1,
+        (226.0, 228.0, 232.0),
+        rim=0.14,
+        bias=1.4,
+    )
+    for cx_dash in range(-60, -14, 4):
+        b.add_tiled_quad(
+            (float(cx_dash), 0.024, -12.88),
+            (float(cx_dash) + 2.0, 0.024, -12.88),
+            (float(cx_dash) + 2.0, 0.024, -12.72),
+            (float(cx_dash), 0.024, -12.72),
+            1,
+            1,
+            (226.0, 186.0, 68.0),
+            rim=0.16,
+            bias=1.3,
+        )
+    # Inland wooden/steel perimeter posts & guardrail along far side of access road (Z = -18.2)
+    for fx in range(-58, 18, 4):
+        b.add_box((float(fx), 0.45, -18.2), 0.12, 0.90, 0.12, (124.0, 130.0, 138.0), rim=0.28)
+        if fx < 14:
+            b.add_box((float(fx) + 2.0, 0.64, -18.2), 4.05, 0.14, 0.06, (176.0, 180.0, 188.0), rim=0.35)
+    # Paddock tarmac apron seamlessly joined to access road (X in [-16, +20], Z in [-15.8, -1.5])
+    b.add_tiled_quad(
+        (-16.0, 0.01, -15.8),
+        (20.0, 0.01, -15.8),
+        (20.0, 0.01, -1.5),
+        (-16.0, 0.01, -1.5),
+        12,
+        8,
+        (72.0, 75.0, 82.0),
+        rim=0.14,
+        bias=2.2,
+    )
 
     # 2) Parametric Banked Asphalt Corner Ribbon + Red/White Apex Curbing + Rumble Strips
     n_seg = preset.track_segs
@@ -1599,7 +1822,7 @@ def build_circuit_static_scene(preset: QualityPreset) -> MeshData:
         prev_p = p_out
 
     # Multi-row tire safety barrier stacks along outside apex of corner
-    barrier_u = np.linspace(0.14, 0.86, 18 if preset.barrier_rows >= 2 else 14)
+    barrier_u = np.linspace(0.08, 0.92, 21 if preset.barrier_rows >= 2 else 14)
     for row_idx in range(preset.barrier_rows):
         off_w = half_w + 1.35 + row_idx * 0.62
         for u_b in barrier_u:
@@ -1619,27 +1842,9 @@ def build_circuit_static_scene(preset: QualityPreset) -> MeshData:
     b.add_box((0.0, 3.55, -1.6), 13.4, 0.48, 0.16, (34.0, 42.0, 56.0), rim=0.35)
     b.add_box((0.0, 3.55, -1.69), 12.6, 0.20, 0.04, (226.0, 174.0, 52.0), rim=0.45)
 
-    # 5) Paddock Equipment: Folding Table w/ Compound Charts, Generator, Warmer Power Boxes & Slick Stacks
-    b.add_box((-3.8, 0.78, -5.8), 2.1, 0.08, 0.85, (226.0, 228.0, 232.0), rim=0.32)
-    for lx in (-4.75, -2.85):
-        for lz in (-6.15, -5.45):
-            b.add_cylinder((lx, 0.0, lz), (lx, 0.76, lz), 0.024, 0.024, 6, (92.0, 96.0, 104.0), rim=0.30)
-    # Clipboards & tire compound temperature charts on folding table
-    b.add_box((-4.2, 0.84, -5.75), 0.34, 0.025, 0.44, (148.0, 108.0, 68.0), rot=_rot_y(0.18), rim=0.28)
-    b.add_box((-4.2, 0.86, -5.75), 0.28, 0.015, 0.36, (244.0, 244.0, 240.0), rot=_rot_y(0.18), rim=0.25)
-    b.add_box((-3.3, 0.84, -5.85), 0.40, 0.025, 0.34, (240.0, 238.0, 228.0), rot=_rot_y(-0.22), rim=0.25)
-    # Red portable paddock generator & electric tire-warmer power distribution box
-    b.add_box((-5.6, 0.32, -6.4), 0.72, 0.56, 0.52, (196.0, 44.0, 38.0), rim=0.40)
-    b.add_box((-5.6, 0.32, -6.12), 0.54, 0.38, 0.06, (38.0, 42.0, 48.0), rim=0.30)
-    b.add_box((-2.1, 0.20, -6.2), 0.46, 0.36, 0.34, (228.0, 174.0, 46.0), rim=0.40)
-    # Paddock spare slick tire stacks beside canopy
-    for px, pz, cnt in ((-6.8, -4.8, 5), (-6.0, -4.4, 4), (4.6, -5.4, 5), (5.4, -5.0, 4)):
-        for k in range(cnt):
-            b.add_mesh(slick_tire, pos=(px, 0.11 + k * 0.215, pz))
-
-    # 6) Distant Rolling Tree-Lined Hills Framing the Circuit Horizon
+    # 5) Distant Rolling Tree-Lined Hills Framing the Circuit Horizon
     hu, hv = preset.hill_u, preset.hill_v
-    xs = np.linspace(-62.0, 62.0, hu + 1, dtype=np.float32)
+    xs = np.linspace(-64.0, 62.0, hu + 1, dtype=np.float32)
     zs = np.linspace(26.0, 68.0, hv + 1, dtype=np.float32)
     xx, zz = np.meshgrid(xs, zs, indexing="ij")
     rise = np.clip((zz - 28.0) / 34.0, 0.0, 1.0)
@@ -1677,24 +1882,91 @@ def build_circuit_static_scene(preset: QualityPreset) -> MeshData:
         rim=0.14,
     )
 
-    # Pine tree clusters along the circuit hills & access road backdrop
-    for _ in range(preset.tree_count):
-        tx = float(rng.uniform(-46.0, 46.0))
+    return b.compile()
+
+
+def build_paddock_gear_mesh(preset: QualityPreset) -> MeshData:
+    """Build deployable crew paddock gear (folding table, generator, power box & spare slicks).
+
+    Kept hidden while the cargo van drives into the paddock and until the pit canopy reaches
+    >= 85% deployed height so nothing clips the arriving van or half-raised tent roof.
+    """
+    b = MeshBuilder()
+    slick_tire = _build_single_tire_mesh(preset, treaded=False)
+    # Folding table w/ clipboards & tire compound temperature charts (clear of left superbike)
+    b.add_box((-4.2, 0.78, -5.8), 2.0, 0.08, 0.85, (226.0, 228.0, 232.0), rim=0.32)
+    for lx in (-5.1, -3.3):
+        for lz in (-6.15, -5.45):
+            b.add_cylinder((lx, 0.0, lz), (lx, 0.76, lz), 0.024, 0.024, 6, (92.0, 96.0, 104.0), rim=0.30)
+    b.add_box((-4.6, 0.84, -5.75), 0.34, 0.025, 0.44, (148.0, 108.0, 68.0), rot=_rot_y(0.18), rim=0.28)
+    b.add_box((-4.6, 0.86, -5.75), 0.28, 0.015, 0.36, (244.0, 244.0, 240.0), rot=_rot_y(0.18), rim=0.25)
+    b.add_box((-3.7, 0.84, -5.85), 0.40, 0.025, 0.34, (240.0, 238.0, 228.0), rot=_rot_y(-0.22), rim=0.25)
+    # Portable red paddock generator & electric tire-warmer power distribution box
+    b.add_box((-5.7, 0.32, -6.4), 0.72, 0.56, 0.52, (196.0, 44.0, 38.0), rim=0.40)
+    b.add_box((-5.7, 0.32, -6.12), 0.54, 0.38, 0.06, (38.0, 42.0, 48.0), rim=0.30)
+    b.add_box((-3.1, 0.20, -6.3), 0.46, 0.36, 0.34, (228.0, 174.0, 46.0), rim=0.40)
+    # Spare slick tire stacks staged cleanly beside the deployed canopy
+    for px, pz, cnt in ((-6.6, -5.0, 3), (-5.8, -4.6, 3), (3.4, -5.2, 3), (4.2, -4.8, 3)):
+        for k in range(cnt):
+            b.add_mesh(slick_tire, pos=(px, 0.11 + k * 0.215, pz))
+    return b.compile()
+
+
+@dataclass(frozen=True)
+class SwayingTreesRig:
+    """Pre-compiled hillside & roadside pine forest with trunk-anchored wind-sway attributes."""
+
+    base_mesh: MeshData
+    sway_weight: np.ndarray  # (V,) float32 — strictly 0.0 at every tree's trunk base
+    phase_x: np.ndarray  # (V,) float32 — primary wind-wave spatial phase
+    phase_z: np.ndarray  # (V,) float32 — secondary gust cross-wind phase
+
+
+def build_circuit_trees(preset: QualityPreset) -> SwayingTreesRig:
+    """Build hillside & access-roadside pine trees with trunk-anchored sway weights."""
+    # pylint: disable=too-many-locals
+    b = MeshBuilder()
+    rng = np.random.default_rng(8202)
+    sway_chunks: list[np.ndarray] = []
+    px_chunks: list[np.ndarray] = []
+    pz_chunks: list[np.ndarray] = []
+
+    def _append_swaying_tree(
+        base_pos: tuple[float, float, float], th: float, tr: float, idx_k: int
+    ) -> None:
+        tx, ty, tz = base_pos
+        tb = MeshBuilder()
+        tb.add_pine_tree(base_pos, th, tr, preset.tree_tiers, rng, (36.0, 66.0, 42.0))
+        tm = tb.compile()
+        b.add_mesh(tm)
+        # Height above trunk anchor: strictly 0.0 at/below trunk base so trees stay firmly planted!
+        h_norm = np.clip((tm.verts[:, 1] - np.float32(ty)) / np.float32(max(0.5, th)), 0.0, 1.0)
+        sw = (np.power(h_norm, 1.65) * np.float32(th * 0.115)).astype(np.float32)
+        n_v = tm.verts.shape[0]
+        sway_chunks.append(sw)
+        px_chunks.append(np.full(n_v, tx * 0.11 + tz * 0.07, dtype=np.float32))
+        pz_chunks.append(np.full(n_v, tx * 0.06 - tz * 0.13 + idx_k * 0.73, dtype=np.float32))
+
+    # Hillside conifer forest framing the banked corner
+    for k in range(preset.tree_count):
+        tx = float(rng.uniform(-48.0, 48.0))
         tz = float(rng.uniform(32.0, 56.0))
-        trise = _clamp((tz - 28.0) / 34.0, 0.0, 1.0)
-        ty = trise * (
-            8.5 + 3.6 * math.sin(tx * 0.085 + 0.5) + 2.2 * math.cos(tx * 0.16 - tz * 0.09) + 1.4 * math.sin(tz * 0.14)
-        ) - 0.3
-        b.add_pine_tree(
-            (tx, ty, tz),
-            float(rng.uniform(4.2, 7.6)),
-            float(rng.uniform(1.4, 2.3)),
-            preset.tree_tiers,
-            rng,
-            (36.0, 66.0, 42.0),
+        ty = _circuit_hill_height(tx, tz) - 0.1
+        _append_swaying_tree((tx, ty, tz), float(rng.uniform(4.4, 7.8)), float(rng.uniform(1.4, 2.3)), k)
+
+    # Scenic inland roadside pines well behind the access-road perimeter fence (Z ~ -22..-26)
+    road_trees = ((-54.0, -23.0), (-42.0, -24.5), (-30.0, -22.5), (-18.0, -24.0), (14.0, -23.5))
+    for r_i, (rtx, rtz) in enumerate(road_trees):
+        _append_swaying_tree(
+            (rtx, 0.0, rtz), float(rng.uniform(5.6, 7.6)), float(rng.uniform(1.7, 2.3)), preset.tree_count + r_i
         )
 
-    return b.compile()
+    return SwayingTreesRig(
+        base_mesh=b.compile(),
+        sway_weight=np.concatenate(sway_chunks).astype(np.float32),
+        phase_x=np.concatenate(px_chunks).astype(np.float32),
+        phase_z=np.concatenate(pz_chunks).astype(np.float32),
+    )
 
 
 def _build_bay_door_mesh(open_frac: float = 0.0) -> MeshData:
@@ -1760,6 +2032,191 @@ def _build_turntable_wheel_mesh(preset: QualityPreset) -> MeshData:
 
 
 # ---------------------------------------------------------------------------
+# Section B Kinematics (Curvature Lean Spring-Damper + Stabilized 6-Shot Camera)
+# ---------------------------------------------------------------------------
+
+SECTION_B_START_SEC: float = 84.44
+SECTION_B_END_SEC: float = 131.11
+
+# Six slow, steady, critically-damped camera shots across the 46.67s racing sequence.
+# Every hold is strictly 7.60-7.91s (well above the 6-8s minimum hold; zero rapid cuts/shakes).
+SECTION_B_SHOTS: tuple[tuple[float, float, tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]], ...] = (
+    (84.44, 92.20, (-10.5, 4.10, -0.2), (-4.5, 3.60, 0.4), (-3.5, 1.00, 8.5), (3.0, 1.00, 7.2)),
+    (92.20, 100.00, (1.0, 2.25, 0.2), (5.2, 2.20, 0.8), (-3.0, 0.95, 6.5), (5.0, 0.95, 8.2)),
+    (100.00, 107.60, (-3.2, 2.05, -8.0), (-2.0, 2.00, -7.2), (0.6, 1.32, -3.2), (1.1, 1.35, -2.5)),
+    (107.60, 115.40, (-15.0, 3.30, 4.8), (-10.8, 3.00, 2.2), (-6.5, 0.95, 10.5), (2.5, 0.95, 6.2)),
+    (115.40, 123.20, (11.5, 4.70, 1.8), (6.2, 4.30, 0.6), (-2.5, 2.60, 22.0), (2.5, 2.80, 24.0)),
+    (123.20, 131.11, (7.5, 2.45, 0.2), (3.2, 2.35, -0.2), (1.0, 1.00, 6.2), (10.5, 1.10, 11.8)),
+)
+
+SECTION_B_BIKE_LANES: tuple[tuple[float, float], ...] = (
+    (0.00, -1.6),
+    (-0.14, 0.6),
+    (-0.28, -0.4),
+)
+
+
+@dataclass(frozen=True)
+class SectionBKinematics:
+    """Pre-simulated deterministic Section B bike arc positions, spring-damped leans & camera."""
+
+    bike_u: np.ndarray  # (3, total_frames) float32 in [0, 1)
+    bike_lean: np.ndarray  # (3, total_frames) float32 radians (+ = left lean into left apex)
+    cam_pos: np.ndarray  # (total_frames, 3) float32
+    cam_target: np.ndarray  # (total_frames, 3) float32
+    shot_index: np.ndarray  # (total_frames,) int32 in [0..5]
+
+
+def _simulate_section_b_camera(
+    n_f: int, fps: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Simulate rock-steady 6-shot critically damped Section B camera (min 7.6s holds)."""
+    # pylint: disable=too-many-locals
+    dt = 1.0 / fps
+    cam_pos = np.zeros((n_f, 3), dtype=np.float32)
+    cam_target = np.zeros((n_f, 3), dtype=np.float32)
+    shot_index = np.zeros(n_f, dtype=np.int32)
+
+    cur_p = np.asarray(SECTION_B_SHOTS[0][2], dtype=np.float64)
+    cur_t = np.asarray(SECTION_B_SHOTS[0][4], dtype=np.float64)
+    vel_p = np.zeros(3, dtype=np.float64)
+    vel_t = np.zeros(3, dtype=np.float64)
+    last_shot = -1
+    cam_wn = 3.2
+
+    for f in range(n_f):
+        t_sec = f / fps
+        s_idx = len(SECTION_B_SHOTS) - 1
+        for i, shot in enumerate(SECTION_B_SHOTS):
+            if t_sec < shot[1]:
+                s_idx = i
+                break
+        shot_index[f] = s_idx
+        t0, t1, p0, p1, tg0, tg1 = SECTION_B_SHOTS[s_idx]
+        su = _smoothstep(0.0, 1.0, (t_sec - t0) / max(1e-5, t1 - t0))
+        des_p = _lerp3(p0, p1, su).astype(np.float64)
+        des_t = _lerp3(tg0, tg1, su).astype(np.float64)
+
+        if s_idx != last_shot:
+            cur_p = des_p.copy()
+            cur_t = des_t.copy()
+            vel_p[:] = 0.0
+            vel_t[:] = 0.0
+            last_shot = s_idx
+        else:
+            acc_p = (cam_wn * cam_wn) * (des_p - cur_p) - (2.0 * cam_wn) * vel_p
+            vel_p += acc_p * dt
+            cur_p += vel_p * dt
+            acc_t = (cam_wn * cam_wn) * (des_t - cur_t) - (2.0 * cam_wn) * vel_t
+            vel_t += acc_t * dt
+            cur_t += vel_t * dt
+
+        cam_pos[f] = cur_p.astype(np.float32)
+        cam_target[f] = cur_t.astype(np.float32)
+
+    return cam_pos, cam_target, shot_index
+
+
+def compute_section_b_kinematics(audio: TracksideAudioData) -> SectionBKinematics:
+    """Deterministically simulate monotonic bike laps, curvature lean spring-damping & steady camera."""
+    # pylint: disable=too-many-locals
+    n_f = audio.total_frames
+    fps = float(max(1, audio.fps))
+    dt = 1.0 / fps
+
+    # Smooth SRV envelope heavily for silky bike pacing & lean modulation (zero jitter)
+    srv_sm = np.empty(n_f, dtype=np.float32)
+    cur_srv = 0.0
+    alpha_srv = 1.0 - math.exp(-dt * 2.4)
+    for f in range(n_f):
+        cur_srv += alpha_srv * (float(audio.srv_rms[f]) - cur_srv)
+        srv_sm[f] = cur_srv
+
+    # 1) Monotonically integrated lead arc position (prevents SRV fluctuations from teleporting bikes!)
+    u_acc = np.zeros(n_f, dtype=np.float64)
+    acc = 0.12
+    for f in range(n_f):
+        t_sec = f / fps
+        if SECTION_B_START_SEC <= t_sec <= SECTION_B_END_SEC:
+            acc += (0.20 + 0.035 * float(_clamp(srv_sm[f], 0.0, 1.1))) * dt
+        u_acc[f] = acc
+
+    # 2) Curvature-driven inward roll angle with 2nd-order critically damped spring-damper
+    bike_u = np.zeros((3, n_f), dtype=np.float32)
+    bike_lean = np.zeros((3, n_f), dtype=np.float32)
+    omega_n = 5.6
+    zeta = 1.0
+
+    for b_idx, (u_off, lane_off) in enumerate(SECTION_B_BIKE_LANES):
+        roll = 0.0
+        roll_vel = 0.0
+        prev_u = -1.0
+        for f in range(n_f):
+            u_b = float((u_acc[f] + u_off) % 1.0)
+            bike_u[b_idx, f] = u_b
+            if prev_u > 0.85 and u_b < 0.15:
+                roll = 0.0
+                roll_vel = 0.0
+            prev_u = u_b
+
+            kappa = circuit_corner_curvature(u_b, lane_offset=lane_off)
+            # Physically grounded roll sign: roll = -sign(curvature) so bikes lean INWARD!
+            roll_sign = -1.0 if kappa > 0.0 else (1.0 if kappa < 0.0 else 0.0)
+            entry_exit = _smoothstep(0.0, 0.15, u_b) * (1.0 - _smoothstep(0.85, 1.0, u_b))
+            curv_scale = _clamp(abs(kappa) * 25.0, 0.45, 1.25)
+            lean_mag = (0.64 + 0.18 * _clamp(float(srv_sm[f]), 0.0, 1.1)) * curv_scale * entry_exit
+            target_roll = roll_sign * min(0.86, lean_mag)
+
+            accel = (omega_n * omega_n) * (target_roll - roll) - (2.0 * zeta * omega_n) * roll_vel
+            roll_vel += accel * dt
+            roll += roll_vel * dt
+            bike_lean[b_idx, f] = float(roll)
+
+    cam_pos, cam_target, shot_index = _simulate_section_b_camera(n_f, fps)
+    return SectionBKinematics(
+        bike_u=bike_u,
+        bike_lean=bike_lean,
+        cam_pos=cam_pos,
+        cam_target=cam_target,
+        shot_index=shot_index,
+    )
+
+
+def deform_circuit_trees(
+    rig: SwayingTreesRig,
+    t_sec: float,
+    b1: float,
+    srv_rms: float,
+    drums_rms: float,
+) -> MeshData:
+    """Animate hillside pine trees with trunk-anchored layered breeze + subtle music modulation."""
+    base = rig.base_mesh
+    sw = rig.sway_weight
+    wind_slow = np.sin(np.float32(t_sec * 1.15) + rig.phase_x)
+    wind_gust = np.float32(0.45) * np.sin(np.float32(t_sec * 2.35) + rig.phase_z)
+    music_amp = np.float32(0.65 + 0.44 * _clamp(srv_rms, 0.0, 1.2) + 0.24 * _clamp(drums_rms, 0.0, 1.2))
+    beat_wave = np.float32(
+        0.26 * math.sin(2.0 * math.pi * b1) * (0.35 + 0.65 * _clamp(srv_rms + 0.5 * drums_rms, 0.0, 1.2))
+    )
+    dx = sw * (music_amp * (wind_slow + wind_gust) + beat_wave)
+    dz = sw * (np.float32(0.46) * music_amp * np.cos(np.float32(t_sec * 0.95) + rig.phase_z))
+
+    verts = base.verts.copy()
+    verts[:, 0] += dx
+    verts[:, 2] += dz
+    return MeshData(
+        verts=verts,
+        faces=base.faces,
+        normals=base.normals,
+        rgb=base.rgb,
+        emissive=base.emissive,
+        double_sided=base.double_sided,
+        rim=base.rim,
+        bias=base.bias,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main High-Detail 3D Storyboard Renderer (`TracksideFarewellRenderer`)
 # ---------------------------------------------------------------------------
 
@@ -1785,6 +2242,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         # Pre-compiled static environments & reusable dynamic asset prototypes
         self.shop_static = build_shop_static_scene(self.preset)
         self.circuit_static = build_circuit_static_scene(self.preset)
+        self.paddock_gear = build_paddock_gear_mesh(self.preset)
+        self.circuit_trees = build_circuit_trees(self.preset)
         self.van_body, self.van_door_l, self.van_door_r, self.van_wheel, self.van_rack_tires = (
             _build_cargo_van_meshes(self.preset)
         )
@@ -1793,11 +2252,13 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
             _build_superbike_meshes(self.preset, (44.0, 104.0, 198.0), (242.0, 206.0, 52.0)),
             _build_superbike_meshes(self.preset, (38.0, 152.0, 92.0), (222.0, 228.0, 234.0)),
         )
+        self.paddock_stand_mesh = _build_paddock_stand_mesh()
         self.bay_door_mesh = _build_bay_door_mesh()
         self.canopy_mesh = _build_canopy_mesh()
         self.turntable_mesh = _build_turntable_wheel_mesh(self.preset)
         self.gauge_mesh = _build_pressure_gauge_mesh()
         self.carry_tire_mesh = _build_single_tire_mesh(self.preset, treaded=False)
+        self.section_b_kin = compute_section_b_kinematics(self.audio)
 
         # Pre-compiled sky backdrop coordinate grids & 4x4 ordered Bayer dithering
         self._sky_y = np.linspace(0.0, 1.0, self.height, dtype=np.float32)[:, None]
@@ -1825,8 +2286,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         thresholds = (
             (24.44, "intro_shop"),
             (55.56, "a1_shop_van"),
-            (63.0, "bridge_depart"),
-            (76.0, "bridge_transit"),
+            (62.0, "bridge_depart"),
+            (75.0, "bridge_transit"),
             (84.44, "bridge_paddock"),
             (131.11, "b_trackside"),
             (160.0, "a2_golden_paddock"),
@@ -1876,15 +2337,18 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         *,
         warmers_on: bool = False,
         warmer_peel_lift: float = 0.0,
+        on_stand: bool = False,
         with_rider: bool = False,
         rider_thumbs_up: bool = False,
         b1: float = 0.0,
     ) -> None:
-        """Append high-detail superbike with wheels, optional tire warmers, and optional rider."""
+        """Append high-detail superbike with wheels, optional paddock stand, warmers & rider."""
         body_m, wheel_m, warmer_m = self.bike_meshes[bike_idx % len(self.bike_meshes)]
         bp = np.asarray(pos, dtype=np.float32)
         br = _rot_y(yaw) @ _rot_z(lean_rad)
         dyn.add_mesh(body_m, pos=tuple(bp), rot=br)
+        if on_stand or warmers_on:
+            dyn.add_mesh(self.paddock_stand_mesh, pos=(float(bp[0]), 0.0, float(bp[2])), rot=_rot_y(yaw))
 
         # Front & Rear cast-spoke wheels (+ quilted electric warmers when parked in paddock)
         for wz in (0.74, -0.78):
@@ -1925,7 +2389,6 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         """Assemble (static_env, dynamic_mesh, cam_pos, cam_target, lighting, scene_mode)."""
         f = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
         t_sec = f / float(self.audio.fps)
-        bar_f = float(self.audio.bar_float[f])
         b1 = float(self.audio.beat_1x[f])
         b2 = float(self.audio.beat_2x[f])
         bass = float(self.audio.bass_rms[f])
@@ -1938,8 +2401,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         mode = self._scene_mode_for_time(t_sec)
         dyn = MeshBuilder()
 
-        # Subtle multi-rate 1x beat camera micro-impulse (gentle & cinematic, never shaky)
-        cam_bob = 0.035 * bass * math.sin(2.0 * math.pi * b1) if mode in ("a1_shop_van", "b_trackside", "a2_golden_paddock") else 0.0
+        # Subtle gentle camera motion only in non-racing shop/paddock scenes (ZERO beat shake in Section B!)
+        cam_bob = 0.024 * bass * math.sin(2.0 * math.pi * b1) if mode in ("a1_shop_van", "a2_golden_paddock") else 0.0
 
         # ---- SCENE 1: INTRO (0:00-0:25) — Sunrise at the Shop ----
         if mode == "intro_shop":
@@ -1999,8 +2462,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
             # Beat-synced spinning motorcycle wheel on tire-changing turntable!
             spin_ang = t_sec * (3.6 + 2.8 * drums)
             dyn.add_mesh(self.turntable_mesh, pos=(-2.2, 0.90, 1.2), rot=_rot_y(spin_ang))
-            # Cargo van backed up to open bay doorway with rear double doors swung wide open
-            self._append_van_instance(dyn, pos=(2.4, 0.0, -7.2), yaw=0.06, door_open_rad=2.15, wheel_spin=0.0, loaded_tires=True)
+            # Cargo van aligned strictly straight with the shop bay driveway (yaw=0.0)
+            self._append_van_instance(dyn, pos=(2.4, 0.0, -7.2), yaw=0.0, door_open_rad=2.15, wheel_spin=0.0, loaded_tires=True)
 
             # Retiring specialist inspecting mounted tire with removable analog pressure gauge
             spec_m = _build_character_mesh(
@@ -2021,10 +2484,16 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 rot=_rot_y(-1.45),
             )
 
-            # Crew members walking tires back and forth into the open cargo van rear doors!
-            c1_cy = (t_sec * 0.24) % 1.0
-            c1_z = _lerp(1.4, -4.4, 1.0 - abs(2.0 * c1_cy - 1.0))
+            # Crew members walk directly up to the right-wall tire stacks & multi-tier rack,
+            # pick up actual tires from the stacks, then carry them toward the van/machine!
+            c1_cy = (t_sec * 0.22) % 1.0
             c1_carrying = c1_cy < 0.5
+            c1_leg = _smoothstep(0.04, 0.96, (c1_cy * 2.0) if c1_carrying else ((c1_cy - 0.5) * 2.0))
+            c1_pick = (3.55, 0.35)  # right beside tall stacks at X=4.35 & rack at X=5.45
+            c1_drop = (1.55, -4.25)  # bay doorway leading to open cargo van
+            c1_x = _lerp(c1_pick[0], c1_drop[0], c1_leg) if c1_carrying else _lerp(c1_drop[0], c1_pick[0], c1_leg)
+            c1_z = _lerp(c1_pick[1], c1_drop[1], c1_leg) if c1_carrying else _lerp(c1_drop[1], c1_pick[1], c1_leg)
+            c1_yaw = math.atan2(c1_drop[0] - c1_pick[0], c1_drop[1] - c1_pick[1]) if c1_carrying else math.atan2(c1_pick[0] - c1_drop[0], c1_pick[1] - c1_drop[1])
             crew1_m = _build_character_mesh(
                 self.preset,
                 shirt_rgb=(78.0, 118.0, 94.0),
@@ -2033,11 +2502,16 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 right_arm_pitch=-0.85 if c1_carrying else -0.35 * math.sin(2.0 * math.pi * b1),
                 hold_tire=c1_carrying,
             )
-            dyn.add_mesh(crew1_m, pos=(1.8, 0.0, c1_z), rot=_rot_y(math.pi if c1_carrying else 0.0))
+            dyn.add_mesh(crew1_m, pos=(c1_x, 0.0, c1_z), rot=_rot_y(c1_yaw))
 
-            c2_cy = (t_sec * 0.24 + 0.5) % 1.0
-            c2_z = _lerp(2.2, -3.6, 1.0 - abs(2.0 * c2_cy - 1.0))
+            c2_cy = (t_sec * 0.22 + 0.5) % 1.0
             c2_carrying = c2_cy < 0.5
+            c2_leg = _smoothstep(0.04, 0.96, (c2_cy * 2.0) if c2_carrying else ((c2_cy - 0.5) * 2.0))
+            c2_pick = (3.55, -1.35)  # right beside front-right tire stacks at X=4.35 & rack
+            c2_drop = (0.45, -3.55)  # bay apron / tire-changer staging
+            c2_x = _lerp(c2_pick[0], c2_drop[0], c2_leg) if c2_carrying else _lerp(c2_drop[0], c2_pick[0], c2_leg)
+            c2_z = _lerp(c2_pick[1], c2_drop[1], c2_leg) if c2_carrying else _lerp(c2_drop[1], c2_pick[1], c2_leg)
+            c2_yaw = math.atan2(c2_drop[0] - c2_pick[0], c2_drop[1] - c2_pick[1]) if c2_carrying else math.atan2(c2_pick[0] - c2_drop[0], c2_pick[1] - c2_drop[1])
             crew2_m = _build_character_mesh(
                 self.preset,
                 shirt_rgb=(88.0, 102.0, 146.0),
@@ -2046,104 +2520,157 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 right_arm_pitch=-0.85 if c2_carrying else 0.30 * math.sin(2.0 * math.pi * b1),
                 hold_tire=c2_carrying,
             )
-            dyn.add_mesh(crew2_m, pos=(0.45, 0.0, c2_z), rot=_rot_y(math.pi if c2_carrying else 0.0))
+            dyn.add_mesh(crew2_m, pos=(c2_x, 0.0, c2_z), rot=_rot_y(c2_yaw))
 
-            # Sweeping interior-to-bay camera showcasing tire changer & van loading
-            cam_ang = _lerp(-0.55, 0.48, u)
-            cam_pos = np.array([3.2 * math.sin(cam_ang) - 0.6, 2.25 + cam_bob, -3.4 - 2.6 * u], dtype=np.float32)
-            cam_target = np.array([_lerp(-1.2, 1.2, u), 1.15, _lerp(0.8, -3.4, u)], dtype=np.float32)
+            # Smooth interior-to-bay camera showcasing tire changer, right-wall tire rack & van load
+            cam_ang = _lerp(-0.52, 0.42, u)
+            cam_pos = np.array([2.9 * math.sin(cam_ang) - 0.8, 2.30 + cam_bob, -3.6 - 2.4 * u], dtype=np.float32)
+            cam_target = np.array([_lerp(-0.5, 2.0, u), 1.20, _lerp(0.5, -2.2, u)], dtype=np.float32)
 
-        # ---- SCENE 3A: BRIDGE DEPARTURE (0:55-1:03) — Van Doors Close & Pull Out ----
+        # ---- SCENE 3A: BRIDGE DEPARTURE (0:55-1:02) — Doors Shut & Straight-Line Reverse ----
         elif mode == "bridge_depart":
-            u = _clamp((t_sec - 55.56) / 7.44, 0.0, 1.0)
+            u = _clamp((t_sec - 55.56) / 6.44, 0.0, 1.0)
             static_env = self.shop_static
-            dyn.add_mesh(_build_bay_door_mesh(0.95 - 0.35 * u), pos=(0.0, 0.0, -5.22))
+            dyn.add_mesh(_build_bay_door_mesh(0.95 - 0.25 * u), pos=(0.0, 0.0, -5.22))
             dyn.add_mesh(self.turntable_mesh, pos=(-2.2, 0.90, 1.2))
             dyn.add_mesh(self.gauge_mesh, pos=(-0.60, 1.72, 5.83))
-            # Doors swing smoothly shut (0..0.45), then van drives forward out onto highway (0.45..1.0)
-            door_ang = 2.15 * (1.0 - _smoothstep(0.0, 0.42, u))
-            drive_u = _smoothstep(0.45, 1.0, u)
-            van_x = _lerp(2.4, -9.5, drive_u)
-            van_z = _lerp(-7.2, -16.0, drive_u)
-            van_yaw = _lerp(0.06, -1.05, drive_u)
+            # 1) Close rear cargo doors smoothly (0..0.40)
+            # 2) Translate van STRICTLY backward along its heading axis (yaw=0.0, zero lateral drift,
+            #    exact synchronized backward wheel rotation) until it nearly exits driveway frame!
+            door_ang = 2.15 * (1.0 - _smoothstep(0.0, 0.40, u))
+            rev_u = _smoothstep(0.42, 1.0, u)
+            van_yaw = 0.0
+            rev_dist = 9.4 * rev_u
+            van_x = 2.4 - rev_dist * math.sin(van_yaw)
+            van_z = -7.2 - rev_dist * math.cos(van_yaw)
+            wheel_spin = -rev_dist / 0.39  # negative spin rolls wheels cleanly backward (-Z)
             self._append_van_instance(
                 dyn,
                 pos=(van_x, 0.0, van_z),
                 yaw=van_yaw,
                 door_open_rad=door_ang,
-                wheel_spin=drive_u * 26.0,
+                wheel_spin=wheel_spin,
                 loaded_tires=True,
-                bounce_y=0.025 * bass * drive_u * math.sin(2.0 * math.pi * b1),
+                bounce_y=0.015 * bass * rev_u * math.sin(2.0 * math.pi * b1),
             )
-            cam_pos = np.array([-4.8, 2.35, -13.8], dtype=np.float32)
-            cam_target = np.array([van_x, 1.25, van_z], dtype=np.float32)
+            # Locked steady driveway framing so straight reverse reads cleanly before hard cut to transit
+            cam_pos = np.array([-6.2, 2.60, -18.8], dtype=np.float32)
+            cam_target = np.array([0.9, 1.35, -9.8], dtype=np.float32)
 
-        # ---- SCENE 3B: BRIDGE TRANSIT (1:03-1:16) — Highway Tracking Shot to Circuit ----
+        # ---- SCENE 3B: BRIDGE TRANSIT (1:02-1:15) — Continuous Road & Clean Paddock Arrival ----
         elif mode == "bridge_transit":
-            u = _clamp((t_sec - 63.0) / 13.0, 0.0, 1.0)
+            u = _clamp((t_sec - 62.0) / 13.0, 0.0, 1.0)
             static_env = self.circuit_static
-            van_x = _lerp(-24.0, 8.0, u)
-            van_z = -10.5 + 1.8 * math.sin(u * math.pi)
+            dyn.add_mesh(deform_circuit_trees(self.circuit_trees, t_sec, b1, srv, drums))
+            # Hard-cut into forward transit along the continuous inland asphalt access road (Z=-12.8).
+            # Canopy, pit table, warmers & superbikes remain strictly hidden while the van drives in!
+            pull_u = _smoothstep(0.76, 1.0, u)
+            cruise_u = _clamp(u / 0.76, 0.0, 1.0)
+            if u < 0.76:
+                van_x = _lerp(-34.0, 1.8, cruise_u)
+                van_z = -12.8
+                van_yaw = math.pi * 0.5
+                travel_dist = van_x + 34.0
+            else:
+                van_x = _lerp(1.8, 6.6, pull_u)
+                van_z = _lerp(-12.8, -9.4, pull_u)
+                van_yaw = _lerp(math.pi * 0.5, 1.15, pull_u)
+                travel_dist = 35.8 + 5.88 * pull_u
             self._append_van_instance(
                 dyn,
                 pos=(van_x, 0.0, van_z),
-                yaw=math.pi * 0.5,
+                yaw=van_yaw,
                 door_open_rad=0.0,
-                wheel_spin=t_sec * 16.0,
+                wheel_spin=travel_dist / 0.39,
                 loaded_tires=True,
-                bounce_y=0.03 * (0.5 + 0.5 * bass) * math.sin(2.0 * math.pi * b2),
+                bounce_y=0.022 * (1.0 - pull_u) * (0.5 + 0.5 * bass) * math.sin(2.0 * math.pi * b2),
             )
-            # Canopy already waiting folded in paddock background
-            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -7.0), scale=(1.0, 0.15, 1.0))
-            # Smooth cinematic side-3/4 tracking shot matching the van's highway speed
-            cam_pos = np.array([van_x + 5.8, 2.15 + 0.04 * math.sin(t_sec * 2.5), van_z - 5.4], dtype=np.float32)
-            cam_target = np.array([van_x + 0.8, 1.25, van_z + 0.8], dtype=np.float32)
+            # Smooth steady side-3/4 tracking shot matching the van along the continuous asphalt road
+            cam_pos = np.array([van_x + 6.4, 2.25, van_z - 5.8], dtype=np.float32)
+            cam_target = np.array([van_x + 0.6, 1.25, van_z + 1.0], dtype=np.float32)
 
-        # ---- SCENE 3C: BRIDGE PADDOCK SETUP (1:16-1:25) — Canopy Pops Up & Tire Warmers On ----
+        # ---- SCENE 3C: BRIDGE PADDOCK SETUP (1:15-1:25) — Crew Raises Canopy, Gear at 85%+ ----
         elif mode == "bridge_paddock":
-            u = _clamp((t_sec - 76.0) / 8.44, 0.0, 1.0)
+            u = _clamp((t_sec - 75.0) / 9.44, 0.0, 1.0)
             static_env = self.circuit_static
-            canopy_h = _lerp(0.22, 1.0, _smoothstep(0.05, 0.65, u))
-            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -7.2), scale=(1.0, canopy_h, 1.0))
-            self._append_van_instance(dyn, pos=(6.2, 0.0, -8.2), yaw=-0.55, door_open_rad=1.95 * u, wheel_spin=0.0, loaded_tires=True)
-            # 3 superbikes on paddock stands wrapped in glowing quilted electric tire warmers!
-            for idx_b, (bx, bz) in enumerate(((-2.4, -6.2), (-0.4, -6.2), (1.6, -6.2))):
-                self._append_superbike_instance(dyn, idx_b, (bx, 0.08, bz), yaw=0.18, lean_rad=0.0, wheel_spin=0.0, warmers_on=True)
-            # Retiring specialist + crew checking warmer temps
+            dyn.add_mesh(deform_circuit_trees(self.circuit_trees, t_sec, b1, srv, drums))
+            canopy_h = _lerp(0.18, 1.0, _smoothstep(0.06, 0.62, u))
+            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -6.8), scale=(1.0, canopy_h, 1.0))
+            self._append_van_instance(
+                dyn,
+                pos=(6.6, 0.0, -9.4),
+                yaw=1.15,
+                door_open_rad=1.95 * _smoothstep(0.0, 0.35, u),
+                wheel_spin=0.0,
+                loaded_tires=True,
+            )
+            # Keep superbikes, paddock stands, tire warmers & pit tables strictly hidden until
+            # the canopy reaches >= 85% deployed height so nothing clips the rising roof!
+            if canopy_h >= 0.85:
+                dyn.add_mesh(self.paddock_gear)
+                for idx_b, (bx, bz) in enumerate(((-2.3, -6.6), (-0.4, -6.6), (1.5, -6.6))):
+                    self._append_superbike_instance(
+                        dyn,
+                        idx_b,
+                        (bx, 0.08, bz),
+                        yaw=0.18,
+                        lean_rad=0.0,
+                        wheel_spin=0.0,
+                        warmers_on=True,
+                        on_stand=True,
+                    )
+            # Retiring specialist + 2 shop crew standing between the parked van & canopy footprint,
+            # raising/watching/gesturing as the tent deploys!
+            gesture = -1.25 * _clamp(canopy_h, 0.2, 1.0) + 0.14 * math.sin(2.0 * math.pi * b1)
             spec_m = _build_character_mesh(
                 self.preset,
                 shirt_rgb=(66.0, 96.0, 134.0),
                 pants_rgb=(46.0, 52.0, 62.0),
                 vest_rgb=(176.0, 72.0, 44.0),
                 cap_rgb=(188.0, 46.0, 42.0),
-                right_arm_pitch=-0.95,
-                torso_lean=0.22,
+                right_arm_pitch=gesture,
+                left_arm_pitch=-0.75 if canopy_h < 0.85 else -0.45,
+                head_nod=-0.18 * (1.0 - canopy_h),
+                torso_lean=0.10,
             )
-            crew1_m = _build_character_mesh(self.preset, shirt_rgb=(78.0, 118.0, 94.0), pants_rgb=(44.0, 48.0, 58.0), left_arm_pitch=-1.35 * canopy_h)
-            dyn.add_mesh(spec_m, pos=(-1.2, 0.0, -5.0), rot=_rot_y(2.9))
-            dyn.add_mesh(crew1_m, pos=(2.7, 0.0, -5.8), rot=_rot_y(-2.1))
-            cam_pos = np.array([_lerp(-7.5, -4.8, u), _lerp(3.2, 2.35, u), _lerp(-14.2, -11.6, u)], dtype=np.float32)
-            cam_target = np.array([0.4, 1.25, -6.2], dtype=np.float32)
+            crew1_m = _build_character_mesh(
+                self.preset,
+                shirt_rgb=(78.0, 118.0, 94.0),
+                pants_rgb=(44.0, 48.0, 58.0),
+                left_arm_pitch=-1.45 * canopy_h,
+                right_arm_pitch=-1.45 * canopy_h,
+                head_nod=-0.22 * (1.0 - canopy_h),
+            )
+            crew2_m = _build_character_mesh(
+                self.preset,
+                shirt_rgb=(88.0, 102.0, 146.0),
+                pants_rgb=(48.0, 50.0, 58.0),
+                right_arm_pitch=-1.05 * canopy_h + 0.12 * math.sin(2.0 * math.pi * b2),
+                left_arm_pitch=-0.55,
+                head_nod=-0.12 * (1.0 - canopy_h),
+            )
+            dyn.add_mesh(spec_m, pos=(3.10, 0.0, -7.40), rot=_rot_y(-1.25))
+            dyn.add_mesh(crew1_m, pos=(2.75, 0.0, -8.55), rot=_rot_y(-1.05))
+            dyn.add_mesh(crew2_m, pos=(4.15, 0.0, -8.70), rot=_rot_y(-1.40))
+            cam_pos = np.array([_lerp(-6.8, -4.2, u), _lerp(3.0, 2.35, u), _lerp(-14.8, -12.6, u)], dtype=np.float32)
+            cam_target = np.array([1.2, 1.35, -7.2], dtype=np.float32)
 
         # ---- SCENE 4: SECTION B (1:25-2:10) — Trackside Adrenaline (SRV Blues Solo!) ----
         elif mode == "b_trackside":
             static_env = self.circuit_static
-            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -7.2))
-            self._append_van_instance(dyn, pos=(6.2, 0.0, -8.2), yaw=-0.55, door_open_rad=1.85, wheel_spin=0.0, loaded_tires=True)
+            dyn.add_mesh(deform_circuit_trees(self.circuit_trees, t_sec, b1, srv, drums))
+            dyn.add_mesh(self.paddock_gear)
+            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -6.8))
+            self._append_van_instance(dyn, pos=(6.6, 0.0, -9.4), yaw=1.15, door_open_rad=1.85, wheel_spin=0.0, loaded_tires=True)
 
-            # Determine clean phrase-locked camera cut: Apex Action vs Pit-Wall / Warmer Peel
-            pit_cut = (43.0 <= bar_f < 45.0) or (49.0 <= bar_f < 51.0) or (55.0 <= bar_f < 57.0)
-
-            # 3 superbikes carving knee-down around the banked corner synced to SRV solo energy!
-            speed = 0.24 + 0.06 * srv
-            lead_u = ((t_sec - 84.44) * speed) % 1.0
-            bike_positions: list[np.ndarray] = []
-            for idx_b, (u_off, lane_off) in enumerate(((0.0, -1.6), (-0.11, 0.6), (-0.23, -0.4))):
-                u_b = (lead_u + u_off) % 1.0
+            # 3 superbikes carving knee-down INWARD around the banked left-hand corner with
+            # curvature-driven spring-damped roll physics & monotonic lap advancement!
+            shot_idx = int(self.section_b_kin.shot_index[f])
+            pit_shot = shot_idx == 2
+            for idx_b, (_, lane_off) in enumerate(SECTION_B_BIKE_LANES):
+                u_b = float(self.section_b_kin.bike_u[idx_b, f])
+                lean = float(self.section_b_kin.bike_lean[idx_b, f])
                 b_pos, b_yaw, _ = circuit_corner_pose(u_b, lane_offset=lane_off)
-                # Aggressive knee-down lean angle (up to 52 deg) boosted by srv_lead_guitar peaks!
-                apex_env = math.sin(u_b * math.pi)
-                lean = -(0.58 + 0.32 * _clamp(srv, 0.0, 1.15)) * apex_env
                 self._append_superbike_instance(
                     dyn,
                     idx_b,
@@ -2155,8 +2682,7 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                     with_rider=True,
                     b1=b1,
                 )
-                bike_positions.append(b_pos)
-                # Tire-scrub smoke & heat-shimmer particles trailing rear slick on 2x flux peaks!
+                # Tire-scrub smoke & heat-shimmer particles trailing rear slick on 2x flux peaks
                 n_part = 4 if (flux > 0.35 or srv > 0.55) else 2
                 for p_i in range(n_part):
                     back = 0.95 + p_i * 0.42 + 0.22 * b2
@@ -2166,7 +2692,7 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                     p_col = (232.0, 224.0, 212.0) if (p_i % 2 == 0) else (255.0, 198.0, 118.0)
                     dyn.add_sphere((px, py, pz), (0.14 + 0.05 * p_i, 0.10 + 0.04 * p_i, 0.14 + 0.05 * p_i), 4, 6, p_col, emissive=(p_i % 2 == 1), rim=0.20)
 
-            # Retiring specialist at pit wall signaling with lap board OR peeling tire warmer off spare bike
+            # Retiring specialist at pit wall signaling with lap board & crew peeling tire warmer
             peel_phase = 0.5 + 0.5 * math.sin(t_sec * 2.2)
             self._append_superbike_instance(
                 dyn,
@@ -2176,7 +2702,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 lean_rad=0.0,
                 wheel_spin=0.0,
                 warmers_on=True,
-                warmer_peel_lift=0.32 * peel_phase if pit_cut else 0.0,
+                on_stand=True,
+                warmer_peel_lift=0.32 * peel_phase if pit_shot else 0.0,
             )
             spec_at_wall = _build_character_mesh(
                 self.preset,
@@ -2201,24 +2728,18 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
             dyn.add_mesh(spec_at_wall, pos=(1.8, 0.0, -2.35), rot=_rot_y(0.05))
             dyn.add_mesh(crew_warmer, pos=(-1.8, 0.0, -6.1), rot=_rot_y(1.1))
 
-            if pit_cut:
-                cam_pos = np.array([-2.8, 2.05 + cam_bob, -7.8], dtype=np.float32)
-                cam_target = np.array([0.8, 1.35, -2.2], dtype=np.float32)
-            else:
-                # Dynamic trackside apex camera perched just inside pit wall framing leaning bikes & hills!
-                hero_p = bike_positions[0]
-                cam_pos = np.array(
-                    [_clamp(float(hero_p[0]) * 0.48, -10.0, 10.0), 2.55 + cam_bob + 0.14 * srv, 0.2],
-                    dtype=np.float32,
-                )
-                cam_target = np.array([float(hero_p[0]), float(hero_p[1]) + 0.78, float(hero_p[2])], dtype=np.float32)
+            # Rock-steady pre-simulated 6-shot critically damped camera (ZERO beat shake or flashes!)
+            cam_pos = self.section_b_kin.cam_pos[f].copy()
+            cam_target = self.section_b_kin.cam_target[f].copy()
 
         # ---- SCENE 5: SECTION A2 (2:10-2:40) — Golden-Hour Wrap-Up & Rider Celebration ----
         elif mode == "a2_golden_paddock":
             u = _clamp((t_sec - 131.11) / 28.89, 0.0, 1.0)
             static_env = self.circuit_static
-            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -7.2))
-            self._append_van_instance(dyn, pos=(6.2, 0.0, -8.2), yaw=-0.55, door_open_rad=2.10, wheel_spin=0.0, loaded_tires=True)
+            dyn.add_mesh(deform_circuit_trees(self.circuit_trees, t_sec, b1, srv, drums))
+            dyn.add_mesh(self.paddock_gear)
+            dyn.add_mesh(self.canopy_mesh, pos=(-0.5, 0.0, -6.8))
+            self._append_van_instance(dyn, pos=(6.6, 0.0, -9.4), yaw=1.15, door_open_rad=2.10, wheel_spin=0.0, loaded_tires=True)
 
             # Riders rolling smoothly into the golden-hour paddock giving thumbs-up & fist-bumps!
             roll_u = _smoothstep(0.0, 0.45, u)
@@ -2252,17 +2773,20 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
             )
             dyn.add_mesh(spec_m, pos=(-0.8, 0.0, -3.6), rot=_rot_y(2.9))
 
-            # Crew loading scuffed race tires back into the open cargo van rear doors
+            # Crew loading scuffed race tires smoothly into the open cargo van rear doors
             load_cy = (t_sec * 0.25) % 1.0
-            c1_x = _lerp(2.2, 4.9, 1.0 - abs(2.0 * load_cy - 1.0))
-            c1_z = _lerp(-5.2, -6.9, 1.0 - abs(2.0 * load_cy - 1.0))
+            carrying = load_cy < 0.55
+            leg_u = _smoothstep(0.0, 1.0, (load_cy / 0.55) if carrying else ((load_cy - 0.55) / 0.45))
+            c1_x = _lerp(2.2, 4.1, leg_u) if carrying else _lerp(4.1, 2.2, leg_u)
+            c1_z = _lerp(-5.6, -9.5, leg_u) if carrying else _lerp(-9.5, -5.6, leg_u)
+            c1_yaw = math.atan2(4.1 - 2.2, -9.5 + 5.6) if carrying else math.atan2(2.2 - 4.1, -5.6 + 9.5)
             crew1_m = _build_character_mesh(
                 self.preset,
                 shirt_rgb=(78.0, 118.0, 94.0),
                 pants_rgb=(44.0, 48.0, 58.0),
-                left_arm_pitch=-0.85,
-                right_arm_pitch=-0.85,
-                hold_tire=(load_cy < 0.55),
+                left_arm_pitch=-0.85 if carrying else 0.28 * math.sin(2.0 * math.pi * b1),
+                right_arm_pitch=-0.85 if carrying else -0.28 * math.sin(2.0 * math.pi * b1),
+                hold_tire=carrying,
             )
             crew2_m = _build_character_mesh(
                 self.preset,
@@ -2271,63 +2795,126 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 right_arm_pitch=-1.35 + 0.18 * math.sin(2.0 * math.pi * b1),
                 thumbs_up=True,
             )
-            dyn.add_mesh(crew1_m, pos=(c1_x, 0.0, c1_z), rot=_rot_y(2.1))
+            dyn.add_mesh(crew1_m, pos=(c1_x, 0.0, c1_z), rot=_rot_y(c1_yaw))
             dyn.add_mesh(crew2_m, pos=(1.4, 0.0, -4.4), rot=_rot_y(-2.4))
 
-            cam_pos = np.array([_lerp(-5.6, 3.4, u), 2.35 + cam_bob, _lerp(-11.2, -12.6, u)], dtype=np.float32)
-            cam_target = np.array([_lerp(-1.2, 1.2, u), 1.18, -5.6], dtype=np.float32)
+            cam_pos = np.array([_lerp(-5.6, 3.4, u), 2.35 + cam_bob, _lerp(-11.4, -13.2, u)], dtype=np.float32)
+            cam_target = np.array([_lerp(-1.2, 1.4, u), 1.18, -5.8], dtype=np.float32)
 
-        # ---- SCENE 6: SECTION C (2:40-3:00) — Quiet Dusk Shop Farewell & Title Card ----
+        # ---- SCENE 6: SECTION C (2:40-3:00) — Retiring from Tech Writing -> Track Days Ahead ----
         else:
             u = _clamp((t_sec - 160.0) / 20.0, 0.0, 1.0)
             static_env = self.shop_static
-            # Bay door partially open framing the glowing dusk sunset horizon
-            dyn.add_mesh(_build_bay_door_mesh(0.84), pos=(0.0, 0.0, -5.22))
+            # Bay door wide open with warm shop lights shining out into the golden-dusk sunset!
+            dyn.add_mesh(_build_bay_door_mesh(0.96), pos=(0.0, 0.0, -5.22))
             dyn.add_mesh(self.turntable_mesh, pos=(-2.2, 0.90, 1.2))
-            self._append_van_instance(dyn, pos=(5.8, 0.0, -9.8), yaw=-0.42, door_open_rad=0.0, wheel_spin=0.0, loaded_tires=True)
+            # Cargo van + 2 ready superbikes parked outside in the glowing sunset for the next track day!
+            self._append_van_instance(dyn, pos=(4.4, 0.0, -9.8), yaw=-0.45, door_open_rad=0.0, wheel_spin=0.0, loaded_tires=True)
+            self._append_superbike_instance(dyn, 0, (-2.5, 0.0, -8.6), yaw=0.55, lean_rad=0.08, wheel_spin=0.0)
+            self._append_superbike_instance(dyn, 1, (-4.0, 0.0, -9.5), yaw=0.42, lean_rad=0.08, wheel_spin=0.0)
 
-            # 1) 2:40-2:46 (u 0.0..0.30): Specialist gently hangs analog tire pressure gauge on pegboard hook!
-            # 2) 2:46-2:47.5 (u 0.30..0.38): Reaches for bay light switch -> overhead bay lights click OFF
-            # 3) 2:48-3:00 (u 0.40..1.0): Turns peacefully and walks toward the sunset bay doorway
-            hang_u = _smoothstep(0.0, 0.28, u)
-            walk_u = _smoothstep(0.42, 0.88, u)
+            # Brisk technical-writing closure props on workbench (laptop + manuals/notebooks)
+            lid_open = 1.0 - _smoothstep(0.03, 0.19, u)
+            book_open = 1.0 - _smoothstep(0.18, 0.34, u)
+            dyn.add_mesh(_build_workbench_writing_props_mesh(lid_open_frac=lid_open, book_open_frac=book_open))
+            # Freshly mounted superbike wheel standing cleanly on the right end of the workbench
+            _, mounted_wheel, _ = self.bike_meshes[0]
+            dyn.add_mesh(mounted_wheel, pos=(0.48, 1.32, 5.28), rot=_rot_y(0.35))
 
-            if u < 0.32:
-                sx = _lerp(-0.95, -0.60, hang_u)
-                sz = _lerp(4.40, 4.78, hang_u)
-                syaw = 0.0
-                r_arm = _lerp(-0.85, -1.55, hang_u)
-                gauge_pos = (_lerp(-0.78, -0.60, hang_u), _lerp(1.36, 1.72, hang_u), _lerp(5.05, 5.83, hang_u))
+            if u < 0.40:
+                # 1) 2:40-2:48: Inside the warmly lit dusk shop — elevated 3/4 side-angle clearly
+                #    showing the specialist briskly closing the laptop & technical manuals while
+                #    her partner stands beside her holding the tire gauge by the mounted wheel!
+                lap_act = math.sin(math.pi * _clamp((u - 0.02) / 0.18, 0.0, 1.0))
+                book_act = math.sin(math.pi * _clamp((u - 0.17) / 0.18, 0.0, 1.0))
+                turn_out = _smoothstep(0.34, 0.40, u)
+                spec_m = _build_character_mesh(
+                    self.preset,
+                    shirt_rgb=(66.0, 96.0, 134.0),
+                    pants_rgb=(46.0, 52.0, 62.0),
+                    vest_rgb=(176.0, 72.0, 44.0),
+                    cap_rgb=(188.0, 46.0, 42.0),
+                    left_arm_pitch=-0.55 - 0.72 * lap_act,
+                    right_arm_pitch=-0.55 - 0.72 * book_act,
+                    head_nod=0.16 - 0.12 * turn_out,
+                    head_yaw=0.28 * _smoothstep(0.26, 0.38, u),
+                    torso_lean=0.12 * (1.0 - turn_out),
+                )
+                partner_m = _build_character_mesh(
+                    self.preset,
+                    shirt_rgb=(82.0, 122.0, 96.0),
+                    pants_rgb=(44.0, 48.0, 58.0),
+                    right_arm_pitch=-1.05 - 0.14 * math.sin(t_sec * 2.2),
+                    left_arm_pitch=-1.18 if u > 0.24 else -0.35,
+                    head_yaw=-0.38,
+                    head_nod=0.06 * math.sin(t_sec * 2.4),
+                    thumbs_up=(u > 0.24),
+                )
+                dyn.add_mesh(spec_m, pos=(-1.62, 0.0, 4.62), rot=_rot_y(0.45 + turn_out * 1.15))
+                dyn.add_mesh(partner_m, pos=(0.18, 0.0, 4.62), rot=_rot_y(-0.32 + turn_out * 1.35))
+                # Partner holds analog tire pressure gauge cleanly visible beside freshly mounted wheel
+                dyn.add_mesh(self.gauge_mesh, pos=(0.28, 1.24 + 0.02 * math.sin(t_sec * 2.2), 5.02), rot=_rot_y(-0.85))
+
+                # Golden dust motes drifting warmly in the dusk shop & desk lamp glow
+                for m_i in range(6):
+                    mx = -0.55 + 0.65 * math.sin(t_sec * 0.42 + m_i * 1.1)
+                    my = 1.20 + 0.40 * math.cos(t_sec * 0.35 + m_i * 0.9)
+                    mz = 5.05 + 0.30 * math.sin(t_sec * 0.30 + m_i * 1.7)
+                    dyn.add_sphere((mx, my, mz), (0.024, 0.024, 0.024), 3, 5, (255.0, 214.0, 132.0), emissive=True, rim=0.0)
+
+                # Elevated right-3/4 camera looking across workbench so laptop, manuals, partner,
+                # gauge & freshly mounted wheel are ALL 100% unobstructed in frame!
+                cam_pos = np.array(
+                    [_lerp(-2.55, -2.25, u / 0.40), _lerp(2.02, 1.98, u / 0.40), _lerp(3.45, 3.65, u / 0.40)],
+                    dtype=np.float32,
+                )
+                cam_target = np.array([-0.42, 1.16, 5.32], dtype=np.float32)
             else:
-                sx = _lerp(-0.60, 0.15, walk_u)
-                sz = _lerp(4.78, -3.65, walk_u)
-                syaw = math.pi
-                r_arm = -1.25 * (1.0 - _smoothstep(0.32, 0.44, u)) + 0.18 * math.sin(t_sec * 3.2) * (1.0 if walk_u < 0.96 else 0.0)
-                gauge_pos = (-0.60, 1.72, 5.83)
+                # 2) 2:48-2:55 (u 0.40..0.75): Specialist & partner walk out side-by-side through
+                #    the warmly lit open shop bay door toward the van & superbikes in golden dusk!
+                # 3) 2:55-3:00 (u 0.75..1.00): Hold on the warm sunset silhouette of shop, van & bikes
+                #    as "Happy Retirement — Enjoy the Ride / Next Stop: Every Track Day" fades in!
+                walk_u = _smoothstep(0.40, 0.76, u)
+                hold_u = _smoothstep(0.75, 1.0, u)
+                stride = math.sin(t_sec * 4.2) * (1.0 - _smoothstep(0.70, 0.77, u))
+                sx = _lerp(-0.42, 1.35, walk_u)
+                sz = _lerp(-2.2, -7.8, walk_u)
+                px = _lerp(0.42, 2.20, walk_u)
+                pz = _lerp(-2.4, -8.1, walk_u)
+                walk_yaw = math.atan2(1.77, -5.6)  # angled warmly toward the parked van
+                spec_yaw = _lerp(walk_yaw, 2.55, hold_u)
+                part_yaw = _lerp(walk_yaw, -2.65, hold_u)
 
-            dyn.add_mesh(self.gauge_mesh, pos=gauge_pos)
-            spec_m = _build_character_mesh(
-                self.preset,
-                shirt_rgb=(66.0, 96.0, 134.0),
-                pants_rgb=(46.0, 52.0, 62.0),
-                vest_rgb=(176.0, 72.0, 44.0),
-                cap_rgb=(188.0, 46.0, 42.0),
-                right_arm_pitch=r_arm,
-                left_arm_pitch=-0.16 * math.sin(t_sec * 3.2) if (0.42 < u < 0.88) else 0.0,
-                head_nod=0.05 * math.sin(t_sec * 1.4),
-            )
-            dyn.add_mesh(spec_m, pos=(sx, 0.0, sz), rot=_rot_y(syaw))
+                spec_m = _build_character_mesh(
+                    self.preset,
+                    shirt_rgb=(66.0, 96.0, 134.0),
+                    pants_rgb=(46.0, 52.0, 62.0),
+                    vest_rgb=(176.0, 72.0, 44.0),
+                    cap_rgb=(188.0, 46.0, 42.0),
+                    left_arm_pitch=0.22 * stride,
+                    right_arm_pitch=-0.22 * stride - 0.35 * hold_u,
+                    head_nod=0.05 * math.sin(t_sec * 1.4),
+                )
+                partner_m = _build_character_mesh(
+                    self.preset,
+                    shirt_rgb=(82.0, 122.0, 96.0),
+                    pants_rgb=(44.0, 48.0, 58.0),
+                    left_arm_pitch=-0.22 * stride - 0.35 * hold_u,
+                    right_arm_pitch=0.22 * stride,
+                    head_nod=0.04 * math.cos(t_sec * 1.3),
+                )
+                dyn.add_mesh(spec_m, pos=(sx, 0.0, sz), rot=_rot_y(spec_yaw))
+                dyn.add_mesh(partner_m, pos=(px, 0.0, pz), rot=_rot_y(part_yaw))
+                dyn.add_mesh(self.gauge_mesh, pos=(-0.60, 1.72, 5.83))
 
-            # Peaceful golden dust motes drifting softly in the desk lamp beam
-            for m_i in range(8):
-                mx = -0.35 + 0.55 * math.sin(t_sec * 0.42 + m_i * 1.1)
-                my = 1.15 + 0.45 * math.cos(t_sec * 0.35 + m_i * 0.9)
-                mz = 5.10 + 0.35 * math.sin(t_sec * 0.30 + m_i * 1.7)
-                dyn.add_sphere((mx, my, mz), (0.025, 0.025, 0.025), 3, 5, (255.0, 214.0, 132.0), emissive=True, rim=0.0)
-
-            # Camera smoothly pivots from workbench/pegboard hook -> sunset doorway silhouette!
-            cam_pos = np.array([_lerp(1.55, 0.25, walk_u), _lerp(1.85, 1.65, walk_u), _lerp(2.25, 3.85, walk_u)], dtype=np.float32)
-            cam_target = np.array([_lerp(-0.55, 0.05, walk_u), _lerp(1.62, 1.48, walk_u), _lerp(5.75, -8.5, walk_u)], dtype=np.float32)
+                # Exterior sunset camera looking directly toward the glowing setting sun behind
+                # the warmly lit shop, parked cargo van, superbikes, and couple!
+                pan_u = _smoothstep(0.40, 1.0, u)
+                cam_pos = np.array(
+                    [_lerp(-5.1, -6.3, pan_u), _lerp(2.05, 2.32, pan_u), _lerp(-16.8, -19.2, pan_u)],
+                    dtype=np.float32,
+                )
+                cam_target = np.array([_lerp(0.5, 0.2, pan_u), _lerp(1.48, 1.62, pan_u), -7.4], dtype=np.float32)
 
         return static_env, dyn.compile(), cam_pos, cam_target, lighting, mode
 
@@ -2374,8 +2961,8 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
         self.pg.surfarray.blit_array(self._surface, np.transpose(self._sky_u8, (1, 0, 2)))
 
     def _draw_closing_title_card(self, t_sec: float) -> None:  # pylint: disable=too-many-locals
-        """Fade in the clean closing retirement tribute title card during 2:50-3:00."""
-        alpha = _smoothstep(169.5, 173.5, t_sec)
+        """Fade in the clean closing retirement tribute title card during 2:55-3:00."""
+        alpha = _smoothstep(174.5, 177.2, t_sec)
         if alpha < 0.02:
             return
         # Subtle bottom dark gradient scrim for crisp legibility over the dusk doorway
@@ -2508,17 +3095,18 @@ class TracksideFarewellRenderer:  # pylint: disable=too-many-instance-attributes
                 fresnel = np.power(np.clip(1.0 - np.abs(np.sum(norms * to_cam, axis=1)), 0.0, 1.0), 2.2)
                 light_acc += (fresnel * rims * 0.48)[:, None] * lighting.rim_color[None, :]
 
-                # Interior shop bay lights & cozy amber workbench desk lamp (Section C glow!)
+                # Interior shop bay lights & cozy amber workbench desk lamp (warm glow throughout dusk!)
                 if lighting.bay_lamp_level > 0.02:
                     bay_p = np.array([0.0, 4.1, 1.0], dtype=np.float32)
                     d2 = np.sum((bay_p[None, :] - centers) ** 2, axis=1)
-                    atten = (lighting.bay_lamp_level * 0.52) / (1.0 + 0.055 * d2)
-                    light_acc += atten[:, None] * np.array([1.02, 0.96, 0.88], dtype=np.float32)[None, :]
+                    atten = (lighting.bay_lamp_level * 0.56) / (1.0 + 0.050 * d2)
+                    light_acc += atten[:, None] * np.array([1.06, 0.95, 0.80], dtype=np.float32)[None, :]
                 if lighting.desk_lamp_level > 0.02:
                     lamp_p = np.array([-0.34, 1.38, 5.30], dtype=np.float32)
                     d2_l = np.sum((lamp_p[None, :] - centers) ** 2, axis=1)
-                    atten_l = (lighting.desk_lamp_level * 1.45) / (1.0 + 0.16 * d2_l)
-                    light_acc += atten_l[:, None] * np.array([1.28, 0.84, 0.42], dtype=np.float32)[None, :]
+                    lamp_gain = 0.72 if lighting.bay_lamp_level > 0.4 else 1.45
+                    atten_l = (lighting.desk_lamp_level * lamp_gain) / (1.0 + 0.24 * d2_l)
+                    light_acc += atten_l[:, None] * np.array([1.22, 0.82, 0.44], dtype=np.float32)[None, :]
 
                 lit = np.where(emis[:, None], cols, cols * light_acc)
 
@@ -2839,15 +3427,26 @@ __all__ = [
     "PREVIEW_W",
     "QUALITY_PRESETS",
     "QualityPreset",
+    "SECTION_B_BIKE_LANES",
+    "SECTION_B_END_SEC",
+    "SECTION_B_SHOTS",
+    "SECTION_B_START_SEC",
     "STEM_FILES",
+    "SectionBKinematics",
+    "SwayingTreesRig",
     "TimeOfDayLighting",
     "TracksideAudioData",
     "TracksideFarewellRenderer",
     "build_bayer_dither_map",
     "build_circuit_static_scene",
+    "build_circuit_trees",
+    "build_paddock_gear_mesh",
     "build_shop_static_scene",
+    "circuit_corner_curvature",
     "circuit_corner_pose",
+    "compute_section_b_kinematics",
     "compute_time_of_day_lighting",
+    "deform_circuit_trees",
     "export_video",
     "extract_trackside_audio_data",
     "get_quality_preset",
