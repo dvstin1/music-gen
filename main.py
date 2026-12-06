@@ -25,6 +25,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "skeleton_extended": "visualizer_skeleton_extended",
     "when_the_ssh_drops": "visualizer_when_the_ssh_drops",
     "when_the_ssh_drops_vocal": "visualizer_when_the_ssh_drops",
+    "trackside_farewell": "visualizer_trackside_farewell",
 }
 
 
@@ -125,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
                     "skeleton_extended",
                     "when_the_ssh_drops",
                     "when_the_ssh_drops_vocal",
+                    "trackside_farewell",
                 )
                 and do_visual
             )

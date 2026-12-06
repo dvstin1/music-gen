@@ -144,6 +144,12 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "modern_pulse_arp": (108, 174, 255),
     "sub_cello_anchor": (166, 86, 228),
     "suspense_perc_fx": (238, 102, 134),
+    # Trackside Farewell (108 BPM Jazz-Fusion / Texas Blues Retirement Tribute; shares sub_bass & mid_bass)
+    "drums_groove": (255, 136, 78),
+    "rhodes_keys": (255, 206, 88),
+    "brass_strings": (116, 198, 255),
+    "srv_lead_guitar": (255, 86, 94),
+    "nylon_guitar": (124, 236, 168),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

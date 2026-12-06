@@ -76,6 +76,9 @@ from tracks.sunset import song as sunset_song  # noqa: E402
 from tracks.sunset_remastered import config as sunset_rem_cfg  # noqa: E402
 from tracks.sunset_remastered import patterns as sunset_rem_patterns  # noqa: E402
 from tracks.sunset_remastered import song as sunset_rem_song  # noqa: E402
+from tracks.trackside_farewell import config as trackside_cfg  # noqa: E402
+from tracks.trackside_farewell import patterns as trackside_patterns  # noqa: E402
+from tracks.trackside_farewell import song as trackside_song  # noqa: E402
 from tracks.when_the_ssh_drops import config as ssh_cfg  # noqa: E402
 from tracks.when_the_ssh_drops import patterns as ssh_patterns  # noqa: E402
 from tracks.when_the_ssh_drops import song as ssh_song  # noqa: E402
@@ -88,6 +91,7 @@ import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
+import visualizer_trackside_farewell as trackside_vis  # noqa: E402
 import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
 
@@ -115,6 +119,7 @@ def test_registry_and_cli_defaults():
         "carioca_bounce_ultra_slowed",
         "carioca_bounce_extended",
         "fractured_revelation",
+        "trackside_farewell",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -139,8 +144,10 @@ def test_registry_and_cli_defaults():
     assert get_track("carioca_bounce_ultra_slowed").name == "carioca_bounce_ultra_slowed"
     assert get_track("carioca_bounce_extended").name == "carioca_bounce_extended"
     assert get_track("fractured_revelation").name == "fractured_revelation"
+    assert get_track("trackside_farewell").name == "trackside_farewell"
     assert cli_main.VISUALIZER_MODULES["skeleton"] == "visualizer_skeleton"
     assert cli_main.VISUALIZER_MODULES["skeleton_extended"] == "visualizer_skeleton_extended"
+    assert cli_main.VISUALIZER_MODULES["trackside_farewell"] == "visualizer_trackside_farewell"
     args = cli_main.parse_args([])
     assert args.track == "bird_bath"
     assert args.convert_wavs is False
@@ -3583,4 +3590,144 @@ def test_sunset_remastered_coastal_visualizer_headless_and_spectrum(monkeypatch)
         assert surf_p.get_size() == (320, 240)
     finally:
         tracemalloc.stop()
+        pygame.quit()
+
+
+def test_trackside_farewell_timing_harmony_and_nylon_voice():
+    # 1) Exact integer timing: 108 BPM, 81 bars == 180.0000s exact
+    assert trackside_cfg.BPM == 108.0
+    assert trackside_cfg.SAMPLES_PER_BEAT == 24500
+    assert trackside_cfg.SAMPLES_PER_BAR == 98000
+    assert trackside_cfg.TOTAL_BARS == 81
+    assert trackside_cfg.TOTAL_SAMPLES == 7_938_000
+    assert math.isclose(trackside_cfg.TOTAL_DURATION_SECONDS, 180.0, abs_tol=1e-9)
+    assert len(trackside_cfg.TRACK_NAMES) == 7
+    for layer in trackside_cfg.TRACK_NAMES:
+        assert layer in player.TRACK_COLORS
+
+    # 2) Section boundaries & full player.py arrangement_map telemetry
+    amap = trackside_song.build_arrangement_map()
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 81
+    assert amap["total_samples"] == 7_938_000
+    assert len(amap["sections"]) == 6
+    expected_spans = ((1, 11), (12, 25), (26, 38), (39, 59), (60, 72), (73, 81))
+    assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == expected_spans
+    for sec in amap["sections"]:
+        assert sec["knob_focus"] and sec["scene_morph"] and len(sec["drive_range"]) == 2
+    assert len(amap["knob_automations"]) >= 4
+    assert len(amap["turnarounds"]) >= 4
+    assert len(amap["cutouts"]) >= 2
+
+    # 3) HarmonyTrack transitions cleanly: F Major/D Dorian -> D Blues (Section B) -> Fmaj9 Outro
+    assert trackside_cfg.chord_name_at(1) == "Fmaj9"
+    assert trackside_cfg.chord_name_at(39) == "D7#9"
+    assert trackside_cfg.chord_name_at(43) == "G9"
+    assert trackside_cfg.chord_name_at(47) == "A7#9"
+    assert trackside_cfg.chord_name_at(60) == "Fmaj9"
+    assert trackside_cfg.chord_name_at(81) == "Fmaj9"
+
+    # 4) Deterministic classical nylon-string guitar DSP voice in synth.py
+    n1 = synth.synth_nylon_guitar(trackside_cfg.freq_of("A3"), duration=0.8, velocity=0.85, seed=7301)
+    n2 = synth.synth_nylon_guitar(trackside_cfg.freq_of("A3"), duration=0.8, velocity=0.85, seed=7301)
+    assert n1.dtype == np.float32 and n1.ndim == 1
+    assert np.array_equal(n1, n2)
+    assert 0.35 < float(np.max(np.abs(n1))) <= 1.0
+    assert float(np.sqrt(np.mean(n1[-800:] ** 2))) < float(np.sqrt(np.mean(n1[:4000] ** 2))) * 0.5
+
+    # 5) Verify CC-BY-SA-4.0 SPDX headers across track package & visualizer
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "tracks/trackside_farewell/__init__.py",
+        "tracks/trackside_farewell/config.py",
+        "tracks/trackside_farewell/patterns.py",
+        "tracks/trackside_farewell/song.py",
+        "visualizer_trackside_farewell.py",
+    ):
+        head = (root / rel).read_text(encoding="utf-8")[:240]
+        assert "SPDX-License-Identifier: CC-BY-SA-4.0" in head
+        assert "Copyright 2026 Dustin Massop" in head
+
+
+def test_trackside_farewell_visualizer_headless_and_triangle_budget(monkeypatch):
+    # 1) CLI wiring & argument parsing
+    assert cli_main.resolve_visualizer_module("trackside_farewell") == "visualizer_trackside_farewell"
+    assert cli_main._load_visualizer("trackside_farewell") is trackside_vis
+    cli_args = cli_main.parse_args(["--track", "trackside_farewell", "--render-video"])
+    assert cli_args.track == "trackside_farewell" and cli_args.export_video is True
+
+    vis_args = trackside_vis._parse_args(["--export-video", "--quality", "export", "--duration", "2.0"])
+    assert vis_args.export_video is True and vis_args.quality == "export" and vis_args.duration == 2.0
+
+    # 2) Dynamic time-of-day lighting progression (Sunrise -> Midday -> Golden Hour -> Dusk w/ Desk Lamp)
+    l_sunrise = trackside_vis.compute_time_of_day_lighting(5.0)
+    l_midday = trackside_vis.compute_time_of_day_lighting(105.0, srv_rms=0.9)
+    l_golden = trackside_vis.compute_time_of_day_lighting(148.0)
+    l_dusk_on = trackside_vis.compute_time_of_day_lighting(164.0, nylon_rms=0.6)
+    l_dusk_off = trackside_vis.compute_time_of_day_lighting(172.0, nylon_rms=0.8)
+    assert float(l_midday.sun_dir[1]) > float(l_sunrise.sun_dir[1]) > float(l_dusk_off.sun_dir[1])
+    assert float(l_golden.sky_hor[0]) > float(l_golden.sky_hor[2]) * 1.4
+    assert l_dusk_on.bay_lamp_level > 0.7 and l_dusk_off.bay_lamp_level < 0.05
+    assert l_dusk_off.desk_lamp_level > 0.9
+
+    # 3) Headless Pygame rendering across all 6 storyboard scenes & triangle budget checks
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    amap = trackside_song.build_arrangement_map()
+    sr_fast = 200
+    n_fast = int(round(180.0 * sr_fast))
+    t_arr = np.arange(n_fast, dtype=np.float32) / float(sr_fast)
+    dummy_sig = (0.28 * np.sin(2.0 * math.pi * 6.0 * t_arr) + 0.14).astype(np.float32)
+    adata = trackside_vis.extract_trackside_audio_data(
+        dummy_sig,
+        sr_fast,
+        amap,
+        fps=10,
+        stem_monos={
+            "bass": dummy_sig,
+            "drums_groove": dummy_sig,
+            "rhodes_keys": dummy_sig,
+            "srv_lead_guitar": dummy_sig,
+            "nylon_guitar": dummy_sig,
+        },
+    )
+    assert adata.total_frames == 1800
+    assert "srv_lead_guitar" in adata.loaded_stems and "nylon_guitar" in adata.loaded_stems
+
+    pygame.init()
+    try:
+        r_exp = trackside_vis.TracksideFarewellRenderer(
+            pygame, adata, width=320, height=240, quality="export"
+        )
+        r_prev = trackside_vis.TracksideFarewellRenderer(
+            pygame, adata, width=320, height=240, quality="preview"
+        )
+        # Verify export preset stays strictly in the 65,000-90,000 triangle budget across every scene!
+        seen_scenes: set[str] = set()
+        for ts in (10.0, 40.0, 60.0, 70.0, 80.0, 105.0, 145.0, 175.0):
+            fi = int(round(ts * adata.fps))
+            surf = r_exp.render_frame(fi)
+            seen_scenes.add(r_exp.last_scene_name)
+            assert surf.get_size() == (320, 240)
+            assert 65_000 <= r_exp.last_triangle_count <= 90_000
+            arr = pygame.surfarray.array3d(surf)
+            assert float(np.std(arr)) > 10.0
+
+            surf_p = r_prev.render_frame(fi)
+            assert surf_p.get_size() == (320, 240)
+            assert r_prev.last_triangle_count < r_exp.last_triangle_count * 0.45
+
+        assert seen_scenes == {
+            "intro_shop",
+            "a1_shop_van",
+            "bridge_depart",
+            "bridge_transit",
+            "bridge_paddock",
+            "b_trackside",
+            "a2_golden_paddock",
+            "c_dusk_farewell",
+        }
+    finally:
         pygame.quit()

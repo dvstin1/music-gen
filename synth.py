@@ -4899,3 +4899,117 @@ def process_metal_vocals(  # pylint: disable=too-many-locals
             clipped * np.float32(0.92 / c_peak) if c_peak > 0.92 else clipped
         ).astype(np.float32)
     return combined.astype(np.float32)
+
+
+def synth_nylon_guitar(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 1.1,
+    *,
+    velocity: float = 0.85,
+    pluck_pos: float = 0.24,
+    warmth: float = 0.72,
+    body_resonance: float = 0.45,
+    seed: int = 7301,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Warm classical nylon-string guitar voice with finger pluck & hollow body resonance.
+
+    Combines a mellow soundhole-plucked Karplus-Strong string waveguide with a damped
+    nylon harmonic overtone model (rapid high-partial rolloff), soft fingertip attack
+    transient, and parallel classical guitar body cavity resonances (112 Hz Helmholtz air
+    mode + 205 Hz / 420 Hz cedar top-plate modes). Deterministic and pure NumPy.
+    """
+    n = max(32, int(round(max(0.04, float(duration)) * float(sample_rate))))
+    vel = float(np.clip(velocity, 0.15, 1.25))
+    warm = float(np.clip(warmth, 0.0, 1.0))
+    body_amt = float(np.clip(body_resonance, 0.0, 1.0))
+    p_pos = float(np.clip(pluck_pos, 0.12, 0.42))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(55.0, float(freq))
+
+    # 1) Mellow Karplus-Strong nylon string core (softer excitation, faster high-freq damping)
+    tau_s = max(0.55, float(duration) * (1.28 + 0.32 * warm))
+    ks_damp = 0.28 + 0.16 * warm
+    ks_bright = 0.50 - 0.18 * warm + 0.10 * min(1.0, vel)
+    ks_raw = _karplus_strong_string(
+        f0,
+        n,
+        tau_s=tau_s,
+        damping=ks_damp,
+        brightness=float(np.clip(ks_bright, 0.22, 0.65)),
+        pick_pos=p_pos,
+        rng=rng,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+
+    # 2) Pure nylon harmonic modal model (gentle +5.5 cent finger-release settle, warm decays)
+    cents_settle = (4.5 + 2.0 * vel) * np.exp(-t / 0.014)
+    f_inst = f0 * np.power(2.0, cents_settle / 1200.0)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    # Nylon strings favor warm fundamental + 2nd/3rd harmonics with fast upper damping
+    harm_weights = (
+        (1.0, 1.00, tau_s * 1.05),
+        (2.0, 0.56 * math.sin(math.pi * 2.0 * p_pos), tau_s * 0.62),
+        (3.0, 0.30 * math.sin(math.pi * 3.0 * p_pos), tau_s * 0.36),
+        (4.0, 0.15 * math.sin(math.pi * 4.0 * p_pos), tau_s * 0.22),
+        (5.0, 0.07 * math.sin(math.pi * 5.0 * p_pos), tau_s * 0.14),
+    )
+    modal = np.zeros(n, dtype=np.float64)
+    nyq = float(sample_rate) * 0.44
+    for h_idx, amp, h_tau in harm_weights:
+        if f0 * h_idx < nyq and abs(amp) > 1e-4:
+            # Slight authentic string inharmonicity (B ~ 4e-5)
+            inharm = math.sqrt(1.0 + 4.5e-5 * (h_idx * h_idx))
+            modal += abs(amp) * np.sin(phase * h_idx * inharm) * np.exp(-t / max(0.05, h_tau))
+
+    # 3) Soft fingertip flesh + subtle fingernail pluck transient (no harsh metallic pick buzz)
+    noise = rng.standard_normal(n).astype(np.float32)
+    flesh_noise = lowpass_filter(noise, 1850.0 + 700.0 * vel, order=2, sample_rate=sample_rate)
+    nail_click = bandpass_filter(noise, 1400.0, 3600.0, order=2, sample_rate=sample_rate)
+    pluck_env = np.exp(-t / 0.0042) * np.minimum(1.0, t / 0.0008)
+    wood_thump = np.sin(2.0 * np.pi * 145.0 * t) * np.exp(-t / 0.011) * 0.14
+    transient = (
+        flesh_noise.astype(np.float64) * 0.24
+        + nail_click.astype(np.float64) * (0.09 * vel)
+    ) * pluck_env + wood_thump
+
+    # Blend waveguide + modal nylon core + finger attack
+    atk_env = np.minimum(1.0, t / 0.0038)
+    raw = (0.48 * ks_raw + 0.52 * modal) * atk_env + transient * (0.75 + 0.25 * vel)
+    raw_f32 = raw.astype(np.float32)
+
+    # 4) Classical guitar hollow body cavity resonance (100-220 Hz air/top modes + 420 Hz bloom)
+    air_mode = biquad_bandpass(raw_f32, center_hz=112.0, q_factor=2.5, sample_rate=sample_rate)
+    top_mode = biquad_bandpass(raw_f32, center_hz=205.0, q_factor=2.8, sample_rate=sample_rate)
+    warm_mode = biquad_bandpass(raw_f32, center_hz=420.0, q_factor=2.0, sample_rate=sample_rate)
+    bodied = (
+        raw_f32
+        + np.float32(body_amt * 0.42) * air_mode
+        + np.float32(body_amt * 0.34) * top_mode
+        + np.float32(body_amt * 0.18) * warm_mode
+    ).astype(np.float32)
+
+    # Gentle nylon acoustic rolloff & sub-rumble cleanup
+    lpf_hz = float(np.clip(3900.0 - 1150.0 * warm + 650.0 * vel, 2100.0, 4800.0))
+    shaped = lowpass_filter(
+        highpass_filter(bodied, 68.0, order=2, sample_rate=sample_rate),
+        lpf_hz,
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    # Click-free natural decay release at buffer end
+    rel_n = min(n // 3, int(round(0.045 * float(sample_rate))))
+    if rel_n > 1:
+        shaped = shaped.copy()
+        fade = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, rel_n, dtype=np.float32)))
+        shaped[-rel_n:] *= fade
+
+    peak = float(np.max(np.abs(shaped)))
+    if peak > 1e-6:
+        shaped = shaped * np.float32((0.88 * vel) / peak)
+    return soft_clip(shaped, drive=1.08).astype(np.float32)
+

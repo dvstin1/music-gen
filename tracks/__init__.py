@@ -269,6 +269,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "fractured_revelation" / "song.py",
         ),
     ),
+    "trackside_farewell": TrackSpec(
+        name="trackside_farewell",
+        title="Trackside Farewell (108 BPM Jazz-Fusion / Texas Blues Tribute)",
+        module_path="tracks.trackside_farewell.song",
+        source_files=(
+            _TRACKS_DIR / "trackside_farewell" / "config.py",
+            _TRACKS_DIR / "trackside_farewell" / "patterns.py",
+            _TRACKS_DIR / "trackside_farewell" / "song.py",
+        ),
+    ),
 }
 
 
