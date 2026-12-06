@@ -4021,13 +4021,32 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
 
     pygame.init()
     try:
+        # Verify sculpted watertight low-poly skull mesh anatomy, proportions & grounding
+        skull_data = cold_vis.build_faceted_skull_mesh().compile()
+        sv = skull_data["verts"]
+        sc = skull_data["colors"]
+        assert skull_data["faces"].shape[0] >= 1500
+        # Elongated cranium front-to-back (~1.25x width) & grounded into dirt mound (y_min < -0.10)
+        x_span = float(sv[:, 0].max() - sv[:, 0].min())
+        z_span = float(sv[:, 2].max() - sv[:, 2].min())
+        assert z_span / max(1e-5, x_span) >= 1.18
+        assert float(sv[:, 1].min()) < -0.10 and float(sv[:, 1].max()) > 0.95
+        # Contains dark recessed socket/nasal interior faces and aged bone facets
+        dark_cavity_faces = np.all(sc <= np.array([15.0, 15.0, 18.0]), axis=1)
+        assert int(np.sum(dark_cavity_faces)) >= 40
+
         renderer = cold_vis.ColdDominionRenderer(pygame, adata, sim, cuts, width=320, height=240)
-        assert renderer.static_data["faces"].shape[0] > 400
+        assert renderer.static_data["faces"].shape[0] > 1800
 
         # Render orbital frame, alternate close-up cut frame & peak glitch frame
         cut_f = cuts[0].start_frame + 2
         glitch_f = int(np.argmax(sim.glitch_intensity))
         for fi in (0, cut_f, glitch_f):
+            # Confirm skull stays cleanly in front of camera near plane (no camera clipping)
+            c_pos, c_rot, _ = renderer.camera_for_frame(fi)
+            cam_skull_z = ((sv - c_pos) @ c_rot.T)[:, 2]
+            assert float(cam_skull_z.min()) > 0.45
+
             surf = renderer.render_frame(fi)
             assert surf.get_size() == (320, 240)
             arr = pygame.surfarray.array3d(surf)

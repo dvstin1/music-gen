@@ -638,184 +638,529 @@ class StaticMesh:
         }
 
 
+def _lerp_rgb(
+    c0: tuple[int, int, int],
+    c1: tuple[int, int, int],
+    t: float,
+) -> tuple[int, int, int]:
+    """Linearly interpolate two RGB tuples with clamped weight t in [0, 1]."""
+    w = float(np.clip(t, 0.0, 1.0))
+    return (
+        int(round(c0[0] * (1.0 - w) + c1[0] * w)),
+        int(round(c0[1] * (1.0 - w) + c1[1] * w)),
+        int(round(c0[2] * (1.0 - w) + c1[2] * w)),
+    )
+
+
+def _orbit_recess_depth(theta: float, u_lat: float) -> tuple[float, float]:
+    """Return (carve_depth, rim_proximity) for the angled rounded-trapezoidal eye sockets."""
+    abs_t = abs(theta)
+    # Distinct sockets seated cleanly below the brow ridge and separated by the nasal bridge
+    dt = abs_t - 0.375
+    du = u_lat - 0.555
+    # Menacing inward brow slant (inner upper corner dips toward nasal bridge)
+    ang = -0.24
+    ca, sa = math.cos(ang), math.sin(ang)
+    rx = dt * ca - du * sa
+    ry = dt * sa + du * ca
+
+    # Rounded trapezoid: slightly wider across upper orbit, tapering gently toward lower cheek
+    width_taper = 1.0 - 0.18 * max(-1.0, min(1.0, ry / 0.072))
+    ax = 0.148 * width_taper
+    ay = 0.068
+    dist = ((abs(rx) / ax) ** 2.8 + (abs(ry) / ay) ** 2.8) ** (1.0 / 2.8)
+    if dist < 1.0:
+        wall = 1.0 - dist ** 2.6
+        return 0.27 * wall, 1.0 - dist
+    if dist < 1.35:
+        rim_u = 1.0 - (dist - 1.0) / 0.35
+        return 0.0, -rim_u
+    return 0.0, 0.0
+
+
+def _nasal_recess_depth(theta: float, u_lat: float) -> tuple[float, float]:
+    """Return (carve_depth, rim_proximity) for the inverted-heart piriform nasal cavity."""
+    abs_t = abs(theta)
+    v = (u_lat - 0.615) / 0.145
+    if not (0.610 <= u_lat <= 0.770 and 0.0 <= v <= 1.0):
+        return 0.0, 0.0
+
+    # Piriform / inverted-heart half-width: sharp top apex -> twin rounded lower lobes
+    lobe_profile = (0.16 + 0.88 * math.sin(math.pi * min(1.0, v * 0.90)) ** 0.78) * (
+        1.0 - 0.20 * max(0.0, (v - 0.82) / 0.18) ** 2
+    )
+    half_w = 0.132 * lobe_profile
+    # Anterior nasal spine notch at bottom center for unmistakable inverted-heart skull nose
+    spine_lift = 0.18 * math.exp(-((abs_t / 0.040) ** 2)) * max(0.0, (v - 0.74) / 0.26)
+    if v > 1.0 - spine_lift:
+        return 0.0, -0.6
+
+    if half_w > 1e-4:
+        ratio = abs_t / half_w
+        if ratio < 1.0:
+            depth = (
+                0.24
+                * (1.0 - ratio ** 2.3)
+                * math.sin(math.pi * max(0.06, min(0.94, v))) ** 0.45
+            )
+            return depth, 1.0 - ratio
+        if ratio < 1.36:
+            return 0.0, -(1.0 - (ratio - 1.0) / 0.36)
+    return 0.0, 0.0
+
+
+def _add_zygomatic_arch(mesh: StaticMesh, side: float) -> None:
+    """Sculpt a sleek, thin curved faceted zygomatic arch anchored flush into malar & temporal bone."""
+    bone_hi = (152, 160, 168)
+    bone_mid = (118, 126, 134)
+    bone_lo = (68, 74, 82)
+
+    # Delicate tapered arch sweeping cleanly from outer malar cheekbone into temporal root
+    pts = [
+        (side * 0.36, 0.12, 0.32, 0.036, 0.024),
+        (side * 0.46, 0.11, 0.22, 0.028, 0.018),
+        (side * 0.49, 0.11, 0.08, 0.024, 0.016),
+        (side * 0.48, 0.13, -0.08, 0.022, 0.015),
+        (side * 0.44, 0.15, -0.22, 0.024, 0.016),
+        (side * 0.36, 0.17, -0.32, 0.028, 0.018),
+    ]
+    rings: list[list[int]] = []
+    for px, py, pz, hy, hx in pts:
+        rings.append(
+            [
+                mesh.add_v(px, py + hy, pz),
+                mesh.add_v(px + side * hx, py, pz),
+                mesh.add_v(px, py - hy * 0.82, pz),
+                mesh.add_v(px - side * hx * 0.85, py, pz),
+            ]
+        )
+
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        face_cols = (bone_hi, bone_mid, bone_lo, bone_lo)
+        for k in range(4):
+            kn = (k + 1) % 4
+            if side > 0.0:
+                mesh.add_quad(r0[k], r0[kn], r1[kn], r1[k], face_cols[k], rim=1.08)
+            else:
+                mesh.add_quad(r0[kn], r0[k], r1[k], r1[kn], face_cols[k], rim=1.08)
+
+    # Watertight end caps inside cheekbone & temporal bone
+    if side > 0.0:
+        mesh.add_quad(rings[0][3], rings[0][2], rings[0][1], rings[0][0], bone_lo, rim=0.2)
+        mesh.add_quad(rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3], bone_lo, rim=0.2)
+    else:
+        mesh.add_quad(rings[0][0], rings[0][1], rings[0][2], rings[0][3], bone_lo, rim=0.2)
+        mesh.add_quad(rings[-1][3], rings[-1][2], rings[-1][1], rings[-1][0], bone_lo, rim=0.2)
+
+
+def _add_sculpted_tooth(  # pylint: disable=too-many-arguments,too-many-locals
+    mesh: StaticMesh,
+    angle: float,
+    arch_rx: float,
+    arch_rz: float,
+    arch_z0: float,
+    y_gum: float,
+    width: float,
+    height: float,
+    depth: float,
+    *,
+    tilt_x: float = 0.0,
+    tilt_z: float = 0.0,
+    is_canine: bool = False,
+    shade_shift: int = 0,
+) -> None:
+    """Sculpt an individual weathered low-poly tapered upper tooth prism on the maxilla arch."""
+    root_col = (84, 90, 96)
+    crown_col = (
+        max(115, min(188, 162 + shade_shift)),
+        max(120, min(192, 168 + shade_shift)),
+        max(124, min(196, 173 + shade_shift)),
+    )
+    side_col = (
+        max(78, min(168, 126 + shade_shift)),
+        max(82, min(172, 132 + shade_shift)),
+        max(86, min(176, 138 + shade_shift)),
+    )
+
+    hw_top = width * 0.44
+    hw_mid = width * 0.49
+    hw_bot = width * (0.18 if is_canine else 0.40)
+    hd_top = depth * 0.46
+    hd_mid = depth * 0.50
+    hd_bot = depth * (0.18 if is_canine else 0.24)
+
+    y0 = 0.042              # Root seated seamlessly up into alveolar maxilla bone
+    y1 = -height * 0.36     # Upper enamel bulge
+    y2 = -height            # Chiseled incisal edge / canine cusp
+
+    local_rings = (
+        (
+            (-hw_top, y0, hd_top * 0.8),
+            (hw_top, y0, hd_top * 0.8),
+            (hw_top * 0.82, y0, -hd_top),
+            (-hw_top * 0.82, y0, -hd_top),
+        ),
+        (
+            (-hw_mid, y1, hd_mid),
+            (hw_mid, y1, hd_mid),
+            (hw_mid * 0.76, y1, -hd_mid * 0.85),
+            (-hw_mid * 0.76, y1, -hd_mid * 0.85),
+        ),
+        (
+            (-hw_bot, y2, hd_bot),
+            (hw_bot, y2, hd_bot),
+            (hw_bot * 0.72, y2 + 0.008, -hd_bot),
+            (-hw_bot * 0.72, y2 + 0.008, -hd_bot),
+        ),
+    )
+
+    rot = (_rot_y(angle) @ _rot_x(tilt_x) @ _rot_z(tilt_z)).astype(np.float32)
+    cx = math.sin(angle) * arch_rx
+    cz = arch_z0 + math.cos(angle) * arch_rz
+    center = np.array([cx, y_gum, cz], dtype=np.float32)
+
+    ring_ids: list[list[int]] = []
+    for ring in local_rings:
+        pts = np.array(ring, dtype=np.float32) @ rot.T + center
+        ring_ids.append([mesh.add_v(float(p[0]), float(p[1]), float(p[2])) for p in pts])
+
+    for k in range(4):
+        kn = (k + 1) % 4
+        col_top = _lerp_rgb(root_col, crown_col, 0.72 if k == 0 else 0.35)
+        mesh.add_quad(
+            ring_ids[0][k], ring_ids[0][kn], ring_ids[1][kn], ring_ids[1][k], col_top, rim=0.95
+        )
+        col_bot = crown_col if k == 0 else side_col
+        mesh.add_quad(
+            ring_ids[1][k], ring_ids[1][kn], ring_ids[2][kn], ring_ids[2][k], col_bot, rim=1.10
+        )
+
+    mesh.add_quad(
+        ring_ids[2][0], ring_ids[2][1], ring_ids[2][2], ring_ids[2][3], side_col, rim=0.85
+    )
+    mesh.add_quad(
+        ring_ids[0][3], ring_ids[0][2], ring_ids[0][1], ring_ids[0][0], root_col, rim=0.20
+    )
+
+
 def build_faceted_skull_mesh() -> StaticMesh:  # pylint: disable=too-many-locals
-    """Sculpt a brooding, anatomically faceted low-poly human skull in local coordinates.
+    """Sculpt a unified, watertight, anatomically faceted low-poly human skull.
 
     Local space: skull faces +Z, +Y up, +X screen-right when viewed from +Z.
-    Includes cranium dome, brow ridge, hollow eye sockets, nasal cavity, cheekbones,
-    maxilla, and 8 individual faceted upper teeth.
+    Replaces box primitives with a continuous sculpted cranial/facial mesh featuring
+    elongated cranium (~1.25x depth/width), pinched temporal fossae, integrated sloped
+    brow ridge, deep recessed rounded-trapezoidal eye sockets, narrow nasal bridge &
+    inverted-heart piriform nasal cavity, flared cheekbones with thin sweeping zygomatic
+    arches, and a narrow U-shaped maxilla (~55% cranium width) fitted with 8 individual
+    weathered low-poly upper tooth prisms (no detached mandible).
     """
     mesh = StaticMesh()
-    bone_hi = (176, 174, 170)
-    bone_mid = (152, 150, 148)
-    bone_lo = (128, 126, 126)
-    tooth_col = (188, 184, 172)
-    cavity_dark = (14, 16, 20)
-    cavity_deep = (8, 10, 14)
 
-    # 1) Cranium faceted dome (latitude/longitude rings with anatomical sculpting)
-    lat_steps = 9
-    lon_steps = 16
+    # Aged bone/ivory & recess palette
+    bone_hi = (158, 166, 173)    # #9ea6ad exposed bone facets
+    bone_mid = (130, 138, 145)   # mid cranial & facial planes
+    bone_lo = (108, 115, 122)    # #6c737a weathered slopes & crevices
+    bone_rim = (76, 84, 92)      # crisp orbital & nasal rim bevels
+    bone_dark = (43, 48, 54)     # #2b3036 deep rim walls & dirt-contact underside
+    orbit_void = (9, 11, 14)     # #090b0e deep hollow eye socket interior
+    nasal_void = (8, 9, 12)      # #08090c deep piriform nasal cavity interior
+
+    # Non-uniform symmetric longitude columns: dense on front face, faceted on rear cranium
+    front_half = np.linspace(0.0, 1.18, 14, dtype=np.float64)
+    rear_half = np.linspace(1.18, math.pi, 8, dtype=np.float64)[1:]
+    pos_thetas = np.concatenate((front_half, rear_half))
+    neg_thetas = -pos_thetas[1:-1][::-1]
+    thetas = np.concatenate((neg_thetas, pos_thetas))  # 40 symmetric columns in (-pi, pi]
+    n_lon = int(thetas.shape[0])
+
+    # Non-uniform latitude rings: crisp facets on dome, dense across brow/orbits/nose/maxilla
+    u_rings = (
+        0.07, 0.14, 0.22, 0.30, 0.37,
+        0.42, 0.46, 0.495, 0.53, 0.565,
+        0.60, 0.635, 0.67, 0.705, 0.74,
+        0.78, 0.82, 0.86, 0.90, 0.94, 0.98,
+    )
+    n_lat = len(u_rings)
+
     ring_ids: list[list[int]] = []
+    # Store per-vertex metadata (orbit_depth, nasal_depth, rim_prox, ao_shade, y_local, ridge_boost)
+    v_meta: list[tuple[float, float, float, float, float, float]] = []
 
-    for i in range(lat_steps):
-        # phi from top (+0.5*pi) down to base (-0.34*pi)
-        phi = math.pi * (0.48 - 0.82 * (i / float(lat_steps - 1)))
-        cp = math.cos(phi)
-        sp = math.sin(phi)
+    def _add_sculpted_v(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        x: float,
+        y: float,
+        z: float,
+        orb_d: float,
+        nas_d: float,
+        rim_p: float,
+        ao_w: float,
+        ridge_b: float,
+    ) -> int:
+        v_meta.append((orb_d, nas_d, rim_p, ao_w, y, ridge_b))
+        return mesh.add_v(x, y, z)
+
+    for u in u_rings:
         row: list[int] = []
-        for j in range(lon_steps):
-            theta = (2.0 * math.pi * j) / float(lon_steps)
-            st = math.sin(theta)  # X
-            ct = math.cos(theta)  # Z (+1 = front face)
+        phi = math.pi * (0.50 - 0.94 * u)
+        cp = max(0.04, math.cos(phi))
+        sp = math.sin(phi)
 
-            # Base cranial ellipsoid (slightly elongated front-to-back, narrower at temples)
-            rx = 0.68
-            ry = 0.66
-            rz = 0.82
+        # Elongated cranium (z ~ 1.25x width): rx=0.58, rz=0.73, ry=0.58
+        rx_base = 0.58
+        rz_base = 0.73
+        ry_base = 0.58
 
-            x = rx * cp * st
-            y = 0.42 + ry * sp
-            z = -0.10 + rz * cp * ct
+        for theta in thetas:
+            st = math.sin(float(theta))
+            ct = math.cos(float(theta))
+            abs_t = abs(float(theta))
+            front_w = max(0.0, ct) ** 1.35
+            rear_w = max(0.0, -ct) ** 1.4
 
-            # Temporal hollowing on the sides just behind brow
-            if -0.15 < ct < 0.65 and -0.05 < y < 0.65:
-                x *= 0.90
+            x = rx_base * cp * st
+            y = 0.40 + ry_base * sp
+            z = -0.09 + rz_base * cp * ct
 
-            # Flatten & slightly indent front face region below brow so sockets & maxilla sit cleanly
-            if ct > 0.55 and y < 0.45:
-                z -= 0.14 * (ct - 0.55)
+            ao_val = 0.0
+            ridge_boost = 0.0
 
-            # Pronounced brow ridge overhanging eye sockets
-            if ct > 0.62 and 0.34 <= y <= 0.56:
-                brow_bump = math.exp(-((y - 0.44) / 0.10) ** 2) * (0.11 + 0.04 * abs(st))
-                z += brow_bump
+            # 1) Parietal dome & subtle occipital bulge at rear cranium
+            if u < 0.36:
+                dome_taper = 1.0 - 0.05 * ((1.0 - u / 0.36) ** 2) * (1.0 - abs(st))
+                x *= dome_taper
+            if ct < -0.35 and 0.24 <= u <= 0.68:
+                occ_bell = math.exp(-((u - 0.46) / 0.16) ** 2) * ((-ct - 0.35) / 0.65)
+                z -= 0.095 * occ_bell
 
-            # Slight occipital bulge at back of cranium
-            if ct < -0.45 and 0.15 <= y <= 0.55:
-                z -= 0.08 * (-ct - 0.45)
+            # 2) Inward temporal fossa pinch just behind outer brow
+            if 0.64 <= abs_t <= 1.52 and 0.34 <= u <= 0.72:
+                t_u = math.sin(math.pi * (u - 0.34) / 0.38)
+                t_a = math.sin(math.pi * (abs_t - 0.64) / 0.88)
+                pinch = 0.18 * t_u * t_a
+                x *= 1.0 - pinch
+                ao_val += 0.42 * t_u * t_a
 
-            row.append(mesh.add_v(x, y, z))
+            # 3) Integrated sloped supraorbital brow ridge (dips slightly toward nasal bridge)
+            brow_center_u = 0.460 - 0.030 * min(1.0, abs_t / 0.55)
+            if abs_t < 0.85 and abs(u - brow_center_u) < 0.095:
+                brow_u = math.exp(-((u - brow_center_u) / 0.038) ** 2)
+                brow_a = math.cos(0.5 * math.pi * min(1.0, abs_t / 0.85)) ** 0.65
+                brow_ridge = (
+                    (0.118 + 0.038 * math.sin(math.pi * min(1.0, abs_t / 0.60))) * brow_u * brow_a
+                )
+                z += brow_ridge
+                ridge_boost = max(ridge_boost, 0.9 * brow_u * brow_a)
+                if abs_t < 0.14:
+                    z -= 0.018 * brow_u * (1.0 - abs_t / 0.14)
+
+            # 4) Gently flatten front face plane below brow so orbits & nasal cavity read crisply
+            if ct > 0.45 and 0.48 <= u <= 0.78:
+                flat_w = ((ct - 0.45) / 0.55) * math.sin(math.pi * (u - 0.48) / 0.30)
+                z -= 0.055 * flat_w
+
+            # 5) Prominent flared cheekbones & lateral orbital pillar (strong 3/4 profile framing)
+            if 0.44 <= abs_t <= 1.02 and 0.58 <= u <= 0.76:
+                ck_u = math.exp(-((u - 0.670) / 0.058) ** 2)
+                ck_a = math.exp(-((abs_t - 0.67) / 0.18) ** 2)
+                x += math.copysign(0.105 * ck_u * ck_a, st)
+                z += 0.072 * ck_u * ck_a
+                ridge_boost = max(ridge_boost, 0.85 * ck_u * ck_a)
+            if 0.50 <= abs_t <= 0.68 and 0.47 <= u <= 0.66:
+                pil_u = math.sin(math.pi * (u - 0.47) / 0.19)
+                pil_a = math.exp(-((abs_t - 0.57) / 0.07) ** 2)
+                z += 0.045 * pil_u * pil_a
+                x += math.copysign(0.028 * pil_u * pil_a, st)
+                ridge_boost = max(ridge_boost, 0.75 * pil_u * pil_a)
+
+            # 6) Sharp lower skull taper: wide cranium -> flared cheeks -> narrow U-shaped maxilla
+            if u > 0.67:
+                low_w = min(1.0, (u - 0.67) / 0.23)
+                smooth_low = low_w * low_w * (3.0 - 2.0 * low_w)
+
+                # Rear & mastoid skull base curves cleanly inward & upward
+                base_pinch = 1.0 - 0.58 * smooth_low * (0.45 + 0.55 * rear_w)
+                x *= base_pinch
+                y += 0.19 * smooth_low * rear_w
+                z += 0.22 * smooth_low * rear_w
+
+                # Front face tapers into narrow U-shaped maxilla (~54% of cranium width)
+                if abs_t < 1.12:
+                    max_u = min(1.0, (u - 0.69) / 0.20)
+                    arch_ang = min(1.0, abs_t / 1.02) * (math.pi * 0.54)
+                    u_x = math.copysign(0.310 * math.sin(arch_ang), st)
+                    u_z = 0.31 + 0.305 * math.cos(arch_ang)
+                    u_y = 0.03 - 0.205 * max_u
+
+                    blend_front = front_w * (smooth_low ** 0.85)
+                    x = x * (1.0 - blend_front) + u_x * blend_front
+                    z = z * (1.0 - blend_front) + u_z * blend_front
+                    y = y * (1.0 - 0.72 * blend_front) + u_y * (0.72 * blend_front)
+
+                # Sub-zygomatic undercut beneath cheekbones sharpens the iconic skull silhouette
+                if 0.44 <= abs_t <= 1.24:
+                    sub_ck = math.sin(math.pi * (abs_t - 0.44) / 0.80) * smooth_low
+                    x *= 1.0 - 0.27 * sub_ck
+                    ao_val += 0.48 * sub_ck
+
+            # 7) Narrow protruding nasal bridge cleanly dividing the two eye sockets
+            if abs_t < 0.17 and 0.46 <= u <= 0.62:
+                nb_u = math.sin(math.pi * (u - 0.46) / 0.16)
+                nb_a = (1.0 - abs_t / 0.17) ** 1.2
+                z += 0.082 * nb_u * nb_a
+                ridge_boost = max(ridge_boost, 0.95 * nb_u * nb_a)
+
+            # 8) Carve deep angled rounded-trapezoidal eye sockets directly into the facial mesh
+            orb_d, orb_rim = _orbit_recess_depth(float(theta), u)
+            if orb_d > 0.0:
+                z -= orb_d
+                x += math.copysign(-0.020 * orb_d, st)
+                ao_val = max(ao_val, 0.96)
+            elif orb_rim < 0.0:
+                z += 0.024 * (-orb_rim)
+                ridge_boost = max(ridge_boost, 0.55 * (-orb_rim))
+
+            # 9) Carve inverted-heart piriform nasal cavity directly into the facial mesh
+            nas_d, nas_rim = _nasal_recess_depth(float(theta), u)
+            if nas_d > 0.0:
+                z -= nas_d
+                ao_val = max(ao_val, 0.98)
+            elif nas_rim < 0.0:
+                z += 0.016 * (-nas_rim)
+                ridge_boost = max(ridge_boost, 0.50 * (-nas_rim))
+
+            # Close bottom ring neatly into recessed dark palatal / cranial base
+            if u >= 0.93:
+                cap_w = (u - 0.93) / 0.05
+                x *= 1.0 - 0.44 * cap_w
+                z = z * (1.0 - 0.36 * cap_w) + 0.09 * cap_w
+                y += 0.035 * cap_w
+                ao_val = max(ao_val, 0.74 + 0.24 * cap_w)
+
+            row.append(
+                _add_sculpted_v(
+                    x, y, z, orb_d, nas_d, min(orb_rim, nas_rim), ao_val, ridge_boost
+                )
+            )
         ring_ids.append(row)
 
-    # Top cranium cap vertex
-    top_v = mesh.add_v(0.0, 1.09, -0.12)
-    for j in range(lon_steps):
-        jn = (j + 1) % lon_steps
-        col = bone_hi if j % 2 == 0 else bone_mid
-        mesh.add_tri(ring_ids[0][j], ring_ids[0][jn], top_v, col, rim=0.95)
+    # Watertight top crown pole & recessed dark palatal/base pole
+    top_v = _add_sculpted_v(0.0, 0.985, -0.10, 0.0, 0.0, 0.0, 0.0, 0.4)
+    bot_v = _add_sculpted_v(0.0, -0.08, 0.13, 0.0, 0.0, 0.0, 0.95, 0.0)
 
-    for i in range(lat_steps - 1):
-        for j in range(lon_steps):
-            jn = (j + 1) % lon_steps
+    def _face_color_and_props(
+        v_ids: tuple[int, ...],
+        seed_idx: int,
+    ) -> tuple[tuple[int, int, int], bool, float]:
+        metas = [v_meta[vi] for vi in v_ids]
+        n_orb = sum(1 for m in metas if m[0] > 0.015)
+        n_nas = sum(1 for m in metas if m[1] > 0.012)
+        max_orb = max(m[0] for m in metas)
+        max_nas = max(m[1] for m in metas)
+        avg_ao = sum(m[3] for m in metas) / float(len(metas))
+        avg_y = sum(m[4] for m in metas) / float(len(metas))
+        avg_ridge = sum(m[5] for m in metas) / float(len(metas))
+
+        # Pitch-dark hollow eye sockets (#090b0e) & piriform nasal cavity (#08090c)
+        if n_orb >= 2 or max_orb > 0.11:
+            return orbit_void, True, 0.03
+        if n_nas >= 2 or max_nas > 0.10:
+            return nasal_void, True, 0.02
+        # Crisp orbital/nasal rim bevel faces keep socket outline razor sharp without bleeding dark
+        if n_orb == 1 or n_nas == 1:
+            return bone_rim, False, 0.65
+
+        # Dirt-contact underside darkening + subtle recess ambient occlusion
+        dirt_dark = float(np.clip((-0.05 - avg_y) / 0.22, 0.0, 0.78))
+        shade_t = float(
+            np.clip(avg_ao * 0.62 + dirt_dark * 0.65 - avg_ridge * 0.34, 0.0, 1.0)
+        )
+
+        if shade_t < 0.45:
+            col = _lerp_rgb(bone_hi, bone_mid, shade_t / 0.45)
+        elif shade_t < 0.78:
+            col = _lerp_rgb(bone_mid, bone_lo, (shade_t - 0.45) / 0.33)
+        else:
+            col = _lerp_rgb(bone_lo, bone_dark, (shade_t - 0.78) / 0.22)
+
+        # Subtle deterministic low-poly facet weathering variation
+        grain = ((seed_idx * 37) % 13) - 6
+        col = (
+            max(34, min(182, col[0] + grain)),
+            max(38, min(188, col[1] + grain)),
+            max(42, min(194, col[2] + grain)),
+        )
+        rim_weight = max(0.35, 1.08 - 0.50 * shade_t)
+        return col, False, rim_weight
+
+    # Crown triangle fan
+    for j in range(n_lon):
+        jn = (j + 1) % n_lon
+        col, is_em, rim_w = _face_color_and_props((ring_ids[0][j], ring_ids[0][jn], top_v), j)
+        mesh.add_tri(ring_ids[0][j], ring_ids[0][jn], top_v, col, emissive=is_em, rim=rim_w)
+
+    # Continuous sculpted skull body quads
+    for i in range(n_lat - 1):
+        for j in range(n_lon):
+            jn = (j + 1) % n_lon
             v00 = ring_ids[i][j]
             v01 = ring_ids[i][jn]
             v10 = ring_ids[i + 1][j]
             v11 = ring_ids[i + 1][jn]
-            shade = bone_hi if i <= 2 else (bone_mid if i <= 5 else bone_lo)
-            if (i + j) % 3 == 0:
-                shade = (max(60, shade[0] - 8), max(60, shade[1] - 7), max(60, shade[2] - 5))
-            mesh.add_quad(v00, v01, v11, v10, shade, rim=0.92)
+            c_a, em_a, r_a = _face_color_and_props((v00, v01, v11), i * 97 + j * 13)
+            c_b, em_b, r_b = _face_color_and_props((v00, v11, v10), i * 97 + j * 13 + 5)
+            mesh.add_tri(v00, v01, v11, c_a, emissive=em_a, rim=r_a)
+            mesh.add_tri(v00, v11, v10, c_b, emissive=em_b, rim=r_b)
 
-    # 2) Sculpted Brow Ridge (supraorbital bar + glabella)
-    mesh.add_box((0.0, 0.46, 0.63), (0.86, 0.13, 0.22), bone_hi, rim=1.05)
-    mesh.add_box((-0.26, 0.48, 0.67), (0.34, 0.11, 0.18), bone_hi, rot=_rot_z(0.14), rim=1.10)
-    mesh.add_box((0.26, 0.48, 0.67), (0.34, 0.11, 0.18), bone_hi, rot=_rot_z(-0.14), rim=1.10)
+    # Watertight recessed bottom palatal/base cap
+    last_ring = ring_ids[-1]
+    for j in range(n_lon):
+        jn = (j + 1) % n_lon
+        mesh.add_tri(last_ring[jn], last_ring[j], bot_v, bone_dark, rim=0.12)
 
-    # 3) Deep Hollow Eye Sockets (left & right recessed dark orbits + bone rims)
-    for side in (-1.0, 1.0):
-        cx = side * 0.255
-        cy = 0.27
-        cz = 0.58
-        # Outer octagonal bone orbital rim & deep dark recessed socket interior
-        rim_pts: list[int] = []
-        inner_pts: list[int] = []
-        n_orb = 8
-        for k in range(n_orb):
-            ang = 2.0 * math.pi * k / float(n_orb) + 0.22
-            ox = cx + math.cos(ang) * 0.165
-            oy = cy + math.sin(ang) * 0.135
-            oz = cz + 0.06 * math.cos(ang) - 0.04 * abs(ox - cx)
-            rim_pts.append(mesh.add_v(ox, oy, oz))
-            inner_pts.append(
-                mesh.add_v(cx + math.cos(ang) * 0.11, cy + math.sin(ang) * 0.09, cz - 0.19)
-            )
-        back_center = mesh.add_v(cx * 0.85, cy - 0.01, cz - 0.26)
-        for k in range(n_orb):
-            kn = (k + 1) % n_orb
-            # Inner socket walls (dark recessed shadow)
-            mesh.add_quad(
-                rim_pts[k], rim_pts[kn], inner_pts[kn], inner_pts[k], cavity_dark, rim=0.05, bias=-0.04
-            )
-            mesh.add_tri(
-                inner_pts[k], inner_pts[kn], back_center, cavity_deep, emissive=True, bias=-0.05
-            )
+    # Subtle recessed bony nasal septum inside the piriform aperture
+    sep_t = mesh.add_v(0.0, 0.11, 0.49)
+    sep_b = mesh.add_v(0.0, -0.02, 0.50)
+    sep_in_t = mesh.add_v(0.0, 0.10, 0.39)
+    sep_in_b = mesh.add_v(0.0, -0.02, 0.40)
+    mesh.add_quad(sep_t, sep_b, sep_in_b, sep_in_t, bone_dark, rim=0.12)
 
-    # 4) Nasal Bridge & Recessed Triangular Nasal Cavity (piriform aperture)
-    mesh.add_box((0.0, 0.30, 0.67), (0.12, 0.22, 0.18), bone_hi, rot=_rot_x(-0.22), rim=1.05)
-    nasal_top = mesh.add_v(0.0, 0.23, 0.69)
-    nasal_l = mesh.add_v(-0.105, 0.01, 0.67)
-    nasal_r = mesh.add_v(0.105, 0.01, 0.67)
-    nasal_bot = mesh.add_v(0.0, -0.02, 0.66)
-    nasal_in_t = mesh.add_v(0.0, 0.20, 0.48)
-    nasal_in_l = mesh.add_v(-0.07, 0.02, 0.46)
-    nasal_in_r = mesh.add_v(0.07, 0.02, 0.46)
-    mesh.add_tri(nasal_top, nasal_r, nasal_in_r, cavity_dark, bias=-0.03)
-    mesh.add_tri(nasal_top, nasal_in_r, nasal_in_t, cavity_dark, bias=-0.03)
-    mesh.add_tri(nasal_top, nasal_in_t, nasal_in_l, cavity_dark, bias=-0.03)
-    mesh.add_tri(nasal_top, nasal_in_l, nasal_l, cavity_dark, bias=-0.03)
-    mesh.add_tri(nasal_in_t, nasal_in_r, nasal_in_l, cavity_deep, emissive=True, bias=-0.04)
-    mesh.add_tri(nasal_l, nasal_in_l, nasal_bot, cavity_dark, bias=-0.03)
-    mesh.add_tri(nasal_r, nasal_bot, nasal_in_r, cavity_dark, bias=-0.03)
-    # Thin bone septum ridge inside nasal cavity
-    mesh.add_box((0.0, 0.08, 0.59), (0.022, 0.16, 0.12), bone_lo, rim=0.2)
+    # Sweeping thin angled zygomatic arches anchored flush into malar & temporal bone
+    _add_zygomatic_arch(mesh, -1.0)
+    _add_zygomatic_arch(mesh, +1.0)
 
-    # 5) Prominent Cheekbones (zygomatic malar prominence & sweeping zygomatic arches)
-    for side in (-1.0, 1.0):
-        mesh.add_box(
-            (side * 0.42, 0.11, 0.49),
-            (0.24, 0.18, 0.28),
-            bone_hi,
-            rot=_rot_y(side * 0.42) @ _rot_z(side * -0.18),
-            rim=1.15,
-        )
-        # Sweeping zygomatic arch connecting cheekbone back to temporal bone
-        mesh.add_box(
-            (side * 0.56, 0.09, 0.18),
-            (0.10, 0.11, 0.44),
-            bone_mid,
-            rot=_rot_y(side * -0.14),
-            rim=1.00,
+    # 8 individual slightly weathered/uneven low-poly upper tooth prisms flush under narrow maxilla
+    tooth_specs = (
+        # (angle_rad, width, height, depth, tilt_x, tilt_z, is_canine, shade_shift)
+        (-0.82, 0.054, 0.088, 0.048, 0.04, -0.04, False, -10),  # Left premolar
+        (-0.57, 0.052, 0.114, 0.050, 0.06, -0.03, True, 4),     # Left canine (pointed)
+        (-0.34, 0.049, 0.098, 0.046, 0.07, -0.02, False, -5),   # Left lateral incisor
+        (-0.11, 0.060, 0.108, 0.048, 0.08, 0.02, False, 8),     # Left central incisor
+        (0.11, 0.060, 0.104, 0.048, 0.08, -0.03, False, 3),     # Right central incisor (slightly worn)
+        (0.34, 0.049, 0.095, 0.046, 0.07, 0.03, False, -7),     # Right lateral incisor
+        (0.57, 0.052, 0.118, 0.050, 0.06, 0.04, True, 6),       # Right canine (sharp cusp)
+        (0.82, 0.054, 0.084, 0.048, 0.04, 0.04, False, -12),    # Right premolar
+    )
+    for ang, tw, th, td, tx, tz, canine, sh in tooth_specs:
+        _add_sculpted_tooth(
+            mesh,
+            angle=ang,
+            arch_rx=0.254,
+            arch_rz=0.242,
+            arch_z0=0.326,
+            y_gum=-0.148,
+            width=tw,
+            height=th,
+            depth=td,
+            tilt_x=tx,
+            tilt_z=tz,
+            is_canine=canine,
+            shade_shift=sh,
         )
 
-    # 6) Maxilla (upper jaw) + 8 Individual Faceted Upper Teeth
-    mesh.add_box((0.0, -0.08, 0.56), (0.56, 0.18, 0.34), bone_mid, rim=0.95)
-    mesh.add_box((0.0, -0.17, 0.59), (0.50, 0.11, 0.28), bone_lo, rim=0.85)
-    # Dark interior behind teeth (mouth cavity shadow)
-    mesh.add_box((0.0, -0.26, 0.46), (0.42, 0.16, 0.22), cavity_deep, emissive=True, bias=-0.02)
-
-    # 8 curved alveolar upper teeth (incisors, canines, premolars)
-    tooth_angles = (-0.72, -0.50, -0.28, -0.09, 0.09, 0.28, 0.50, 0.72)
-    for idx, ang in enumerate(tooth_angles):
-        tx = math.sin(ang) * 0.27
-        tz = 0.44 + math.cos(ang) * 0.27
-        # Canines slightly longer/sharper, incisors flat
-        is_canine = idx in (1, 6)
-        th = 0.135 if is_canine else (0.125 if idx in (3, 4) else 0.115)
-        tw = 0.056 if idx in (3, 4) else 0.048
-        t_col = tooth_col if idx % 2 == 0 else (172, 168, 158)
-        mesh.add_box(
-            (tx, -0.245, tz),
-            (tw, th, 0.052),
-            t_col,
-            rot=_rot_y(ang),
-            rim=1.05,
-            bias=-0.02,
-        )
-
-    # Slight brooding tilt & partial burial into the dark dirt mound
+    # Brooding tilt & natural partial burial into the dark dirt/ash mound (no detached mandible)
     burial_rot = (_rot_y(0.28) @ _rot_x(0.18) @ _rot_z(-0.32)).astype(np.float32)
-    mesh.transform(burial_rot, (0.04, 0.24, -0.02))
+    mesh.transform(burial_rot, (0.04, 0.18, -0.02))
     return mesh
 
 
