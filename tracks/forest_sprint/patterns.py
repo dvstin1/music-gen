@@ -282,6 +282,213 @@ OVERDRIVE_CADENCE_8BAR: tuple[
     (120.0, "D6", 7.0, 1.12, (0.125, 0.25, 0.50), "A5"),
 )
 
+# ---------------------------------------------------------------------------
+# Dedicated Bars 65-76 Finale Variation & Victory Fanfare (Pure D Major)
+# Bars 65-72: High-Energy Summit Variation (12.5% pulse, B5/D6 peaks + 16th turnarounds)
+# Bars 73-76: Victory Fanfare & Shimmering D-Major Resolution (G5->A5->B5->C#6->D6)
+# ---------------------------------------------------------------------------
+
+SUMMIT_FINALE_8BAR: tuple[
+    tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
+] = (
+    # Bar 65 (D): soaring summit launch climbing to D6 w/ expressive vibrato
+    (0.0, "F#5", 2.0, 1.04, 0.125, None),
+    (2.0, "A5", 2.0, 1.06, 0.125, None),
+    (4.0, "D6", 5.5, 1.10, (0.125, 0.25), "A5"),
+    (10.0, "B5", 2.0, 1.04, 0.125, None),
+    # Bar 66 (A/C#): radiant C#6 peak + snappy 16th-note chiptune ornamental turnaround (28-31)
+    (16.0, "C#6", 4.0, 1.08, (0.125, 0.25), None),
+    (20.0, "A5", 3.5, 1.04, 0.125, None),
+    (24.0, "E5", 3.5, 1.00, 0.125, None),
+    (28.0, "A5", 1.0, 1.02, 0.125, None),
+    (29.0, "B5", 1.0, 1.04, 0.125, None),
+    (30.0, "C#6", 1.0, 1.06, 0.125, None),
+    (31.0, "B5", 1.0, 1.04, 0.125, None),
+    # Bar 67 (Bm7): soaring D6 -> B5 -> F#5 call leaving beat 4 open for counter answer
+    (32.0, "D6", 4.5, 1.10, (0.125, 0.25), "B5"),
+    (37.0, "B5", 2.5, 1.06, 0.125, None),
+    (40.0, "F#5", 4.0, 1.04, (0.125, 0.25), None),
+    # Bar 68 (Gmaj7): sunlit B5 hold + snappy 16th-note ornamental turnaround (60-63)
+    (48.0, "G5", 2.0, 1.04, 0.125, None),
+    (50.0, "B5", 5.5, 1.08, (0.125, 0.25), "G5"),
+    (56.0, "G5", 3.5, 1.02, 0.125, None),
+    (60.0, "G5", 1.0, 1.02, 0.125, None),
+    (61.0, "A5", 1.0, 1.04, 0.125, None),
+    (62.0, "B5", 1.0, 1.06, 0.125, None),
+    (63.0, "C#6", 1.0, 1.08, 0.125, None),
+    # Bar 69 (D): blazing second summit peak on held D6 + call gap for counter trade
+    (64.0, "D6", 5.5, 1.12, (0.125, 0.25), None),
+    (70.0, "A5", 2.0, 1.04, 0.125, None),
+    (72.0, "F#5", 3.5, 1.04, 0.125, None),
+    # Bar 70 (A/C#): sparkling climb to C#6 + snappy 16th-note ornamental turnaround (92-95)
+    (80.0, "E5", 2.0, 1.02, 0.125, None),
+    (82.0, "A5", 2.0, 1.04, 0.125, None),
+    (84.0, "C#6", 5.0, 1.10, (0.125, 0.25), "A5"),
+    (89.5, "A5", 2.0, 1.04, 0.125, None),
+    (92.0, "A5", 1.0, 1.04, 0.125, None),
+    (93.0, "B5", 1.0, 1.06, 0.125, None),
+    (94.0, "C#6", 1.0, 1.08, 0.125, None),
+    (95.0, "D6", 1.0, 1.10, 0.125, None),
+    # Bar 71 (Bm7): high-energy crest B5 -> D6 -> B5 -> F#5 leaving beat 4 for counter trade
+    (96.0, "B5", 2.0, 1.06, 0.125, None),
+    (98.0, "D6", 4.5, 1.12, (0.125, 0.25), "B5"),
+    (103.0, "B5", 2.0, 1.06, 0.125, None),
+    (105.0, "F#5", 3.0, 1.04, 0.125, None),
+    # Bar 72 (Gmaj7): broad singing B5 + snappy 16th-note ornamental turnaround into Bar 73 (124-127)
+    (112.0, "G5", 2.0, 1.04, 0.125, None),
+    (114.0, "A5", 2.0, 1.06, 0.125, None),
+    (116.0, "B5", 5.5, 1.10, (0.125, 0.25), "A5"),
+    (124.0, "D5", 1.0, 1.04, 0.125, None),
+    (125.0, "E5", 1.0, 1.06, 0.125, None),
+    (126.0, "F#5", 1.0, 1.08, 0.125, None),
+    (127.0, "G5", 1.0, 1.10, 0.125, None),
+)
+
+# Bars 65-72 lively call-and-response counter-melody trading diatonic 3rds/6ths w/ lead_pulse
+SUMMIT_FINALE_COUNTER_8BAR: tuple[tuple[float, str, float, float], ...] = (
+    # Bar 65 (D): 6th below D6 -> 3rd below B5 -> rapid 16th answering climb A4->B4->C#5->D5
+    (4.0, "F#5", 5.0, 0.88),
+    (10.0, "G5", 1.8, 0.84),
+    (12.0, "A4", 1.0, 0.84),
+    (13.0, "B4", 1.0, 0.86),
+    (14.0, "C#5", 1.0, 0.88),
+    (15.0, "D5", 1.0, 0.90),
+    # Bar 66 (A/C#): 3rd below C#6 -> answering arpeggio -> twin-3rd 16th turnaround
+    (16.0, "A5", 3.8, 0.88),
+    (20.0, "E5", 3.2, 0.84),
+    (24.0, "A4", 1.2, 0.82),
+    (25.5, "C#5", 1.2, 0.84),
+    (27.0, "E5", 1.0, 0.86),
+    (28.0, "E5", 1.0, 0.86),
+    (29.0, "G5", 1.0, 0.88),
+    (30.0, "A5", 1.0, 0.90),
+    (31.0, "G5", 1.0, 0.88),
+    # Bar 67 (Bm7): 3rd below D6 -> 3rd below F#5 -> rapid answering run D5->E5->F#5->A5
+    (32.0, "B5", 4.2, 0.90),
+    (37.0, "F#5", 2.2, 0.86),
+    (40.0, "D5", 3.5, 0.84),
+    (44.0, "D5", 1.0, 0.84),
+    (45.0, "E5", 1.0, 0.86),
+    (46.0, "F#5", 1.0, 0.88),
+    (47.0, "A5", 1.0, 0.92),
+    # Bar 68 (Gmaj7): 3rd below B5 -> playful trade -> twin-3rd 16th turnaround
+    (50.0, "G5", 5.0, 0.88),
+    (56.0, "D5", 1.2, 0.84),
+    (57.5, "B4", 1.2, 0.82),
+    (59.0, "D5", 1.0, 0.86),
+    (60.0, "D5", 1.0, 0.86),
+    (61.0, "F#5", 1.0, 0.88),
+    (62.0, "G5", 1.0, 0.90),
+    (63.0, "A5", 1.0, 0.92),
+    # Bar 69 (D): 6th below D6 -> 3rd below A5/F#5 -> rapid answering run D5->E5->F#5->A5
+    (64.0, "F#5", 5.0, 0.92),
+    (70.0, "F#5", 1.8, 0.86),
+    (72.0, "D5", 3.2, 0.86),
+    (76.0, "D5", 1.0, 0.86),
+    (77.0, "E5", 1.0, 0.88),
+    (78.0, "F#5", 1.0, 0.90),
+    (79.0, "A5", 1.0, 0.92),
+    # Bar 70 (A/C#): 3rd below C#6 -> twin-3rd 16th turnaround
+    (84.0, "A5", 4.8, 0.90),
+    (89.5, "E5", 2.0, 0.86),
+    (92.0, "F#5", 1.0, 0.88),
+    (93.0, "G5", 1.0, 0.90),
+    (94.0, "A5", 1.0, 0.92),
+    (95.0, "B5", 1.0, 0.94),
+    # Bar 71 (Bm7): 3rd below D6 -> 3rd below B5/F#5 -> rapid descending answer F#5->E5->D5->E5
+    (98.0, "B5", 4.2, 0.92),
+    (103.0, "G5", 1.8, 0.88),
+    (105.0, "D5", 2.8, 0.86),
+    (108.0, "F#5", 1.0, 0.86),
+    (109.0, "E5", 1.0, 0.86),
+    (110.0, "D5", 1.0, 0.88),
+    (111.0, "E5", 1.0, 0.90),
+    # Bar 72 (Gmaj7): 3rd below B5 -> twin-3rd 16th turnaround into Victory Fanfare
+    (116.0, "G5", 5.2, 0.90),
+    (122.0, "D5", 1.8, 0.86),
+    (124.0, "B4", 1.0, 0.88),
+    (125.0, "C#5", 1.0, 0.90),
+    (126.0, "D5", 1.0, 0.92),
+    (127.0, "E5", 1.0, 0.94),
+)
+
+# Bars 73-76: Heroic 4-bar Victory Fanfare (G5 -> A5 -> B5 -> C#6 -> D6) & Bar 76 Victory Chord
+VICTORY_FANFARE_4BAR: tuple[
+    tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
+] = (
+    # Bar 73 (Em7): heroic G5 fanfare + driving 16th chip fill
+    (0.0, "G5", 4.0, 1.06, 0.125, None),
+    (4.0, "E5", 2.0, 1.02, 0.125, None),
+    (6.0, "G5", 2.0, 1.06, 0.125, None),
+    (8.0, "B5", 4.0, 1.08, (0.125, 0.25), "G5"),
+    (12.0, "G5", 1.0, 1.04, 0.125, None),
+    (13.0, "A5", 1.0, 1.06, 0.125, None),
+    (14.0, "B5", 1.0, 1.08, 0.125, None),
+    (15.0, "G5", 1.0, 1.06, 0.125, None),
+    # Bar 74 (A7sus4): ascending step onto A5 + driving 16th chip fill
+    (16.0, "A5", 4.0, 1.08, 0.125, None),
+    (20.0, "E5", 2.0, 1.04, 0.125, None),
+    (22.0, "A5", 2.0, 1.08, 0.125, None),
+    (24.0, "B5", 4.0, 1.10, (0.125, 0.25), "A5"),
+    (28.0, "A5", 1.0, 1.06, 0.125, None),
+    (29.0, "G5", 1.0, 1.04, 0.125, None),
+    (30.0, "A5", 1.0, 1.08, 0.125, None),
+    (31.0, "B5", 1.0, 1.10, 0.125, None),
+    # Bar 75 (A7sus4): heroic B5 -> C#6 peak push + driving 16th fanfare pickup
+    (32.0, "B5", 3.5, 1.10, (0.125, 0.25), None),
+    (36.0, "A5", 2.0, 1.06, 0.125, None),
+    (38.0, "B5", 2.0, 1.10, 0.125, None),
+    (40.0, "C#6", 4.0, 1.12, (0.125, 0.25), "B5"),
+    (44.0, "A5", 1.0, 1.08, 0.125, None),
+    (45.0, "B5", 1.0, 1.10, 0.125, None),
+    (46.0, "C#6", 1.0, 1.12, 0.125, None),
+    (47.0, "C#6", 1.0, 1.14, 0.125, None),
+    # Bar 76 (D): triumphant D6 arrival & sustained shimmering D-major victory resolution!
+    (48.0, "D6", 2.0, 1.12, 0.125, None),
+    (50.0, "A5", 2.0, 1.08, 0.125, None),
+    (52.0, "F#5", 2.0, 1.08, 0.125, None),
+    (54.0, "A5", 2.0, 1.10, 0.125, None),
+    (56.0, "D6", 7.8, 1.14, (0.125, 0.25, 0.50), "A5"),
+)
+
+# Bars 73-76 twin-pulse 3rd/octave harmony & sustained shimmering Bar 76 D-major victory chord
+VICTORY_FANFARE_COUNTER_4BAR: tuple[tuple[float, str, float, float], ...] = (
+    # Bar 73 (Em7): twin-pulse 3rds below G5 -> B5
+    (0.0, "E5", 4.0, 0.90),
+    (4.0, "B4", 2.0, 0.86),
+    (6.0, "E5", 2.0, 0.90),
+    (8.0, "G5", 4.0, 0.94),
+    (12.0, "E5", 1.0, 0.88),
+    (13.0, "F#5", 1.0, 0.90),
+    (14.0, "G5", 1.0, 0.92),
+    (15.0, "E5", 1.0, 0.90),
+    # Bar 74 (A7sus4): twin-pulse 3rds/4ths below A5 -> B5
+    (16.0, "E5", 4.0, 0.92),
+    (20.0, "C#5", 2.0, 0.88),
+    (22.0, "E5", 2.0, 0.92),
+    (24.0, "G5", 4.0, 0.96),
+    (28.0, "F#5", 1.0, 0.90),
+    (29.0, "E5", 1.0, 0.88),
+    (30.0, "F#5", 1.0, 0.92),
+    (31.0, "G5", 1.0, 0.94),
+    # Bar 75 (A7sus4): twin-pulse 3rds below B5 -> C#6
+    (32.0, "G5", 3.5, 0.94),
+    (36.0, "E5", 2.0, 0.90),
+    (38.0, "G5", 2.0, 0.94),
+    (40.0, "A5", 4.0, 0.98),
+    (44.0, "E5", 1.0, 0.92),
+    (45.0, "G5", 1.0, 0.94),
+    (46.0, "A5", 1.0, 0.96),
+    (47.0, "A5", 1.0, 0.98),
+    # Bar 76 (D): twin-pulse D-major fanfare resolving into sustained F#5 + A5 victory chord!
+    (48.0, "F#5", 2.0, 0.96),
+    (50.0, "D5", 2.0, 0.92),
+    (52.0, "A4", 2.0, 0.92),
+    (54.0, "D5", 2.0, 0.94),
+    (56.0, "F#5", 7.8, 0.96),
+    (56.0, "A5", 7.8, 0.98),
+)
+
 
 def _to_chip_events(
     raw_pattern: tuple[tuple[float, str, float, float, float | tuple[float, ...], str | None], ...],
@@ -1111,6 +1318,274 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
     return lead.astype(np.float32), counter.astype(np.float32), arp.astype(np.float32)
 
 
+def render_summit_finale_8bars(  # pylint: disable=too-many-locals
+    *,
+    start_bar: int = 65,
+    seed: int = 7765,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Render Bars 65-72 High-Energy Summit Variation (lead_pulse, counter_harmony, chip_arp)."""
+    bars = 8
+    total_samples = bars * SAMPLES_PER_BAR
+    step_samples = SAMPLES_PER_BAR / 16.0
+
+    lead = make_stereo_buffer(total_samples)
+    lead_events = _to_chip_events(SUMMIT_FINALE_8BAR)
+    for idx, ev in enumerate(lead_events):
+        pos = int(round(ev.step * step_samples))
+        if pos >= total_samples:
+            continue
+        dur_s = max(0.045, (ev.duration_steps * step_samples) / float(SAMPLE_RATE))
+        f_hz = midi_to_freq(note_to_midi(str(ev.note)))
+        slide_hz = midi_to_freq(note_to_midi(str(ev.slide_from))) if ev.slide_from else None
+
+        smp = synth_pulse_duty_lead(
+            f_hz,
+            duration=dur_s,
+            duty=ev.duty,
+            slide_from_freq=slide_hz,
+            vibrato_hz=5.6,
+            vibrato_depth=0.0078 if ev.duration_steps >= 3.0 else 0.0028,
+            vibrato_delay_s=0.065,
+            attack_s=0.003,
+            decay_s=0.14,
+            sustain=0.88,
+            release_s=0.040,
+            brightness_hz=12400.0,
+            velocity=ev.velocity,
+            seed=seed + idx * 7,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(lead, smp, pos, gain=0.98, pan=-0.08)
+
+        # Warm octave-down twin-pulse reinforcement on soaring notes (dur >= 2.0)
+        if ev.duration_steps >= 2.0:
+            oct_smp = synth_pulse_duty_lead(
+                f_hz * 0.5,
+                duration=dur_s,
+                duty=0.25,
+                slide_from_freq=(slide_hz * 0.5) if slide_hz else None,
+                vibrato_hz=5.6,
+                vibrato_depth=0.0062 if ev.duration_steps >= 3.0 else 0.0022,
+                vibrato_delay_s=0.070,
+                attack_s=0.004,
+                decay_s=0.14,
+                sustain=0.84,
+                release_s=0.040,
+                brightness_hz=7800.0,
+                velocity=ev.velocity,
+                seed=seed + 400 + idx * 7,
+                sample_rate=SAMPLE_RATE,
+            )
+            mix_into(lead, oct_smp, pos, gain=0.34, pan=0.06)
+
+    # Lively call-and-response counter-melody trading diatonic 3rds/6ths w/ lead_pulse
+    counter = make_stereo_buffer(total_samples)
+    for idx, (st, note_name, dur_st, vel) in enumerate(SUMMIT_FINALE_COUNTER_8BAR):
+        pos = int(round(st * step_samples))
+        if pos >= total_samples:
+            continue
+        dur_s = max(0.045, (dur_st * step_samples) / float(SAMPLE_RATE))
+        f_hz = midi_to_freq(note_to_midi(note_name))
+        smp = synth_pulse_duty_lead(
+            f_hz,
+            duration=dur_s,
+            duty=0.25 if dur_st <= 1.25 else 0.50,
+            vibrato_hz=5.2,
+            vibrato_depth=0.0042 if dur_st >= 2.5 else 0.0018,
+            vibrato_delay_s=0.070,
+            attack_s=0.004,
+            decay_s=0.12,
+            sustain=0.84,
+            release_s=0.036,
+            brightness_hz=9200.0,
+            velocity=vel,
+            seed=seed + 900 + idx * 11,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(counter, smp, pos, gain=0.82, pan=0.28)
+
+    arp_seq = ChipArpSequencer(
+        samples_per_bar=SAMPLES_PER_BAR,
+        rate_hz=60.0,
+        duty=0.125,
+        pattern="up_down",
+        seed=seed + 19,
+        sample_rate=SAMPLE_RATE,
+    )
+    arp = arp_seq.render_progression(
+        HARMONY_TRACK,
+        bars=bars,
+        start_bar=start_bar,
+        octave=5,
+        pattern="up_down",
+        duty=0.125,
+        steps_per_bar=16,
+        velocity=0.86,
+        pan=-0.26,
+        pan_spread=0.20,
+    )
+    arp = (arp * np.float32(0.58)).astype(np.float32)
+
+    lead = effect_dotted_delay(
+        lead, bpm=float(BPM), mix=0.15, feedback=0.34, cutoff_hz=3900.0, sample_rate=SAMPLE_RATE
+    )
+    arp = effect_dotted_delay(
+        arp, bpm=float(BPM), mix=0.14, feedback=0.28, cutoff_hz=4600.0, sample_rate=SAMPLE_RATE
+    )
+    counter = stereo_width_sculpt(counter, sub_mono_hz=140.0, mid_width=1.14, high_width=1.24)
+    arp = stereo_width_sculpt(arp, sub_mono_hz=160.0, mid_width=1.18, high_width=1.32)
+    return lead.astype(np.float32), counter.astype(np.float32), arp.astype(np.float32)
+
+
+def render_victory_fanfare_4bars(  # pylint: disable=too-many-locals
+    *,
+    start_bar: int = 73,
+    seed: int = 7773,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Render Bars 73-76 Victory Fanfare & Sustained Shimmering D-Major Resolution."""
+    bars = 4
+    total_samples = bars * SAMPLES_PER_BAR
+    step_samples = SAMPLES_PER_BAR / 16.0
+
+    lead = make_stereo_buffer(total_samples)
+    lead_events = _to_chip_events(VICTORY_FANFARE_4BAR)
+    for idx, ev in enumerate(lead_events):
+        pos = int(round(ev.step * step_samples))
+        if pos >= total_samples:
+            continue
+        dur_s = max(0.045, (ev.duration_steps * step_samples) / float(SAMPLE_RATE))
+        f_hz = midi_to_freq(note_to_midi(str(ev.note)))
+        slide_hz = midi_to_freq(note_to_midi(str(ev.slide_from))) if ev.slide_from else None
+
+        smp = synth_pulse_duty_lead(
+            f_hz,
+            duration=dur_s,
+            duty=ev.duty,
+            slide_from_freq=slide_hz,
+            vibrato_hz=5.6,
+            vibrato_depth=0.0080 if ev.duration_steps >= 3.0 else 0.0028,
+            vibrato_delay_s=0.065,
+            attack_s=0.003,
+            decay_s=0.15,
+            sustain=0.88,
+            release_s=0.055 if ev.step >= 56.0 else 0.040,
+            brightness_hz=12400.0,
+            velocity=ev.velocity,
+            seed=seed + idx * 7,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(lead, smp, pos, gain=1.00, pan=-0.08)
+
+        # Twin-pulse octave-down doubling across the heroic Victory Fanfare
+        oct_smp = synth_pulse_duty_lead(
+            f_hz * 0.5,
+            duration=dur_s,
+            duty=0.25,
+            slide_from_freq=(slide_hz * 0.5) if slide_hz else None,
+            vibrato_hz=5.6,
+            vibrato_depth=0.0064 if ev.duration_steps >= 3.0 else 0.0022,
+            vibrato_delay_s=0.070,
+            attack_s=0.004,
+            decay_s=0.15,
+            sustain=0.86,
+            release_s=0.055 if ev.step >= 56.0 else 0.040,
+            brightness_hz=8000.0,
+            velocity=ev.velocity,
+            seed=seed + 400 + idx * 7,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(lead, oct_smp, pos, gain=0.38, pan=0.06)
+
+    # Twin-pulse 3rd/octave fanfare harmony + sustained Bar 76 D-major victory chord
+    counter = make_stereo_buffer(total_samples)
+    for idx, (st, note_name, dur_st, vel) in enumerate(VICTORY_FANFARE_COUNTER_4BAR):
+        pos = int(round(st * step_samples))
+        if pos >= total_samples:
+            continue
+        dur_s = max(0.045, (dur_st * step_samples) / float(SAMPLE_RATE))
+        f_hz = midi_to_freq(note_to_midi(note_name))
+        smp = synth_pulse_duty_lead(
+            f_hz,
+            duration=dur_s,
+            duty=0.25 if dur_st <= 1.25 else 0.50,
+            vibrato_hz=5.3,
+            vibrato_depth=0.0048 if dur_st >= 3.0 else 0.0020,
+            vibrato_delay_s=0.070,
+            attack_s=0.004,
+            decay_s=0.14,
+            sustain=0.86,
+            release_s=0.060 if st >= 56.0 else 0.038,
+            brightness_hz=9400.0,
+            velocity=vel,
+            seed=seed + 900 + idx * 11,
+            sample_rate=SAMPLE_RATE,
+        )
+        pan_c = 0.24 if idx % 2 == 0 else 0.32
+        mix_into(counter, smp, pos, gain=0.82, pan=pan_c)
+
+    # Driving 16th-note chip arp shimmer on Bars 73-75 -> shimmering octave D-major chord on Bar 76
+    arp_seq = ChipArpSequencer(
+        samples_per_bar=SAMPLES_PER_BAR,
+        rate_hz=56.0,
+        duty=0.125,
+        pattern="up_down",
+        seed=seed + 19,
+        sample_rate=SAMPLE_RATE,
+    )
+    arp = arp_seq.render_progression(
+        HARMONY_TRACK,
+        bars=bars,
+        start_bar=start_bar,
+        octave=5,
+        pattern="up_down",
+        duty=0.125,
+        steps_per_bar=16,
+        velocity=0.88,
+        pan=-0.24,
+        pan_spread=0.22,
+    )
+    arp = (arp * np.float32(0.58)).astype(np.float32)
+
+    # Bar 76 (bar index 3): replace with sustained shimmering 2-octave D-major victory chord!
+    bar4_s0 = 3 * SAMPLES_PER_BAR
+    arp[bar4_s0:] = 0.0
+    victory_arp_seq = ChipArpSequencer(
+        SAMPLES_PER_BAR,
+        rate_hz=54.0,
+        duty=0.25,
+        pattern="up_down",
+        octave_span=2,
+        seed=seed + 77,
+    )
+    victory_chord_arp = victory_arp_seq.render_chord(
+        ("D5", "F#5", "A5", "D6"),
+        duration_samples=int(SAMPLES_PER_BAR * 0.94),
+        velocity=0.92,
+        pan=-0.16,
+    )
+    mix_into(arp, victory_chord_arp, bar4_s0, gain=0.66)
+
+    lead = effect_dotted_delay(
+        lead, bpm=float(BPM), mix=0.16, feedback=0.35, cutoff_hz=4000.0, sample_rate=SAMPLE_RATE
+    )
+    arp = effect_dotted_delay(
+        arp, bpm=float(BPM), mix=0.18, feedback=0.32, cutoff_hz=4800.0, sample_rate=SAMPLE_RATE
+    )
+    # Subtle shimmering stereo reverb bloom on the Bar 76 victory chord
+    bar4_tail_lead = stereo_reverb_swell(
+        lead[bar4_s0:], wet_curve=0.22, feedback=0.72, damp=0.38, sample_rate=SAMPLE_RATE
+    )
+    bar4_tail_arp = stereo_reverb_swell(
+        arp[bar4_s0:], wet_curve=0.26, feedback=0.74, damp=0.36, sample_rate=SAMPLE_RATE
+    )
+    lead[bar4_s0:] = bar4_tail_lead
+    arp[bar4_s0:] = bar4_tail_arp
+
+    counter = stereo_width_sculpt(counter, sub_mono_hz=140.0, mid_width=1.16, high_width=1.26)
+    arp = stereo_width_sculpt(arp, sub_mono_hz=160.0, mid_width=1.20, high_width=1.35)
+    return lead.astype(np.float32), counter.astype(np.float32), arp.astype(np.float32)
+
+
 # ---------------------------------------------------------------------------
 # 4. Subtle Warm Modern Stereo Pad Bed (`modern_pad_glow`) — 20% Modern Polish
 # ---------------------------------------------------------------------------
@@ -1161,10 +1636,16 @@ __all__ = [
     "MAIN_HOOK_A",
     "OVERDRIVE_CADENCE_8BAR",
     "PURE_D_MAJOR_PCS",
+    "SUMMIT_FINALE_8BAR",
+    "SUMMIT_FINALE_COUNTER_8BAR",
+    "VICTORY_FANFARE_4BAR",
+    "VICTORY_FANFARE_COUNTER_4BAR",
     "build_counter_harmony_events",
     "drums_chip_loop",
     "make_breakdown_exit_fill_1bar",
     "modern_pad_glow_loop",
     "render_counterpoint_8bars",
+    "render_summit_finale_8bars",
+    "render_victory_fanfare_4bars",
     "triangle_bass_loop",
 ]

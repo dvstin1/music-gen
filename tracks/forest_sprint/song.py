@@ -47,6 +47,8 @@ from tracks.forest_sprint.patterns import (
     drums_chip_loop,
     modern_pad_glow_loop,
     render_counterpoint_8bars,
+    render_summit_finale_8bars,
+    render_victory_fanfare_4bars,
     triangle_bass_loop,
 )
 
@@ -158,8 +160,9 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(17, 32, "lead_canopy", 1.00, 1.04),
         # Stage 3A (33-40) & Stage 3B (41-48): lead_pulse rests so playful core & counter shine
         TrackBlock(49, 56, "lead_bd_3c", 0.78, 1.02),
-        TrackBlock(57, 68, "lead_overdrive", 1.04, 1.06),
-        TrackBlock(69, 76, "lead_cadence", 1.06, 1.08),
+        TrackBlock(57, 64, "lead_overdrive", 1.04, 1.053),
+        TrackBlock(65, 72, "lead_summit_finale", 1.06, 1.08),
+        TrackBlock(73, 76, "lead_victory_fanfare", 1.08, 1.10),
     ),
     "counter_harmony": (
         TrackBlock(1, 16, "counter_sprint", 0.94, 1.00),
@@ -167,8 +170,9 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Stage 3A (33-40): stripped to bass + ticks + chimes; Stage 3B (41-48) enters playfully
         TrackBlock(41, 48, "counter_bd_3b", 0.86, 0.98),
         TrackBlock(49, 56, "counter_bd_3c", 0.94, 1.04),
-        TrackBlock(57, 68, "counter_overdrive", 1.04, 1.08),
-        TrackBlock(69, 76, "counter_cadence", 1.06, 1.08),
+        TrackBlock(57, 64, "counter_overdrive", 1.04, 1.067),
+        TrackBlock(65, 72, "counter_summit_finale", 1.06, 1.08),
+        TrackBlock(73, 76, "counter_victory_fanfare", 1.08, 1.10),
     ),
     "chip_arp_sparkle": (
         TrackBlock(9, 16, "arp_sprint", 0.78, 0.92),
@@ -176,8 +180,9 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(33, 40, "arp_bd_3a", 0.98, 1.04),
         TrackBlock(41, 48, "arp_bd_3b", 0.96, 1.04),
         TrackBlock(49, 56, "arp_bd_3c", 1.00, 1.08),
-        TrackBlock(57, 68, "arp_overdrive", 1.04, 1.08),
-        TrackBlock(69, 76, "arp_cadence", 1.04, 1.08),
+        TrackBlock(57, 64, "arp_overdrive", 1.04, 1.067),
+        TrackBlock(65, 72, "arp_summit_finale", 1.06, 1.08),
+        TrackBlock(73, 76, "arp_victory_fanfare", 1.06, 1.10),
     ),
     "modern_pad_glow": (
         TrackBlock(17, 32, "pad_warm", 0.88, 0.98),
@@ -516,7 +521,8 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
     _, c_bd_3b, a_bd_3b = render_counterpoint_8bars(variant="breakdown_3b", start_bar=41, seed=7704)
     l_bd_3c, c_bd_3c, a_bd_3c = render_counterpoint_8bars(variant="breakdown_3c", start_bar=49, seed=7705)
     l_over, c_over, a_over = render_counterpoint_8bars(variant="overdrive", start_bar=57, seed=7706)
-    l_cad, c_cad, a_cad = render_counterpoint_8bars(variant="cadence", start_bar=69, seed=7707)
+    l_fin, c_fin, a_fin = render_summit_finale_8bars(start_bar=65, seed=7765)
+    l_vic, c_vic, a_vic = render_victory_fanfare_4bars(start_bar=73, seed=7773)
 
     clip_lib: dict[str, np.ndarray] = {
         "drums_sprint": d_sprint,
@@ -537,20 +543,23 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
         "lead_canopy": l_canopy,
         "lead_bd_3c": l_bd_3c,
         "lead_overdrive": l_over,
-        "lead_cadence": l_cad,
+        "lead_summit_finale": l_fin,
+        "lead_victory_fanfare": l_vic,
         "counter_sprint": c_sprint,
         "counter_canopy": c_canopy,
         "counter_bd_3b": c_bd_3b,
         "counter_bd_3c": c_bd_3c,
         "counter_overdrive": c_over,
-        "counter_cadence": c_cad,
+        "counter_summit_finale": c_fin,
+        "counter_victory_fanfare": c_vic,
         "arp_sprint": a_sprint,
         "arp_canopy": a_canopy,
         "arp_bd_3a": a_bd_3a,
         "arp_bd_3b": a_bd_3b,
         "arp_bd_3c": a_bd_3c,
         "arp_overdrive": a_over,
-        "arp_cadence": a_cad,
+        "arp_summit_finale": a_fin,
+        "arp_victory_fanfare": a_vic,
         "pad_warm": modern_pad_glow_loop(8, mode="warm"),
         "pad_breakdown": modern_pad_glow_loop(8, mode="breakdown"),
         "pad_overdrive": modern_pad_glow_loop(8, mode="overdrive"),

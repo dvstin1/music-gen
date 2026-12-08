@@ -64,6 +64,7 @@ from tracks.motifs import (  # noqa: E402
     crimson_horizon_v1_hook,
     forest_sprint_v1_melody,
     forest_sprint_v2_melody,
+    forest_sprint_v3_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     trackside_farewell_v1_melody,
@@ -4251,6 +4252,14 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     assert len(forest_sprint_v2_melody.BREAKDOWN_ECHO_V2) >= 12
     assert len(forest_sprint_v2_melody.OVERDRIVE_CADENCE_V2) >= 24
 
+    assert forest_sprint_v3_melody.ROOT_NOTE == "D"
+    assert forest_sprint_v3_melody.TEMPO_BPM == 148
+    assert len(forest_sprint_v3_melody.MAIN_HOOK_V3_A) >= 24
+    assert len(forest_sprint_v3_melody.CANOPY_HOOK_V3_B) >= 24
+    assert len(forest_sprint_v3_melody.BREAKDOWN_3B_LYRICAL_V3) >= 20
+    assert len(forest_sprint_v3_melody.BREAKDOWN_ECHO_V3) >= 20
+    assert len(forest_sprint_v3_melody.OVERDRIVE_CADENCE_V3) >= 24
+
     # Strictly diatonic pure D Major (D, E, F#, G, A, B, C# — zero C natural or chromatic clashes)
     d_major_pcs = {2, 4, 6, 7, 9, 11, 1}
     for hook in (
@@ -4258,11 +4267,43 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         forest_patterns.CANOPY_HOOK_B,
         forest_patterns.BREAKDOWN_ECHO_HOOK,
         forest_patterns.OVERDRIVE_CADENCE_8BAR,
+        forest_patterns.SUMMIT_FINALE_8BAR,
+        forest_patterns.VICTORY_FANFARE_4BAR,
     ):
         for _, note_name, _, _, _, slide_from in hook:
             assert (config.note_to_midi(note_name) % 12) in d_major_pcs, f"Non-D-Major note: {note_name}"
             if slide_from is not None:
                 assert (config.note_to_midi(slide_from) % 12) in d_major_pcs
+
+    # Bars 65-72 Summit Finale & Bars 73-76 Victory Fanfare differ melodically from Bars 57-64,
+    # climb to B5/D6 w/ 16th turnarounds on Bars 66/68/70/72 & heroic G5->A5->B5->C#6->D6 cadence
+    assert forest_patterns.SUMMIT_FINALE_8BAR != forest_patterns.CANOPY_HOOK_B
+    fin_notes = {n for _, n, _, _, _, _ in forest_patterns.SUMMIT_FINALE_8BAR}
+    assert "B5" in fin_notes and "D6" in fin_notes
+    fin_steps = {st for st, _, dur, _, _, _ in forest_patterns.SUMMIT_FINALE_8BAR if dur <= 1.05}
+    for turn_bar_end in (28.0, 60.0, 92.0, 124.0):
+        assert {turn_bar_end + k for k in range(4)}.issubset(fin_steps)
+    vic_downbeats = [
+        n for st, n, _, _, _, _ in forest_patterns.VICTORY_FANFARE_4BAR if st in (0.0, 16.0, 32.0, 40.0, 48.0)
+    ]
+    assert vic_downbeats == ["G5", "A5", "B5", "C#6", "D6"]
+    assert any(st == 56.0 and n == "D6" and dur >= 7.0 for st, n, dur, _, _, _ in forest_patterns.VICTORY_FANFARE_4BAR)
+    assert {n for st, n, dur, _ in forest_patterns.VICTORY_FANFARE_COUNTER_4BAR if st == 56.0 and dur >= 7.0} == {
+        "F#5",
+        "A5",
+    }
+    # Zero half-step rubs between lead & counter across dedicated Bars 65-72 and Bars 73-76 finale
+    for lead_pat, ctr_pat in (
+        (forest_patterns.SUMMIT_FINALE_8BAR, forest_patterns.SUMMIT_FINALE_COUNTER_8BAR),
+        (forest_patterns.VICTORY_FANFARE_4BAR, forest_patterns.VICTORY_FANFARE_COUNTER_4BAR),
+    ):
+        l_spans = [(st, st + dur, config.note_to_midi(n)) for st, n, dur, _, _, _ in lead_pat]
+        for c_st, c_n, c_dur, _ in ctr_pat:
+            cm = config.note_to_midi(c_n)
+            assert (cm % 12) in d_major_pcs
+            for l0, l1, lm in l_spans:
+                if l0 < (c_st + c_dur) - 1e-4 and l1 > c_st + 1e-4:
+                    assert abs(cm - lm) % 12 not in (1, 11)
 
     # Verify v3 "Breezy Sunlit Stage" Call/Response, Second Half & Canopy Chorus arcs
     call_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st < 32.0]
@@ -4336,8 +4377,13 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     _, _, a_bd_3a = forest_patterns.render_counterpoint_8bars(variant="breakdown_3a", start_bar=33)
     _, c_bd_3b, _ = forest_patterns.render_counterpoint_8bars(variant="breakdown_3b", start_bar=41)
     l_bd_3c, _, _ = forest_patterns.render_counterpoint_8bars(variant="breakdown_3c", start_bar=49)
+    l_over, c_over, _ = forest_patterns.render_counterpoint_8bars(variant="overdrive", start_bar=57)
+    l_fin, c_fin, a_fin = forest_patterns.render_summit_finale_8bars(start_bar=65)
+    l_vic, c_vic, a_vic = forest_patterns.render_victory_fanfare_4bars(start_bar=73)
     pad_w = forest_patterns.modern_pad_glow_loop(8, mode="warm")
 
+    assert not np.allclose(l_over, l_fin)
+    assert not np.allclose(c_over, c_fin)
     assert float(np.max(np.abs(sc_spr))) > 0.40
     assert float(np.max(np.abs(sc_bd_3a))) == 0.0  # Zero heavy kick triggers in Stage 3A minimal core
     assert float(np.max(np.abs(sc_bd_3b))) > 0.05  # Light filtered kick pulse enters in Stage 3B
@@ -4361,6 +4407,12 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         (a_bd_3a, 8),
         (c_bd_3b, 8),
         (l_bd_3c, 8),
+        (l_fin, 8),
+        (c_fin, 8),
+        (a_fin, 8),
+        (l_vic, 4),
+        (c_vic, 4),
+        (a_vic, 4),
         (pad_w, 8),
     ):
         assert arr.dtype == np.float32
@@ -4416,6 +4468,14 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         assert bar57_tr[layer_name]["active"] is True
     assert bar57_tr["drums_chip"]["clip"] == "drums_overdrive"
     assert bar57_tr["triangle_bass"]["clip"] == "bass_overdrive"
+    assert bar57_tr["lead_pulse"]["clip"] == "lead_overdrive"
+    assert amap["bars"][63]["tracks"]["lead_pulse"]["clip"] == "lead_overdrive"
+    # Dedicated Bars 65-72 Summit Finale & Bars 73-76 Victory Fanfare clips
+    assert amap["bars"][64]["tracks"]["lead_pulse"]["clip"] == "lead_summit_finale"
+    assert amap["bars"][64]["tracks"]["counter_harmony"]["clip"] == "counter_summit_finale"
+    assert amap["bars"][72]["tracks"]["lead_pulse"]["clip"] == "lead_victory_fanfare"
+    assert amap["bars"][72]["tracks"]["counter_harmony"]["clip"] == "counter_victory_fanfare"
+    assert amap["bars"][75]["tracks"]["lead_pulse"]["clip"] == "lead_victory_fanfare"
     assert {ev.kind for ev in player.extract_timeline_events(amap)} == {
         "automation",
         "cutout",
