@@ -299,6 +299,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "forest_sprint" / "song.py",
         ),
     ),
+    "keygen_horizon": TrackSpec(
+        name="keygen_horizon",
+        title="Keygen Horizon (152 BPM Late-90s Cracktro)",
+        module_path="tracks.keygen_horizon.song",
+        source_files=(
+            _TRACKS_DIR / "keygen_horizon" / "config.py",
+            _TRACKS_DIR / "keygen_horizon" / "patterns.py",
+            _TRACKS_DIR / "keygen_horizon" / "song.py",
+        ),
+    ),
 }
 
 

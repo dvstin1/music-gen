@@ -54,6 +54,9 @@ from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
 from tracks.hearthvale_village import config as hv_village_cfg  # noqa: E402
 from tracks.hearthvale_village import patterns as hv_village_patterns  # noqa: E402
 from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
+from tracks.keygen_horizon import config as keygen_cfg  # noqa: E402
+from tracks.keygen_horizon import patterns as keygen_patterns  # noqa: E402
+from tracks.keygen_horizon import song as keygen_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -100,6 +103,7 @@ import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_forest_sprint as forest_vis  # noqa: E402
+import visualizer_keygen_horizon as keygen_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
@@ -134,6 +138,7 @@ def test_registry_and_cli_defaults():
         "trackside_farewell",
         "cold_dominion",
         "forest_sprint",
+        "keygen_horizon",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1275,6 +1280,8 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_bird_bath.py",
         "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
+        "visualizer_forest_sprint.py",
+        "visualizer_keygen_horizon.py",
         "visualizer_skeleton.py",
         "tests/test_timing.py",
         "tracks/__init__.py",
@@ -4664,5 +4671,320 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
         assert not np.array_equal(arr_nat0, arr_bd)
     finally:
         pygame.quit()
+
+
+def test_batch8_keygen_dsp_groovebox_and_keygen_horizon(monkeypatch):
+    """Verify Batch 8 late-90s .XM tracker DSP/groovebox features and keygen_horizon track."""
+    sr = config.SAMPLE_RATE
+    spb = keygen_cfg.SAMPLES_PER_BAR  # 69628 samples/bar @ 152 BPM
+
+    # 1) synth_tracker_orch_hit: 11025 Hz ZOH aliasing crunch, chord qualities, 130-180 ms stab & determinism
+    f_fs4 = keygen_cfg.freq_of("F#4")
+    orch_min_1 = synth.synth_tracker_orch_hit(
+        f_fs4, duration=0.16, chord_quality="minor", sample_hold_hz=11025.0, seed=8101
+    )
+    orch_min_2 = synth.synth_tracker_orch_hit(
+        f_fs4, duration=0.16, chord_quality="minor", sample_hold_hz=11025.0, seed=8101
+    )
+    orch_maj = synth.synth_tracker_orch_hit(
+        f_fs4, duration=0.16, chord_quality="major", sample_hold_hz=11025.0, seed=8101
+    )
+    assert np.array_equal(orch_min_1, orch_min_2)
+    assert not np.allclose(orch_min_1, orch_maj)
+    for arr in (orch_min_1, orch_maj):
+        assert arr.dtype == np.float32 and arr.ndim == 1 and np.isfinite(arr).all()
+        assert int(round(0.13 * sr)) <= arr.size <= int(round(0.18 * sr))
+        assert 0.30 < float(np.max(np.abs(arr))) <= 0.97
+    # Punchy attack envelope: initial 50 ms carries higher RMS than final 30 ms tail
+    assert float(np.sqrt(np.mean(orch_min_1[: int(0.05 * sr)] ** 2))) > float(
+        np.sqrt(np.mean(orch_min_1[-int(0.03 * sr) :] ** 2))
+    ) * 1.4
+
+    # 2) synth_opl_fm_bell & synth_fm_bass: decaying FM mod index, bright attack vs pure tail, determinism
+    f_a5 = config.note_to_freq("A5")
+    bell_1 = synth.synth_opl_fm_bell(f_a5, duration=0.30, mod_ratio=2.0, mod_index=4.4, seed=8201)
+    bell_2 = synth.synth_opl_fm_bell(f_a5, duration=0.30, mod_ratio=2.0, mod_index=4.4, seed=8201)
+    bell_slide = synth.synth_opl_fm_bell(
+        f_a5, duration=0.30, slide_from_freq=config.note_to_freq("F#5"), glide_ms=32.0, seed=8201
+    )
+    assert np.array_equal(bell_1, bell_2)
+    assert not np.allclose(bell_1, bell_slide)
+    assert bell_1.dtype == np.float32 and bell_1.ndim == 1 and np.isfinite(bell_1).all()
+    assert 0.30 < float(np.max(np.abs(bell_1))) <= 0.97
+    # Decaying mod index produces richer early high-harmonic energy than later tail
+    early_seg = bell_1[: int(0.06 * sr)]
+    late_seg = bell_1[int(0.14 * sr) : int(0.24 * sr)]
+    f_early = np.fft.rfftfreq(early_seg.size, d=1.0 / sr)
+    f_late = np.fft.rfftfreq(late_seg.size, d=1.0 / sr)
+    p_early = np.abs(np.fft.rfft(early_seg)) ** 2
+    p_late = np.abs(np.fft.rfft(late_seg)) ** 2
+    hi_ratio_early = float(np.sum(p_early[f_early > 2200.0])) / max(1e-9, float(np.sum(p_early)))
+    hi_ratio_late = float(np.sum(p_late[f_late > 2200.0])) / max(1e-9, float(np.sum(p_late)))
+    assert hi_ratio_early > hi_ratio_late * 1.15
+
+    fm_b = synth.synth_fm_bass(keygen_cfg.freq_of("F#2"), duration=0.25, seed=8301)
+    assert fm_b.dtype == np.float32 and fm_b.ndim == 1 and np.isfinite(fm_b).all()
+    assert 0.30 < float(np.max(np.abs(fm_b))) <= 0.97
+
+    # Pure-NumPy fallback (scipy_signal=None) works cleanly for all Batch 8 voices
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    orch_np = synth.synth_tracker_orch_hit(f_fs4, duration=0.15)
+    bell_np = synth.synth_opl_fm_bell(f_a5, duration=0.20)
+    fmb_np = synth.synth_fm_bass(keygen_cfg.freq_of("F#2"), duration=0.20)
+    monkeypatch.undo()
+    for arr in (orch_np, bell_np, fmb_np):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.20
+
+    # 3) TrackerEffectSequencer: 0xy (50 Hz arp blur), 3xx (smooth portamento), E9x (32nd retrig)
+    t_seq = groovebox.TrackerEffectSequencer(spb, tick_hz=50.0, voice="pulse", duty=0.25, seed=8401)
+    assert t_seq.parse_effect("037") == ("arp", 3, 7)
+    assert t_seq.parse_effect("320") == ("porta", 0x20, 0)
+    assert t_seq.parse_effect("E92") == ("retrig", 2, 0)
+    assert t_seq.parse_effect(None) == ("none", 0, 0)
+
+    ev_plain = [groovebox.TrackerStepEvent(0.0, "F#5", 4.0, 1.0, None)]
+    ev_arp = [groovebox.TrackerStepEvent(0.0, "F#5", 4.0, 1.0, "037")]
+    ev_porta = [
+        groovebox.TrackerStepEvent(0.0, "F#5", 2.0, 1.0, None),
+        groovebox.TrackerStepEvent(2.0, "C#6", 4.0, 1.0, "320"),
+    ]
+    ev_no_porta = [
+        groovebox.TrackerStepEvent(0.0, "F#5", 2.0, 1.0, None),
+        groovebox.TrackerStepEvent(2.0, "C#6", 4.0, 1.0, None),
+    ]
+    ev_retrig = [groovebox.TrackerStepEvent(0.0, "C#6", 4.0, 1.0, "E92")]
+
+    buf_plain = t_seq.render(ev_plain, bars=1)
+    buf_arp = t_seq.render(ev_arp, bars=1)
+    buf_porta = t_seq.render(ev_porta, bars=1)
+    buf_no_porta = t_seq.render(ev_no_porta, bars=1)
+    buf_retrig = t_seq.render(ev_retrig, bars=1)
+    for b in (buf_plain, buf_arp, buf_porta, buf_no_porta, buf_retrig):
+        assert b.shape == (spb, 2) and b.dtype == np.float32 and np.isfinite(b).all()
+        assert float(np.max(np.abs(b))) > 0.20
+    assert not np.allclose(buf_plain, buf_arp)
+    assert not np.allclose(buf_porta, buf_no_porta)
+    assert not np.allclose(buf_plain, buf_retrig)
+
+    # 4) KeygenBreakLoopSlicer: pitched-up tracker breakbeat & 16th shaker/ghost rolls on 152 BPM
+    slicer = groovebox.KeygenBreakLoopSlicer(
+        spb, pitch_semitones=4.0, sample_hold_hz=22050.0, shaker_hp_hz=6400.0, seed=8501
+    )
+    brk_launch, sc_launch = slicer.render_break(bars=4, mode="launch")
+    brk_bd, sc_bd = slicer.render_break(bars=4, mode="breakdown")
+    assert brk_launch.shape == (4 * spb, 2) and brk_launch.dtype == np.float32 and np.isfinite(brk_launch).all()
+    assert brk_bd.shape == (4 * spb, 2) and brk_bd.dtype == np.float32 and np.isfinite(brk_bd).all()
+    assert float(np.max(np.abs(sc_launch))) > 0.40
+    assert float(np.max(np.abs(sc_bd))) == 0.0  # Breakdown strips heavy kicks, keeping shaker/ghost rolls
+    assert float(np.max(np.abs(brk_bd))) > 0.15
+
+    # 5) keygen_horizon track specs: 152 BPM, 68 bars (~107.36s / 01:47), F# Minor/Dorian, 6 layers
+    assert keygen_cfg.TRACK_ID == "keygen_horizon"
+    assert keygen_cfg.BPM == 152
+    assert keygen_cfg.SAMPLES_PER_BEAT == 17407
+    assert keygen_cfg.SAMPLES_PER_BAR == 69628
+    assert keygen_cfg.TOTAL_BARS == 68
+    assert keygen_cfg.TOTAL_SAMPLES == 69628 * 68
+    assert 90.0 <= keygen_cfg.TOTAL_DURATION_SECONDS <= 120.0
+    assert math.isclose(keygen_cfg.TOTAL_DURATION_SECONDS, 107.3629, abs_tol=0.05)
+    assert keygen_cfg.TRACK_NAMES == (
+        "drums_tracker",
+        "bass_tracker_bounce",
+        "lead_opl_fm",
+        "counter_chip_arp",
+        "orch_stab_hits",
+        "pad_democrystal",
+    )
+    kg_colors = [player.TRACK_COLORS[name] for name in keygen_cfg.TRACK_NAMES]
+    assert len(set(kg_colors)) == 6
+
+    # HarmonyTrack progression: F#m7 -> Dmaj7 -> E6 -> C#m7 / Bm7 -> C#7, Bar 68 resolves on F#m7
+    assert [keygen_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 9)] == [
+        "F#m7",
+        "Dmaj7",
+        "E6",
+        "C#m7",
+        "F#m7",
+        "Dmaj7",
+        "Bm7",
+        "C#7",
+    ]
+    assert keygen_cfg.HARMONY_TRACK.chord_at(68).name == "F#m7"
+
+    # Pattern clips & strictly mono < 120 Hz bass
+    bass_clip = keygen_patterns.bass_tracker_bounce_loop(8, mode="launch", start_bar=1)
+    assert np.allclose(bass_clip[:, 0], bass_clip[:, 1], atol=1e-6)
+    for clip, bars_n in (
+        (keygen_patterns.drums_tracker_loop(8, mode="launch")[0], 8),
+        (keygen_patterns.drums_tracker_loop(8, mode="breakdown_build")[0], 8),
+        (bass_clip, 8),
+        (keygen_patterns.lead_opl_fm_loop(keygen_patterns.MAIN_LEAD_8BAR, bars=8, mode="launch"), 8),
+        (keygen_patterns.lead_opl_fm_loop(keygen_patterns.CLIMAX_FINALE_8BAR, bars=8, mode="climax"), 8),
+        (keygen_patterns.counter_chip_arp_loop(8, mode="breakdown", start_bar=33), 8),
+        (keygen_patterns.orch_stab_hits_loop(8, mode="overdrive", start_bar=17), 8),
+        (keygen_patterns.pad_democrystal_loop(8, mode="breakdown", start_bar=33), 8),
+    ):
+        assert clip.dtype == np.float32
+        assert clip.shape == (spb * bars_n, 2)
+        assert np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.03
+
+    # Arrangement map: 5 sections spanning 68 bars (~01:47) + exported live note_events
+    amap = keygen_song.build_arrangement_map()
+    assert amap["track_name"] == "keygen_horizon"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 152
+    assert amap["total_bars"] == 68
+    assert amap["duration_formatted"] == "01:47"
+    assert len(amap["bars"]) == 68
+    assert len(amap["sections"]) == 5
+    assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == (
+        (1, 16),
+        (17, 32),
+        (33, 48),
+        (49, 60),
+        (61, 68),
+    )
+    assert set(keygen_song.ARRANGEMENT_GRID) == set(keygen_cfg.TRACK_NAMES)
+    # Bar 1 Beat 1 launches straight at full speed
+    bar1 = amap["bars"][0]["tracks"]
+    for active_l in ("drums_tracker", "bass_tracker_bounce", "lead_opl_fm", "counter_chip_arp", "orch_stab_hits"):
+        assert bar1[active_l]["active"] is True
+        assert bar1[active_l]["gain_start"] >= 0.85
+    # Exported note_events include exact pitch labels (C#6, F#5, A5, etc.) from lead & orch stabs
+    note_evs = amap["note_events"]
+    assert len(note_evs) >= 250
+    note_labels = {ev["note"] for ev in note_evs}
+    assert {"C#6", "F#5", "A5", "E6"}.issubset(note_labels)
+    assert {"lead_opl_fm", "orch_stab_hits"} == {ev["layer"] for ev in note_evs}
+    assert {ev.kind for ev in player.extract_timeline_events(amap)} == {
+        "automation",
+        "cutout",
+        "turnaround",
+    }
+
+
+def test_keygen_horizon_visualizer_headless_starfield_bounce_and_transitions(monkeypatch):
+    """Headless smoke test verifying 320x240 starfield, note-to-shape bounce & square->spiral peel."""
+    # 1) CLI & visualizer registration
+    assert cli_main.resolve_visualizer_module("keygen_horizon") == "visualizer_keygen_horizon"
+    assert cli_main._load_visualizer("keygen_horizon") is keygen_vis
+    cli_args = cli_main.parse_args(
+        ["--track", "keygen_horizon", "--render", "--stems", "--export-video"]
+    )
+    assert cli_args.track == "keygen_horizon"
+    assert cli_args.render is True and cli_args.stems is True and cli_args.export_video is True
+
+    # 2) Build synthetic 107.4s multi-stem audio covering all 5 sections & Bars 17/33/49/61 transitions
+    amap = keygen_song.build_arrangement_map()
+    sr_fast = 4000
+    dur_s = float(amap["duration_seconds"])
+    n_s = int(round(sr_fast * dur_s))
+    t_s = np.arange(n_s, dtype=np.float32) / float(sr_fast)
+    master = (0.25 * np.sin(2.0 * math.pi * 110.0 * t_s)).astype(np.float32)
+    bass = (0.40 * np.sin(2.0 * math.pi * 73.4 * t_s)).astype(np.float32)
+    drums = (0.30 * np.sin(2.0 * math.pi * 920.0 * t_s)).astype(np.float32)
+    lead = (0.35 * np.sin(2.0 * math.pi * 1100.0 * t_s)).astype(np.float32)
+    orch = (0.32 * np.sin(2.0 * math.pi * 660.0 * t_s)).astype(np.float32)
+    arp = (0.28 * np.sin(2.0 * math.pi * 1760.0 * t_s)).astype(np.float32)
+
+    fps_test = 30
+    adata = keygen_vis.extract_keygen_audio_data(
+        master + drums * 0.25 + arp * 0.20,
+        sr_fast,
+        amap,
+        fps=fps_test,
+        bass_mono=bass,
+        drums_mono=drums,
+        lead_mono=lead,
+        orch_mono=orch,
+        arp_mono=arp,
+    )
+    assert len(adata.transition_secs) == 4
+    assert set(adata.loaded_stems) == {
+        "bass",
+        "drums_tracker",
+        "lead_opl_fm",
+        "orch_stab_hits",
+        "counter_chip_arp",
+    }
+
+    # 3) Verify deterministic note-to-shape barrier bounce physics
+    sim = keygen_vis.simulate_keygen_world(adata, amap)
+    assert sim.total_notes_spawned >= 200
+    assert sim.total_barrier_bounces >= 180
+    # Transformed notes cycle across multiple geometric shapes and bright VGA colors
+    assert set(sim.shapes_used) == set(keygen_vis.SHAPE_KINDS)
+    assert len(sim.colors_used) >= 6
+
+    # Confirm both pre-bounce note labels & post-bounce transformed geometric shapes appear in starfield
+    f_star = int(round(3.0 * fps_test))
+    active_p = sim.particles_by_frame[f_star]
+    assert any(not p.bounced and len(p.label) >= 2 for p in active_p)
+    assert any(p.bounced and p.shape in keygen_vis.SHAPE_KINDS for p in active_p)
+
+    # 4) Verify section transition choreography at Bars 17, 33, 49, 61
+    t17, t33, t49, t61 = adata.transition_secs
+    assert keygen_vis.scene_phase_at(3.0, adata.transition_secs).mode == "starfield"
+    assert keygen_vis.scene_phase_at(t17 + 0.50, adata.transition_secs).mode == "square_takeover"
+    assert keygen_vis.scene_phase_at(t17 + 2.50, adata.transition_secs).mode == "spiral_peel"
+    assert keygen_vis.scene_phase_at(t17 + 5.05, adata.transition_secs).mode == "spiral_peel"
+    assert keygen_vis.scene_phase_at(t17 + 5.50, adata.transition_secs).mode == "scanline_wipe"
+    assert keygen_vis.scene_phase_at(t33 + 0.50, adata.transition_secs).mode == "square_takeover"
+    assert keygen_vis.scene_phase_at(t33 + 5.00, adata.transition_secs).mode == "copper_wave"
+    assert keygen_vis.scene_phase_at(t49 - 0.50, adata.transition_secs).mode == "pixel_dissolve"
+    assert keygen_vis.scene_phase_at(t49 + 0.50, adata.transition_secs).mode == "square_takeover"
+    assert keygen_vis.scene_phase_at(t61 + 0.45, adata.transition_secs).mode == "square_takeover"
+
+    # 5) Headless Pygame rendering smoke check (320x240 native -> 960x720 nearest-neighbor upscale)
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        renderer = keygen_vis.KeygenHorizonRenderer(
+            pygame, adata, sim, out_width=keygen_vis.PREVIEW_W, out_height=keygen_vis.PREVIEW_H
+        )
+
+        # Starfield + note-to-shape barrier bounce frame
+        nat_star = renderer.render_native_frame(f_star)
+        arr_star = pygame.surfarray.array3d(nat_star).copy()
+        assert nat_star.get_size() == (320, 240)
+        assert float(np.std(arr_star)) > 10.0
+
+        # Upscaled 960x720 preview is exact 3x nearest-neighbor
+        up_star = renderer.render_frame(f_star)
+        assert up_star.get_size() == (960, 720)
+        arr_up = pygame.surfarray.array3d(up_star)
+        assert np.array_equal(arr_up[0::3, 0::3, :], arr_up[1::3, 1::3, :])
+        assert np.array_equal(arr_up[0::3, 0::3, :], arr_star)
+
+        # Full-screen square takeover near peak covers entire 320x240 canvas (corners filled)
+        f_sq_full = int(round((t17 + 0.98) * fps_test))
+        arr_sq = pygame.surfarray.array3d(renderer.render_native_frame(f_sq_full)).copy()
+        assert int(np.max(arr_sq[0, 0])) > 40
+        assert int(np.max(arr_sq[319, 239])) > 40
+        assert not np.array_equal(arr_star, arr_sq)
+
+        # Spiral Peel-Apart: active mandala mid-peel -> pure empty black at end of unwind!
+        f_peel_mid = int(round((t17 + 2.20) * fps_test))
+        f_peel_black = int(round((t17 + 5.05) * fps_test))
+        arr_peel_mid = pygame.surfarray.array3d(renderer.render_native_frame(f_peel_mid)).copy()
+        arr_peel_black = pygame.surfarray.array3d(renderer.render_native_frame(f_peel_black)).copy()
+        assert float(np.std(arr_peel_mid)) > 15.0
+        assert int(np.max(arr_peel_black)) == 0, "Spiral peel-apart must unwind cleanly to empty black"
+
+        # Copper-Bar Raster Wave & Scanline Wipe render distinct non-empty frames
+        f_wipe = int(round((t17 + 5.55) * fps_test))
+        f_copper = int(round((t33 + 5.00) * fps_test))
+        arr_wipe = pygame.surfarray.array3d(renderer.render_native_frame(f_wipe)).copy()
+        arr_copper = pygame.surfarray.array3d(renderer.render_native_frame(f_copper)).copy()
+        assert float(np.std(arr_wipe)) > 8.0
+        assert float(np.std(arr_copper)) > 20.0
+        assert not np.array_equal(arr_copper, arr_star)
+    finally:
+        pygame.quit()
+
 
 

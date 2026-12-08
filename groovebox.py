@@ -16,6 +16,7 @@ from synth import (
     acoustic_drum_kit_mix,
     adsr_envelope,
     amp_cab_sim,
+    bandpass_filter,
     bitcrush,
     dj_varispeed_render,
     drive_ramp,
@@ -33,6 +34,7 @@ from synth import (
     morphing_synth_voice,
     multiband_split,
     parallel_drum_glue,
+    resample_pitch_time_compress,
     resonant_lowpass,
     slice_and_reverse,
     soft_clip,
@@ -41,10 +43,13 @@ from synth import (
     synth_atabaque_tom,
     synth_baile_vocal_chop,
     synth_cuica_perc,
+    synth_fm_bass,
     synth_metal_guitar,
     synth_nes_triangle_bass,
+    synth_opl_fm_bell,
     synth_pancadao_snare,
     synth_pulse_duty_lead,
+    synth_tracker_orch_hit,
     to_stereo,
     trance_gate_chopper,
     transient_shaper,
@@ -4371,6 +4376,732 @@ class ChiptuneCounterpointEngine:  # pylint: disable=too-many-instance-attribute
         }
 
 
+# ---------------------------------------------------------------------------
+# 24. Late-90s .XM / .IT Tracker Effect Sequencer (`TrackerStepEvent`, `TrackerEffectSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TrackerStepEvent:
+    """Single .XM/.IT tracker row supporting 0xy arpeggio, 3xx portamento & E9x retrigger."""
+
+    step: float
+    note: int | str
+    duration_steps: float = 1.0
+    velocity: float = 1.0
+    effect: Optional[str] = None
+    pan: float = 0.0
+    duty: Optional[float] = None
+
+
+def _coerce_tracker_event(item: Any) -> TrackerStepEvent:
+    """Normalize a TrackerStepEvent, dict, or tuple into a TrackerStepEvent."""
+    if isinstance(item, TrackerStepEvent):
+        return item
+    if isinstance(item, dict):
+        return TrackerStepEvent(
+            step=float(item["step"]),
+            note=item["note"],
+            duration_steps=float(item.get("duration_steps", 1.0)),
+            velocity=float(item.get("velocity", 1.0)),
+            effect=item.get("effect"),
+            pan=float(item.get("pan", 0.0)),
+            duty=item.get("duty"),
+        )
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        step = float(item[0])
+        note = item[1]
+        dur = float(item[2]) if len(item) > 2 else 1.0
+        vel = float(item[3]) if len(item) > 3 else 1.0
+        eff = item[4] if len(item) > 4 else None
+        pan = float(item[5]) if len(item) > 5 else 0.0
+        duty = item[6] if len(item) > 6 else None
+        return TrackerStepEvent(
+            step=step,
+            note=note,
+            duration_steps=dur,
+            velocity=vel,
+            effect=str(eff) if eff is not None else None,
+            pan=pan,
+            duty=float(duty) if duty is not None else None,
+        )
+    raise TypeError(
+        "TrackerEffectSequencer expects TrackerStepEvent, dict, or "
+        "(step, note[, dur, vel, effect, pan, duty]) tuples"
+    )
+
+
+def _midi_to_note_label(midi_note: int) -> str:
+    """Convert MIDI integer to canonical sharp note name (e.g., 78 -> 'F#5')."""
+    names = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    m = int(midi_note)
+    return f"{names[m % 12]}{(m // 12) - 1}"
+
+
+class TrackerEffectSequencer:  # pylint: disable=too-many-instance-attributes
+    """Renders .XM/.IT step sequences with 0xy arpeggio blurs, 3xx glides & E9x retriggers.
+
+    Supported classic tracker effect column codes (case-insensitive):
+    - ``0xy`` (e.g. ``"037"``, ``"047"``, ``"07C"``): Rapid 50 Hz tick arpeggio blur cycling
+      ``(0, x, y)`` semitones above the row's base pitch with phase-continuous transitions.
+    - ``3xx`` (e.g. ``"318"``, ``"330"``, ``"360"``): Tone portamento gliding smoothly from
+      the previous note's pitch into the current note (larger hex ``xx`` = snappier glide).
+    - ``E9x`` (e.g. ``"E91"``, ``"E92"``, ``"E93"``): Rapid 32nd-note / sub-tick retrigger
+      stutter repeating crisp micro-faded note bursts across the row's duration.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        tick_hz: float = 50.0,
+        voice: str = "pulse",
+        duty: float = 0.25,
+        default_glide_ms: float = 38.0,
+        pan: float = 0.0,
+        seed: int = 8401,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(32, int(samples_per_bar))
+        self.steps_per_bar = max(4, int(steps_per_bar))
+        self.tick_hz = float(np.clip(tick_hz, 20.0, 120.0))
+        self.voice = str(voice).strip().lower()
+        self.duty = float(np.clip(duty, 0.08, 0.92))
+        self.default_glide_ms = float(np.clip(default_glide_ms, 8.0, 220.0))
+        self.pan = float(np.clip(pan, -0.9, 0.9))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    @staticmethod
+    def parse_effect(effect: Optional[str]) -> tuple[str, int, int]:
+        """Parse an .XM/.IT effect token into ``(kind, param_a, param_b)``.
+
+        Returns ``("none", 0, 0)``, ``("arp", x, y)``, ``("porta", xx, 0)``, or
+        ``("retrig", x, 0)``.
+        """
+        if effect is None:
+            return ("none", 0, 0)
+        tok = str(effect).strip().upper()
+        if not tok or tok in ("...", "000", "NONE"):
+            return ("none", 0, 0)
+        if len(tok) == 3 and tok[0] == "0":
+            x_val = int(tok[1], 16)
+            y_val = int(tok[2], 16)
+            if x_val == 0 and y_val == 0:
+                return ("none", 0, 0)
+            return ("arp", x_val, y_val)
+        if len(tok) == 3 and tok[0] == "3":
+            speed = int(tok[1:3], 16)
+            return ("porta", max(1, speed), 0)
+        if len(tok) == 3 and tok.startswith("E9"):
+            interval = int(tok[2], 16)
+            return ("retrig", max(1, interval), 0)
+        raise ValueError(
+            f"Unsupported tracker effect {effect!r}; expected '0xy', '3xx', 'E9x', or None"
+        )
+
+    def _render_single_note(  # pylint: disable=too-many-arguments
+        self,
+        freq_hz: float,
+        duration_s: float,
+        velocity: float,
+        *,
+        slide_from_hz: Optional[float],
+        glide_ms: float,
+        duty: float,
+        voice_fn: Optional[Callable[..., np.ndarray]],
+        hit_seed: int,
+    ) -> np.ndarray:
+        """Render a single note using the configured tracker voice or custom callable."""
+        if voice_fn is not None:
+            try:
+                return np.asarray(
+                    voice_fn(
+                        freq_hz,
+                        duration_s,
+                        velocity,
+                        slide_from_hz=slide_from_hz,
+                        glide_ms=glide_ms,
+                        seed=hit_seed,
+                    ),
+                    dtype=np.float32,
+                )
+            except TypeError:
+                return np.asarray(voice_fn(freq_hz, duration_s, velocity), dtype=np.float32)
+
+        if self.voice == "opl_bell":
+            return synth_opl_fm_bell(
+                freq_hz,
+                duration=duration_s,
+                slide_from_freq=slide_from_hz,
+                glide_ms=glide_ms,
+                velocity=velocity,
+                seed=hit_seed,
+                sample_rate=self.sample_rate,
+            )
+        if self.voice == "fm_bass":
+            return synth_fm_bass(
+                freq_hz,
+                duration=duration_s,
+                slide_from_freq=slide_from_hz,
+                glide_ms=glide_ms,
+                velocity=velocity,
+                seed=hit_seed,
+                sample_rate=self.sample_rate,
+            )
+        if self.voice == "triangle_bass":
+            # For 3xx portamento on NES triangle bass, render continuous pitch glide smoothly
+            if slide_from_hz is not None and abs(slide_from_hz - freq_hz) > 0.1:
+                dur = max(0.02, float(duration_s))
+                n = max(16, int(round(dur * float(self.sample_rate))))
+                t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+                g_s = min(max(0.008, float(glide_ms) * 0.001), dur * 0.72)
+                prog = np.clip(t / g_s, 0.0, 1.0)
+                smooth_p = prog * prog * (3.0 - 2.0 * prog)
+                f_curve = slide_from_hz * np.power(freq_hz / slide_from_hz, smooth_p)
+                phase = np.cumsum(f_curve) / float(self.sample_rate)
+                frac = phase % 1.0
+                step32 = np.floor(frac * 32.0).astype(np.int32)
+                nes_lvl = np.where(step32 < 16, 15 - step32, step32 - 16).astype(np.float64)
+                nes_tri = lowpass_filter(
+                    ((nes_lvl / 7.5) - 1.0).astype(np.float32),
+                    cutoff_hz=4200.0,
+                    order=2,
+                    sample_rate=self.sample_rate,
+                )
+                sub_clean = lowpass_filter(
+                    np.sin(2.0 * np.pi * phase).astype(np.float32),
+                    cutoff_hz=120.0,
+                    order=3,
+                    sample_rate=self.sample_rate,
+                )
+                env = adsr_envelope(
+                    n,
+                    attack_s=0.002,
+                    decay_s=min(0.07, dur * 0.35),
+                    sustain=0.84,
+                    release_s=min(0.018, dur * 0.25),
+                    sample_rate=self.sample_rate,
+                )
+                out = soft_clip(
+                    (nes_tri * np.float32(0.78) + sub_clean * np.float32(0.28))
+                    * env
+                    * np.float32(0.92 * velocity),
+                    drive=1.18,
+                )
+                return out.astype(np.float32)
+            return synth_nes_triangle_bass(
+                freq_hz,
+                duration=duration_s,
+                velocity=velocity,
+                seed=hit_seed,
+                sample_rate=self.sample_rate,
+            )
+        return synth_pulse_duty_lead(
+            freq_hz,
+            duration=duration_s,
+            duty=duty,
+            slide_from_freq=slide_from_hz,
+            glide_ms=glide_ms,
+            vibrato_hz=5.8,
+            vibrato_depth=0.005 if duration_s >= 0.14 else 0.002,
+            velocity=velocity,
+            seed=hit_seed,
+            sample_rate=self.sample_rate,
+        )
+
+    def _render_0xy_arp(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        base_hz: float,
+        x_semi: int,
+        y_semi: int,
+        duration_samples: int,
+        velocity: float,
+        duty: float,
+    ) -> np.ndarray:
+        """Render a phase-continuous 50 Hz .XM 0xy arpeggio blur cycling (0, x, y) semitones."""
+        n = max(16, int(duration_samples))
+        tick_n = max(16, int(round(float(self.sample_rate) / self.tick_hz)))
+        offsets = (0, int(x_semi), int(y_semi))
+        cycle_hz = np.array(
+            [base_hz * (2.0 ** (semi / 12.0)) for semi in offsets], dtype=np.float64
+        )
+        step_idx = (np.arange(n, dtype=np.int64) // tick_n) % 3
+        f_inst = cycle_hz[step_idx]
+
+        dt = np.clip(f_inst / float(self.sample_rate), 1e-6, 0.45)
+        phase = np.cumsum(dt)
+        frac = phase % 1.0
+
+        if self.voice == "opl_bell":
+            car_ph = 2.0 * np.pi * phase
+            t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+            idx_env = 3.2 * (0.28 + 0.72 * np.exp(-t / 0.09))
+            raw = np.sin(car_ph + idx_env * np.sin(car_ph * 2.0))
+        else:
+            raw = np.where(frac < duty, 1.0, -1.0)
+            raw += _chip_polyblep(frac, dt)
+            raw -= _chip_polyblep((frac - duty) % 1.0, dt)
+            raw -= 2.0 * duty - 1.0
+
+        tick_pos = (np.arange(n, dtype=np.float64) % float(tick_n)) / float(tick_n)
+        shimmer = 0.86 + 0.14 * np.exp(-tick_pos * 2.8)
+        sig = (raw * shimmer).astype(np.float32)
+        sig = lowpass_filter(sig, cutoff_hz=10400.0, order=2, sample_rate=self.sample_rate)
+        sig = highpass_filter(sig, cutoff_hz=110.0, order=1, sample_rate=self.sample_rate)
+
+        dur_s = n / float(self.sample_rate)
+        env = adsr_envelope(
+            n,
+            attack_s=min(0.0025, dur_s * 0.15),
+            decay_s=min(0.08, dur_s * 0.35),
+            sustain=0.76,
+            release_s=min(0.024, dur_s * 0.25),
+            sample_rate=self.sample_rate,
+        )
+        return soft_clip(sig * env * np.float32(0.76 * velocity), drive=1.18).astype(np.float32)
+
+    def render(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        events: Sequence[Any],
+        bars: int = 1,
+        *,
+        voice_fn: Optional[Callable[..., np.ndarray]] = None,
+        gain: float = 1.0,
+        start_bar: int = 1,
+        harmony: Optional[HarmonyTrack] = None,
+    ) -> np.ndarray:
+        """Render a tracker event sequence into a sample-accurate stereo buffer."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        buf = make_stereo_buffer(total_samples)
+        if not events:
+            return buf
+
+        parsed = sorted((_coerce_tracker_event(ev) for ev in events), key=lambda e: e.step)
+        step_samples = self.samples_per_bar / float(self.steps_per_bar)
+        thirty_second_samples = max(64, int(round(self.samples_per_bar / 32.0)))
+
+        prev_freq: Optional[float] = None
+        for idx, ev in enumerate(parsed):
+            pos = int(round(ev.step * step_samples))
+            if pos < 0 or pos >= total_samples:
+                continue
+            dur_samples = max(32, int(round(max(0.25, ev.duration_steps) * step_samples)))
+            dur_s = dur_samples / float(self.sample_rate)
+
+            midi_n = _resolve_midi_note(ev.note)
+            if harmony is not None:
+                g_bar = int(start_bar) + (int(ev.step) // self.steps_per_bar)
+                midi_n = harmony.snap_to_harmony(midi_n, bar=g_bar, mode="chord_or_scale")
+            freq_hz = midi_to_freq(midi_n)
+
+            eff_kind, param_a, param_b = self.parse_effect(ev.effect)
+            ev_duty = float(np.clip(ev.duty if ev.duty is not None else self.duty, 0.08, 0.92))
+            ev_pan = float(np.clip(ev.pan if abs(ev.pan) > 1e-6 else self.pan, -1.0, 1.0))
+            hit_seed = self.seed + idx * 17
+
+            if eff_kind == "arp":
+                audio = self._render_0xy_arp(
+                    freq_hz,
+                    param_a,
+                    param_b,
+                    dur_samples,
+                    velocity=ev.velocity,
+                    duty=ev_duty,
+                )
+                mix_into(buf, audio, pos, gain=gain, pan=ev_pan)
+            elif eff_kind == "retrig":
+                # Rapid 32nd-note (or tick-scaled) tracker E9x retrigger stutter
+                # E91 -> ultra-fast 1/64-like burst, E92 -> classic 1/32, E93 -> dotted/triplet 1/32
+                retrig_span = max(
+                    48, int(round(thirty_second_samples * (float(param_a) / 2.0)))
+                )
+                retrig_span = min(retrig_span, max(64, dur_samples // 2))
+                n_hits = max(2, int(math.ceil(dur_samples / float(retrig_span))))
+                vel_ramp = np.linspace(1.0, 0.78, n_hits, dtype=np.float32)
+                for r_i in range(n_hits):
+                    r_off = r_i * retrig_span
+                    if r_off >= dur_samples:
+                        break
+                    slice_n = min(retrig_span, dur_samples - r_off)
+                    slice_s = max(0.018, (slice_n / float(self.sample_rate)) * 1.12)
+                    raw_hit = self._render_single_note(
+                        freq_hz,
+                        slice_s,
+                        ev.velocity * float(vel_ramp[r_i]),
+                        slide_from_hz=None,
+                        glide_ms=self.default_glide_ms,
+                        duty=ev_duty,
+                        voice_fn=voice_fn,
+                        hit_seed=hit_seed + r_i * 5,
+                    )
+                    clipped = raw_hit[: min(raw_hit.shape[0], int(slice_n * 1.08))]
+                    clean = _apply_micro_fades(
+                        clipped, fade_in_ms=1.0, fade_out_ms=2.2, sample_rate=self.sample_rate
+                    )
+                    mix_into(buf, clean, pos + r_off, gain=gain, pan=ev_pan)
+            else:
+                slide_from: Optional[float] = None
+                glide_ms = self.default_glide_ms
+                if eff_kind == "porta" and prev_freq is not None:
+                    slide_from = prev_freq
+                    # Higher hex 3xx speed -> faster glide; 320 -> ~45 ms, 340 -> ~24 ms, 310 -> ~85 ms
+                    glide_ms = float(np.clip(1440.0 / max(4.0, float(param_a)), 10.0, 180.0))
+                audio = self._render_single_note(
+                    freq_hz,
+                    dur_s,
+                    ev.velocity,
+                    slide_from_hz=slide_from,
+                    glide_ms=glide_ms,
+                    duty=ev_duty,
+                    voice_fn=voice_fn,
+                    hit_seed=hit_seed,
+                )
+                mix_into(buf, audio, pos, gain=gain, pan=ev_pan)
+
+            prev_freq = freq_hz
+
+        return buf.astype(np.float32)
+
+    def extract_note_events(
+        self,
+        events: Sequence[Any],
+        *,
+        start_bar: int = 1,
+        layer: str = "lead_opl_fm",
+    ) -> list[dict[str, Any]]:
+        """Extract deterministic timestamped note metadata for visualizers & arrangement maps."""
+        parsed = sorted((_coerce_tracker_event(ev) for ev in events), key=lambda e: e.step)
+        step_samples = self.samples_per_bar / float(self.steps_per_bar)
+        base_sample = (int(start_bar) - 1) * self.samples_per_bar
+        out: list[dict[str, Any]] = []
+        for ev in parsed:
+            sample_pos = base_sample + int(round(ev.step * step_samples))
+            midi_n = _resolve_midi_note(ev.note)
+            label = ev.note if isinstance(ev.note, str) else _midi_to_note_label(midi_n)
+            bar_num = int(start_bar) + (int(ev.step) // self.steps_per_bar)
+            out.append(
+                {
+                    "time_sec": round(sample_pos / float(self.sample_rate), 4),
+                    "sample": int(sample_pos),
+                    "bar": int(bar_num),
+                    "step": round(float(ev.step % self.steps_per_bar), 3),
+                    "note": str(label),
+                    "midi": int(midi_n),
+                    "layer": str(layer),
+                    "velocity": round(float(ev.velocity), 3),
+                    "effect": ev.effect,
+                }
+            )
+        return out
+
+
+# ---------------------------------------------------------------------------
+# 25. Late-90s Keygen Breakbeat Slicer (`KeygenBreakLoopSlicer`)
+# ---------------------------------------------------------------------------
+
+
+class KeygenBreakLoopSlicer:  # pylint: disable=too-many-instance-attributes
+    """Generates pitched-up late-90s tracker breakbeats & 16th-note shaker/snare ghost rolls.
+
+    Synthesizes crisp pitched-up tracker drum slices (kick, break snare, ghost snare, high-passed
+    16th shaker/hat) and arranges them onto exact integer sample grids built for fast 150+ BPM
+    cracktro / keygen tempos.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        pitch_semitones: float = 4.0,
+        sample_hold_hz: float = 22050.0,
+        shaker_hp_hz: float = 6400.0,
+        ghost_density: float = 0.75,
+        seed: int = 8501,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.pitch_semitones = float(np.clip(pitch_semitones, -4.0, 12.0))
+        self.sample_hold_hz = float(np.clip(sample_hold_hz, 11025.0, float(sample_rate)))
+        self.shaker_hp_hz = float(np.clip(shaker_hp_hz, 3500.0, 11000.0))
+        self.ghost_density = float(np.clip(ghost_density, 0.0, 1.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+        self._speed_factor = 2.0 ** (self.pitch_semitones / 12.0)
+        self._kick = self._build_kick(self.seed + 11)
+        self._snare = self._build_pitched_snare(self.seed + 23, ghost=False)
+        self._ghost = self._build_pitched_snare(self.seed + 37, ghost=True)
+        self._shaker_c = self._build_shaker(self.seed + 53, open_hat=False)
+        self._shaker_o = self._build_shaker(self.seed + 71, open_hat=True)
+
+    def _apply_tracker_crunch(self, sig: np.ndarray, bits: int = 10) -> np.ndarray:
+        """Apply light tracker ZOH crunch at sample_hold_hz without dulling crisp transients."""
+        dec = max(1, int(round(float(self.sample_rate) / self.sample_hold_hz)))
+        if dec <= 1:
+            return sig.astype(np.float32)
+        crushed = bitcrush(sig, bits=bits, decimate=dec)
+        return (sig * np.float32(0.42) + crushed * np.float32(0.58)).astype(np.float32)
+
+    def _build_kick(self, seed: int) -> np.ndarray:
+        """Tight late-90s tracker punch kick that stays clean and snappy at 150+ BPM."""
+        dur = 0.21
+        n = max(32, int(round(dur * float(self.sample_rate))))
+        t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+        rng = np.random.default_rng(int(seed))
+
+        f_env = 48.0 + 148.0 * np.exp(-t / 0.015)
+        phase = 2.0 * np.pi * np.cumsum(f_env) / float(self.sample_rate)
+        body = np.sin(phase) * np.exp(-t / 0.068)
+        click = np.sin(2.0 * np.pi * 1950.0 * t) * np.exp(-t / 0.0024) * 0.34
+        snap = highpass_filter(
+            rng.standard_normal(n).astype(np.float32), 2600.0, order=2, sample_rate=self.sample_rate
+        ) * np.exp(-t / 0.003).astype(np.float32)
+
+        raw = (body + click).astype(np.float32) * np.minimum(1.0, t / 0.0008).astype(np.float32)
+        raw = raw + snap * np.float32(0.16)
+        fade = min(n // 4, max(4, int(0.012 * self.sample_rate)))
+        raw[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        return soft_clip(raw, drive=2.1).astype(np.float32)
+
+    def _build_pitched_snare(self, seed: int, *, ghost: bool = False) -> np.ndarray:
+        """Crisp pitched-up tracker breakbeat snare / ghost slice."""
+        base_dur = 0.14 if ghost else 0.22
+        n = max(32, int(round(base_dur * float(self.sample_rate))))
+        t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+        rng = np.random.default_rng(int(seed))
+
+        shell_hz = 225.0 if ghost else 205.0
+        f_shell = shell_hz * (1.0 + 0.65 * np.exp(-t / 0.010))
+        shell = np.sin(2.0 * np.pi * np.cumsum(f_shell) / float(self.sample_rate)) * np.exp(
+            -t / (0.022 if ghost else 0.036)
+        )
+
+        noise = rng.standard_normal(n).astype(np.float32)
+        wires = bandpass_filter(noise, 1300.0, 8600.0, order=2, sample_rate=self.sample_rate)
+        air = highpass_filter(noise, 5200.0, order=2, sample_rate=self.sample_rate)
+        w_env = np.exp(-t / (0.026 if ghost else 0.052)).astype(np.float32)
+
+        raw = (
+            shell.astype(np.float32) * np.float32(0.55 if ghost else 0.72)
+            + wires * w_env * np.float32(0.75 if ghost else 0.92)
+            + air * w_env * np.float32(0.30)
+        )
+        raw *= np.minimum(1.0, t / 0.0007).astype(np.float32)
+        fade = min(n // 4, max(4, int(0.008 * self.sample_rate)))
+        raw[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+
+        # Pitch up and time-compress like a classic pitched-up Amen/Think tracker break slice
+        pitched = resample_pitch_time_compress(
+            raw, speed_factor=self._speed_factor, sample_rate=self.sample_rate
+        )
+        crunched = self._apply_tracker_crunch(pitched, bits=9 if ghost else 10)
+        crunched = highpass_filter(crunched, cutoff_hz=175.0, order=2, sample_rate=self.sample_rate)
+        return soft_clip(crunched, drive=1.55 if ghost else 1.85).astype(np.float32)
+
+    def _build_shaker(self, seed: int, *, open_hat: bool = False) -> np.ndarray:
+        """High-passed 16th-note tracker shaker / choked hat slice."""
+        dur = 0.125 if open_hat else 0.044
+        n = max(24, int(round(dur * float(self.sample_rate))))
+        t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+        rng = np.random.default_rng(int(seed))
+
+        noise = rng.standard_normal(n).astype(np.float32)
+        metal = (
+            np.sign(np.sin(2.0 * np.pi * 782.0 * t))
+            + np.sign(np.sin(2.0 * np.pi * 1164.0 * t))
+            + np.sign(np.sin(2.0 * np.pi * 1693.0 * t))
+        ).astype(np.float32) / np.float32(3.0)
+        raw = noise * np.float32(0.78) + metal * np.float32(0.22)
+        hp = highpass_filter(raw, cutoff_hz=self.shaker_hp_hz, order=3, sample_rate=self.sample_rate)
+        env = (
+            np.minimum(1.0, t / (0.0025 if open_hat else 0.0014))
+            * np.exp(-t / (0.052 if open_hat else 0.015))
+        ).astype(np.float32)
+        fade = min(n // 4, max(4, int(0.005 * self.sample_rate)))
+        env[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        crunched = self._apply_tracker_crunch(hp * env, bits=9)
+        return (crunched * np.float32(0.62 if open_hat else 0.56)).astype(np.float32)
+
+    def render_break(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
+        self,
+        bars: int = 4,
+        *,
+        mode: str = "launch",
+        fill_every: int = 4,
+        include_kick: bool = True,
+        ghost_rolls: bool = True,
+        seed_offset: int = 0,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Render pitched-up tracker breakbeat drums and sidechain trigger ``(drums, sc_trigger)``."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        drums = make_stereo_buffer(total_samples)
+        sc_trigger = make_stereo_buffer(total_samples)
+
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        snare_rr = VelocityRoundRobinVoice(
+            self._snare,
+            layers=4,
+            pitch_cents=10.0,
+            lpf_min_hz=7200.0,
+            lpf_max_hz=16500.0,
+            seed=self.seed + 101 + int(seed_offset),
+            sample_rate=self.sample_rate,
+        )
+        ghost_rr = VelocityRoundRobinVoice(
+            self._ghost,
+            layers=4,
+            pitch_cents=14.0,
+            lpf_min_hz=5600.0,
+            lpf_max_hz=14500.0,
+            seed=self.seed + 203 + int(seed_offset),
+            sample_rate=self.sample_rate,
+        )
+        shaker_rr = VelocityRoundRobinVoice(
+            self._shaker_c,
+            layers=4,
+            pitch_cents=12.0,
+            lpf_min_hz=9200.0,
+            lpf_max_hz=17500.0,
+            seed=self.seed + 307 + int(seed_offset),
+            sample_rate=self.sample_rate,
+        )
+
+        m_key = str(mode).strip().lower()
+        is_breakdown = m_key == "breakdown"
+        use_kick = include_kick and not is_breakdown
+        step_32 = max(32, self.samples_per_bar // 32)
+        shaker_choke: list[tuple[int, np.ndarray, float, float]] = []
+
+        for b_idx in range(n_bars):
+            bar_off = b_idx * self.samples_per_bar
+            is_fill = fill_every > 0 and ((b_idx + 1) % int(fill_every) == 0)
+
+            def _st(step_i: int, off: int = bar_off) -> int:
+                return off + (int(step_i) * self.samples_per_bar) // 16
+
+            # 1) Driving 150+ BPM tracker breakbeat kicks
+            if use_kick:
+                if m_key == "climax" and b_idx == n_bars - 1:
+                    kick_plan = ((0, 1.06), (3, 0.88), (6, 0.96), (8, 1.08), (12, 1.02))
+                elif m_key in ("overdrive", "copper_return", "climax"):
+                    kick_plan = (
+                        ((0, 1.02), (3, 0.82), (6, 0.92), (10, 0.98), (14, 0.86))
+                        if (b_idx % 2 == 1)
+                        else ((0, 1.02), (6, 0.90), (10, 0.96))
+                    )
+                else:  # "launch"
+                    kick_plan = (
+                        ((0, 1.00), (6, 0.88), (10, 0.96), (14, 0.80))
+                        if (b_idx % 2 == 1)
+                        else ((0, 1.00), (6, 0.86), (10, 0.95))
+                    )
+                for st_i, vel in kick_plan:
+                    pos = _st(st_i)
+                    mix_into(drums, self._kick, pos, gain=vel * 0.98)
+                    mix_into(sc_trigger, self._kick, pos, gain=vel)
+
+            # 2) Crisp pitched-up breakbeat main snares (backbeat 4 & 12) + turnaround slices
+            if not is_breakdown:
+                snare_steps = ((4, 0.98), (12, 1.02))
+                if is_fill and m_key != "climax":
+                    snare_steps = ((4, 0.98), (12, 1.00), (14, 0.90))
+                for st_i, vel in snare_steps:
+                    mix_into(drums, snare_rr.hit(vel), _st(st_i), gain=vel * 0.90, pan=0.04)
+
+                # Rapid 32nd-note sliced breakbeat fill on every 4th bar tail
+                if is_fill:
+                    fill_base = _st(13)
+                    n_slices = 6 if m_key in ("overdrive", "climax", "copper_return") else 4
+                    for s_i in range(n_slices):
+                        s_pos = fill_base + s_i * step_32
+                        if s_pos < bar_off + self.samples_per_bar:
+                            f_vel = 0.62 + 0.08 * s_i
+                            hit_src = snare_rr.hit(f_vel) if s_i % 2 == 1 else ghost_rr.hit(f_vel)
+                            s_pan = -0.18 + 0.08 * s_i
+                            mix_into(drums, hit_src, s_pos, gain=f_vel * 0.78, pan=s_pan)
+
+            # 3) Syncopated tracker ghost snare rolls (Amen/Think 16th ghost bounce)
+            if ghost_rolls:
+                ghost_plan = (
+                    ((2, 0.42), (4, 0.56), (7, 0.48), (9, 0.54), (11, 0.44), (12, 0.62), (14, 0.48), (15, 0.52))
+                    if is_breakdown
+                    else ((7, 0.44), (9, 0.50), (11, 0.36), (15, 0.46))
+                )
+                for st_i, vel in ghost_plan:
+                    if float(rng.random()) <= max(0.35, self.ghost_density):
+                        mix_into(
+                            drums,
+                            ghost_rr.hit(vel),
+                            _st(st_i),
+                            gain=vel * (0.76 if is_breakdown else 0.66),
+                            pan=-0.08 if (st_i % 2 == 0) else 0.10,
+                        )
+                # Breakdown end-of-phrase 32nd ghost-snare flurry
+                if is_breakdown and is_fill:
+                    flurry_start = _st(12)
+                    for k_i in range(8):
+                        f_pos = flurry_start + k_i * step_32
+                        g_v = 0.46 + 0.07 * k_i
+                        mix_into(
+                            drums,
+                            ghost_rr.hit(g_v),
+                            f_pos,
+                            gain=g_v * 0.74,
+                            pan=-0.20 + 0.06 * k_i,
+                        )
+
+            # 4) Locked high-passed 16th-note shaker/hat groove (choke-grouped)
+            for st_i in range(16):
+                pos = _st(st_i)
+                is_open = (st_i in (6, 14)) and not is_breakdown and (b_idx % 2 == 1)
+                if is_open:
+                    vel = 0.64
+                    shaker_choke.append((pos, self._shaker_o, vel, 0.14))
+                else:
+                    vel = 0.72 if (st_i % 4 == 2) else (0.62 if (st_i % 2 == 0) else 0.44)
+                    pan = -0.14 if (st_i % 2 == 0) else 0.14
+                    shaker_choke.append((pos, shaker_rr.hit(vel), vel, pan))
+
+        shaker_bus = render_choke_group(
+            shaker_choke, total_samples=total_samples, choke_fade_ms=3.5, sample_rate=self.sample_rate
+        )
+        drums += shaker_bus * np.float32(0.86)
+
+        # Crisp transient snap + parallel glue for authentic punchy tracker breakbeat
+        drums = transient_shaper(
+            drums, attack_boost=0.26, sustain_cut=0.16, sample_rate=self.sample_rate
+        )
+        drums = parallel_drum_glue(
+            drums, threshold_db=-16.0, ratio=4.2, wet=0.28, sample_rate=self.sample_rate
+        )
+        return drums.astype(np.float32), sc_trigger.astype(np.float32)
+
+    def render_loop(
+        self,
+        bars: int = 4,
+        *,
+        mode: str = "launch",
+        fill_every: int = 4,
+        include_kick: bool = True,
+        ghost_rolls: bool = True,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Convenience wrapper returning only the stereo breakbeat drum buffer."""
+        drums, _ = self.render_break(
+            bars=bars,
+            mode=mode,
+            fill_every=fill_every,
+            include_kick=include_kick,
+            ghost_rolls=ghost_rolls,
+            seed_offset=seed_offset,
+        )
+        return drums
+
+
 __all__ = [
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
@@ -4389,6 +5120,7 @@ __all__ = [
     "GlideBassNote",
     "GlideBassSequencer",
     "HarmonyTrack",
+    "KeygenBreakLoopSlicer",
     "LockState",
     "MeterBar",
     "OddMeterSequencer",
@@ -4397,6 +5129,8 @@ __all__ = [
     "PercussionBreakSpec",
     "PhraseSlot",
     "StepEvent",
+    "TrackerEffectSequencer",
+    "TrackerStepEvent",
     "VelocityRoundRobinVoice",
     "acoustic_drum_kit_mix",
     "amp_cab_sim",
@@ -4424,9 +5158,12 @@ __all__ = [
     "sync_lfo",
     "synth_baile_vocal_chop",
     "synth_cuica_perc",
+    "synth_fm_bass",
     "synth_metal_guitar",
     "synth_nes_triangle_bass",
+    "synth_opl_fm_bell",
     "synth_pulse_duty_lead",
+    "synth_tracker_orch_hit",
     "trance_gate_chopper",
     "transient_shaper",
 ]

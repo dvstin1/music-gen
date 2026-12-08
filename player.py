@@ -164,6 +164,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "counter_harmony": (84, 212, 255),
     "chip_arp_sparkle": (255, 226, 78),
     "modern_pad_glow": (186, 148, 255),
+    # Keygen Horizon (152 BPM F# Minor / Dorian Late-90s Cracktro)
+    "drums_tracker": (255, 88, 118),
+    "bass_tracker_bounce": (148, 76, 255),
+    "lead_opl_fm": (44, 242, 255),
+    "counter_chip_arp": (122, 255, 112),
+    "orch_stab_hits": (255, 214, 58),
+    "pad_democrystal": (255, 118, 236),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

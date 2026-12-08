@@ -5741,3 +5741,278 @@ def synth_nes_triangle_bass(  # pylint: disable=too-many-arguments,too-many-loca
     return out.astype(np.float32)
 
 
+# =============================================================================
+# Batch 8 Late-90s Keygen / .XM Tracker DSP: Orch Hit, OPL3 FM Bell & FM Bass
+# =============================================================================
+
+_ORCH_HIT_INTERVALS: dict[str, tuple[int, ...]] = {
+    "minor": (-12, 0, 3, 7, 12),
+    "major": (-12, 0, 4, 7, 12),
+    "power": (-12, 0, 7, 12),
+    "dim": (-12, 0, 3, 6, 12),
+    "sus4": (-12, 0, 5, 7, 12),
+}
+
+
+def synth_tracker_orch_hit(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.16,
+    *,
+    chord_quality: str = "minor",
+    sample_hold_hz: float = 11025.0,
+    bits: int = 8,
+    brightness_hz: float = 7800.0,
+    velocity: float = 1.0,
+    seed: int = 8101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Late-90s .XM tracker orchestra/synth chord stab with 11025 Hz ZOH aliasing crunch.
+
+    Combines layered brassy sawtooth/string harmonics (root + minor/major 3rd + 5th + octave
+    + brass sub anchor), a crisp brass/timpani onset punch, true zero-order-hold sample-and-hold
+    aliasing at ``sample_hold_hz`` (default ``11025 Hz``), and a punchy 130-180 ms stab envelope.
+    """
+    dur = max(0.06, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(55.0, float(freq))
+    vel = float(np.clip(velocity, 0.1, 1.35))
+
+    q_key = str(chord_quality).strip().lower()
+    if q_key not in _ORCH_HIT_INTERVALS:
+        valid = ", ".join(sorted(_ORCH_HIT_INTERVALS))
+        raise ValueError(f"Unknown chord_quality {chord_quality!r}; expected one of: {valid}")
+
+    rng = np.random.default_rng(int(seed))
+    intervals = _ORCH_HIT_INTERVALS[q_key]
+    voice_weights = (0.48, 0.92, 0.74, 0.84, 0.66)
+
+    # Slight brassy onset pitch bend-up settle (~+18 cents -> 0 over 14 ms) for classic sampler slam
+    pitch_flare = np.power(2.0, (18.0 * np.exp(-t / 0.014)) / 1200.0)
+    mix = np.zeros(n, dtype=np.float64)
+
+    for idx, semi in enumerate(intervals):
+        w = voice_weights[idx] if idx < len(voice_weights) else 0.65
+        base_hz = f0 * (2.0 ** (semi / 12.0))
+        # Detuned brass saw + lush string companion pair per chord tone
+        for det_cents, v_gain in ((-9.0, 0.42), (0.0, 0.56), (9.5, 0.42)):
+            f_v = base_hz * (2.0 ** (det_cents / 1200.0)) * pitch_flare
+            ph = float(rng.uniform(0.0, 1.0)) + np.cumsum(f_v) / float(sample_rate)
+            frac = ph % 1.0
+            saw = 2.0 * frac - 1.0
+            brass_pw = np.where(frac < 0.30, 1.0, -1.0)
+            mix += w * v_gain * (0.68 * saw + 0.32 * brass_pw)
+
+    # Crisp timpani/brass-blat punch + orchestral snare-burst attack sheen
+    timp_f = max(65.0, f0 * 0.5) * (1.0 + 0.85 * np.exp(-t / 0.009))
+    timp = np.sin(2.0 * np.pi * np.cumsum(timp_f) / float(sample_rate)) * np.exp(-t / 0.032)
+    burst_raw = rng.standard_normal(n).astype(np.float32)
+    burst = bandpass_filter(burst_raw, 1600.0, 7200.0, order=2, sample_rate=sample_rate).astype(
+        np.float64
+    )
+    mix = mix / max(1.0, math.sqrt(float(len(intervals)))) + 0.48 * timp + 0.28 * burst * np.exp(
+        -t / 0.018
+    )
+
+    # Punchy 130-180 ms tracker stab envelope (snappy 2.5 ms attack, taut brassy hold & crisp tail)
+    att_s = min(0.0025, dur * 0.08)
+    rel_s = min(0.028, dur * 0.24)
+    stab_tau = float(np.clip(dur * 0.58, 0.065, 0.14))
+    env = np.minimum(1.0, t / max(0.0005, att_s)) * (0.28 + 0.72 * np.exp(-t / stab_tau))
+    rel_n = min(n // 2, max(4, int(round(rel_s * float(sample_rate)))))
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float64)))
+
+    pre_hold = (mix * env).astype(np.float32)
+    pre_hold = highpass_filter(pre_hold, cutoff_hz=85.0, order=2, sample_rate=sample_rate)
+    pk_pre = float(np.max(np.abs(pre_hold)))
+    if pk_pre > 1e-6:
+        pre_hold = (pre_hold * np.float32(0.92 / pk_pre)).astype(np.float32)
+
+    # True 11025 Hz zero-order-hold sample-and-hold aliasing crunch (no pre-AA filter!)
+    hold_hz = float(np.clip(sample_hold_hz, 4000.0, float(sample_rate)))
+    dec_step = max(1, int(round(float(sample_rate) / hold_hz)))
+    if dec_step > 1:
+        hold_idx = (np.arange(n, dtype=np.int64) // dec_step) * dec_step
+        zoh = pre_hold[np.minimum(hold_idx, n - 1)]
+    else:
+        zoh = pre_hold.copy()
+
+    # 8-bit/10-bit tracker sample quantization
+    q_bits = max(4, min(16, int(bits)))
+    levels = float((1 << q_bits) - 1)
+    half_lvl = levels * 0.5
+    quant_zoh = (np.round(np.clip(zoh, -1.0, 1.0) * half_lvl) / half_lvl).astype(np.float32)
+
+    # Keep authentic metallic ZOH crunch dominant while sculpting extreme Nyquist harshness
+    blended = quant_zoh * np.float32(0.84) + pre_hold * np.float32(0.16)
+    bright_lim = float(np.clip(brightness_hz, 2400.0, float(sample_rate) * 0.45))
+    shaped = lowpass_filter(blended, cutoff_hz=bright_lim, order=2, sample_rate=sample_rate)
+    out = soft_clip(shaped * np.float32(vel * 1.15), drive=1.55)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out = (out * np.float32(0.96 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_opl_fm_bell(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.28,
+    *,
+    mod_ratio: float = 2.0,
+    mod_index: float = 4.2,
+    mod_decay_s: float = 0.065,
+    feedback: float = 0.14,
+    brightness_hz: float = 12800.0,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 24.0,
+    vibrato_hz: float = 5.5,
+    vibrato_depth: float = 0.004,
+    vibrato_delay_s: float = 0.075,
+    attack_s: float = 0.0018,
+    decay_s: float = 0.14,
+    sustain: float = 0.34,
+    release_s: float = 0.045,
+    velocity: float = 1.0,
+    seed: int = 8201,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """SoundBlaster OPL3 / AdLib 2-operator FM voice with decaying modulation index.
+
+    Produces bright, glassy late-90s PC demoscene leads, crystalline plucks, and sparkling
+    bell chords with optional portamento glide and delayed vibrato.
+    """
+    dur = max(0.018, float(duration))
+    n = max(16, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(32.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+
+    rng = np.random.default_rng(int(seed))
+    micro_cents = float(rng.uniform(-1.2, 1.2))
+    f_target = f0 * (2.0 ** (micro_cents / 1200.0))
+
+    if slide_from_freq is not None and abs(float(slide_from_freq) - f0) > 0.1:
+        f_from = max(32.0, float(slide_from_freq))
+        glide_s = min(max(0.006, float(glide_ms) * 0.001), dur * 0.55)
+        prog = np.clip(t / glide_s, 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        base_f = f_from * np.power(f_target / f_from, smooth_p)
+    else:
+        base_f = np.full(n, f_target, dtype=np.float64)
+
+    vib_d = max(0.0, float(vibrato_depth))
+    if vib_d > 1e-6:
+        v_del = min(float(vibrato_delay_s), dur * 0.45)
+        vib_onset = np.clip((t - v_del) / max(0.025, min(0.11, dur * 0.35)), 0.0, 1.0)
+        f_inst = base_f * (1.0 + vib_d * vib_onset * np.sin(2.0 * np.pi * float(vibrato_hz) * t))
+    else:
+        f_inst = base_f
+
+    car_phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+    mod_phase = car_phase * max(0.5, float(mod_ratio))
+
+    # Decaying modulation index shapes the glassy OPL3 bell/pluck transient into a pure tail
+    m_tau = max(0.008, float(mod_decay_s))
+    idx_env = float(np.clip(mod_index, 0.0, 14.0)) * (
+        0.16 + 0.84 * np.exp(-t / m_tau)
+    )
+    fb = float(np.clip(feedback, 0.0, 0.65))
+    mod_sig = np.sin(mod_phase + fb * np.sin(mod_phase))
+    carrier = np.sin(car_phase + idx_env * mod_sig)
+
+    # Subtle OPL3 half-sine crystal overtone shimmer on attack
+    tine_env = np.exp(-t / max(0.014, m_tau * 0.45))
+    crystal = np.sin(car_phase * 3.0 + 0.4 * mod_sig) * tine_env * 0.18
+    raw = (0.86 * carrier + crystal).astype(np.float32)
+
+    raw = highpass_filter(raw, cutoff_hz=65.0, order=1, sample_rate=sample_rate)
+    bright_lim = float(np.clip(brightness_hz, 1600.0, float(sample_rate) * 0.45))
+    raw = lowpass_filter(raw, cutoff_hz=bright_lim, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(float(attack_s), dur * 0.15),
+        decay_s=min(float(decay_s), dur * 0.55),
+        sustain=float(np.clip(sustain, 0.02, 1.0)),
+        release_s=min(float(release_s), dur * 0.30),
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(raw * env * np.float32(0.84 * vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out = (out * np.float32(0.96 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_fm_bass(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.22,
+    *,
+    mod_ratio: float = 1.0,
+    mod_index: float = 3.4,
+    mod_decay_s: float = 0.048,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 26.0,
+    cutoff_hz: float = 3200.0,
+    sub_mix: float = 0.32,
+    velocity: float = 1.0,
+    seed: int = 8301,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Punchy late-90s 2-operator OPL3/YM FM slap bass blended with clean < 120 Hz mono sub."""
+    dur = max(0.018, float(duration))
+    n = max(16, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(26.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+
+    rng = np.random.default_rng(int(seed))
+    phase_init = float(rng.uniform(0.0, 0.02))
+
+    if slide_from_freq is not None and abs(float(slide_from_freq) - f0) > 0.1:
+        f_from = max(26.0, float(slide_from_freq))
+        glide_s = min(max(0.008, float(glide_ms) * 0.001), dur * 0.65)
+        prog = np.clip(t / glide_s, 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        f_curve = f_from * np.power(f0 / f_from, smooth_p)
+    else:
+        f_curve = np.full(n, f0, dtype=np.float64)
+
+    # Snappy FM bass pluck transient
+    phase = phase_init + np.cumsum(f_curve) / float(sample_rate)
+    car_ph = 2.0 * np.pi * phase
+    mod_ph = car_ph * max(0.5, float(mod_ratio))
+    idx_env = float(np.clip(mod_index, 0.0, 10.0)) * (
+        0.18 + 0.82 * np.exp(-t / max(0.010, float(mod_decay_s)))
+    )
+    fm_body = np.sin(car_ph + idx_env * np.sin(mod_ph + 0.20 * np.sin(mod_ph))).astype(np.float32)
+    fm_body = lowpass_filter(
+        fm_body,
+        cutoff_hz=float(np.clip(cutoff_hz, 400.0, float(sample_rate) * 0.42)),
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    sub_w = float(np.clip(sub_mix, 0.0, 0.85))
+    sub_clean = lowpass_filter(
+        np.sin(car_ph).astype(np.float32), cutoff_hz=120.0, order=3, sample_rate=sample_rate
+    )
+    combined = (fm_body * np.float32(1.0 - sub_w) + sub_clean * np.float32(sub_w * 1.18)).astype(
+        np.float32
+    )
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(0.0022, dur * 0.12),
+        decay_s=min(0.095, dur * 0.45),
+        sustain=0.68,
+        release_s=min(0.022, dur * 0.25),
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(combined * env * np.float32(0.92 * vel), drive=1.28)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out = (out * np.float32(0.96 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+

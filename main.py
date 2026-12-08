@@ -28,6 +28,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "trackside_farewell": "visualizer_trackside_farewell",
     "cold_dominion": "visualizer_cold_dominion",
     "forest_sprint": "visualizer_forest_sprint",
+    "keygen_horizon": "visualizer_keygen_horizon",
 }
 
 
@@ -131,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
                     "trackside_farewell",
                     "cold_dominion",
                     "forest_sprint",
+                    "keygen_horizon",
                 )
                 and do_visual
             )
