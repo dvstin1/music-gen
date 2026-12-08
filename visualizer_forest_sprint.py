@@ -46,10 +46,10 @@ EXPORT_FPS: int = 30
 
 # Exact 7-layer parallax speed multipliers
 PARALLAX_CLOUD_SPEED: float = 0.12
-PARALLAX_MOUNTAIN_SPEED: float = 0.25
-PARALLAX_FAR_FOREST_SPEED: float = 0.42
+PARALLAX_MOUNTAIN_SPEED: float = 0.06
+PARALLAX_FAR_FOREST_SPEED: float = 0.22
 PARALLAX_MID_FOREST_SPEED: float = PARALLAX_FAR_FOREST_SPEED  # backward-compatible alias
-PARALLAX_MID_FAR_TREE_SPEED: float = 0.62
+PARALLAX_MID_FAR_TREE_SPEED: float = 0.45
 PARALLAX_FORE_TREE_SPEED: float = 0.85
 PARALLAX_PATH_SPEED: float = 1.00
 PARALLAX_NEAR_TREE_SPEED: float = 1.35
@@ -678,8 +678,8 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
             NUM_CHAR_FRAMES
         )
 
-    # 1) Independent per-layer depth-scaled startled bird flocks (0.62x, 0.85x, 1.35x)
-    # 1a) Mid-Far Layer Birds (0.62x scroll, 3x2 px silhouettes launching from lone tree crowns)
+    # 1) Independent per-layer depth-scaled startled bird flocks (0.45x, 0.85x, 1.35x)
+    # 1a) Mid-Far Layer Birds (0.45x scroll, 3x2 px silhouettes launching from lone tree crowns)
     mid_far_trig = np.maximum(audio.lead_transient * 0.96, audio.drums_transient * 0.85)
     mid_far_birds, mid_far_n = _simulate_bird_layer(
         scroll_x,
@@ -1103,7 +1103,7 @@ def _render_articulated_character_frame(
     return outlined
 
 # Per-layer depth-scaled 2-frame pixel bird sprites (wings up / wings down)
-# 1) Mid-Far Layer (0.62x): smaller 3x2 px silhouette birds behind trailside trees
+# 1) Mid-Far Layer (0.45x): smaller 3x2 px silhouette birds behind trailside trees
 _BIRD_MID_FAR_ASCII: tuple[tuple[str, ...], ...] = (
     (
         "W.W",
@@ -1475,59 +1475,219 @@ def _build_near_camera_trees_tile(pygame_mod, tile_w: int = NEAR_TREE_TILE_W):
     return surf
 
 
+def compute_path_edge_contours(tile_w: int = NATIVE_W) -> tuple[np.ndarray, np.ndarray]:
+    """Compute seamless periodic organic top and bottom dirt-edge Y contours (+/-2..3 px)."""
+    xs = np.arange(tile_w, dtype=np.float64)
+    theta = 2.0 * np.pi * xs / float(max(1, tile_w))
+    # Multi-harmonic integer-frequency waves guarantee zero seam when wrapping modulo tile_w
+    top_wave = (
+        1.55 * np.sin(theta * 2.0 + 0.55)
+        + 0.95 * np.sin(theta * 5.0 + 1.85)
+        + 0.55 * np.cos(theta * 11.0 + 0.30)
+        + 0.35 * np.sin(theta * 19.0 + 2.40)
+    )
+    bot_wave = (
+        1.60 * np.sin(theta * 3.0 + 2.15)
+        + 0.95 * np.cos(theta * 7.0 + 0.75)
+        + 0.50 * np.sin(theta * 13.0 + 1.35)
+        + 0.35 * np.cos(theta * 23.0 + 0.60)
+    )
+    top_dirt_y = np.clip(np.round(10.0 + top_wave), 7, 13).astype(np.int32)
+    bot_dirt_y = np.clip(np.round(36.0 + bot_wave), 33, 39).astype(np.int32)
+    return top_dirt_y, bot_dirt_y
+
+
 def _build_forest_path_tile(pygame_mod, tile_w: int = 320):
-    """Build seamless Layer 5 (1.00x) scrolling dirt/cobble forest path with grassy verges."""
+    """Build seamless Layer 6 (1.00x) dirt/cobble path with organic grass-to-dirt edges."""
     path_h = NATIVE_H - PATH_TOP_Y + 6
     surf = pygame_mod.Surface((tile_w, path_h), pygame_mod.SRCALPHA)
     rng = np.random.default_rng(7927)
 
+    grass_sun = (128, 218, 96, 255)
     grass_hi = (98, 198, 84, 255)
     grass_mid = (52, 144, 62, 255)
     grass_dark = (30, 92, 46, 255)
+    moss_blend = (76, 128, 60, 255)
+    soil_edge = (114, 92, 54, 255)
     dirt_hi = (196, 152, 102, 255)
     dirt_mid = (162, 118, 76, 255)
     dirt_sh = (122, 84, 52, 255)
+    dirt_overhang_sh = (94, 64, 40, 255)
     cobble_hi = (176, 174, 168, 255)
     cobble_mid = (134, 132, 130, 255)
     cobble_sh = (88, 86, 90, 255)
 
-    # Top mossy grass verge
-    pygame_mod.draw.rect(surf, grass_mid, (0, 2, tile_w, 8))
-    pygame_mod.draw.rect(surf, grass_hi, (0, 2, tile_w, 3))
-    for x in range(0, tile_w, 4):
-        tuft_h = 2 + int(rng.integers(0, 3))
-        pygame_mod.draw.line(surf, grass_hi, (x, 2), (x, max(0, 2 - tuft_h)))
-        if x % 24 == 8:
-            # Tiny pixel wildflower blossom on verge
-            fl_col = (255, 228, 92, 255) if (x // 24) % 2 == 0 else (246, 138, 178, 255)
-            surf.set_at((x + 1, 1), fl_col)
+    def _put_px(px: int, py: int, rgba: tuple[int, int, int, int]) -> None:
+        if 0 <= py < path_h:
+            surf.set_at((px % tile_w, py), rgba)
 
-    # Warm dirt trail body
-    pygame_mod.draw.rect(surf, dirt_mid, (0, 10, tile_w, 26))
-    pygame_mod.draw.rect(surf, dirt_hi, (0, 11, tile_w, 4))
-    pygame_mod.draw.rect(surf, dirt_sh, (0, 32, tile_w, 4))
+    top_dirt_y, bot_dirt_y = compute_path_edge_contours(tile_w)
+    xs = np.arange(tile_w, dtype=np.float64)
+    theta = 2.0 * np.pi * xs / float(max(1, tile_w))
+    verge_top_y = np.clip(
+        np.round(3.0 + 0.85 * np.sin(theta * 4.0 + 0.9) + 0.45 * np.cos(theta * 11.0 + 1.7)),
+        2,
+        4,
+    ).astype(np.int32)
 
-    # Inlaid pixel cobblestones along the walking path
+    # 1) Column-by-column undulating meadow verge, dirt trail & foreground grass bank
+    for x in range(tile_w):
+        vt = int(verge_top_y[x])
+        ty = int(top_dirt_y[x])
+        by = int(bot_dirt_y[x])
+
+        # Upper grassy verge with sunlit top crest and shaded overhang lip
+        for y in range(vt, ty):
+            if y < vt + 2:
+                col = grass_hi
+            elif y == ty - 1:
+                col = grass_dark
+            else:
+                col = grass_mid
+            surf.set_at((x, y), col)
+
+        # Warm dirt trail body with soft earth shading underneath both overhanging grass edges
+        for y in range(ty, by):
+            if y == ty:
+                col = dirt_overhang_sh
+            elif y == ty + 1:
+                col = dirt_sh
+            elif y <= ty + 5:
+                col = dirt_hi
+            elif y == by - 1:
+                col = dirt_overhang_sh
+            elif y >= by - 3:
+                col = dirt_sh
+            else:
+                col = dirt_mid
+            surf.set_at((x, y), col)
+
+        # Lower foreground meadow bank curving organically along the bottom verge
+        for y in range(by, path_h):
+            if y == by:
+                col = grass_hi
+            elif y <= by + 3:
+                col = grass_mid
+            else:
+                col = grass_dark
+            surf.set_at((x, y), col)
+
+    # 2) Inlaid pixel cobblestones safely inside the undulating dirt corridor (seamless wrap)
+    safe_top = int(np.max(top_dirt_y)) + 2
+    safe_bot = int(np.min(bot_dirt_y)) - 2
     for cx in range(6, tile_w, 16):
-        cy = 15 + int(rng.integers(0, 11))
         cw = int(rng.integers(7, 12))
         ch = int(rng.integers(4, 6))
-        pygame_mod.draw.rect(surf, cobble_sh, (cx, cy + 1, cw, ch))
-        pygame_mod.draw.rect(surf, cobble_mid, (cx, cy, cw, ch - 1))
-        pygame_mod.draw.line(surf, cobble_hi, (cx + 1, cy), (cx + cw - 2, cy))
+        max_cy = max(safe_top, safe_bot - ch)
+        cy = int(rng.integers(safe_top, max_cy + 1))
+        for dx in range(cw):
+            px = (cx + dx) % tile_w
+            for dy in range(ch):
+                _put_px(px, cy + dy + 1, cobble_sh)
+            for dy in range(ch - 1):
+                _put_px(px, cy + dy, cobble_mid)
+            if 1 <= dx <= cw - 2:
+                _put_px(px, cy, cobble_hi)
 
-    # Fine dirt pebbles & trail grain
-    for _ in range(160):
+    # 3) Fine dirt pebbles & trail grain strictly inside the organic dirt band
+    for _ in range(170):
         px = int(rng.integers(0, tile_w))
-        py = int(rng.integers(10, 35))
-        surf.set_at((px, py), dirt_sh if rng.random() < 0.55 else dirt_hi)
+        y_lo = int(top_dirt_y[px]) + 2
+        y_hi = int(bot_dirt_y[px]) - 2
+        if y_hi > y_lo:
+            py = int(rng.integers(y_lo, y_hi))
+            surf.set_at((px, py), dirt_sh if rng.random() < 0.55 else dirt_hi)
 
-    # Lower foreground grass bank framing bottom edge
-    pygame_mod.draw.rect(surf, grass_dark, (0, 36, tile_w, path_h - 36))
-    pygame_mod.draw.rect(surf, grass_mid, (0, 36, tile_w, 5))
-    for x in range(0, tile_w, 5):
-        bh = 2 + int(rng.integers(0, 4))
-        pygame_mod.draw.line(surf, grass_hi, (x, 36), (x, 36 - bh))
+    # 4) Upper verge upward grass tufts & tiny wildflowers
+    x_cur = 1
+    while x_cur < tile_w:
+        vt = int(verge_top_y[x_cur])
+        tuft_h = int(rng.integers(1, 4))
+        for dy in range(tuft_h):
+            _put_px(x_cur, vt - 1 - dy, grass_sun if dy == tuft_h - 1 else grass_hi)
+        if x_cur % 26 < 4:
+            fl_col = (255, 228, 92, 255) if (x_cur // 26) % 2 == 0 else (246, 138, 178, 255)
+            _put_px(x_cur + 1, max(0, vt - 2), fl_col)
+        x_cur += int(rng.integers(3, 6))
+
+    # 5) Uneven overhanging grass tufts encroaching downward onto the top dirt edge + earth shadow
+    x_cur = 2
+    while x_cur < tile_w:
+        ty = int(top_dirt_y[x_cur])
+        overhang = int(rng.integers(1, 4))
+        blade_w = int(rng.integers(1, 3))
+        lean_dx = int(rng.choice((-1, 0, 0, 1)))
+        for bx in range(blade_w):
+            for dy in range(overhang):
+                px = x_cur + bx + (lean_dx if dy == overhang - 1 else 0)
+                col = grass_hi if (dy == 0 and bx == 0) else grass_mid
+                _put_px(px, ty + dy, col)
+            # Soft earth shadow pixel tucked directly underneath the overhanging grass tip
+            tip_x = x_cur + bx + lean_dx
+            _put_px(tip_x, ty + overhang, dirt_overhang_sh)
+            if overhang >= 2:
+                _put_px(tip_x, ty + overhang + 1, dirt_sh)
+        x_cur += int(rng.integers(3, 8))
+
+    # 6) Uneven foreground grass blades & tufts encroaching upward across the bottom dirt edge
+    x_cur = 1
+    while x_cur < tile_w:
+        by = int(bot_dirt_y[x_cur])
+        blade_h = int(rng.integers(2, 6))
+        lean_dx = int(rng.choice((-1, 0, 0, 1)))
+        # Soft shaded earth tuck right beside the grass clump base
+        _put_px(x_cur - 1, by - 1, dirt_overhang_sh)
+        for dy in range(blade_h):
+            shift = lean_dx if dy >= blade_h - 2 else 0
+            if dy == blade_h - 1:
+                col = grass_sun
+            elif dy >= blade_h - 2:
+                col = grass_hi
+            else:
+                col = grass_mid
+            _put_px(x_cur + shift, by - 1 - dy, col)
+        # Companion shorter tuft blade for lush organic clusters
+        if rng.random() < 0.55:
+            comp_h = max(1, blade_h - int(rng.integers(1, 3)))
+            for dy in range(comp_h):
+                _put_px(x_cur + 1, by - 1 - dy, grass_hi if dy == comp_h - 1 else grass_mid)
+        x_cur += int(rng.integers(3, 7))
+
+    # 7) Scattered dirt/moss transition pixels along both top & bottom verges
+    for _ in range(135):
+        px = int(rng.integers(0, tile_w))
+        ty = int(top_dirt_y[px])
+        off = int(rng.integers(-2, 3))
+        py = ty + off
+        if off < 0:
+            # Tiny specks of soil/moss peeking through upper grass edge
+            _put_px(px, py, moss_blend if rng.random() < 0.62 else soil_edge)
+        else:
+            # Mossy loam & clover specks transitioning into the soil margin
+            r_val = float(rng.random())
+            if r_val < 0.42:
+                _put_px(px, py, moss_blend)
+            elif r_val < 0.76:
+                _put_px(px, py, soil_edge)
+            else:
+                _put_px(px, py, dirt_overhang_sh)
+
+    for _ in range(145):
+        px = int(rng.integers(0, tile_w))
+        by = int(bot_dirt_y[px])
+        off = int(rng.integers(-2, 3))
+        py = by + off
+        if off >= 0:
+            # Scattered soil/moss flecks breaking up the foreground grass lip
+            _put_px(px, py, moss_blend if rng.random() < 0.65 else soil_edge)
+        else:
+            r_val = float(rng.random())
+            if r_val < 0.40:
+                _put_px(px, py, moss_blend)
+            elif r_val < 0.74:
+                _put_px(px, py, soil_edge)
+            else:
+                _put_px(px, py, dirt_sh)
 
     return surf
 
@@ -1569,7 +1729,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self.near_trees_tile = _build_near_camera_trees_tile(pygame_mod, tile_w=NEAR_TREE_TILE_W)
         self.path_tile = _build_forest_path_tile(pygame_mod, tile_w=NATIVE_W)
 
-        # Deterministic mountain silhouette profile (Layer 2, 0.25x, seamless 320px wrap)
+        # Deterministic mountain silhouette profile (Layer 2, 0.06x, seamless 320px wrap)
         xs = np.arange(NATIVE_W, dtype=np.float64)
         mtn_wave = (
             18.0 * np.sin(2.0 * np.pi * xs / NATIVE_W * 2.0 + 0.4)
@@ -1579,7 +1739,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         # Quantize to crisp 2-pixel stair-stepped ridges
         self.mtn_heights = (132.0 - np.round(mtn_wave / 2.0) * 2.0).astype(np.int32)
 
-        # Far horizon pine/deciduous forest treeline descriptors (Layer 3, 0.42x, seamless 320px wrap)
+        # Far horizon pine/deciduous forest treeline descriptors (Layer 3, 0.22x, seamless 320px wrap)
         rng = np.random.default_rng(7933)
         self.mid_trees: list[tuple[int, int, int, str]] = []
         for idx in range(18):
@@ -1659,7 +1819,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
             self.pg.draw.rect(self.canvas, pal.cloud_hi, (cx + cw // 2 - 2, cy + 2, cw // 3 + 4, ch - 3))
 
     def _draw_mountains(self, pal: ForestPalette, scroll: float) -> None:
-        """Layer 2 (0.25x): distant layered pixel-art mountain range."""
+        """Layer 2 (0.06x): distant layered pixel-art mountain range."""
         shift = int(round(scroll * PARALLAX_MOUNTAIN_SPEED)) % NATIVE_W
         base_y = PATH_TOP_Y
         for x in range(0, NATIVE_W, 2):
@@ -1671,7 +1831,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
                 self.pg.draw.rect(self.canvas, pal.mtn_hi, (x, h_y, 2, min(10, base_y - h_y)))
 
     def _draw_midground_forest(self, pal: ForestPalette, scroll: float, sway_px: int) -> None:
-        """Layer 3 (0.42x): far horizon continuous pine & deciduous treeline silhouette."""
+        """Layer 3 (0.22x): far horizon continuous pine & deciduous treeline silhouette."""
         shift = int(round(scroll * PARALLAX_FAR_FOREST_SPEED)) % NATIVE_W
         base_y = PATH_TOP_Y + 4
         # Solid lower forest wall behind trunks
@@ -1712,7 +1872,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
                     )
 
     def _draw_mid_far_lone_trees(self, pal: ForestPalette, scroll: float, sway_px: int) -> None:
-        """Layer 4 (0.62x): sparse widely spaced mid-far lone trees (crown tops y=95..115)."""
+        """Layer 4 (0.45x): sparse widely spaced mid-far lone trees (crown tops y=95..115)."""
         shift = int(round(scroll * PARALLAX_MID_FAR_TREE_SPEED)) % MID_FAR_TILE_W
         base_y = PATH_TOP_Y + 2
         # Desaturated atmospheric mid-green/blue-tinted shading blended lightly toward horizon haze
@@ -1891,11 +2051,11 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
 
         # Layer 1 (0.12x): Sky + sun + pixel clouds
         self._draw_sky_and_clouds(pal, scroll, bass, bd)
-        # Layer 2 (0.25x): Distant mountain range
+        # Layer 2 (0.06x): Distant mountain range
         self._draw_mountains(pal, scroll)
-        # Layer 3 (0.42x): Far horizon continuous treeline silhouette
+        # Layer 3 (0.22x): Far horizon continuous treeline silhouette
         self._draw_midground_forest(pal, scroll, sway_px)
-        # Layer 4 (0.62x): Sparse mid-far lone trees + 3x2 px silhouette birds behind trailside trees
+        # Layer 4 (0.45x): Sparse mid-far lone trees + 3x2 px silhouette birds behind trailside trees
         self._draw_mid_far_lone_trees(pal, scroll, sway_px)
         self._draw_bird_layer(f, "mid_far")
         # Layer 5 (0.85x): Main trailside trees (tops y=48..72) + 5x3 px birds + sparse falling leaves

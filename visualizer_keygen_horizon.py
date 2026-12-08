@@ -6,9 +6,10 @@
 Renders crisp native 320x240 VGA pixel-mode visuals upscaled with nearest-neighbor scaling
 to 960x720 (3x live preview @ 60 FPS) and 1280x960 (4x deterministic headless MP4 export @
 30 FPS via ffmpeg muxed against master.ogg):
-- Scene 1: 3D perspective starfield + live playing note labels (C#6, F#5, A5, ...) flying
-  from the left into a pulsing central geometric barrier, bouncing off in randomized
-  directions while transforming into random VGA-colored geometric shapes.
+- Scene 1: 3D perspective starfield + pre-spawned note labels (C#6, F#5, A5, ...) flying
+  from the left ahead of their audio timestamp (t_spawn = t_note - distance / vx) so each
+  collision with the central pulsing barrier, impact pulse, color change, and transformation
+  into a bouncing geometric shape occurs at the exact timestamp t_note when the note sounds.
 - Section Transitions (Bars 17, 33, 49, 61): Full-screen neon square takeover rushing
   straight at the camera into Spiral Peel-Apart mandala sequences (unwinding tile-by-tile
   to empty black + scanline wipe) and Copper-Bar Raster Wave sequences (pixel-dissolving
@@ -54,6 +55,8 @@ EXPORT_FPS: int = 30
 
 # Central pulsing geometric barrier X coordinate in native 320x240 space
 BARRIER_X: int = 162
+NOTE_HIT_X: float = float(BARRIER_X - 10)
+NOTE_TARGET_TRAVEL_SEC: float = 0.42
 TRANSITION_BARS: tuple[int, ...] = (17, 33, 49, 61)
 SHAPE_KINDS: tuple[str, ...] = ("triangle", "diamond", "cross", "star", "hexagon")
 
@@ -465,6 +468,23 @@ class BarrierSpark:
     size: int
 
 
+@dataclass(frozen=True)
+class NoteTrajectoryRecord:
+    """Pre-spawn and barrier-collision timing metadata for a simulated note projectile."""
+
+    label: str
+    layer: str
+    t_note: float
+    t_spawn: float
+    travel_time: float
+    spawn_frame: int
+    impact_frame: int
+    x_start: float
+    hit_x: float
+    vx_pre: float
+    x_at_frame0: float | None
+
+
 @dataclass
 class KeygenSimCache:
     """Deterministic pre-simulated starfield trajectories, note-to-shape bounces & barrier impacts."""
@@ -481,6 +501,7 @@ class KeygenSimCache:
     total_barrier_bounces: int
     shapes_used: tuple[str, ...]
     colors_used: tuple[tuple[int, int, int], ...]
+    note_records: tuple[NoteTrajectoryRecord, ...] = ()
 
 
 def _fallback_note_events(duration_sec: float, bpm: float) -> list[dict[str, Any]]:
@@ -551,7 +572,7 @@ def simulate_keygen_world(
         star_z[f] = sz
         star_prev_z[f] = prev_z
 
-    # 2) Live Note-Name Spawning -> Central Barrier Collision -> Random Shape & Color Bounce
+    # 2) Pre-Spawned Note-Name Flight -> Exact Audio-Timestamp Barrier Collision -> Random Shape Bounce
     raw_events = amap.get("note_events")
     if not raw_events:
         raw_events = _fallback_note_events(audio.duration_sec, audio.bpm)
@@ -564,34 +585,46 @@ def simulate_keygen_world(
     total_bounces = 0
     shapes_seen: set[str] = set()
     colors_seen: set[tuple[int, int, int]] = set()
+    note_records: list[NoteTrajectoryRecord] = []
 
-    last_spawn_sec = -1.0
+    hit_x_thresh = NOTE_HIT_X
+    last_note_sec = -1.0
     last_label = ""
     for ev in raw_events:
-        t_ev = float(ev.get("time_sec", 0.0))
-        if t_ev < 0.0 or t_ev >= audio.duration_sec:
+        t_note = float(ev.get("time_sec", 0.0))
+        if t_note < 0.0 or t_note >= audio.duration_sec:
             continue
         label = str(ev.get("note", "F#5")).upper()
         layer = str(ev.get("layer", "lead_opl_fm"))
         # Prevent exact-same-frame clutter while preserving every melody note & stab accent
-        if t_ev - last_spawn_sec < 0.045 and label == last_label:
+        if t_note - last_note_sec < 0.045 and label == last_label:
             continue
-        last_spawn_sec = t_ev
+        last_note_sec = t_note
         last_label = label
 
-        f0 = int(round(t_ev * fps))
-        if f0 >= n_f:
+        f_hit = int(round(t_note * fps))
+        if f_hit < 0 or f_hit >= n_f:
             continue
 
         total_spawned += 1
         midi_val = int(ev.get("midi", 78))
-        # Map pitch cleanly to vertical lane (higher notes higher on screen) + slight jitter
+        # Map pitch cleanly to vertical collision lane (higher notes higher on screen) + slight jitter
         pitch_norm = float(np.clip((midi_val - 56) / 36.0, 0.0, 1.0))
-        y_start = (202.0 - pitch_norm * 158.0) + float(rng.uniform(-8.0, 8.0))
-        y_start = float(np.clip(y_start, 34.0, 208.0))
+        y_hit = (202.0 - pitch_norm * 158.0) + float(rng.uniform(-8.0, 8.0))
+        y_hit = float(np.clip(y_hit, 34.0, 208.0))
         x_start = float(rng.uniform(6.0, 18.0))
-        vx_pre = float(rng.uniform(148.0, 184.0)) if layer == "lead_opl_fm" else float(rng.uniform(168.0, 206.0))
+        # Calibrate horizontal flight speed so travel_time = distance / vx_pre is ~0.42s
+        vx_pre = float(rng.uniform(312.0, 354.0)) if layer == "lead_opl_fm" else float(rng.uniform(330.0, 372.0))
         vy_pre = float(rng.uniform(-10.0, 10.0))
+
+        distance_to_barrier = hit_x_thresh - x_start
+        travel_time = distance_to_barrier / vx_pre
+        t_spawn = t_note - travel_time
+        # Notes playing in [0.0, travel_time) start at frame 0 already in flight at exact fractional distance
+        f_spawn = min(f_hit, max(0, int(math.ceil(t_spawn * fps - 1e-9))))
+        x_at_f0: float | None = None
+        if 0.0 < t_note < travel_time:
+            x_at_f0 = hit_x_thresh - vx_pre * t_note
 
         # Pre-bounce color: bright crisp ice-white / cyan for lead, vivid gold for orch stabs
         pre_color = (242, 252, 255) if layer == "lead_opl_fm" else (255, 232, 118)
@@ -602,7 +635,7 @@ def simulate_keygen_world(
         if post_color == pre_color:
             post_color = VGA_BRIGHT_COLORS[(col_idx + 1) % len(VGA_BRIGHT_COLORS)]
 
-        # Randomized ricochet bounce direction off the left face of the barrier (angle in 115..245 deg)
+        # Randomized ricochet bounce direction off the left face of the barrier (angle in 118..242 deg)
         angle_deg = float(rng.uniform(118.0, 242.0))
         # Avoid nearly horizontal boring bounces; ensure lively diagonal scatter
         if 168.0 < angle_deg < 192.0:
@@ -615,78 +648,104 @@ def simulate_keygen_world(
             spin_rate = 4.2 if spin_rate >= 0.0 else -4.2
         shape_size = float(rng.uniform(6.0, 9.5)) if layer == "lead_opl_fm" else float(rng.uniform(8.5, 11.5))
 
-        x_cur = x_start
-        y_cur = y_start
-        bounced = False
-        angle_cur = float(rng.uniform(0.0, 2.0 * math.pi))
-        post_age = 0.0
-        max_life_f = int(round(2.5 * fps))
-        hit_x_thresh = float(BARRIER_X - 10)
+        angle_0 = float(rng.uniform(0.0, 2.0 * math.pi))
 
-        for df in range(max_life_f):
-            fi = f0 + df
-            if fi >= n_f:
-                break
-
-            if not bounced:
-                x_cur += vx_pre * dt
-                y_cur += vy_pre * dt
-                if x_cur >= hit_x_thresh:
-                    x_cur = hit_x_thresh
-                    bounced = True
-                    total_bounces += 1
-                    shapes_seen.add(shape_kind)
-                    colors_seen.add(post_color)
-                    barrier_impact[fi] = min(1.0, float(barrier_impact[fi]) + 0.72)
-
-                    # Emit 5 deterministic pixel sparks radiating from the collision point
-                    for _ in range(5):
-                        sp_ang = float(rng.uniform(0.0, 2.0 * math.pi))
-                        sp_spd = float(rng.uniform(42.0, 128.0))
-                        sp_vx = math.cos(sp_ang) * sp_spd
-                        sp_vy = math.sin(sp_ang) * sp_spd
-                        sp_life = max(4, int(round(float(rng.uniform(0.16, 0.34)) * fps)))
-                        for sf in range(sp_life):
-                            sfi = fi + sf
-                            if sfi >= n_f:
-                                break
-                            st = sf * dt
-                            spx = x_cur + sp_vx * st
-                            spy = y_cur + sp_vy * st
-                            if 0.0 <= spx < NATIVE_W and 0.0 <= spy < NATIVE_H:
-                                sparks_by_frame[sfi].append(
-                                    BarrierSpark(
-                                        x=spx,
-                                        y=spy,
-                                        color=post_color if sf % 2 == 0 else (255, 255, 255),
-                                        size=2 if sf < sp_life // 2 else 1,
-                                    )
-                                )
-            else:
-                post_age += dt
-                x_cur += vx_post * dt
-                y_cur += vy_post * dt
-                angle_cur += spin_rate * dt
-
+        # 2a) Pre-hit approach frames [f_spawn .. f_hit - 1]: exact analytical flight toward barrier
+        for fi in range(f_spawn, f_hit):
+            t_frame = fi * dt
+            rem_t = max(0.0, t_note - t_frame)
+            x_cur = hit_x_thresh - vx_pre * rem_t
+            y_cur = y_hit - vy_pre * rem_t
             if x_cur < -24.0 or x_cur > NATIVE_W + 24.0 or y_cur < -24.0 or y_cur > NATIVE_H + 24.0:
-                break
-            if bounced and post_age > 1.55:
-                break
-
-            alpha = 1.0 if not bounced else max(0.15, 1.0 - post_age / 1.55)
+                continue
             particles_by_frame[fi].append(
                 NoteParticleFrame(
                     x=x_cur,
                     y=y_cur,
-                    bounced=bounced,
+                    bounced=False,
                     label=label,
                     shape=shape_kind,
-                    color=post_color if bounced else pre_color,
+                    color=pre_color,
+                    angle=angle_0,
+                    size=shape_size,
+                    alpha=1.0,
+                )
+            )
+
+        # 2b) Exact collision on frame f_hit (timestamp t_note): barrier pulse, sparks & shape transform
+        total_bounces += 1
+        shapes_seen.add(shape_kind)
+        colors_seen.add(post_color)
+        barrier_impact[f_hit] = min(1.0, float(barrier_impact[f_hit]) + 0.72)
+
+        # Emit 5 deterministic pixel sparks radiating from the collision point at t_note
+        for _ in range(5):
+            sp_ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            sp_spd = float(rng.uniform(42.0, 128.0))
+            sp_vx = math.cos(sp_ang) * sp_spd
+            sp_vy = math.sin(sp_ang) * sp_spd
+            sp_life = max(4, int(round(float(rng.uniform(0.16, 0.34)) * fps)))
+            for sf in range(sp_life):
+                sfi = f_hit + sf
+                if sfi >= n_f:
+                    break
+                st = sf * dt
+                spx = hit_x_thresh + sp_vx * st
+                spy = y_hit + sp_vy * st
+                if 0.0 <= spx < NATIVE_W and 0.0 <= spy < NATIVE_H:
+                    sparks_by_frame[sfi].append(
+                        BarrierSpark(
+                            x=spx,
+                            y=spy,
+                            color=post_color if sf % 2 == 0 else (255, 255, 255),
+                            size=2 if sf < sp_life // 2 else 1,
+                        )
+                    )
+
+        # 2c) Post-bounce ricochet frames [f_hit ..]: transformed VGA geometric shape flying away
+        post_max_f = int(round(1.55 * fps)) + 1
+        for df in range(post_max_f):
+            fi = f_hit + df
+            if fi >= n_f:
+                break
+            post_age = df * dt
+            if post_age > 1.55:
+                break
+            x_cur = hit_x_thresh + vx_post * post_age
+            y_cur = y_hit + vy_post * post_age
+            if x_cur < -24.0 or x_cur > NATIVE_W + 24.0 or y_cur < -24.0 or y_cur > NATIVE_H + 24.0:
+                break
+            angle_cur = angle_0 + spin_rate * post_age
+            alpha = max(0.15, 1.0 - post_age / 1.55)
+            particles_by_frame[fi].append(
+                NoteParticleFrame(
+                    x=x_cur,
+                    y=y_cur,
+                    bounced=True,
+                    label=label,
+                    shape=shape_kind,
+                    color=post_color,
                     angle=angle_cur,
                     size=shape_size,
                     alpha=alpha,
                 )
             )
+
+        note_records.append(
+            NoteTrajectoryRecord(
+                label=label,
+                layer=layer,
+                t_note=t_note,
+                t_spawn=t_spawn,
+                travel_time=travel_time,
+                spawn_frame=f_spawn,
+                impact_frame=f_hit,
+                x_start=x_start,
+                hit_x=hit_x_thresh,
+                vx_pre=vx_pre,
+                x_at_frame0=x_at_f0,
+            )
+        )
 
     # Smooth decay on barrier impact glow
     barrier_impact = _smooth_env(barrier_impact, attack=0.95, release=0.22 * (30.0 / max(15.0, fps)))
@@ -704,6 +763,7 @@ def simulate_keygen_world(
         total_barrier_bounces=total_bounces,
         shapes_used=tuple(sorted(shapes_seen)),
         colors_used=tuple(sorted(colors_seen)),
+        note_records=tuple(note_records),
     )
 
 

@@ -4538,7 +4538,7 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
     assert set(adata.loaded_stems) == {"bass", "drums_chip", "lead_pulse", "chip_arp_sparkle"}
 
     sim = forest_vis.simulate_forest_world(adata)
-    # 7-layer parallax depth speed multipliers
+    # 7-layer parallax depth speed multipliers (strictly increasing distant->near terrestrial order)
     assert (
         forest_vis.PARALLAX_CLOUD_SPEED,
         forest_vis.PARALLAX_MOUNTAIN_SPEED,
@@ -4547,7 +4547,17 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
         forest_vis.PARALLAX_FORE_TREE_SPEED,
         forest_vis.PARALLAX_PATH_SPEED,
         forest_vis.PARALLAX_NEAR_TREE_SPEED,
-    ) == (0.12, 0.25, 0.42, 0.62, 0.85, 1.00, 1.35)
+    ) == (0.12, 0.06, 0.22, 0.45, 0.85, 1.00, 1.35)
+    assert (
+        forest_vis.PARALLAX_MOUNTAIN_SPEED
+        <= 0.08
+        < forest_vis.PARALLAX_FAR_FOREST_SPEED
+        <= 0.25
+        < forest_vis.PARALLAX_MID_FAR_TREE_SPEED
+        < forest_vis.PARALLAX_FORE_TREE_SPEED
+        < forest_vis.PARALLAX_PATH_SPEED
+        < forest_vis.PARALLAX_NEAR_TREE_SPEED
+    )
     # Sparse mid-far lone tree spacing (190-260 px) & crown top heights (y = 95..115)
     mf_xs = sorted(t[0] for t in forest_vis.MID_FAR_LONE_TREES)
     mf_gaps = [mf_xs[i + 1] - mf_xs[i] for i in range(len(mf_xs) - 1)] + [
@@ -4656,6 +4666,25 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
         fore_tile = renderer.fore_trees_tile
         assert any(fore_tile.get_at((x, y)).a == 255 for x in range(320) for y in range(48, 73))
         assert all(fore_tile.get_at((x, y)).a == 0 for x in range(320) for y in range(0, 42))
+
+        # Organic dirt-to-grass path borders: undulating +/-2..3 px contours & non-uniform pixel edges
+        top_c, bot_c = forest_vis.compute_path_edge_contours(forest_vis.NATIVE_W)
+        assert int(top_c.max() - top_c.min()) >= 4 and len(set(int(v) for v in top_c)) >= 5
+        assert int(bot_c.max() - bot_c.min()) >= 4 and len(set(int(v) for v in bot_c)) >= 5
+        assert abs(int(top_c[0]) - int(top_c[-1])) <= 1
+        assert abs(int(bot_c[0]) - int(bot_c[-1])) <= 1
+        path_arr = pygame.surfarray.array3d(renderer.path_tile)  # (W, H, 3)
+        dirt_mask = (path_arr[:, :, 0].astype(np.int16) - path_arr[:, :, 1].astype(np.int16)) > 12
+        top_edge_px = [int(np.argmax(dirt_mask[x])) for x in range(forest_vis.NATIVE_W) if np.any(dirt_mask[x])]
+        bot_edge_px = [
+            int(dirt_mask.shape[1] - 1 - np.argmax(dirt_mask[x, ::-1]))
+            for x in range(forest_vis.NATIVE_W)
+            if np.any(dirt_mask[x])
+        ]
+        assert len(top_edge_px) == forest_vis.NATIVE_W
+        assert len(set(top_edge_px)) >= 5 and (max(top_edge_px) - min(top_edge_px)) >= 4
+        assert len(set(bot_edge_px)) >= 5 and (max(bot_edge_px) - min(bot_edge_px)) >= 4
+
         nat0 = renderer.render_native_frame(f_sprint)
         arr_nat0 = pygame.surfarray.array3d(nat0).copy()
         assert nat0.get_size() == (320, 240)
@@ -4989,13 +5018,52 @@ def test_keygen_horizon_visualizer_headless_starfield_bounce_and_transitions(mon
         "counter_chip_arp",
     }
 
-    # 3) Verify deterministic note-to-shape barrier bounce physics
+    # 3) Verify deterministic pre-spawned note-to-shape barrier bounce physics & exact audio alignment
     sim = keygen_vis.simulate_keygen_world(adata, amap)
     assert sim.total_notes_spawned >= 200
-    assert sim.total_barrier_bounces >= 180
+    assert sim.total_barrier_bounces == sim.total_notes_spawned
+    assert len(sim.note_records) == sim.total_notes_spawned
     # Transformed notes cycle across multiple geometric shapes and bright VGA colors
     assert set(sim.shapes_used) == set(keygen_vis.SHAPE_KINDS)
     assert len(sim.colors_used) >= 6
+
+    # Verify every note projectile is pre-spawned by exact travel_time = distance / vx so collision == t_note
+    for rec in sim.note_records:
+        expected_travel = (rec.hit_x - rec.x_start) / rec.vx_pre
+        assert math.isclose(rec.travel_time, expected_travel, abs_tol=1e-6)
+        assert math.isclose(rec.t_spawn, rec.t_note - rec.travel_time, abs_tol=1e-6)
+        assert rec.impact_frame == int(round(rec.t_note * fps_test))
+        assert 0.30 <= rec.travel_time <= 0.55
+
+    # Verify early Bar 1 notes (t = 0.0 and 0 < t_note < travel_time) collide on beat / start mid-flight
+    rec_t0 = [r for r in sim.note_records if r.t_note == 0.0]
+    assert len(rec_t0) >= 1
+    assert rec_t0[0].impact_frame == 0
+    assert float(sim.barrier_impact[0]) > 0.50
+    assert any(p.bounced and math.isclose(p.x, keygen_vis.NOTE_HIT_X, abs_tol=1e-3) for p in sim.particles_by_frame[0])
+
+    early_mid_flight = [r for r in sim.note_records if 0.0 < r.t_note < r.travel_time]
+    assert len(early_mid_flight) >= 1
+    for rec in early_mid_flight:
+        assert rec.spawn_frame == 0
+        assert rec.x_at_frame0 is not None
+        expected_x0 = rec.hit_x - rec.vx_pre * rec.t_note
+        assert math.isclose(rec.x_at_frame0, expected_x0, abs_tol=1e-5)
+        assert rec.x_start < rec.x_at_frame0 < rec.hit_x
+        assert any(
+            (not p.bounced) and p.label == rec.label and math.isclose(p.x, expected_x0, abs_tol=1e-3)
+            for p in sim.particles_by_frame[0]
+        )
+
+    # Verify a mid-track note spawns strictly before t_note and transforms right on impact_frame
+    sample_rec = next(r for r in sim.note_records if r.t_note > 2.0)
+    assert sample_rec.spawn_frame < sample_rec.impact_frame
+    assert any((not p.bounced) and p.label == sample_rec.label for p in sim.particles_by_frame[sample_rec.spawn_frame])
+    assert any(
+        p.bounced and p.label == sample_rec.label and math.isclose(p.x, sample_rec.hit_x, abs_tol=1e-3)
+        for p in sim.particles_by_frame[sample_rec.impact_frame]
+    )
+    assert float(sim.barrier_impact[sample_rec.impact_frame]) > 0.50
 
     # Confirm both pre-bounce note labels & post-bounce transformed geometric shapes appear in starfield
     f_star = int(round(3.0 * fps_test))
