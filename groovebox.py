@@ -13,6 +13,7 @@ import numpy as np
 
 from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
+    GranularMicroDelay,
     acoustic_drum_kit_mix,
     adsr_envelope,
     amp_cab_sim,
@@ -43,13 +44,16 @@ from synth import (
     synth_atabaque_tom,
     synth_baile_vocal_chop,
     synth_cuica_perc,
+    synth_didgeridoo_drone,
     synth_fm_bass,
+    synth_kalimba_tine,
     synth_metal_guitar,
     synth_nes_triangle_bass,
     synth_opl_fm_bell,
     synth_pancadao_snare,
     synth_pulse_duty_lead,
     synth_tracker_orch_hit,
+    synth_wood_xylophone,
     to_stereo,
     trance_gate_chopper,
     transient_shaper,
@@ -5102,6 +5106,309 @@ class KeygenBreakLoopSlicer:  # pylint: disable=too-many-instance-attributes
         return drums
 
 
+# ---------------------------------------------------------------------------
+# 26. Batch 9 World / IDM Polyrhythm Engine (`IDMPolyEvent`, `IDMPolyrhythmEngine`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class IDMPolyEvent:  # pylint: disable=too-many-instance-attributes
+    """Single polyrhythmic IDM trigger with rush/drag micro-timing & 32nd/64th micro-ratchets."""
+
+    sample: int
+    bar: int
+    step_in_cycle: int
+    cycle_len: int
+    voice: str
+    velocity: float = 0.85
+    pan: float = 0.0
+    jitter_ms: float = 0.0
+    ratchet_subdiv: int = 1
+    ratchet_count: int = 1
+
+
+class IDMPolyrhythmEngine:  # pylint: disable=too-many-instance-attributes
+    """Interlocking 5/8 and 7/8 polyrhythm sequencer over 4/4 with micro-timing & ratchets.
+
+    Advances odd-length cycles (5/8, 7/8, etc.) continuously across 4/4 barlines, applies
+    asymmetric rush/drag micro-timing jitter (default ``-12 ms`` to ``+18 ms``), evaluates
+    per-step trigger probabilities, and injects crisp 32nd- or 64th-note micro-ratchet bursts.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        rush_ms: float = 12.0,
+        drag_ms: float = 18.0,
+        ratchet_prob: float = 0.16,
+        seed: int = 9501,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.rush_ms = float(np.clip(abs(rush_ms), 0.0, 35.0))
+        self.drag_ms = float(np.clip(abs(drag_ms), 0.0, 45.0))
+        self.ratchet_prob = float(np.clip(ratchet_prob, 0.0, 1.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def generate_polyrhythm_steps(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        bars: int,
+        *,
+        cycle_steps: int = 5,
+        base_subdiv: int = 8,
+        pulses: Optional[int] = None,
+        rotation: int = 0,
+        voice: str = "perc",
+        base_velocity: float = 0.85,
+        prob: float = 0.90,
+        ratchet_prob: Optional[float] = None,
+        ratchet_subdiv: int = 64,
+        pan_spread: float = 0.35,
+        jitter_scale: float = 1.0,
+        seed_offset: int = 0,
+    ) -> list[IDMPolyEvent]:
+        """Generate continuous odd-meter (e.g. 5/8 or 7/8) step events across a 4/4 grid."""
+        n_bars = max(1, int(bars))
+        subdiv = max(4, int(base_subdiv))
+        cyc = max(2, int(cycle_steps))
+        total_ticks = n_bars * subdiv
+        total_samples = n_bars * self.samples_per_bar
+
+        default_pulses = {5: 3, 7: 4, 3: 2, 9: 5}.get(cyc, max(1, cyc // 2 + 1))
+        n_pulses = max(1, min(cyc, int(pulses if pulses is not None else default_pulses)))
+        active_set = set(euclidean_pattern(n_pulses, cyc, rotation=rotation))
+
+        r_prob = (
+            self.ratchet_prob
+            if ratchet_prob is None
+            else float(np.clip(ratchet_prob, 0.0, 1.0))
+        )
+        r_sub = 32 if int(ratchet_subdiv) <= 32 else 64
+        j_scale = float(np.clip(jitter_scale, 0.0, 1.5))
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        events: list[IDMPolyEvent] = []
+
+        for tick in range(total_ticks):
+            step_c = tick % cyc
+            if step_c not in active_set:
+                continue
+            # Cycle head (step 0) is slightly more reliable; interior hits use step probability
+            step_p = min(1.0, float(prob) + (0.08 if step_c == 0 else 0.0))
+            if step_p < 1.0 and float(rng.random()) > step_p:
+                continue
+
+            base_sample = (tick * self.samples_per_bar) // subdiv
+            # Asymmetric rush/drag micro-timing jitter in [-rush_ms, +drag_ms]
+            if j_scale > 1e-4 and (self.rush_ms > 0.0 or self.drag_ms > 0.0):
+                # Keep cycle heads tighter while interior syncopations rush/drag more expressively
+                s_mult = (0.45 if step_c == 0 else 1.0) * j_scale
+                jit_ms = float(rng.uniform(-self.rush_ms * s_mult, self.drag_ms * s_mult))
+            else:
+                jit_ms = 0.0
+            jit_samples = int(round(jit_ms * 0.001 * float(self.sample_rate)))
+            sample_pos = int(np.clip(base_sample + jit_samples, 0, max(0, total_samples - 1)))
+            bar_idx = min(n_bars - 1, sample_pos // self.samples_per_bar)
+
+            # Organic cycle-accent velocity contour
+            vel_accent = 1.06 if step_c == 0 else (0.90 if step_c % 2 == 0 else 0.78)
+            vel = float(
+                np.clip(base_velocity * vel_accent * float(rng.uniform(0.90, 1.08)), 0.12, 1.20)
+            )
+
+            # Trigger probabilistic 32nd/64th-note micro-ratchet bursts on non-downbeat accents
+            do_ratchet = r_prob > 0.0 and float(rng.random()) < r_prob
+            if do_ratchet:
+                r_count = int(rng.integers(2, 5)) if r_sub == 32 else int(rng.integers(3, 6))
+                r_sub_used = r_sub
+            else:
+                r_count = 1
+                r_sub_used = 1
+
+            pan = float(np.clip(rng.uniform(-pan_spread, pan_spread), -0.95, 0.95))
+            events.append(
+                IDMPolyEvent(
+                    sample=sample_pos,
+                    bar=bar_idx,
+                    step_in_cycle=step_c,
+                    cycle_len=cyc,
+                    voice=str(voice),
+                    velocity=vel,
+                    pan=pan,
+                    jitter_ms=jit_ms,
+                    ratchet_subdiv=r_sub_used,
+                    ratchet_count=r_count,
+                )
+            )
+
+        return events
+
+    def generate_interlocking_pattern(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        bars: int,
+        *,
+        mode: str = "groove",
+        seed_offset: int = 0,
+    ) -> list[IDMPolyEvent]:
+        """Build a complete interlocking 5/8 + 7/8 over 4/4 IDM pattern."""
+        n_bars = max(1, int(bars))
+        m_key = str(mode).strip().lower()
+        events: list[IDMPolyEvent] = []
+        rng = np.random.default_rng(self.seed + 700 + int(seed_offset))
+
+        # 1) Grounding 4/4 IDM kick & rim/snare skeleton with subtle micro-timing
+        for b_idx in range(n_bars):
+            bar_base = b_idx * self.samples_per_bar
+            if m_key == "sparse":
+                k_steps = ((0, 0.92, 0.95), (10, 0.72, 0.72))
+                s_steps = ((12, 0.68, 0.75),)
+            elif m_key == "breakdown":
+                k_steps = ((0, 0.62, 0.65),)
+                s_steps = ((6, 0.52, 0.62), (14, 0.56, 0.68))
+            elif m_key == "dense":
+                k_steps = ((0, 1.00, 1.0), (5, 0.76, 0.78), (10, 0.92, 0.92), (14, 0.68, 0.64))
+                s_steps = ((4, 0.88, 0.94), (11, 0.62, 0.68), (12, 0.94, 0.96))
+            else:  # "groove"
+                k_steps = ((0, 0.98, 1.0), (6, 0.74, 0.72), (10, 0.90, 0.88))
+                s_steps = ((4, 0.84, 0.92), (12, 0.90, 0.95), (15, 0.54, 0.58))
+
+            for st, vel, p_hit in k_steps:
+                if float(rng.random()) > p_hit:
+                    continue
+                jit_ms = (
+                    float(rng.uniform(-self.rush_ms * 0.28, self.drag_ms * 0.35))
+                    if st > 0
+                    else 0.0
+                )
+                jit_s = int(round(jit_ms * 0.001 * self.sample_rate))
+                pos = max(0, bar_base + (st * self.samples_per_bar) // 16 + jit_s)
+                events.append(
+                    IDMPolyEvent(
+                        sample=pos,
+                        bar=b_idx,
+                        step_in_cycle=st,
+                        cycle_len=16,
+                        voice="kick",
+                        velocity=vel,
+                        pan=0.0,
+                        jitter_ms=jit_ms,
+                    )
+                )
+
+            for st, vel, p_hit in s_steps:
+                if float(rng.random()) > p_hit:
+                    continue
+                jit_ms = float(rng.uniform(-self.rush_ms * 0.65, self.drag_ms * 0.75))
+                jit_s = int(round(jit_ms * 0.001 * self.sample_rate))
+                pos = max(0, bar_base + (st * self.samples_per_bar) // 16 + jit_s)
+                is_ratch = (m_key in ("groove", "dense")) and float(rng.random()) < (
+                    self.ratchet_prob * (1.25 if m_key == "dense" else 0.85)
+                )
+                events.append(
+                    IDMPolyEvent(
+                        sample=pos,
+                        bar=b_idx,
+                        step_in_cycle=st,
+                        cycle_len=16,
+                        voice="snare" if st in (4, 12) else "rim",
+                        velocity=vel,
+                        pan=float(rng.uniform(-0.18, 0.18)),
+                        jitter_ms=jit_ms,
+                        ratchet_subdiv=64 if is_ratch else 1,
+                        ratchet_count=int(rng.integers(3, 5)) if is_ratch else 1,
+                    )
+                )
+
+        # 2) Interlocking 5/8 polyrhythm layer (rim / ghost clicks wrapping continuously across 4/4)
+        poly5_prob = 0.70 if m_key in ("sparse", "breakdown") else 0.88
+        poly5_ratch = self.ratchet_prob * (0.55 if m_key == "breakdown" else 1.15)
+        events.extend(
+            self.generate_polyrhythm_steps(
+                n_bars,
+                cycle_steps=5,
+                base_subdiv=8,
+                pulses=3,
+                rotation=0,
+                voice="rim",
+                base_velocity=0.68 if m_key == "breakdown" else 0.78,
+                prob=poly5_prob,
+                ratchet_prob=poly5_ratch,
+                ratchet_subdiv=64,
+                pan_spread=0.38,
+                seed_offset=seed_offset + 101,
+            )
+        )
+
+        # 3) Interlocking 7/8 polyrhythm layer (micro-hat / glitch ticks wrapping across 4/4)
+        poly7_prob = 0.62 if m_key == "sparse" else (0.76 if m_key == "breakdown" else 0.90)
+        poly7_ratch = self.ratchet_prob * (1.35 if m_key == "dense" else 0.95)
+        events.extend(
+            self.generate_polyrhythm_steps(
+                n_bars,
+                cycle_steps=7,
+                base_subdiv=8,
+                pulses=4,
+                rotation=1,
+                voice="tick",
+                base_velocity=0.58 if m_key == "breakdown" else 0.70,
+                prob=poly7_prob,
+                ratchet_prob=poly7_ratch,
+                ratchet_subdiv=32,
+                pan_spread=0.52,
+                seed_offset=seed_offset + 211,
+            )
+        )
+
+        events.sort(key=lambda e: e.sample)
+        return events
+
+    def render_events(  # pylint: disable=too-many-locals
+        self,
+        events: Sequence[IDMPolyEvent],
+        bars: int,
+        voices: dict[str, np.ndarray | Callable[..., np.ndarray]],
+        *,
+        gain: float = 1.0,
+    ) -> np.ndarray:
+        """Render IDMPolyEvents into a stereo buffer, expanding 32nd/64th micro-ratchets cleanly."""
+        total_samples = max(0, int(bars) * self.samples_per_bar)
+        buf = make_stereo_buffer(total_samples)
+        if not events or total_samples == 0:
+            return buf
+
+        for ev in events:
+            src = voices.get(ev.voice)
+            if src is None:
+                continue
+
+            if ev.ratchet_count <= 1 or ev.ratchet_subdiv <= 1:
+                dur_s = (self.samples_per_bar / 16.0) / float(self.sample_rate)
+                smp = _resolve_event_audio(src, dur_s, ev.velocity)
+                mix_into(buf, smp, ev.sample, gain=ev.velocity * gain, pan=ev.pan)
+                continue
+
+            # Crisp 32nd/64th micro-ratchet burst with tapered velocities & subtle stereo drift
+            sub_span = max(32, self.samples_per_bar // int(ev.ratchet_subdiv))
+            sub_dur_s = max(0.012, sub_span / float(self.sample_rate))
+            n_hits = max(2, int(ev.ratchet_count))
+            vel_ramp = np.linspace(0.95, 0.42, n_hits, dtype=np.float32)
+            for r_i in range(n_hits):
+                r_pos = ev.sample + r_i * sub_span
+                if r_pos >= total_samples:
+                    break
+                r_vel = float(ev.velocity * vel_ramp[r_i])
+                raw = _resolve_event_audio(src, sub_dur_s, r_vel)
+                clipped = raw[: min(raw.shape[0], int(sub_span * 1.12))]
+                clean = _apply_micro_fades(
+                    clipped, fade_in_ms=0.8, fade_out_ms=2.0, sample_rate=self.sample_rate
+                )
+                r_pan = float(np.clip(ev.pan + (r_i - 0.5 * (n_hits - 1)) * 0.14, -0.95, 0.95))
+                mix_into(buf, clean, r_pos, gain=r_vel * gain, pan=r_pan)
+
+        return buf.astype(np.float32)
+
+
 __all__ = [
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
@@ -5119,7 +5426,10 @@ __all__ = [
     "EnvelopeMorphMacro",
     "GlideBassNote",
     "GlideBassSequencer",
+    "GranularMicroDelay",
     "HarmonyTrack",
+    "IDMPolyEvent",
+    "IDMPolyrhythmEngine",
     "KeygenBreakLoopSlicer",
     "LockState",
     "MeterBar",
@@ -5158,12 +5468,15 @@ __all__ = [
     "sync_lfo",
     "synth_baile_vocal_chop",
     "synth_cuica_perc",
+    "synth_didgeridoo_drone",
     "synth_fm_bass",
+    "synth_kalimba_tine",
     "synth_metal_guitar",
     "synth_nes_triangle_bass",
     "synth_opl_fm_bell",
     "synth_pulse_duty_lead",
     "synth_tracker_orch_hit",
+    "synth_wood_xylophone",
     "trance_gate_chopper",
     "transient_shaper",
 ]

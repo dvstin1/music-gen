@@ -309,6 +309,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "keygen_horizon" / "song.py",
         ),
     ),
+    "obsidian_dune": TrackSpec(
+        name="obsidian_dune",
+        title="Obsidian Dune (116 BPM Ambient-Industrial / IDM)",
+        module_path="tracks.obsidian_dune.song",
+        source_files=(
+            _TRACKS_DIR / "obsidian_dune" / "config.py",
+            _TRACKS_DIR / "obsidian_dune" / "patterns.py",
+            _TRACKS_DIR / "obsidian_dune" / "song.py",
+        ),
+    ),
 }
 
 

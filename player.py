@@ -171,6 +171,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "counter_chip_arp": (122, 255, 112),
     "orch_stab_hits": (255, 214, 58),
     "pad_democrystal": (255, 118, 236),
+    # Obsidian Dune (116 BPM D Dorian Ambient-Industrial / IDM)
+    "drums_idm": (218, 122, 74),
+    "perc_mineral": (214, 184, 108),
+    "didgeridoo_sub": (158, 92, 62),
+    "kalimba_motif": (108, 218, 188),
+    "granular_clouds": (126, 172, 224),
+    "industrial_air": (148, 142, 168),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

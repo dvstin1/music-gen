@@ -57,6 +57,9 @@ from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
 from tracks.keygen_horizon import config as keygen_cfg  # noqa: E402
 from tracks.keygen_horizon import patterns as keygen_patterns  # noqa: E402
 from tracks.keygen_horizon import song as keygen_song  # noqa: E402
+from tracks.obsidian_dune import config as dune_cfg  # noqa: E402
+from tracks.obsidian_dune import patterns as dune_patterns  # noqa: E402
+from tracks.obsidian_dune import song as dune_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -105,6 +108,7 @@ import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_forest_sprint as forest_vis  # noqa: E402
 import visualizer_keygen_horizon as keygen_vis  # noqa: E402
+import visualizer_obsidian_dune as dune_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
@@ -140,6 +144,7 @@ def test_registry_and_cli_defaults():
         "cold_dominion",
         "forest_sprint",
         "keygen_horizon",
+        "obsidian_dune",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1283,6 +1288,7 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
         "visualizer_keygen_horizon.py",
+        "visualizer_obsidian_dune.py",
         "visualizer_skeleton.py",
         "tests/test_timing.py",
         "tracks/__init__.py",
@@ -5059,6 +5065,270 @@ def test_keygen_horizon_visualizer_headless_starfield_bounce_and_transitions(mon
         assert not np.array_equal(arr_copper, arr_star)
     finally:
         pygame.quit()
+
+
+def test_batch9_world_idm_dsp_groovebox_and_obsidian_dune(monkeypatch):
+    """Verify Batch 9 world/IDM DSP & groovebox features and obsidian_dune (112 bars / ~231.7s)."""
+    sr = config.SAMPLE_RATE
+    spb = dune_cfg.SAMPLES_PER_BAR  # 91240 samples/bar @ 116 BPM
+
+    # 1) synth_didgeridoo_drone: 45-110 Hz lip-buzz, F1/F2 vocal-tract sweeps, circular breathing & determinism
+    didge_1 = synth.synth_didgeridoo_drone(
+        freq=73.42, duration=1.6, breath_rate_hz=1.933, breath_depth=0.40, seed=9101
+    )
+    didge_2 = synth.synth_didgeridoo_drone(
+        freq=73.42, duration=1.6, breath_rate_hz=1.933, breath_depth=0.40, seed=9101
+    )
+    didge_hi = synth.synth_didgeridoo_drone(
+        freq=98.0, duration=1.0, f1_range=(360.0, 720.0), f2_range=(1100.0, 2100.0), seed=9102
+    )
+    assert np.array_equal(didge_1, didge_2)
+    assert not np.allclose(didge_1[: didge_hi.size], didge_hi)
+    for arr in (didge_1, didge_hi):
+        assert arr.dtype == np.float32 and arr.ndim == 1 and np.isfinite(arr).all()
+        assert 0.25 < float(np.max(np.abs(arr))) <= 0.96
+    # Verify low bore fundamental (<125 Hz) + formant-shaped upper harmonics (240-2200 Hz) both carry energy
+    spec_d = np.abs(np.fft.rfft(didge_1)) ** 2
+    freqs_d = np.fft.rfftfreq(didge_1.size, d=1.0 / sr)
+    assert float(np.sum(spec_d[(freqs_d >= 45.0) & (freqs_d <= 125.0)])) > 0.0
+    assert float(np.sum(spec_d[(freqs_d >= 240.0) & (freqs_d <= 2200.0)])) > 0.0
+
+    # 2) synth_kalimba_tine: 1.0f, 2.78f, 5.35f cantilever overtones + soundboard & thumb buzz
+    f_d4 = dune_cfg.freq_of("D4")
+    kal_1 = synth.synth_kalimba_tine(f_d4, duration=0.72, velocity=0.90, seed=9201)
+    kal_2 = synth.synth_kalimba_tine(f_d4, duration=0.72, velocity=0.90, seed=9201)
+    assert np.array_equal(kal_1, kal_2)
+    assert kal_1.dtype == np.float32 and kal_1.ndim == 1 and np.isfinite(kal_1).all()
+    assert 0.25 < float(np.max(np.abs(kal_1))) <= 0.96
+    # Verify 1.0f fundamental and ~2.78f cantilever metallic overtone peaks in early transient
+    early_k = kal_1[: int(0.18 * sr)]
+    spec_k = np.abs(np.fft.rfft(early_k))
+    freqs_k = np.fft.rfftfreq(early_k.size, d=1.0 / sr)
+    f1_pk = float(np.max(spec_k[np.abs(freqs_k - f_d4) < 18.0]))
+    f278_pk = float(np.max(spec_k[np.abs(freqs_k - f_d4 * 2.78) < 28.0]))
+    assert f1_pk > 0.0 and f278_pk > f1_pk * 0.08
+
+    # 3) synth_wood_xylophone: crisp short-decay rosewood bar (1.0f + 3.0f / 3.93f)
+    f_a5 = dune_cfg.freq_of("A5")
+    xylo_1 = synth.synth_wood_xylophone(f_a5, duration=0.22, decay_s=0.055, seed=9301)
+    xylo_2 = synth.synth_wood_xylophone(f_a5, duration=0.22, decay_s=0.055, seed=9301)
+    assert np.array_equal(xylo_1, xylo_2)
+    assert xylo_1.dtype == np.float32 and xylo_1.ndim == 1 and np.isfinite(xylo_1).all()
+    assert 0.25 < float(np.max(np.abs(xylo_1))) <= 0.96
+    # Crisp short decay: first 45 ms carries much stronger RMS than final 55 ms tail
+    assert float(np.sqrt(np.mean(xylo_1[: int(0.045 * sr)] ** 2))) > float(
+        np.sqrt(np.mean(xylo_1[-int(0.055 * sr) :] ** 2))
+    ) * 2.2
+
+    # 4) GranularMicroDelay: 25-90 ms Hann grains, 0.5x/1.0x/1.5x/2.0x pitch scatter & stereo drift
+    grain_in = synth.make_stereo_buffer(int(1.6 * sr))
+    synth.mix_into(grain_in, kal_1, int(0.05 * sr), gain=0.95, pan=-0.1)
+    synth.mix_into(grain_in, xylo_1, int(0.45 * sr), gain=0.85, pan=0.2)
+    gmd = synth.GranularMicroDelay(
+        grain_min_ms=25.0,
+        grain_max_ms=90.0,
+        pitch_ratios=(0.5, 1.0, 1.5, 2.0),
+        stereo_drift=0.78,
+        seed=9401,
+    )
+    assert groovebox.GranularMicroDelay is synth.GranularMicroDelay
+    cloud_1 = gmd.process(grain_in, wet_only=True)
+    cloud_2 = gmd.process(grain_in, wet_only=True)
+    assert np.array_equal(cloud_1, cloud_2)
+    assert cloud_1.shape == grain_in.shape and cloud_1.dtype == np.float32 and np.isfinite(cloud_1).all()
+    assert float(np.max(np.abs(cloud_1))) > 0.08
+    # Stereo drift produces distinct L/R channels
+    assert float(np.mean(np.abs(cloud_1[:, 0] - cloud_1[:, 1]))) > 0.005
+
+    # Pure-NumPy fallback (scipy_signal=None) works cleanly for all Batch 9 DSP voices & granular delay
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    d_np = synth.synth_didgeridoo_drone(73.42, duration=0.5)
+    k_np = synth.synth_kalimba_tine(f_d4, duration=0.4)
+    x_np = synth.synth_wood_xylophone(f_a5, duration=0.18)
+    g_np = gmd.process(grain_in[: int(0.8 * sr)], wet_only=True)
+    monkeypatch.undo()
+    for arr in (d_np, k_np, x_np, g_np):
+        assert arr.dtype == np.float32 and np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.05
+
+    # 5) IDMPolyrhythmEngine: 5/8 & 7/8 over 4/4, -12..+18 ms rush/drag jitter, prob & 32nd/64th ratchets
+    idm = groovebox.IDMPolyrhythmEngine(spb, rush_ms=12.0, drag_ms=18.0, ratchet_prob=0.22, seed=9501)
+    ev_5 = idm.generate_polyrhythm_steps(8, cycle_steps=5, base_subdiv=8, voice="rim", prob=0.92, ratchet_subdiv=64)
+    ev_7 = idm.generate_polyrhythm_steps(8, cycle_steps=7, base_subdiv=8, voice="tick", prob=0.92, ratchet_subdiv=32)
+    ev_all = idm.generate_interlocking_pattern(8, mode="dense")
+    assert len(ev_5) >= 20 and len(ev_7) >= 20
+    assert {e.cycle_len for e in ev_all} >= {5, 7, 16}
+    # Verify rush/drag micro-timing stays inside [-12 ms, +18 ms] and includes both negative & positive shifts
+    jitters = [e.jitter_ms for e in ev_5 + ev_7]
+    assert min(jitters) >= -12.001 and max(jitters) <= 18.001
+    assert any(j < -1.0 for j in jitters) and any(j > 1.0 for j in jitters)
+    # Verify both 32nd and 64th micro-ratchet bursts occur
+    assert any(e.ratchet_subdiv == 64 and e.ratchet_count >= 2 for e in ev_5 + ev_all)
+    assert any(e.ratchet_subdiv == 32 and e.ratchet_count >= 2 for e in ev_7 + ev_all)
+
+    idm_buf = idm.render_events(
+        ev_all,
+        8,
+        {"kick": synth.synth_dusty_kick(0.18), "snare": synth.synth_snare_rim(0.12), "rim": xylo_1, "tick": xylo_1},
+    )
+    assert idm_buf.shape == (8 * spb, 2) and idm_buf.dtype == np.float32 and np.isfinite(idm_buf).all()
+    assert float(np.max(np.abs(idm_buf))) > 0.25
+
+    # 6) obsidian_dune track specs: 116 BPM, 112 bars (~231.72s / 03:52), D Dorian, 6 layers & 6 sections
+    assert dune_cfg.TRACK_ID == "obsidian_dune"
+    assert dune_cfg.BPM == 116
+    assert dune_cfg.SAMPLES_PER_BEAT == 22810
+    assert dune_cfg.SAMPLES_PER_BAR == 91240
+    assert dune_cfg.TOTAL_BARS == 112
+    assert dune_cfg.TOTAL_SAMPLES == 91240 * 112
+    assert math.isclose(dune_cfg.TOTAL_DURATION_SECONDS, 231.7206, abs_tol=0.05)
+    assert dune_cfg.TRACK_NAMES == (
+        "drums_idm",
+        "perc_mineral",
+        "didgeridoo_sub",
+        "kalimba_motif",
+        "granular_clouds",
+        "industrial_air",
+    )
+    od_colors = [player.TRACK_COLORS[name] for name in dune_cfg.TRACK_NAMES]
+    assert len(set(od_colors)) == 6
+    assert [dune_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 5)] == [
+        "D",
+        "C/D",
+        "Am7/D",
+        "Gsus2/D",
+    ]
+
+    # Verify pattern loops & mono <120 Hz didgeridoo_sub
+    d_loop, sc_loop = dune_patterns.drums_idm_loop(4, mode="groove")
+    p_loop = dune_patterns.perc_mineral_loop(4, mode="groove")
+    b_loop = dune_patterns.didgeridoo_sub_loop(4, mode="groove")
+    k_loop = dune_patterns.kalimba_motif_loop(4, variant="theme")
+    g_loop = dune_patterns.granular_clouds_from_sources(k_loop, p_loop)
+    a_loop = dune_patterns.industrial_air_loop(4, mode="wind")
+    for clip in (d_loop, sc_loop, p_loop, b_loop, k_loop, g_loop, a_loop):
+        assert clip.shape == (4 * spb, 2) and clip.dtype == np.float32 and np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.04
+    # Sub-bass band (<115 Hz) of didgeridoo_sub is strictly mono
+    sub_l = synth.lowpass_filter(b_loop[:, 0], 110.0, order=4, sample_rate=sr)
+    sub_r = synth.lowpass_filter(b_loop[:, 1], 110.0, order=4, sample_rate=sr)
+    assert float(np.sqrt(np.mean((sub_l - sub_r) ** 2))) < float(np.sqrt(np.mean(sub_l ** 2))) * 0.04
+
+    # Verify 6-section arrangement map
+    amap = dune_song.build_arrangement_map()
+    assert amap["track_name"] == "obsidian_dune"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 116
+    assert amap["total_bars"] == 112
+    assert math.isclose(amap["duration_seconds"], 231.7206, abs_tol=0.05)
+    assert len(amap["bars"]) == 112
+    assert len(amap["sections"]) == 6
+    assert [s["name"] for s in amap["sections"]] == [
+        "Wind & Bore",
+        "First Footsteps",
+        "Ridge & Mound",
+        "Sand Hollow",
+        "Under The Bark — Breakdown",
+        "Stream Bank Convergence",
+    ]
+    assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == (
+        (1, 16),
+        (17, 36),
+        (37, 56),
+        (57, 72),
+        (73, 92),
+        (93, 112),
+    )
+    assert set(dune_song.ARRANGEMENT_GRID) == set(dune_cfg.TRACK_NAMES)
+
+
+def test_obsidian_dune_visualizer_headless_scorpion_journey(monkeypatch):
+    """Headless smoke check for visualizer_obsidian_dune verifying walk, climb, dig & hide states."""
+    assert cli_main.resolve_visualizer_module("obsidian_dune") == "visualizer_obsidian_dune"
+    assert cli_main._load_visualizer("obsidian_dune") is dune_vis
+    cli_args = cli_main.parse_args(
+        ["--track", "obsidian_dune", "--render", "--stems", "--export-video"]
+    )
+    assert cli_args.track == "obsidian_dune"
+    assert cli_args.render is True and cli_args.stems is True and cli_args.export_video is True
+
+    # Build fast synthetic 231.7s multi-stem audio covering all 6 sections
+    amap = dune_song.build_arrangement_map()
+    sr_fast = 1000
+    dur_s = float(amap["duration_seconds"])
+    n_s = int(round(sr_fast * dur_s))
+    t_s = np.arange(n_s, dtype=np.float32) / float(sr_fast)
+    master = (0.30 * np.sin(2.0 * math.pi * 73.4 * t_s) + 0.18 * np.sin(2.0 * math.pi * 293.7 * t_s)).astype(np.float32)
+    bass = (0.45 * np.sin(2.0 * math.pi * 73.4 * t_s)).astype(np.float32)
+    kalimba = (0.32 * np.sin(2.0 * math.pi * 293.7 * t_s)).astype(np.float32)
+    drums = (0.28 * np.sin(2.0 * math.pi * 180.0 * t_s)).astype(np.float32)
+
+    fps_test = 15
+    adata = dune_vis.extract_obsidian_dune_audio_data(
+        master,
+        sr_fast,
+        amap,
+        fps=fps_test,
+        bass_mono=bass,
+        kalimba_mono=kalimba,
+        drums_mono=drums,
+    )
+    assert set(adata.loaded_stems) == {"bass", "kalimba_motif", "drums_idm"}
+    assert np.allclose(adata.beat_2x, adata.beat_1x * 2.0)
+
+    sim = dune_vis.simulate_scorpion_journey(adata)
+    # All 5 scorpion behaviors must occur across the 112-bar journey
+    assert set(sim.behaviors_seen) == {"walk", "alert_pause", "climb", "dig", "hide_under_bark"}
+
+    def _frame_for_bar(bar_num: float) -> int:
+        sec = (bar_num - 1.0) * (dune_cfg.SAMPLES_PER_BAR / float(dune_cfg.SAMPLE_RATE))
+        return int(np.clip(round(sec * fps_test), 0, adata.total_frames - 1))
+
+    f_walk = _frame_for_bar(6.0)
+    f_alert = _frame_for_bar(23.5)
+    f_climb = _frame_for_bar(29.0)
+    f_dig = _frame_for_bar(64.0)
+    f_hide = _frame_for_bar(82.0)
+    f_stream = _frame_for_bar(98.0)
+
+    assert sim.states[f_walk].behavior == "walk"
+    assert sim.states[f_alert].behavior == "alert_pause"
+    assert sim.states[f_climb].behavior == "climb"
+    assert sim.states[f_dig].behavior == "dig"
+    assert sim.states[f_hide].behavior == "hide_under_bark"
+    assert sim.states[f_stream].behavior == "walk"
+
+    # Digging kicks up active sand/soil particles; hiding crouches low beneath the curved bark slab
+    assert len(sim.dig_frames[f_dig]) > 0
+    assert sim.states[f_hide].hide_crouch > 0.85
+    assert sim.states[f_alert].tail_lift > sim.states[f_hide].tail_lift + 0.45
+
+    # Headless Pygame rendering smoke check across walk, climb, dig & hide-under-bark frames
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        renderer = dune_vis.ObsidianDuneRenderer(pygame, adata, sim)
+        rendered: dict[str, np.ndarray] = {}
+        for label, f_idx in (
+            ("walk", f_walk),
+            ("climb", f_climb),
+            ("dig", f_dig),
+            ("hide_under_bark", f_hide),
+        ):
+            surf = renderer.render_frame(f_idx)
+            assert surf.get_size() == (dune_vis.NATIVE_W, dune_vis.NATIVE_H)
+            assert renderer.last_behavior == label
+            arr = pygame.surfarray.array3d(surf).copy()
+            assert float(np.std(arr)) > 12.0
+            rendered[label] = arr
+
+        assert not np.array_equal(rendered["walk"], rendered["climb"])
+        assert not np.array_equal(rendered["dig"], rendered["hide_under_bark"])
+    finally:
+        pygame.quit()
+
 
 
 

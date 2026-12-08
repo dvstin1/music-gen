@@ -6016,3 +6016,565 @@ def synth_fm_bass(  # pylint: disable=too-many-arguments,too-many-locals
         out = (out * np.float32(0.96 / peak)).astype(np.float32)
     return out.astype(np.float32)
 
+
+# =============================================================================
+# Batch 9 World & Ambient-Industrial / IDM DSP: Didgeridoo, Kalimba, Xylophone,
+# and Granular Micro-Delay
+# =============================================================================
+
+
+def _sweep_parallel_formants(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    mono: np.ndarray,
+    f1_curve: np.ndarray,
+    f2_curve: np.ndarray,
+    q1: float,
+    q2: float,
+    sample_rate: int,
+) -> np.ndarray:
+    """Apply time-varying parallel F1/F2 vocal-tract bandpass cavities (SciPy + NumPy fallback)."""
+    arr = np.asarray(mono, dtype=np.float32)
+    n = arr.shape[0]
+    if n == 0:
+        return arr.copy()
+
+    if scipy_signal is not None:
+        chunk_size = 512
+        num_chunks = max(1, (n + chunk_size - 1) // chunk_size)
+        out = np.zeros(n, dtype=np.float32)
+        zi_1 = np.zeros(2, dtype=np.float64)
+        zi_2 = np.zeros(2, dtype=np.float64)
+        for c_idx in range(num_chunks):
+            s0 = c_idx * chunk_size
+            s1 = min(n, s0 + chunk_size)
+            mid = min(n - 1, (s0 + s1) // 2)
+            seg = arr[s0:s1]
+            b1, a1 = _biquad_bandpass_coeffs(float(f1_curve[mid]), q1, sample_rate)
+            b2, a2 = _biquad_bandpass_coeffs(float(f2_curve[mid]), q2, sample_rate)
+            y1, zi_1 = scipy_signal.lfilter(b1, a1, seg, zi=zi_1)
+            y2, zi_2 = scipy_signal.lfilter(b2, a2, seg, zi=zi_2)
+            out[s0:s1] = (y1 * 1.15 + y2 * 0.95).astype(np.float32)
+        return out
+
+    # Pure-NumPy 50% overlap-add Hann-windowed parallel biquad sweep
+    frame_size = 2048 if n >= 4096 else 512
+    hop = frame_size // 2
+    n_fft = frame_size * 2
+    window = (
+        0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(frame_size) / float(frame_size)))
+    ).astype(np.float64)
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
+    z_inv = np.exp(-1j * 2.0 * np.pi * freqs / float(sample_rate))
+    z_inv2 = z_inv * z_inv
+
+    pad_left = hop
+    pad_right = frame_size
+    padded = np.pad(arr.astype(np.float64), (pad_left, pad_right))
+    out_acc = np.zeros(padded.shape[0] + frame_size, dtype=np.float64)
+    num_frames = (padded.shape[0] - frame_size) // hop + 1
+    for f_idx in range(num_frames):
+        pos = f_idx * hop
+        center = int(np.clip(pos + hop - pad_left, 0, n - 1))
+        b1, a1 = _biquad_bandpass_coeffs(float(f1_curve[center]), q1, sample_rate)
+        b2, a2 = _biquad_bandpass_coeffs(float(f2_curve[center]), q2, sample_rate)
+        h1 = (b1[0] + b1[1] * z_inv + b1[2] * z_inv2) / (
+            a1[0] + a1[1] * z_inv + a1[2] * z_inv2
+        )
+        h2 = (b2[0] + b2[1] * z_inv + b2[2] * z_inv2) / (
+            a2[0] + a2[1] * z_inv + a2[2] * z_inv2
+        )
+        chunk = padded[pos : pos + frame_size] * window
+        out_acc[pos : pos + n_fft] += np.fft.irfft(
+            np.fft.rfft(chunk, n=n_fft) * (1.15 * h1 + 0.95 * h2), n=n_fft
+        )
+    return out_acc[pad_left : pad_left + n].astype(np.float32)
+
+
+def synth_didgeridoo_drone(  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
+    freq: float = 73.42,
+    duration: float = 2.0,
+    *,
+    f1_range: tuple[float, float] = (280.0, 620.0),
+    f2_range: tuple[float, float] = (860.0, 1850.0),
+    formant_rate_hz: float = 0.45,
+    breath_rate_hz: float = 1.933,
+    breath_depth: float = 0.34,
+    formant_q: float = 4.2,
+    bore_drive: float = 1.75,
+    sub_weight: float = 0.52,
+    attack_s: float = 0.045,
+    release_s: float = 0.085,
+    velocity: float = 1.0,
+    seed: int = 9101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Lip-buzzed didgeridoo drone (45-110 Hz) with vocal-tract F1/F2 sweeps & circular breathing.
+
+    Synthesizes an asymmetric lip-reed buzz around ``freq`` (clamped to ``[45, 110] Hz`` bore
+    fundamentals), shapes upper harmonics through continuously moving vocal-tract ``F1/F2``
+    formant cavities, modulates amplitude and cheek-squeeze overtones with periodic
+    circular-breathing diaphragm pulses, and applies subtle wooden-bore saturation while
+    preserving a clean fundamental anchor.
+    """
+    dur = max(0.05, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = float(np.clip(freq, 45.0, 110.0))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    rng = np.random.default_rng(int(seed))
+
+    # Subtle organic lip pitch micro-drift & diaphragm push pitch nuance
+    b_rate = max(0.05, float(breath_rate_hz))
+    b_phase = 2.0 * np.pi * b_rate * t + float(rng.uniform(0.0, 0.4))
+    diaphragm_pulse = 0.5 * (1.0 + np.sin(b_phase - 0.5 * np.pi))
+    cheek_push = np.power(np.clip(np.sin(b_phase), 0.0, 1.0), 3.0)
+
+    pitch_drift = (
+        1.0
+        + 0.0032 * np.sin(2.0 * np.pi * 0.27 * t + 0.5)
+        + 0.0045 * cheek_push
+    )
+    f_inst = f0 * pitch_drift
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+    frac = (phase / (2.0 * np.pi)) % 1.0
+
+    # Lip-buzz excitation: asymmetric saw-pulse buzz rich in odd/even bore harmonics
+    saw = 2.0 * frac - 1.0
+    lip_pulse = np.tanh(3.2 * np.sin(phase) + 1.45 * np.sin(2.0 * phase + 0.45))
+    buzz = (
+        0.48 * lip_pulse
+        + 0.34 * saw
+        + 0.18 * np.sin(3.0 * phase + 0.2) * (0.7 + 0.5 * cheek_push)
+    )
+
+    # Subtle airy bore turbulence noise (cheek/lip breath texture)
+    air_noise = rng.standard_normal(n).astype(np.float32)
+    air_bp = bandpass_filter(air_noise, 450.0, 2600.0, order=2, sample_rate=sample_rate).astype(
+        np.float64
+    )
+    excitation = (buzz + 0.09 * (0.55 + 0.75 * cheek_push) * air_bp).astype(np.float32)
+
+    # Vocal-tract F1/F2 cavity sweeps combining slow vowel drift and circular-breath articulation
+    f_rate = max(0.05, float(formant_rate_hz))
+    u_slow = 0.5 * (1.0 - np.cos(2.0 * np.pi * f_rate * t + float(rng.uniform(0.0, 1.2))))
+    u_f1 = np.clip(0.68 * u_slow + 0.32 * diaphragm_pulse, 0.0, 1.0)
+    u_f2 = np.clip(0.55 * u_slow + 0.45 * cheek_push, 0.0, 1.0)
+
+    f1_lo = max(160.0, float(min(f1_range)))
+    f1_hi = max(f1_lo + 20.0, float(max(f1_range)))
+    f2_lo = max(480.0, float(min(f2_range)))
+    f2_hi = max(f2_lo + 40.0, float(max(f2_range)))
+
+    f1_curve = f1_lo * np.power(f1_hi / f1_lo, u_f1)
+    f2_curve = f2_lo * np.power(f2_hi / f2_lo, u_f2)
+
+    q_base = max(1.2, float(formant_q))
+    upper_src = highpass_filter(excitation, cutoff_hz=125.0, order=2, sample_rate=sample_rate)
+    formant_body = _sweep_parallel_formants(
+        upper_src, f1_curve, f2_curve, q_base * 0.92, q_base * 1.18, sample_rate
+    )
+
+    # Wooden-bore asymmetric saturation on the formant-shaped harmonic bore
+    drive = float(np.clip(bore_drive, 1.0, 4.5))
+    wood_sat = (
+        np.tanh(formant_body * np.float32(drive) + np.float32(0.09))
+        - np.tanh(np.float32(0.09))
+    ).astype(np.float32)
+    wood_sat = lowpass_filter(wood_sat, cutoff_hz=3200.0, order=2, sample_rate=sample_rate)
+
+    # Clean <120 Hz fundamental bore anchor
+    sub_core = lowpass_filter(
+        (np.sin(phase) + 0.18 * np.sin(2.0 * phase)).astype(np.float32),
+        cutoff_hz=125.0,
+        order=3,
+        sample_rate=sample_rate,
+    )
+
+    # Circular-breathing diaphragm volume & overtone timbre pulse
+    b_depth = float(np.clip(breath_depth, 0.0, 0.80))
+    amp_breath = (1.0 - b_depth + b_depth * diaphragm_pulse).astype(np.float32)
+    timbre_breath = (0.72 + 0.42 * diaphragm_pulse + 0.28 * cheek_push).astype(np.float32)
+
+    sub_w = float(np.clip(sub_weight, 0.15, 0.85))
+    combined = (
+        sub_core * np.float32(sub_w) * amp_breath
+        + wood_sat * np.float32((1.0 - sub_w) * 1.35) * timbre_breath
+    ).astype(np.float32)
+
+    # Smooth click-free onset & release envelope
+    att_n = min(n // 3, max(4, int(round(max(0.004, float(attack_s)) * float(sample_rate)))))
+    rel_n = min(n // 3, max(4, int(round(max(0.008, float(release_s)) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    if att_n >= 2:
+        env[:att_n] = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, att_n, dtype=np.float32)))
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(combined * env * np.float32(vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_kalimba_tine(  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
+    freq: float,
+    duration: float = 0.72,
+    *,
+    velocity: float = 0.85,
+    brightness: float = 0.55,
+    body_resonance: float = 0.42,
+    thumb_buzz: float = 0.24,
+    seed: int = 9201,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Plucked spring-steel kalimba tine (1.0f, 2.78f, 5.35f) + wooden soundboard & thumb buzz.
+
+    Models a clamped-free steel tine's characteristic cantilever overtones (``1.0f``, ``2.78f``,
+    ``5.35f``), sympathetic hollow hardwood box resonance, and a delicate thumbnail-pluck buzz
+    transient.
+    """
+    dur = max(0.04, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(110.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    br = float(np.clip(brightness, 0.1, 1.0))
+    body_w = float(np.clip(body_resonance, 0.0, 1.0))
+    buzz_w = float(np.clip(thumb_buzz, 0.0, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    # Subtle thumb-release pitch settle (+6.5 cents -> 0 over 10 ms) & micro-detune
+    micro_cents = float(rng.uniform(-2.2, 2.2))
+    f_base = f0 * (2.0 ** (micro_cents / 1200.0))
+    f_curve = f_base * np.power(2.0, (6.5 * np.exp(-t / 0.010)) / 1200.0)
+    phase1 = 2.0 * np.pi * np.cumsum(f_curve) / float(sample_rate)
+
+    # Clamped-free spring-steel cantilever modes: 1.0f, 2.78f, 5.35f
+    tau_1 = min(dur * 0.55, max(0.14, 0.46 * (440.0 / max(220.0, f0)) ** 0.35))
+    tau_2 = max(0.024, tau_1 * 0.24)
+    tau_3 = max(0.010, tau_1 * 0.085)
+
+    p1 = np.sin(phase1) * np.exp(-t / tau_1)
+    p2 = (
+        np.sin(2.78 * phase1 + float(rng.uniform(0.0, 0.4)))
+        * np.exp(-t / tau_2)
+        * (0.20 + 0.24 * br)
+    )
+    p3 = (
+        np.sin(5.35 * phase1 + float(rng.uniform(0.0, 0.8)))
+        * np.exp(-t / tau_3)
+        * (0.08 + 0.16 * br)
+    )
+    # Gentle warm 2nd harmonic from tine coupling to bridge bar
+    p_symp = np.sin(2.0 * phase1 + 0.15) * np.exp(-t / (tau_1 * 0.42)) * 0.12
+
+    tine = (p1 + p2 + p3 + p_symp).astype(np.float32)
+
+    # Subtle thumb-pluck fingernail click & micro tine-buzz sizzle
+    if buzz_w > 1e-4:
+        noise = rng.standard_normal(n).astype(np.float32)
+        nail_click = bandpass_filter(
+            noise, 1800.0, 7200.0, order=2, sample_rate=sample_rate
+        ) * np.exp(-t / 0.0045).astype(np.float32)
+        # Tiny nonlinear metallic sizzle from steel tine brushing thumbtip/bridge
+        sizzle = np.tanh(
+            (np.sin(phase1 * 4.15) + 0.6 * noise) * np.float32(2.4)
+        ).astype(np.float32)
+        sizzle = bandpass_filter(sizzle, 2400.0, 8600.0, order=2, sample_rate=sample_rate)
+        sizzle *= np.exp(-t / 0.016).astype(np.float32)
+        buzz_sig = (nail_click * np.float32(0.32) + sizzle * np.float32(0.18)) * np.float32(
+            buzz_w * (0.65 + 0.55 * vel)
+        )
+    else:
+        buzz_sig = np.zeros(n, dtype=np.float32)
+
+    raw = (tine + buzz_sig).astype(np.float32)
+
+    # Warm hollow wooden soundboard resonance (Helmholtz air cavity + hardwood top plate)
+    if body_w > 1e-4:
+        cav_lo = biquad_bandpass(raw, center_hz=215.0, q_factor=2.2, sample_rate=sample_rate)
+        cav_mid = biquad_bandpass(raw, center_hz=480.0, q_factor=2.6, sample_rate=sample_rate)
+        wood_body = (cav_lo * np.float32(0.58) + cav_mid * np.float32(0.42)) * np.float32(
+            body_w * 0.85
+        )
+        shaped = raw + wood_body
+    else:
+        shaped = raw
+
+    shaped = highpass_filter(shaped, cutoff_hz=110.0, order=2, sample_rate=sample_rate)
+    shaped = lowpass_filter(
+        shaped,
+        cutoff_hz=float(np.clip(3800.0 + 7200.0 * br, 2400.0, float(sample_rate) * 0.44)),
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    # Crisp 1.8 ms pluck attack & clean tail fade
+    att_n = min(n // 4, max(2, int(round(0.0018 * float(sample_rate)))))
+    rel_n = min(n // 3, max(4, int(round(min(0.028, dur * 0.22) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    if att_n >= 2:
+        env[:att_n] = np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(shaped * env * np.float32(0.86 * vel), drive=1.14)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_wood_xylophone(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.22,
+    *,
+    velocity: float = 0.85,
+    mallet_hardness: float = 0.65,
+    decay_s: float = 0.058,
+    seed: int = 9301,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Crisp, short-decay rosewood xylophone bar strike (1.0f + 3.0f / 3.93f overtones).
+
+    Designed for understated IDM polyrhythmic wooden accents and mineral clicks with a tight
+    rosewood mallet impact transient and clean acoustic decay.
+    """
+    dur = max(0.03, float(duration))
+    n = max(24, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(180.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    hard = float(np.clip(mallet_hardness, 0.1, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    micro_cents = float(rng.uniform(-3.0, 3.0))
+    f_bar = f0 * (2.0 ** (micro_cents / 1200.0))
+
+    # Crisp rosewood bar modes: 1.0f fundamental, 3.0f arch-tuned twelfth, 3.93f upper edge mode
+    tau_1 = float(np.clip(decay_s, 0.018, dur * 0.65))
+    tau_2 = max(0.008, tau_1 * 0.34)
+    tau_3 = max(0.005, tau_1 * 0.18)
+
+    # Slight initial mallet impact pitch drop (+9 cents over 4 ms)
+    f_inst = f_bar * np.power(2.0, (9.0 * np.exp(-t / 0.004)) / 1200.0)
+    ph = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    m1 = np.sin(ph) * np.exp(-t / tau_1)
+    m2 = np.sin(3.0 * ph + 0.25) * np.exp(-t / tau_2) * (0.28 + 0.30 * hard)
+    m3 = np.sin(3.93 * ph + 0.65) * np.exp(-t / tau_3) * (0.14 + 0.22 * hard)
+    bar_body = (m1 + m2 + m3).astype(np.float32)
+
+    # Hard rosewood mallet knock transient (2-4 ms)
+    noise = rng.standard_normal(n).astype(np.float32)
+    knock_bp = bandpass_filter(noise, 1900.0, 7600.0, order=2, sample_rate=sample_rate)
+    knock = knock_bp * np.exp(-t / (0.0022 + 0.0018 * (1.0 - hard))).astype(np.float32)
+    knock_tone = np.sin(2.0 * np.pi * min(6200.0, f_bar * 5.8) * t).astype(np.float32) * np.exp(
+        -t / 0.0025
+    ).astype(np.float32)
+
+    raw = (
+        bar_body
+        + knock * np.float32(0.32 * hard)
+        + knock_tone * np.float32(0.16 * hard)
+    ).astype(np.float32)
+
+    # Focused wooden resonance body & clean bottom rolloff
+    wood_res = biquad_bandpass(
+        raw, center_hz=min(4200.0, max(550.0, f_bar * 1.05)), q_factor=2.0, sample_rate=sample_rate
+    )
+    shaped = raw * np.float32(0.76) + wood_res * np.float32(0.34)
+    shaped = highpass_filter(shaped, cutoff_hz=150.0, order=2, sample_rate=sample_rate)
+
+    att_n = min(n // 5, max(2, int(round(0.0009 * float(sample_rate)))))
+    rel_n = min(n // 3, max(4, int(round(min(0.014, dur * 0.22) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    if att_n >= 2:
+        env[:att_n] = np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(shaped * env * np.float32(0.88 * vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+class GranularMicroDelay:  # pylint: disable=too-many-instance-attributes
+    """Overlapping Hann-windowed micro-grain delay (25-90 ms) with pitch scatter & stereo drift.
+
+    Scatters micro-grains from an input mono/stereo audio buffer across configurable delay taps,
+    resampling each grain by a pitch ratio from ``pitch_ratios`` (default ``0.5x``, ``1.0x``,
+    ``1.5x``, ``2.0x``) with smooth Hann windowing and drifting stereo placement for ambient-
+    industrial spatial grain clouds.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        *,
+        grain_min_ms: float = 25.0,
+        grain_max_ms: float = 90.0,
+        density: float = 18.0,
+        delay_min_ms: float = 35.0,
+        delay_max_ms: float = 320.0,
+        pitch_ratios: Sequence[float] = (0.5, 1.0, 1.5, 2.0),
+        pitch_weights: Optional[Sequence[float]] = None,
+        stereo_drift: float = 0.72,
+        drift_rate_hz: float = 0.22,
+        feedback: float = 0.26,
+        mix: float = 0.45,
+        highpass_hz: float = 190.0,
+        lowpass_hz: float = 9200.0,
+        seed: int = 9401,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.grain_min_ms = float(np.clip(grain_min_ms, 15.0, 180.0))
+        self.grain_max_ms = float(np.clip(max(self.grain_min_ms, grain_max_ms), 15.0, 220.0))
+        self.density = float(np.clip(density, 2.0, 60.0))
+        self.delay_min_ms = float(np.clip(delay_min_ms, 5.0, 1200.0))
+        self.delay_max_ms = float(np.clip(max(self.delay_min_ms, delay_max_ms), 5.0, 1800.0))
+        ratios = tuple(float(np.clip(r, 0.25, 4.0)) for r in pitch_ratios)
+        if not ratios:
+            raise ValueError("GranularMicroDelay requires at least one pitch_ratio")
+        self.pitch_ratios: tuple[float, ...] = ratios
+        if pitch_weights is not None:
+            w_arr = np.asarray(pitch_weights, dtype=np.float64)
+            if w_arr.shape != (len(ratios),) or float(np.sum(w_arr)) <= 0.0:
+                raise ValueError("pitch_weights must match pitch_ratios length with positive sum")
+            self.pitch_probs: np.ndarray = w_arr / float(np.sum(w_arr))
+        else:
+            self.pitch_probs = np.full(len(ratios), 1.0 / float(len(ratios)), dtype=np.float64)
+        self.stereo_drift = float(np.clip(stereo_drift, 0.0, 1.0))
+        self.drift_rate_hz = max(0.02, float(drift_rate_hz))
+        self.feedback = float(np.clip(feedback, 0.0, 0.72))
+        self.mix = float(np.clip(mix, 0.0, 1.0))
+        self.highpass_hz = float(np.clip(highpass_hz, 20.0, 4000.0))
+        self.lowpass_hz = float(np.clip(lowpass_hz, 800.0, float(sample_rate) * 0.45))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _scatter_pass(  # pylint: disable=too-many-locals
+        self,
+        src: np.ndarray,
+        rng: np.random.Generator,
+        gain_scale: float,
+    ) -> np.ndarray:
+        """Scatter overlapping Hann-windowed pitch-shifted grains from stereo src."""
+        n = src.shape[0]
+        wet = make_stereo_buffer(n)
+        if n < 64:
+            return wet
+
+        hop_mean = max(64.0, float(self.sample_rate) / self.density)
+        min_g = max(32, int(round(self.grain_min_ms * 0.001 * float(self.sample_rate))))
+        max_g = max(min_g + 1, int(round(self.grain_max_ms * 0.001 * float(self.sample_rate))))
+        min_d = max(1, int(round(self.delay_min_ms * 0.001 * float(self.sample_rate))))
+        max_d = max(min_d + 1, int(round(self.delay_max_ms * 0.001 * float(self.sample_rate))))
+
+        pos = 0.0
+        while pos < float(n - min_g):
+            src_idx = int(pos)
+            g_len = int(rng.integers(min_g, max_g + 1))
+            ratio_i = int(rng.choice(len(self.pitch_ratios), p=self.pitch_probs))
+            ratio = self.pitch_ratios[ratio_i]
+            read_len = max(16, int(round(g_len * ratio)))
+
+            if src_idx + read_len >= n:
+                read_len = n - src_idx
+                if read_len < 16:
+                    break
+                g_len = max(16, int(round(read_len / ratio)))
+
+            seg = src[src_idx : src_idx + read_len]
+            # Skip strictly silent regions so clouds bloom only from musical material
+            if float(np.max(np.abs(seg))) > 1e-4:
+                mono_seg = 0.5 * (seg[:, 0] + seg[:, 1])
+                if read_len != g_len:
+                    xp = np.arange(read_len, dtype=np.float64)
+                    xq = np.linspace(0.0, float(read_len - 1), g_len, dtype=np.float64)
+                    grain = np.interp(xq, xp, mono_seg.astype(np.float64)).astype(np.float32)
+                else:
+                    grain = mono_seg.astype(np.float32)
+
+                win = (
+                    0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(g_len) / max(1, g_len - 1)))
+                ).astype(np.float32)
+                grain = grain * win
+
+                # Smooth slow stereo drift + randomized micro-grain stereo scatter
+                t_sec = src_idx / float(self.sample_rate)
+                drift = math.sin(2.0 * math.pi * self.drift_rate_hz * t_sec)
+                pan = float(
+                    np.clip(
+                        self.stereo_drift * (0.48 * drift + 0.52 * float(rng.uniform(-1.0, 1.0))),
+                        -0.96,
+                        0.96,
+                    )
+                )
+                d_off = int(rng.integers(min_d, max_d + 1))
+                # Compensate overlap density & slightly tame 2.0x upper octave shimmer
+                oct_trim = 0.78 if ratio >= 1.8 else (0.92 if ratio <= 0.6 else 1.0)
+                g_gain = gain_scale * oct_trim * float(rng.uniform(0.72, 1.08))
+                mix_into(wet, grain, src_idx + d_off, gain=g_gain, pan=pan)
+
+            pos += hop_mean * float(rng.uniform(0.62, 1.38))
+
+        return wet
+
+    def process(  # pylint: disable=too-many-locals
+        self,
+        audio: np.ndarray,
+        *,
+        mix: Optional[float] = None,
+        wet_only: bool = False,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Apply granular micro-delay to mono or stereo audio, returning stereo float32."""
+        stereo = to_stereo(audio) if audio.ndim == 1 else np.asarray(audio, dtype=np.float32)
+        n = stereo.shape[0]
+        if n == 0:
+            return make_stereo_buffer(0)
+
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        # Normalize density overlap gain so higher densities do not clip
+        avg_g_s = 0.5 * (self.grain_min_ms + self.grain_max_ms) * 0.001
+        overlap = max(1.0, self.density * avg_g_s)
+        base_gain = 1.15 / math.sqrt(overlap)
+
+        wet = self._scatter_pass(stereo, rng, gain_scale=base_gain)
+        if self.feedback > 0.02:
+            fb_in = lowpass_filter(
+                wet, cutoff_hz=min(self.lowpass_hz, 6200.0), order=2, sample_rate=self.sample_rate
+            )
+            wet2 = self._scatter_pass(fb_in, rng, gain_scale=base_gain * self.feedback)
+            wet = (wet + wet2).astype(np.float32)
+
+        if self.highpass_hz > 25.0:
+            wet = highpass_filter(
+                wet, cutoff_hz=self.highpass_hz, order=2, sample_rate=self.sample_rate
+            )
+        wet = lowpass_filter(
+            wet, cutoff_hz=self.lowpass_hz, order=2, sample_rate=self.sample_rate
+        )
+        wet = soft_clip(wet, drive=1.12)
+
+        if wet_only:
+            return wet.astype(np.float32)
+
+        w_mix = self.mix if mix is None else float(np.clip(mix, 0.0, 1.0))
+        out = stereo * np.float32(1.0 - w_mix * 0.35) + wet * np.float32(w_mix)
+        return out.astype(np.float32)
+
+    def __call__(
+        self,
+        audio: np.ndarray,
+        *,
+        mix: Optional[float] = None,
+        wet_only: bool = False,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Callable alias for ``process``."""
+        return self.process(audio, mix=mix, wet_only=wet_only, seed_offset=seed_offset)
+
+

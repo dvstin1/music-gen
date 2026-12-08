@@ -29,6 +29,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "cold_dominion": "visualizer_cold_dominion",
     "forest_sprint": "visualizer_forest_sprint",
     "keygen_horizon": "visualizer_keygen_horizon",
+    "obsidian_dune": "visualizer_obsidian_dune",
 }
 
 
@@ -133,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
                     "cold_dominion",
                     "forest_sprint",
                     "keygen_horizon",
+                    "obsidian_dune",
                 )
                 and do_visual
             )
