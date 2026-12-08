@@ -62,6 +62,7 @@ from tracks.motifs import (  # noqa: E402
     bird_bath_v1_melody,
     bird_bath_v2_sustained,
     crimson_horizon_v1_hook,
+    forest_sprint_v1_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     trackside_farewell_v1_melody,
@@ -4233,6 +4234,67 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     ]
     assert forest_cfg.HARMONY_TRACK.chord_at(144).name == "D"
 
+    # Archived v1 motif integrity under tracks/motifs/forest_sprint_v1_melody.py
+    assert forest_sprint_v1_melody.ROOT_NOTE == "D"
+    assert forest_sprint_v1_melody.TEMPO_BPM == 148
+    assert len(forest_sprint_v1_melody.MAIN_HOOK_V1_A) >= 40
+    assert len(forest_sprint_v1_melody.CANOPY_HOOK_V1_B) >= 40
+    assert len(forest_sprint_v1_melody.BREAKDOWN_ECHO_V1) >= 12
+    assert len(forest_sprint_v1_melody.OVERDRIVE_CADENCE_V1) >= 40
+
+    # Strictly diatonic pure D Major (D, E, F#, G, A, B, C# — zero C natural or chromatic clashes)
+    d_major_pcs = {2, 4, 6, 7, 9, 11, 1}
+    for hook in (
+        forest_patterns.MAIN_HOOK_A,
+        forest_patterns.CANOPY_HOOK_B,
+        forest_patterns.BREAKDOWN_ECHO_HOOK,
+        forest_patterns.OVERDRIVE_CADENCE_8BAR,
+    ):
+        for _, note_name, _, _, _, slide_from in hook:
+            assert (config.note_to_midi(note_name) % 12) in d_major_pcs, f"Non-D-Major note: {note_name}"
+            if slide_from is not None:
+                assert (config.note_to_midi(slide_from) % 12) in d_major_pcs
+
+    # Verify singable Call/Response & Chorus melodic arcs
+    call_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st < 64.0]
+    resp_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st >= 64.0]
+    chorus_notes = [n for st, n, _, _, _, _ in forest_patterns.CANOPY_HOOK_B if st < 64.0]
+    assert call_notes[:5] == ["F#5", "A5", "B5", "A5", "F#5"]
+    assert call_notes[-2:] == ["E5", "D5"]
+    assert resp_notes[:4] == ["E5", "F#5", "G5", "B5"]
+    assert ["A5", "F#5", "E5", "D5"] == resp_notes[7:11]
+    assert chorus_notes[:5] == ["A5", "B5", "D6", "B5", "A5"]
+    assert chorus_notes[9:15] == ["D6", "B5", "A5", "F#5", "G5", "A5"]
+
+    # Every counter_harmony note is strictly a chord tone (3rd/5th/octave) w/ zero half-step rubs
+    chord_allowed_pcs = {
+        cname: {config.note_to_midi(n) % 12 for n in notes}
+        for cname, notes in forest_patterns.CHORD_COUNTER_VOICINGS.items()
+    }
+    for var_name, raw_h, sb in (
+        ("sprint", forest_patterns.MAIN_HOOK_A, 1),
+        ("canopy", forest_patterns.CANOPY_HOOK_B, 33),
+        ("breakdown", forest_patterns.BREAKDOWN_ECHO_HOOK, 65),
+        ("return", forest_patterns.CANOPY_HOOK_B, 81),
+        ("overdrive", forest_patterns.CANOPY_HOOK_B, 113),
+        ("cadence", forest_patterns.OVERDRIVE_CADENCE_8BAR, 137),
+    ):
+        c_evs = forest_patterns.build_counter_harmony_events(raw_h, variant=var_name, start_bar=sb)
+        assert len(c_evs) >= 16
+        lead_spans = [(st, st + dur, config.note_to_midi(n)) for st, n, dur, _, _, _ in raw_h]
+        for cev in c_evs:
+            c_midi = config.note_to_midi(str(cev.note))
+            assert (c_midi % 12) in d_major_pcs
+            bar_i = sb + (int(cev.step) // 16)
+            cname = forest_cfg.HARMONY_TRACK.chord_at(bar_i).name
+            assert (c_midi % 12) in chord_allowed_pcs[cname], f"{cev.note} not chord tone of {cname}"
+            c0, c1 = cev.step, cev.step + cev.duration_steps
+            for l0, l1, lm in lead_spans:
+                if l0 < c1 - 1e-4 and l1 > c0 + 1e-4:
+                    assert abs(c_midi - lm) % 12 not in (1, 11), (
+                        f"Half-step rub between counter {cev.note} and lead midi {lm} at step {c0}"
+                    )
+
     # Verify pattern clips, strict mono triangle bass & zero heavy kicks in breakdown
     d_spr, sc_spr = forest_patterns.drums_chip_loop(8, mode="sprint")
     d_bd, sc_bd = forest_patterns.drums_chip_loop(8, mode="breakdown")
@@ -4345,17 +4407,41 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
     v_break = float(sim.scroll_x[f_break + 30] - sim.scroll_x[f_break])
     assert v_sprint > v_break * 2.0
 
-    # 3) Headless Pygame smoke check: 320x240 native canvas, 4-frame 16x24 sprite, nearest-neighbor upscale
+    # 3) Headless Pygame smoke check: 320x240 native canvas, 6-frame articulated sprite, nearest-neighbor upscale
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     import pygame  # noqa: E402
 
     pygame.init()
     try:
-        char_sprites = forest_vis.build_character_sprites(pygame)
-        assert len(char_sprites) == 4
-        for spr in char_sprites:
-            assert spr.get_size() == (16, 24)
+        assert forest_vis.NUM_CHAR_FRAMES == 6
+        assert tuple(p.name for p in forest_vis.CHARACTER_CYCLE_POSES) == (
+            "contact_r",
+            "passing_r",
+            "push_off_r",
+            "contact_l",
+            "passing_l",
+            "push_off_l",
+        )
+        # Passing frames raise head/shoulders by 1 px; extended frames stay grounded at 0
+        assert [p.head_rise for p in forest_vis.CHARACTER_CYCLE_POSES] == [0, -1, 0, 0, -1, 0]
+        # Stride phase advances proportionally to horizontal ground scroll speed
+        expected_phase = (sim.scroll_x[f_sprint] / forest_vis.STRIDE_CYCLE_PX) * 6.0 % 6.0
+        assert math.isclose(float(sim.stride_phase[f_sprint]), expected_phase, abs_tol=1e-4)
+
+        char_sprint = forest_vis.build_character_sprites(pygame, posture="sprint")
+        char_stroll = forest_vis.build_character_sprites(pygame, posture="stroll")
+        assert len(char_sprint) == 6 and len(char_stroll) == 6
+        sprint_bytes = set()
+        for spr_s, spr_w in zip(char_sprint, char_stroll):
+            assert spr_s.get_size() == (16, 24)
+            assert spr_w.get_size() == (16, 24)
+            b_s = pygame.image.tobytes(spr_s, "RGBA")
+            b_w = pygame.image.tobytes(spr_w, "RGBA")
+            assert b_s != b_w  # Sprint lean/arm swing visibly distinct from upright stroll
+            sprint_bytes.add(b_s)
+        assert len(sprint_bytes) == 6  # All 6 frames in walk/run cycle are distinct
+
         bird_sprites = forest_vis.build_bird_sprites(pygame)
         assert len(bird_sprites) == 3
         leaf_sprites = forest_vis.build_leaf_sprites(pygame)

@@ -55,6 +55,8 @@ PARALLAX_PATH_SPEED: float = 1.00
 CHARACTER_W: int = 16
 CHARACTER_H: int = 24
 CHARACTER_X: int = 84
+NUM_CHAR_FRAMES: int = 6
+STRIDE_CYCLE_PX: float = 28.0  # horizontal ground scroll pixels per full 6-frame stride cycle
 PATH_TOP_Y: int = 192
 PATH_GROUND_Y: int = 207
 
@@ -487,10 +489,10 @@ class PixelLeafInstance:
 
 @dataclass
 class ForestSimCache:
-    """Deterministic pre-simulated scroll distance, stride phase, birds & leaves."""
+    """Deterministic pre-simulated scroll distance, 6-frame stride phase, birds & leaves."""
 
     scroll_x: np.ndarray                     # cumulative world pixels scrolled (F,)
-    stride_phase: np.ndarray                 # character walk cycle phase in [0, 4) (F,)
+    stride_phase: np.ndarray                 # 6-frame walk/run cycle phase in [0, 6) (F,)
     birds_by_frame: list[list[PixelBirdInstance]]
     leaves_by_frame: list[list[PixelLeafInstance]]
     total_birds_spawned: int
@@ -501,7 +503,7 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
     audio: ForestAudioData,
     seed: int = 7901,
 ) -> ForestSimCache:
-    """Deterministically simulate parallax scroll, brisk/stroll stride, startled birds & leaves."""
+    """Deterministically simulate parallax scroll, ground-locked 6-frame stride, birds & leaves."""
     n_f = audio.total_frames
     fps = float(max(1, audio.fps))
     dt = 1.0 / fps
@@ -511,10 +513,6 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
     stride_phase = np.zeros(n_f, dtype=np.float32)
 
     cur_scroll = 0.0
-    cur_stride = 0.0
-    # Full-speed stride matches 148 BPM (2 steps/beat -> 4 frames per 2 beats); breakdown relaxes ~0.42x
-    beats_per_sec = audio.bpm / 60.0
-
     for f in range(n_f):
         bd = float(audio.breakdown_mask[f])
         bass_boost = float(audio.bass_rms[f]) * 8.0 * (1.0 - bd)
@@ -522,10 +520,10 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
         cur_scroll += speed_px_s * dt
         scroll_x[f] = cur_scroll
 
-        # Stride cadence: brisk 2x beat steps at full speed, relaxed 0.85x stroll during breakdown
-        stride_rate = beats_per_sec * (2.0 * (1.0 - bd) + 0.82 * bd)
-        cur_stride = (cur_stride + stride_rate * dt) % 4.0
-        stride_phase[f] = cur_stride
+        # Lock 6-frame walk/run cycle directly to horizontal ground scroll speed (zero foot skate)
+        stride_phase[f] = (cur_scroll / STRIDE_CYCLE_PX) * float(NUM_CHAR_FRAMES) % float(
+            NUM_CHAR_FRAMES
+        )
 
     # 1) Audio-reactive startled birds: snare/drum or lead transients launch birds out of trees
     birds_by_frame: list[list[PixelBirdInstance]] = [[] for _ in range(n_f)]
@@ -630,134 +628,284 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
 # Procedural Pixel-Art Sprite & Parallax Tile Builders (Zero External Assets)
 # ---------------------------------------------------------------------------
 
-# 4-frame 16x24 walking adventurer pixel art (exact 16 cols x 24 rows per frame)
-# Legend:
-#   '.' transparent, 'O' dark outline, 'H' warm hair, 'S' skin, 'E' eye,
-#   'R' red scarf, 'G' bright tunic green, 'g' shaded tunic green,
-#   'Y' gold belt buckle, 'B' brown leather/boots/pack, 'P' navy pants
-_CHAR_PALETTE: dict[str, tuple[int, int, int]] = {
-    "O": (20, 24, 30),
-    "H": (122, 68, 36),
-    "S": (248, 206, 168),
-    "E": (22, 26, 36),
-    "R": (232, 68, 72),
-    "G": (68, 198, 96),
-    "g": (40, 140, 68),
-    "Y": (248, 212, 74),
-    "B": (108, 66, 38),
-    "P": (48, 66, 108),
-}
+# 6-frame articulated 16x24 side-profile walk/run cycle (zero external assets)
+# Sequence: Contact R -> Passing R -> Push-Off R -> Contact L -> Passing L -> Push-Off L
+@dataclass(frozen=True)
+class CharacterPose:
+    """Articulated pixel-art side-profile biomechanical pose for one walk/run frame."""
 
-_CHAR_FRAMES_ASCII: tuple[tuple[str, ...], ...] = (
-    # Frame 0: Left leg forward, right arm forward (brisk stride A)
-    (
-        ".....OOOOOO.....",
-        "....OHHHHHHO....",
-        "...OHHHHHHHHO...",
-        "...OHHSSSSSHO...",
-        "...OHSSSSEESO...",
-        "...OHSSSSSSSO...",
-        "....OSSSSSSO....",
-        "..OOORRRRRRO....",
-        ".ORRRGGGGGGGO...",
-        "..OOBBGGGGGgO...",
-        "...OBBGGGGGgOS..",
-        "...OBBGGGGgOSSO.",
-        "...OBBGGGGgOO...",
-        "...OOBBBBBYBO...",
-        "....OPPPPPPO....",
-        "....OPPPPPPPO...",
-        "...OPPP..OPPPO..",
-        "...OPO....OPPO..",
-        "..OPO......OPPO.",
-        "..OBO......OBBO.",
-        ".OBBO.......OBBO",
-        ".OOOO.......OOOO",
-        "................",
-        "................",
+    name: str
+    head_rise: int              # -1 on passing frames (natural vertical passing crest), 0 otherwise
+    shoulder_dx: int            # -1..+1 counter-rotation shoulder shift
+    front_hand_dx: int          # -3..+3 foreground arm swing from shoulder pivot
+    front_hand_dy: int          # vertical hand offset from shoulder
+    rear_hand_dx: int           # -3..+3 rear arm swing (opposing foreground arm)
+    rear_hand_dy: int
+    front_knee: tuple[int, int]
+    front_foot: tuple[int, int]
+    rear_knee: tuple[int, int]
+    rear_foot: tuple[int, int]
+    scarf_wave: int             # 0..2 fluttering scarf tail height
+
+
+CHARACTER_CYCLE_POSES: tuple[CharacterPose, ...] = (
+    # 0: Contact R (right foot reaching forward onto path, left leg back, foreground arm back)
+    CharacterPose(
+        name="contact_r",
+        head_rise=0,
+        shoulder_dx=-1,
+        front_hand_dx=-3,
+        front_hand_dy=3,
+        rear_hand_dx=3,
+        rear_hand_dy=2,
+        front_knee=(9, 18),
+        front_foot=(11, 22),
+        rear_knee=(6, 18),
+        rear_foot=(3, 21),
+        scarf_wave=1,
     ),
-    # Frame 1: Passing contact A (mid-step bounce)
-    (
-        "................",
-        ".....OOOOOO.....",
-        "....OHHHHHHO....",
-        "...OHHHHHHHHO...",
-        "...OHHSSSSSHO...",
-        "...OHSSSSEESO...",
-        "...OHSSSSSSSO...",
-        "....OSSSSSSO....",
-        "...OORRRRRRO....",
-        "..ORRGGGGGGGO...",
-        "...OBBGGGGGgO...",
-        "...OBBGGGGGgO...",
-        "...OBBGGGGGgO...",
-        "...OBBGGGSgO....",
-        "...OOBBBBBYBO...",
-        "....OPPPPPPO....",
-        "....OPPPPPPO....",
-        "....OPPOPPPO....",
-        "....OPPO.PPO....",
-        "....OPPO.PPO....",
-        "....OBBOOBBO....",
-        "....OBBOOBBO....",
-        "....OOOOOOOO....",
-        "................",
+    # 1: Passing R (right leg planted straight down, left leg bent/lifted at knee, +1px head rise)
+    CharacterPose(
+        name="passing_r",
+        head_rise=-1,
+        shoulder_dx=0,
+        front_hand_dx=0,
+        front_hand_dy=4,
+        rear_hand_dx=1,
+        rear_hand_dy=4,
+        front_knee=(7, 18),
+        front_foot=(7, 22),
+        rear_knee=(9, 17),
+        rear_foot=(6, 20),
+        scarf_wave=0,
     ),
-    # Frame 2: Right leg forward, left arm forward (brisk stride B)
-    (
-        ".....OOOOOO.....",
-        "....OHHHHHHO....",
-        "...OHHHHHHHHO...",
-        "...OHHSSSSSHO...",
-        "...OHSSSSEESO...",
-        "...OHSSSSSSSO...",
-        "....OSSSSSSO....",
-        ".OOOORRRRRRO....",
-        "ORRRRGGGGGGGO...",
-        "..OOBBGGGGgO....",
-        "...OBBGGGGgO....",
-        "...OBBGGGGgO....",
-        "...OBBGGGSgO....",
-        "...OOBBBBBYBO...",
-        "....OPPPPPPO....",
-        "...OPPPPPPPO....",
-        "..OPPPO..PPPO...",
-        "..OPPO....OPO...",
-        ".OPPO......OPO..",
-        ".OBBO......OBO..",
-        "OBBO.......OBBO.",
-        "OOOO.......OOOO.",
-        "................",
-        "................",
+    # 2: Push-Off R (right leg pushing off behind w/ bent trailing knee, left knee driving forward)
+    CharacterPose(
+        name="push_off_r",
+        head_rise=0,
+        shoulder_dx=1,
+        front_hand_dx=2,
+        front_hand_dy=3,
+        rear_hand_dx=-2,
+        rear_hand_dy=3,
+        front_knee=(6, 18),
+        front_foot=(4, 21),
+        rear_knee=(10, 17),
+        rear_foot=(10, 20),
+        scarf_wave=2,
     ),
-    # Frame 3: Passing contact B (opposite arm swing)
-    (
-        "................",
-        ".....OOOOOO.....",
-        "....OHHHHHHO....",
-        "...OHHHHHHHHO...",
-        "...OHHSSSSSHO...",
-        "...OHSSSSEESO...",
-        "...OHSSSSSSSO...",
-        "....OSSSSSSO....",
-        "..OOORRRRRRO....",
-        ".ORRRGGGGGGGO...",
-        "...OBBGGGGGgO...",
-        "...OBBGGGGGgO...",
-        "...OBBGGGgSSO...",
-        "...OBBGGGGgO....",
-        "...OOBBBBBYBO...",
-        "....OPPPPPPO....",
-        "....OPPPPPPO....",
-        "....OPPOPPPO....",
-        "....PPO.OPPO....",
-        "....PPO.OPPO....",
-        "....OBBOOBBO....",
-        "....OBBOOBBO....",
-        "....OOOOOOOO....",
-        "................",
+    # 3: Contact L (left foot reaching forward onto path, right leg back, foreground arm forward)
+    CharacterPose(
+        name="contact_l",
+        head_rise=0,
+        shoulder_dx=1,
+        front_hand_dx=3,
+        front_hand_dy=2,
+        rear_hand_dx=-3,
+        rear_hand_dy=3,
+        front_knee=(6, 18),
+        front_foot=(3, 21),
+        rear_knee=(9, 18),
+        rear_foot=(11, 22),
+        scarf_wave=1,
+    ),
+    # 4: Passing L (left leg planted straight down, right leg bent/lifted at knee, +1px head rise)
+    CharacterPose(
+        name="passing_l",
+        head_rise=-1,
+        shoulder_dx=0,
+        front_hand_dx=0,
+        front_hand_dy=4,
+        rear_hand_dx=-1,
+        rear_hand_dy=4,
+        front_knee=(9, 17),
+        front_foot=(6, 20),
+        rear_knee=(7, 18),
+        rear_foot=(7, 22),
+        scarf_wave=0,
+    ),
+    # 5: Push-Off L (left leg pushing off behind w/ bent trailing knee, right knee driving forward)
+    CharacterPose(
+        name="push_off_l",
+        head_rise=0,
+        shoulder_dx=-1,
+        front_hand_dx=-2,
+        front_hand_dy=3,
+        rear_hand_dx=2,
+        rear_hand_dy=3,
+        front_knee=(10, 17),
+        front_foot=(10, 20),
+        rear_knee=(6, 18),
+        rear_foot=(4, 21),
+        scarf_wave=2,
     ),
 )
+
+_CHAR_OUTLINE: tuple[int, int, int, int] = (20, 24, 30, 255)
+_CHAR_HAIR_DARK: tuple[int, int, int, int] = (104, 56, 30, 255)
+_CHAR_HAIR_HI: tuple[int, int, int, int] = (156, 92, 50, 255)
+_CHAR_SKIN: tuple[int, int, int, int] = (248, 206, 168, 255)
+_CHAR_SKIN_SH: tuple[int, int, int, int] = (206, 158, 122, 255)
+_CHAR_EYE: tuple[int, int, int, int] = (20, 24, 34, 255)
+_CHAR_SCARF: tuple[int, int, int, int] = (232, 68, 72, 255)
+_CHAR_SCARF_HI: tuple[int, int, int, int] = (252, 118, 108, 255)
+_CHAR_TUNIC: tuple[int, int, int, int] = (68, 198, 96, 255)
+_CHAR_TUNIC_SH: tuple[int, int, int, int] = (40, 140, 68, 255)
+_CHAR_SLEEVE_FG: tuple[int, int, int, int] = (96, 224, 120, 255)
+_CHAR_SLEEVE_BG: tuple[int, int, int, int] = (30, 104, 54, 255)
+_CHAR_BELT_Y: tuple[int, int, int, int] = (248, 212, 74, 255)
+_CHAR_PACK: tuple[int, int, int, int] = (112, 68, 38, 255)
+_CHAR_BOOT_FG: tuple[int, int, int, int] = (128, 78, 44, 255)
+_CHAR_BOOT_BG: tuple[int, int, int, int] = (74, 44, 26, 255)
+_CHAR_PANTS_FG: tuple[int, int, int, int] = (58, 84, 138, 255)
+_CHAR_PANTS_BG: tuple[int, int, int, int] = (34, 50, 88, 255)
+
+
+def _set_px(surf, x: int, y: int, rgba: tuple[int, int, int, int]) -> None:
+    """Safely plot one crisp pixel inside a 16x24 sprite surface."""
+    if 0 <= x < surf.get_width() and 0 <= y < surf.get_height():
+        surf.set_at((x, y), rgba)
+
+
+def _draw_pixel_segment(
+    surf,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    rgba: tuple[int, int, int, int],
+    thick_x: int = 1,
+) -> None:
+    """Bresenham integer pixel segment with optional 2px horizontal limb thickness."""
+    steps = max(1, abs(x1 - x0), abs(y1 - y0))
+    for i in range(steps + 1):
+        u = i / float(steps)
+        px = int(round(x0 + (x1 - x0) * u))
+        py = int(round(y0 + (y1 - y0) * u))
+        for dx in range(thick_x):
+            _set_px(surf, px + dx, py, rgba)
+
+
+def _draw_pixel_leg(
+    surf,
+    hip: tuple[int, int],
+    knee: tuple[int, int],
+    foot: tuple[int, int],
+    pants_col: tuple[int, int, int, int],
+    boot_col: tuple[int, int, int, int],
+) -> None:
+    """Render an articulated 2-segment pixel leg (hip -> knee -> ankle + forward-toed boot)."""
+    _draw_pixel_segment(surf, hip[0], hip[1], knee[0], knee[1], pants_col, thick_x=2)
+    _draw_pixel_segment(surf, knee[0], knee[1], foot[0], foot[1] - 1, pants_col, thick_x=2)
+    # Crisp 3x2 boot with slight forward toe
+    for bx in (foot[0], foot[0] + 1, foot[0] + 2):
+        _set_px(surf, bx, foot[1], boot_col)
+    for bx in (foot[0], foot[0] + 1):
+        _set_px(surf, bx, foot[1] - 1, boot_col)
+
+
+def _render_articulated_character_frame(
+    pygame_mod,
+    pose: CharacterPose,
+    *,
+    posture: str = "sprint",
+):
+    """Render one crisp 16x24 side-profile walk/run frame with moving shoulders & arms."""
+    surf = pygame_mod.Surface((CHARACTER_W, CHARACTER_H), pygame_mod.SRCALPHA)
+    is_sprint = posture == "sprint"
+    lean = 1 if is_sprint else 0
+    arm_scale = 1.0 if is_sprint else 0.68
+
+    # Hip pivot stays anchored; passing frames raise head & shoulders by 1 px cleanly
+    hip_x = 7
+    hip_y = 14
+    rise = pose.head_rise
+
+    torso_x = hip_x + lean + (pose.shoulder_dx if is_sprint else 0)
+    shoulder_x = hip_x + lean + pose.shoulder_dx
+    shoulder_y = 9 + rise
+    head_x = 5 + lean + (1 if pose.shoulder_dx > 0 and is_sprint else 0)
+    head_y = 2 + rise
+
+    fg_arm_dx = int(round(pose.front_hand_dx * arm_scale))
+    bg_arm_dx = int(round(pose.rear_hand_dx * arm_scale))
+
+    # 1) Rear arm (opposing foreground swing, drawn behind torso in shaded sleeve)
+    bg_hx = shoulder_x + 1 + bg_arm_dx
+    bg_hy = shoulder_y + pose.rear_hand_dy
+    _draw_pixel_segment(surf, shoulder_x + 1, shoulder_y + 1, bg_hx, bg_hy, _CHAR_SLEEVE_BG, thick_x=1)
+    _set_px(surf, bg_hx, bg_hy, _CHAR_SKIN_SH)
+
+    # 2) Rear leg (darker navy pants & shaded boot for unmistakable front/back depth)
+    _draw_pixel_leg(surf, (hip_x, hip_y), pose.rear_knee, pose.rear_foot, _CHAR_PANTS_BG, _CHAR_BOOT_BG)
+
+    # 3) Adventurer backpack & fluttering red scarf behind shoulders
+    pack_x = max(2, torso_x - 3)
+    for py in range(10 + rise, 14 + rise):
+        _set_px(surf, pack_x, py, _CHAR_PACK)
+        _set_px(surf, pack_x + 1, py, _CHAR_PACK)
+
+    scarf_len = 4 if is_sprint else 3
+    scarf_y = 8 + rise
+    for sx in range(scarf_len):
+        sy_off = (pose.scarf_wave // 2) if (is_sprint and sx >= 2) else (1 if sx >= 2 else 0)
+        _set_px(
+            surf,
+            max(1, torso_x - 1 - sx),
+            scarf_y + sy_off,
+            _CHAR_SCARF_HI if sx == 0 else _CHAR_SCARF,
+        )
+
+    # 4) Front leg (brighter pants & leather boot with knee articulation)
+    _draw_pixel_leg(surf, (hip_x, hip_y), pose.front_knee, pose.front_foot, _CHAR_PANTS_FG, _CHAR_BOOT_FG)
+
+    # 5) Torso & moving shoulders (subtle forward lean in sprint vs upright in stroll)
+    for ty in range(9 + rise, 14 + rise):
+        row_lean = lean if (ty < 12 + rise) else 0
+        tx0 = 5 + row_lean
+        tx1 = 9 + row_lean
+        for tx in range(tx0, tx1 + 1):
+            col = _CHAR_TUNIC if tx >= tx0 + 2 else _CHAR_TUNIC_SH
+            _set_px(surf, tx, ty, col)
+    # Red scarf collar & gold belt buckle
+    for sx in range(5 + lean, 10 + lean):
+        _set_px(surf, sx, 8 + rise, _CHAR_SCARF)
+    for bx in range(5, 10):
+        _set_px(surf, bx, 13 + rise, _CHAR_PACK)
+    _set_px(surf, 8 + lean, 13 + rise, _CHAR_BELT_Y)
+
+    # 6) Side-profile head (warm hair, brow, eye looking forward down the trail)
+    for hy in range(head_y, head_y + 6):
+        for hx in range(head_x, head_x + 5):
+            if hy <= head_y + 1 or (hx <= head_x + 1 and hy <= head_y + 4):
+                _set_px(surf, hx, hy, _CHAR_HAIR_HI if hy == head_y else _CHAR_HAIR_DARK)
+            else:
+                _set_px(surf, hx, hy, _CHAR_SKIN)
+    _set_px(surf, head_x + 4, head_y + 3, _CHAR_EYE)
+    _set_px(surf, head_x + 5, head_y + 3, _CHAR_SKIN)  # crisp side-profile nose pixel
+
+    # 7) Shaded foreground arm/sleeve & hand swinging naturally from moving shoulder pivot
+    fg_elbow_x = shoulder_x + (fg_arm_dx // 2)
+    fg_elbow_y = shoulder_y + max(2, pose.front_hand_dy - 1)
+    fg_hx = shoulder_x + fg_arm_dx
+    fg_hy = shoulder_y + pose.front_hand_dy
+    _draw_pixel_segment(surf, shoulder_x, shoulder_y, fg_elbow_x, fg_elbow_y, _CHAR_SLEEVE_FG, thick_x=2)
+    _draw_pixel_segment(surf, fg_elbow_x, fg_elbow_y, fg_hx, fg_hy, _CHAR_TUNIC_SH, thick_x=1)
+    _set_px(surf, fg_hx, fg_hy, _CHAR_SKIN)
+    _set_px(surf, fg_hx + (1 if fg_arm_dx >= 0 else 0), fg_hy, _CHAR_SKIN)
+
+    # 8) Crisp 1px dark silhouette outline around filled pixels for 16-bit clarity
+    outlined = pygame_mod.Surface((CHARACTER_W, CHARACTER_H), pygame_mod.SRCALPHA)
+    for y in range(CHARACTER_H):
+        for x in range(CHARACTER_W):
+            if surf.get_at((x, y)).a > 0:
+                continue
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if 0 <= nx < CHARACTER_W and 0 <= ny < CHARACTER_H and surf.get_at((nx, ny)).a > 0:
+                    outlined.set_at((x, y), _CHAR_OUTLINE)
+                    break
+    outlined.blit(surf, (0, 0))
+    return outlined
 
 # 2-frame 9x6 pixel bird sprites (wings up / wings down)
 _BIRD_FRAMES_ASCII: tuple[tuple[str, ...], ...] = (
@@ -850,9 +998,12 @@ def _render_ascii_sprite(
     return surf
 
 
-def build_character_sprites(pygame_mod) -> tuple[object, ...]:
-    """Build the 4 procedural 16x24 walking pixel-art character frames."""
-    return tuple(_render_ascii_sprite(pygame_mod, frame, _CHAR_PALETTE) for frame in _CHAR_FRAMES_ASCII)
+def build_character_sprites(pygame_mod, *, posture: str = "sprint") -> tuple[object, ...]:
+    """Build the 6 procedural 16x24 articulated walk/run frames ('sprint' or 'stroll')."""
+    return tuple(
+        _render_articulated_character_frame(pygame_mod, pose, posture=posture)
+        for pose in CHARACTER_CYCLE_POSES
+    )
 
 
 def build_bird_sprites(pygame_mod) -> list[tuple[tuple[object, object], tuple[object, object]]]:
@@ -1036,7 +1187,9 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self.output_surf = pygame_mod.Surface((self.out_w, self.out_h))
 
         # Procedural sprites & static foreground/path tiles
-        self.char_frames = build_character_sprites(pygame_mod)
+        self.char_frames_sprint = build_character_sprites(pygame_mod, posture="sprint")
+        self.char_frames_stroll = build_character_sprites(pygame_mod, posture="stroll")
+        self.char_frames = self.char_frames_sprint
         self.bird_sprites = build_bird_sprites(pygame_mod)
         self.leaf_sprites = build_leaf_sprites(pygame_mod)
         self.fore_trees_tile = _build_foreground_trees_tile(pygame_mod, tile_w=NATIVE_W)
@@ -1193,28 +1346,24 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
             self.canvas.blit(tile, (w - ox, y_pos))
 
     def _draw_character(self, frame_idx: int) -> None:
-        """Draw the 4-frame 16x24 walking pixel-art adventurer with beat-synced bob."""
-        stride_idx = int(math.floor(float(self.sim.stride_phase[frame_idx]))) % 4
+        """Draw the 6-frame 16x24 articulated walk/run character grounded cleanly on the path."""
+        stride_idx = int(math.floor(float(self.sim.stride_phase[frame_idx]))) % NUM_CHAR_FRAMES
         bd = float(self.audio.breakdown_mask[frame_idx])
-        beat_1x = float(self.audio.beat_phase_1x[frame_idx])
-        bass = float(self.audio.bass_rms[frame_idx])
+        frames = self.char_frames_stroll if bd >= 0.5 else self.char_frames_sprint
 
-        # Beat-synced bounce: crisp 2px hop on full-speed beats, gentle 1px stroll bob in breakdown
-        beat_bounce = abs(math.sin(beat_1x * math.pi))
-        bob_px = int(round((1.5 + 1.5 * bass) * beat_bounce * (1.0 - 0.55 * bd)))
-        step_lift = 1 if stride_idx in (0, 2) else 0
-
+        # Grounded baseline (no artificial whole-sprite vertical bounce; passing rise is baked in)
         cx = CHARACTER_X
-        cy = PATH_GROUND_Y - CHARACTER_H - bob_px - step_lift
+        cy = PATH_GROUND_Y - CHARACTER_H
 
-        # Crisp pixel ground shadow under boots
-        sh_w = 12 - min(3, bob_px)
+        # Crisp pixel ground shadow adapting subtly between extended stride & passing stance
+        is_passing = stride_idx in (1, 4)
+        sh_w = 10 if is_passing else 13
         self.pg.draw.ellipse(
             self.canvas,
             (62, 46, 32),
             (cx + (CHARACTER_W - sh_w) // 2, PATH_GROUND_Y - 2, sh_w, 4),
         )
-        self.canvas.blit(self.char_frames[stride_idx], (cx, cy))
+        self.canvas.blit(frames[stride_idx], (cx, cy))
 
     def _draw_birds_and_leaves(self, frame_idx: int) -> None:
         """Draw audio-reactive startled 2-frame pixel birds & fluttering canopy leaves."""
@@ -1284,7 +1433,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self._blit_scrolling_tile(self.fore_trees_tile, scroll * PARALLAX_FORE_TREE_SPEED, 0)
         # Layer 5 (1.00x): Scrolling dirt/cobble forest path
         self._blit_scrolling_tile(self.path_tile, scroll * PARALLAX_PATH_SPEED, PATH_TOP_Y - 2)
-        # Walking 4-frame 16x24 pixel-art character on the path
+        # Walking/running 6-frame 16x24 articulated pixel-art character on the path
         self._draw_character(f)
         # Audio-reactive startled birds & fluttering canopy leaves
         self._draw_birds_and_leaves(f)
