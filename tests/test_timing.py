@@ -68,6 +68,7 @@ from tracks.motifs import (  # noqa: E402
     forest_sprint_v1_melody,
     forest_sprint_v2_melody,
     forest_sprint_v3_melody,
+    keygen_horizon_v1_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     trackside_farewell_v1_melody,
@@ -4778,7 +4779,76 @@ def test_batch8_keygen_dsp_groovebox_and_keygen_horizon(monkeypatch):
     assert float(np.max(np.abs(sc_bd))) == 0.0  # Breakdown strips heavy kicks, keeping shaker/ghost rolls
     assert float(np.max(np.abs(brk_bd))) > 0.15
 
-    # 5) keygen_horizon track specs: 152 BPM, 68 bars (~107.36s / 01:47), F# Minor/Dorian, 6 layers
+    # 5) keygen_horizon v1 motif archive + v2 decluttered melodic phrasing & call-response arp
+    assert keygen_horizon_v1_melody.ROOT_NOTE == "F#"
+    assert keygen_horizon_v1_melody.TEMPO_BPM == 152
+    assert len(keygen_horizon_v1_melody.MAIN_LEAD_V1_8BAR) == 54
+    assert len(keygen_horizon_v1_melody.OVERDRIVE_LEAD_V1_8BAR) == 54
+    assert len(keygen_horizon_v1_melody.BREAKDOWN_BELL_V1_8BAR) == 28
+    assert len(keygen_horizon_v1_melody.COPPER_RETURN_V1_12BAR) == 77
+    assert len(keygen_horizon_v1_melody.CLIMAX_FINALE_V1_8BAR) == 46
+
+    v1_68bar_notes = (
+        2 * len(keygen_horizon_v1_melody.MAIN_LEAD_V1_8BAR)
+        + 2 * len(keygen_horizon_v1_melody.OVERDRIVE_LEAD_V1_8BAR)
+        + 2 * len(keygen_horizon_v1_melody.BREAKDOWN_BELL_V1_8BAR)
+        + len(keygen_horizon_v1_melody.COPPER_RETURN_V1_12BAR)
+        + len(keygen_horizon_v1_melody.CLIMAX_FINALE_V1_8BAR)
+    )
+    v2_68bar_notes = (
+        2 * len(keygen_patterns.MAIN_LEAD_8BAR)
+        + 2 * len(keygen_patterns.OVERDRIVE_LEAD_8BAR)
+        + 2 * len(keygen_patterns.BREAKDOWN_BELL_8BAR)
+        + len(keygen_patterns.COPPER_RETURN_12BAR)
+        + len(keygen_patterns.CLIMAX_FINALE_8BAR)
+    )
+    # ~40-50% fewer notes than v1 while preserving core F# minor/Dorian contour
+    assert 0.50 <= (v2_68bar_notes / float(v1_68bar_notes)) <= 0.62
+
+    # Quarter (4.0) & dotted-quarter (>=5.5) ringing notes + Bar 2 / Bar 6 breathing rests
+    for pat_rows, v1_rows in (
+        (keygen_patterns.MAIN_LEAD_8BAR, keygen_horizon_v1_melody.MAIN_LEAD_V1_8BAR),
+        (keygen_patterns.OVERDRIVE_LEAD_8BAR, keygen_horizon_v1_melody.OVERDRIVE_LEAD_V1_8BAR),
+    ):
+        durs = [dur for _, _, dur, _, _, _ in pat_rows]
+        assert sum(1 for d in durs if d >= 4.0) >= 10
+        assert sum(1 for d in durs if d >= 5.5) >= 3
+        gaps = keygen_patterns.lead_breathing_gaps(pat_rows, 8, min_gap_steps=4.0)
+        v1_gaps = keygen_patterns.lead_breathing_gaps(v1_rows, 8, min_gap_steps=4.0)
+        gap_bars = {b_i for b_i, _, _ in gaps}
+        assert {1, 5}.issubset(gap_bars)  # Bar 2 & Bar 6 have >= 1-beat breathing rests
+        assert len(gaps) > len(v1_gaps)
+        assert keygen_patterns.lead_negative_space_ratio(pat_rows, 8) > (
+            keygen_patterns.lead_negative_space_ratio(v1_rows, 8) + 0.05
+        )
+
+    # 3xx / E9x ornaments reserved strictly for turnaround bars (Bar 4/8, Bar 12, Bar 67)
+    for pat_rows, allowed_bars in (
+        (keygen_patterns.MAIN_LEAD_8BAR, {3, 7}),
+        (keygen_patterns.OVERDRIVE_LEAD_8BAR, {3, 7}),
+        (keygen_patterns.BREAKDOWN_BELL_8BAR, {3, 7}),
+        (keygen_patterns.COPPER_RETURN_12BAR, {3, 7, 11}),
+        (keygen_patterns.CLIMAX_FINALE_8BAR, {3, 6}),
+    ):
+        fx_bars = {int(st // 16) for st, _, _, _, eff, _ in pat_rows if eff is not None}
+        assert fx_bars == allowed_bars
+
+    # Call-and-response counter_chip_arp: steps back during active Bar 1 lead, fires in Bar 2/6 gaps
+    arp_launch = keygen_patterns.counter_chip_arp_loop(8, mode="launch", start_bar=1)
+    bar1_active_rms = float(
+        np.sqrt(np.mean(arp_launch[: int(0.75 * spb)] ** 2))
+    )
+    bar2_gap_s0 = spb + int(round((10.0 / 16.0) * spb))
+    bar2_gap_s1 = 2 * spb
+    bar2_gap_rms = float(np.sqrt(np.mean(arp_launch[bar2_gap_s0:bar2_gap_s1] ** 2)))
+    assert bar1_active_rms < 1e-4  # Beats 1-3 of Bar 1 completely clear for lead hook
+    assert bar2_gap_rms > 0.06  # 50 Hz 0xy arp bursts step forward inside Bar 2 breathing gap
+
+    arp_bd = keygen_patterns.counter_chip_arp_loop(8, mode="breakdown", start_bar=33)
+    bd_bar1_rms = float(np.sqrt(np.mean(arp_bd[: int(0.75 * spb)] ** 2)))
+    assert bd_bar1_rms > 0.06  # Breakdown keeps 50 Hz 0xy arps front-and-center
+
+    # 6) keygen_horizon track specs: 152 BPM, 68 bars (~107.36s / 01:47), F# Minor/Dorian, 6 layers
     assert keygen_cfg.TRACK_ID == "keygen_horizon"
     assert keygen_cfg.BPM == 152
     assert keygen_cfg.SAMPLES_PER_BEAT == 17407
@@ -4820,7 +4890,8 @@ def test_batch8_keygen_dsp_groovebox_and_keygen_horizon(monkeypatch):
         (bass_clip, 8),
         (keygen_patterns.lead_opl_fm_loop(keygen_patterns.MAIN_LEAD_8BAR, bars=8, mode="launch"), 8),
         (keygen_patterns.lead_opl_fm_loop(keygen_patterns.CLIMAX_FINALE_8BAR, bars=8, mode="climax"), 8),
-        (keygen_patterns.counter_chip_arp_loop(8, mode="breakdown", start_bar=33), 8),
+        (arp_launch, 8),
+        (arp_bd, 8),
         (keygen_patterns.orch_stab_hits_loop(8, mode="overdrive", start_bar=17), 8),
         (keygen_patterns.pad_democrystal_loop(8, mode="breakdown", start_bar=33), 8),
     ):
@@ -4851,8 +4922,11 @@ def test_batch8_keygen_dsp_groovebox_and_keygen_horizon(monkeypatch):
     for active_l in ("drums_tracker", "bass_tracker_bounce", "lead_opl_fm", "counter_chip_arp", "orch_stab_hits"):
         assert bar1[active_l]["active"] is True
         assert bar1[active_l]["gain_start"] >= 0.85
-    # Exported note_events include exact pitch labels (C#6, F#5, A5, etc.) from lead & orch stabs
+    # Exported note_events reflect decluttered lead + orch stabs (exact pitch labels C#6, F#5, A5, E6)
     note_evs = amap["note_events"]
+    lead_evs = [ev for ev in note_evs if ev["layer"] == "lead_opl_fm"]
+    assert len(lead_evs) == v2_68bar_notes
+    assert len(lead_evs) < v1_68bar_notes * 0.65
     assert len(note_evs) >= 250
     note_labels = {ev["note"] for ev in note_evs}
     assert {"C#6", "F#5", "A5", "E6"}.issubset(note_labels)

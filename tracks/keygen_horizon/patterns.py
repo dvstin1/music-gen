@@ -44,268 +44,225 @@ from tracks.keygen_horizon.config import (
 )
 
 # ---------------------------------------------------------------------------
-# Melodic Lead Patterns (`lead_opl_fm`: TrackerStepEvent tuples)
+# Melodic Lead Patterns (`lead_opl_fm`: v2 Decluttered Breathing Phrasing)
 # Format: (step, note, duration_steps, velocity, effect, duty)
+# - ~45% fewer notes than v1 (archived in tracks/motifs/keygen_horizon_v1_melody.py)
+# - Quarter (4.0) & dotted-quarter (5.5-6.0) core motif notes ring clearly
+# - Deliberate 1.0-1.5 beat rests at ends of 2-bar call phrases (Bars 2, 6, etc.)
+# - 3xx portamento & E92 retriggers reserved strictly for Bar 4/8 & pre-drop turnarounds
 # ---------------------------------------------------------------------------
 
 LeadRow = tuple[float, str, float, float, str | None, float]
 
-# Section 1 (Bars 1-16): Cracktro Launch — fast, catchy late-90s F# Minor / Dorian hook
+# Section 1 (Bars 1-16): Cracktro Launch — bold, breathing F# Minor / Dorian hook (31 notes)
 MAIN_LEAD_8BAR: tuple[LeadRow, ...] = (
-    # Bar 1 (F#m7)
-    (0.0, "F#5", 1.8, 1.00, None, 0.25),
-    (2.0, "A5", 1.8, 0.98, None, 0.25),
-    (4.0, "C#6", 2.8, 1.06, "338", 0.125),
-    (7.0, "B5", 1.8, 0.96, None, 0.25),
-    (9.0, "A5", 1.8, 0.98, None, 0.25),
-    (11.0, "F#5", 1.8, 0.96, None, 0.25),
-    (13.0, "E5", 1.4, 0.92, None, 0.25),
-    (14.5, "F#5", 1.4, 0.98, "340", 0.25),
-    # Bar 2 (Dmaj7)
-    (16.0, "A5", 1.8, 1.02, None, 0.25),
-    (18.0, "F#5", 1.8, 0.96, None, 0.25),
-    (20.0, "D5", 1.8, 0.94, None, 0.25),
-    (22.0, "F#5", 1.8, 0.98, None, 0.25),
-    (24.0, "A5", 2.8, 1.04, "330", 0.125),
-    (27.0, "C#6", 2.8, 1.06, "338", 0.125),
-    (30.0, "A5", 1.8, 0.96, None, 0.25),
-    # Bar 3 (E6)
-    (32.0, "B5", 1.8, 1.02, None, 0.25),
-    (34.0, "G#5", 1.8, 0.96, None, 0.25),
-    (36.0, "E5", 1.8, 0.94, None, 0.25),
-    (38.0, "G#5", 1.8, 0.98, None, 0.25),
-    (40.0, "B5", 2.8, 1.05, "338", 0.125),
-    (43.0, "C#6", 2.8, 1.06, "330", 0.125),
+    # Bar 1 (F#m7 — Call Phrase 1): crisp pickup into singing dotted-quarter C#6
+    (0.0, "F#5", 2.0, 1.00, None, 0.25),
+    (2.0, "A5", 2.0, 0.98, None, 0.25),
+    (4.0, "C#6", 5.5, 1.06, None, 0.125),
+    (10.0, "B5", 2.0, 0.96, None, 0.25),
+    (12.0, "A5", 3.6, 0.98, None, 0.25),
+    # Bar 2 (Dmaj7 — Call Landing + 1.5-beat rest [25.5..32.0] for 50 Hz 0xy arp answer)
+    (16.0, "F#5", 4.0, 1.00, None, 0.25),
+    (20.0, "A5", 5.5, 1.04, None, 0.125),
+    # Bar 3 (E6 — Response Phrase 1)
+    (32.0, "B5", 4.0, 1.02, None, 0.25),
+    (36.0, "G#5", 2.0, 0.96, None, 0.25),
+    (38.0, "B5", 2.0, 0.98, None, 0.25),
+    (40.0, "C#6", 5.5, 1.06, None, 0.125),
     (46.0, "B5", 1.8, 0.96, None, 0.25),
-    # Bar 4 (C#m7): end-of-phrase E92 32nd-note tracker retrigger!
-    (48.0, "G#5", 1.8, 1.00, None, 0.25),
-    (50.0, "E5", 1.8, 0.95, None, 0.25),
-    (52.0, "G#5", 1.8, 0.98, None, 0.25),
-    (54.0, "B5", 1.8, 1.02, None, 0.25),
-    (56.0, "C#6", 3.5, 1.08, "330", 0.125),
-    (60.0, "B5", 3.5, 1.04, "E92", 0.125),
-    # Bar 5 (F#m7): high-energy answering phrase lifting to E6
-    (64.0, "C#6", 1.8, 1.04, None, 0.125),
-    (66.0, "B5", 1.8, 0.98, None, 0.25),
-    (68.0, "A5", 1.8, 0.98, None, 0.25),
-    (70.0, "F#5", 1.8, 0.96, None, 0.25),
-    (72.0, "A5", 2.8, 1.04, "338", 0.125),
-    (75.0, "C#6", 2.8, 1.08, "330", 0.125),
-    (78.0, "E6", 1.8, 1.08, "338", 0.125),
-    # Bar 6 (Dmaj7)
-    (80.0, "D6", 2.8, 1.06, "330", 0.125),
-    (83.0, "C#6", 1.8, 1.00, None, 0.25),
-    (85.0, "A5", 2.8, 0.98, None, 0.25),
-    (88.0, "F#5", 1.8, 0.96, None, 0.25),
-    (90.0, "A5", 1.8, 1.00, None, 0.25),
-    (92.0, "D6", 3.5, 1.06, "338", 0.125),
-    # Bar 7 (Bm7)
-    (96.0, "B5", 1.8, 1.02, None, 0.25),
-    (98.0, "A5", 1.8, 0.98, None, 0.25),
-    (100.0, "F#5", 1.8, 0.96, None, 0.25),
-    (102.0, "D5", 1.8, 0.94, None, 0.25),
-    (104.0, "F#5", 1.8, 0.98, None, 0.25),
-    (106.0, "B5", 2.8, 1.04, "338", 0.125),
-    (109.0, "D6", 2.8, 1.06, "330", 0.125),
-    # Bar 8 (C#7): classic dominant retrigger turnaround
-    (112.0, "C#6", 1.8, 1.04, None, 0.125),
-    (114.0, "B5", 1.8, 1.00, None, 0.25),
-    (116.0, "G#5", 1.8, 0.98, None, 0.25),
-    (118.0, "F5", 1.8, 0.96, None, 0.25),
-    (120.0, "G#5", 1.8, 1.00, None, 0.25),
-    (122.0, "C#6", 5.5, 1.10, "E92", 0.125),
+    # Bar 4 (C#m7 — Bar-4 Turnaround: select 330 glide & E92 retrigger flourish)
+    (48.0, "G#5", 4.0, 1.00, None, 0.25),
+    (52.0, "B5", 2.0, 1.02, None, 0.25),
+    (54.0, "C#6", 4.0, 1.08, "330", 0.125),
+    (60.0, "B5", 3.6, 1.04, "E92", 0.125),
+    # Bar 5 (F#m7 — Call Phrase 2 soaring to dotted-quarter E6)
+    (64.0, "C#6", 4.0, 1.04, None, 0.125),
+    (68.0, "A5", 2.0, 0.98, None, 0.25),
+    (70.0, "C#6", 2.0, 1.02, None, 0.125),
+    (72.0, "E6", 6.0, 1.08, None, 0.125),
+    # Bar 6 (Dmaj7 — Call Landing + ~1.4-beat rest [90.5..96.0] for 50 Hz 0xy arp answer)
+    (80.0, "D6", 4.0, 1.06, None, 0.125),
+    (84.0, "C#6", 2.0, 1.00, None, 0.25),
+    (86.0, "A5", 4.5, 1.02, None, 0.25),
+    # Bar 7 (Bm7 — Response Phrase 2 climbing to dotted-quarter D6)
+    (96.0, "B5", 4.0, 1.02, None, 0.25),
+    (100.0, "F#5", 2.0, 0.96, None, 0.25),
+    (102.0, "B5", 2.0, 1.00, None, 0.25),
+    (104.0, "D6", 6.0, 1.06, None, 0.125),
+    # Bar 8 (C#7 — Bar-8 Dominant Turnaround: crisp E92 retrigger into Bar 1)
+    (112.0, "C#6", 4.0, 1.04, None, 0.125),
+    (116.0, "G#5", 2.0, 0.98, None, 0.25),
+    (118.0, "B5", 2.0, 1.02, None, 0.25),
+    (122.0, "C#6", 4.0, 1.10, "E92", 0.125),
 )
 
-# Section 2 (Bars 17-32): Keygen Overdrive — soaring upper-register 12.5% + OPL3 riff
+# Section 2 (Bars 17-32): Keygen Overdrive — soaring upper-register breathing hook (30 notes)
 OVERDRIVE_LEAD_8BAR: tuple[LeadRow, ...] = (
-    # Bar 1 (F#m7): euphoric leap onto F#6
-    (0.0, "F#5", 1.4, 1.02, None, 0.125),
-    (1.5, "A5", 1.4, 1.02, None, 0.125),
-    (3.0, "C#6", 1.8, 1.06, "338", 0.125),
-    (5.0, "F#6", 3.5, 1.12, "328", 0.125),
-    (9.0, "E6", 1.8, 1.06, None, 0.125),
-    (11.0, "C#6", 1.8, 1.04, None, 0.25),
-    (13.0, "A5", 1.4, 1.00, None, 0.25),
-    (14.5, "C#6", 1.4, 1.04, "340", 0.125),
-    # Bar 2 (Dmaj7)
-    (16.0, "D6", 2.8, 1.08, "330", 0.125),
-    (19.0, "C#6", 1.8, 1.04, None, 0.25),
-    (21.0, "A5", 1.8, 1.00, None, 0.25),
-    (23.0, "F#5", 1.8, 0.98, None, 0.25),
-    (25.0, "A5", 1.8, 1.02, None, 0.125),
-    (27.0, "D6", 2.8, 1.08, "338", 0.125),
-    (30.0, "C#6", 1.8, 1.04, None, 0.125),
+    # Bar 1 (F#m7): bold leap onto ringing dotted-quarter F#6
+    (0.0, "F#5", 2.0, 1.02, None, 0.125),
+    (2.0, "C#6", 2.0, 1.06, None, 0.125),
+    (4.0, "F#6", 6.0, 1.12, None, 0.125),
+    (10.0, "E6", 2.0, 1.06, None, 0.125),
+    (12.0, "C#6", 3.5, 1.04, None, 0.25),
+    # Bar 2 (Dmaj7 — Call Landing + 1.5-beat rest [26.0..32.0] for 0xy arp answer)
+    (16.0, "D6", 4.0, 1.08, None, 0.125),
+    (20.0, "A5", 2.0, 1.02, None, 0.25),
+    (22.0, "D6", 4.0, 1.08, None, 0.125),
     # Bar 3 (E6)
-    (32.0, "E6", 2.8, 1.10, "328", 0.125),
-    (35.0, "C#6", 1.8, 1.04, None, 0.25),
-    (37.0, "B5", 1.8, 1.02, None, 0.25),
-    (39.0, "G#5", 1.8, 0.98, None, 0.25),
-    (41.0, "B5", 1.8, 1.04, None, 0.125),
-    (43.0, "E6", 2.8, 1.10, "338", 0.125),
-    (46.0, "C#6", 1.8, 1.04, None, 0.125),
-    # Bar 4 (C#m7): syncopated cascade + E92 stutter
-    (48.0, "G#5", 1.8, 1.02, None, 0.25),
-    (50.0, "B5", 1.8, 1.04, None, 0.125),
-    (52.0, "C#6", 1.8, 1.06, None, 0.125),
-    (54.0, "E6", 2.5, 1.10, "330", 0.125),
-    (57.0, "C#6", 2.5, 1.06, None, 0.125),
-    (60.0, "G#5", 3.5, 1.08, "E92", 0.125),
-    # Bar 5 (F#m7): blazing Dorian sprint
-    (64.0, "F#6", 2.5, 1.12, "328", 0.125),
-    (67.0, "E6", 1.8, 1.06, None, 0.125),
-    (69.0, "C#6", 1.8, 1.04, None, 0.25),
-    (71.0, "A5", 1.8, 1.00, None, 0.25),
-    (73.0, "B5", 1.8, 1.04, None, 0.125),
-    (75.0, "C#6", 2.2, 1.08, "338", 0.125),
-    (77.5, "E6", 2.2, 1.10, "330", 0.125),
-    # Bar 6 (Dmaj7)
-    (80.0, "F#6", 2.5, 1.12, "328", 0.125),
-    (83.0, "D6", 2.0, 1.06, None, 0.125),
-    (85.5, "A5", 2.0, 1.02, None, 0.25),
-    (88.0, "D6", 2.0, 1.06, None, 0.125),
-    (90.5, "C#6", 1.8, 1.04, None, 0.125),
-    (92.5, "A5", 3.0, 1.04, None, 0.25),
+    (32.0, "E6", 4.0, 1.10, None, 0.125),
+    (36.0, "B5", 2.0, 1.02, None, 0.25),
+    (38.0, "C#6", 2.0, 1.04, None, 0.125),
+    (40.0, "E6", 6.0, 1.10, None, 0.125),
+    # Bar 4 (C#m7 — Bar-4 Turnaround: select 328 portamento & E92 retrigger)
+    (48.0, "C#6", 4.0, 1.06, None, 0.125),
+    (52.0, "B5", 2.0, 1.04, None, 0.25),
+    (54.0, "E6", 4.0, 1.10, "328", 0.125),
+    (60.0, "C#6", 3.8, 1.08, "E92", 0.125),
+    # Bar 5 (F#m7): ringing Dorian crest
+    (64.0, "F#6", 5.5, 1.12, None, 0.125),
+    (70.0, "E6", 2.0, 1.06, None, 0.125),
+    (72.0, "C#6", 2.0, 1.04, None, 0.25),
+    (74.0, "E6", 5.5, 1.10, None, 0.125),
+    # Bar 6 (Dmaj7 — Call Landing + 1.5-beat rest [90.0..96.0] for 0xy arp answer)
+    (80.0, "F#6", 4.0, 1.12, None, 0.125),
+    (84.0, "D6", 2.0, 1.06, None, 0.125),
+    (86.0, "A5", 4.0, 1.04, None, 0.25),
     # Bar 7 (Bm7)
-    (96.0, "B5", 1.8, 1.04, None, 0.125),
-    (98.0, "D6", 2.2, 1.08, "338", 0.125),
-    (100.5, "F#6", 2.5, 1.12, "328", 0.125),
-    (103.5, "D6", 1.8, 1.06, None, 0.25),
-    (105.5, "B5", 2.0, 1.04, None, 0.25),
-    (108.0, "A5", 1.8, 1.02, None, 0.25),
-    (110.0, "B5", 1.8, 1.06, "340", 0.125),
-    # Bar 8 (C#7): soaring dominant E92 retrigger
-    (112.0, "C#6", 2.0, 1.08, None, 0.125),
-    (114.0, "F6", 2.5, 1.10, "330", 0.125),
-    (117.0, "C#6", 1.8, 1.06, None, 0.125),
-    (119.0, "G#5", 1.8, 1.02, None, 0.25),
-    (121.0, "B5", 1.8, 1.06, None, 0.125),
-    (123.0, "C#6", 4.5, 1.12, "E92", 0.125),
+    (96.0, "B5", 2.0, 1.04, None, 0.125),
+    (98.0, "D6", 2.0, 1.08, None, 0.125),
+    (100.0, "F#6", 6.0, 1.12, None, 0.125),
+    (106.0, "D6", 4.0, 1.06, None, 0.25),
+    # Bar 8 (C#7 — Bar-8 Turnaround: 330 climb & E92 dominant retrigger)
+    (112.0, "C#6", 4.0, 1.08, None, 0.125),
+    (116.0, "F6", 4.0, 1.10, "330", 0.125),
+    (122.0, "C#6", 4.0, 1.12, "E92", 0.125),
 )
 
-# Section 3 (Bars 33-48): Tracker Arp Breakdown — sparkling glassy OPL3 bell phrases
+# Section 3 (Bars 33-48): Tracker Arp Breakdown — spacious crystal OPL3 bells (16 notes)
 BREAKDOWN_BELL_8BAR: tuple[LeadRow, ...] = (
-    # Bars 1-4 (Bars 33-36 / 41-44): spacious crystalline bell call answering the 50 Hz 0xy arps
-    (0.0, "F#5", 3.0, 0.88, None, 0.25),
-    (4.0, "C#6", 4.0, 0.94, "328", 0.25),
-    (10.0, "A5", 3.5, 0.86, None, 0.25),
-    (16.0, "D6", 3.5, 0.92, None, 0.25),
-    (20.0, "A5", 3.5, 0.88, None, 0.25),
-    (26.0, "F#5", 4.0, 0.86, None, 0.25),
-    (32.0, "E6", 3.5, 0.94, "330", 0.25),
-    (36.0, "B5", 3.5, 0.88, None, 0.25),
-    (42.0, "G#5", 4.0, 0.86, None, 0.25),
-    (48.0, "C#6", 4.0, 0.96, None, 0.25),
-    (54.0, "G#5", 3.5, 0.88, None, 0.25),
-    (60.0, "B5", 3.5, 0.94, "E92", 0.125),
-    # Bars 5-8 (Bars 37-40 / 45-48): ascending crystal climb rebuilding into Copper-Wave Return
-    (64.0, "A5", 2.5, 0.92, None, 0.25),
-    (68.0, "C#6", 3.0, 0.96, "330", 0.125),
-    (72.0, "E6", 3.5, 1.00, "328", 0.125),
-    (76.0, "F#6", 3.5, 1.02, None, 0.125),
-    (80.0, "D6", 3.0, 0.96, None, 0.125),
-    (84.0, "F#6", 3.5, 1.02, "328", 0.125),
-    (88.0, "E6", 3.5, 0.98, None, 0.125),
-    (92.0, "C#6", 3.5, 0.96, None, 0.25),
-    (96.0, "B5", 2.5, 0.96, None, 0.25),
-    (100.0, "D6", 2.5, 1.00, "338", 0.125),
-    (104.0, "F#6", 3.5, 1.04, "328", 0.125),
-    (108.0, "D6", 3.0, 0.98, None, 0.125),
-    (112.0, "C#6", 2.0, 1.02, None, 0.125),
-    (115.0, "E6", 2.5, 1.06, "330", 0.125),
-    (118.0, "F6", 2.5, 1.08, None, 0.125),
-    (121.0, "C#6", 6.0, 1.12, "E92", 0.125),
+    # Bars 1-4: wide open air so the 50 Hz 0xy tracker arps shine front-and-center
+    (0.0, "F#5", 4.0, 0.88, None, 0.25),
+    (4.0, "C#6", 6.0, 0.94, None, 0.25),
+    (16.0, "D6", 4.0, 0.92, None, 0.25),
+    (20.0, "A5", 5.5, 0.88, None, 0.25),
+    (32.0, "E6", 4.0, 0.94, None, 0.25),
+    (36.0, "B5", 6.0, 0.88, None, 0.25),
+    (48.0, "C#6", 6.0, 0.96, None, 0.25),
+    (56.0, "B5", 4.0, 0.94, "330", 0.25),
+    # Bars 5-8: ascending crystal climb into Bar-8 E92 pre-drop launch
+    (64.0, "A5", 4.0, 0.92, None, 0.25),
+    (68.0, "E6", 6.0, 1.00, None, 0.125),
+    (80.0, "F#6", 4.0, 1.02, None, 0.125),
+    (84.0, "D6", 5.5, 0.96, None, 0.25),
+    (96.0, "B5", 4.0, 0.96, None, 0.25),
+    (100.0, "F#6", 6.0, 1.04, None, 0.125),
+    (112.0, "F6", 4.0, 1.08, None, 0.125),
+    (118.0, "C#6", 6.0, 1.12, "E92", 0.125),
 )
 
-# Section 4 (Bars 49-60, 12 bars): Copper-Wave Return — bold call-and-response + octave leaps
+# Section 4 (Bars 49-60, 12 bars): Copper-Wave Return — clean hook + 4-bar climax build (44 notes)
 COPPER_RETURN_12BAR: tuple[LeadRow, ...] = (
     *MAIN_LEAD_8BAR,
-    # Bars 9-12 of section (Bars 57-60): rising copper-wave turbo climb into Final Scene Climax
-    # Bar 57 (F#m7)
-    (128.0, "F#5", 1.5, 1.04, None, 0.125),
-    (130.0, "C#6", 2.0, 1.08, "328", 0.125),
-    (132.5, "A5", 1.8, 1.02, None, 0.25),
-    (134.5, "E6", 2.8, 1.10, "328", 0.125),
-    (138.0, "C#6", 2.0, 1.06, None, 0.125),
-    (140.5, "F#6", 3.2, 1.12, "328", 0.125),
-    # Bar 58 (Dmaj7)
-    (144.0, "D6", 2.5, 1.08, None, 0.125),
-    (147.0, "A5", 1.8, 1.02, None, 0.25),
-    (149.0, "D6", 2.0, 1.06, None, 0.125),
-    (151.5, "F#6", 3.0, 1.12, "330", 0.125),
-    (155.0, "E6", 2.0, 1.06, None, 0.125),
-    (157.5, "D6", 2.2, 1.06, None, 0.125),
-    # Bar 59 (E6)
-    (160.0, "E6", 2.5, 1.10, None, 0.125),
-    (163.0, "B5", 1.8, 1.04, None, 0.25),
-    (165.0, "E6", 2.2, 1.10, "338", 0.125),
-    (168.0, "G#6", 3.0, 1.12, "328", 0.125),
-    (171.5, "E6", 2.0, 1.08, None, 0.125),
-    (174.0, "C#6", 1.8, 1.04, None, 0.125),
-    # Bar 60 (C#m7 -> climax launch): blazing E92 retrigger stutter!
-    (176.0, "C#6", 2.0, 1.08, None, 0.125),
-    (178.0, "E6", 2.0, 1.10, "330", 0.125),
-    (180.0, "G#6", 3.0, 1.14, "328", 0.125),
-    (184.0, "E6", 2.0, 1.08, None, 0.125),
-    (186.5, "C#6", 5.2, 1.14, "E92", 0.125),
+    # Bar 57 (F#m7): bold octave climb
+    (128.0, "F#5", 2.0, 1.04, None, 0.125),
+    (130.0, "C#6", 4.0, 1.08, None, 0.125),
+    (134.0, "E6", 4.0, 1.10, None, 0.125),
+    (138.0, "F#6", 5.0, 1.12, None, 0.125),
+    # Bar 58 (Dmaj7 — Call Landing + ~1.4-beat rest [154.5..160.0] for 0xy arp answer)
+    (144.0, "D6", 4.0, 1.08, None, 0.125),
+    (148.0, "F#6", 4.0, 1.12, None, 0.125),
+    (152.0, "D6", 2.5, 1.06, None, 0.25),
+    # Bar 59 (E6): soaring G#6 peak
+    (160.0, "E6", 4.0, 1.10, None, 0.125),
+    (164.0, "B5", 2.0, 1.04, None, 0.25),
+    (166.0, "G#6", 6.0, 1.14, None, 0.125),
+    # Bar 60 (C#m7 — Pre-Climax Turnaround: 328 slide & E92 retrigger burst)
+    (176.0, "E6", 4.0, 1.10, None, 0.125),
+    (180.0, "G#6", 4.0, 1.14, "328", 0.125),
+    (186.0, "C#6", 4.5, 1.14, "E92", 0.125),
 )
 
-# Section 5 (Bars 61-68, 8 bars): Final Scene Climax & Decisive F# Cadence
+# Section 5 (Bars 61-68, 8 bars): Final Scene Climax & Decisive F# Cadence (29 notes)
 CLIMAX_FINALE_8BAR: tuple[LeadRow, ...] = (
     # Bar 61 (F#m7)
-    (0.0, "F#6", 2.5, 1.14, None, 0.125),
-    (3.0, "E6", 1.8, 1.08, None, 0.125),
-    (5.0, "C#6", 2.0, 1.08, None, 0.125),
-    (7.5, "A5", 1.8, 1.04, None, 0.25),
-    (9.5, "C#6", 2.2, 1.08, "338", 0.125),
-    (12.0, "F#6", 3.5, 1.14, "328", 0.125),
-    # Bar 62 (Dmaj7)
-    (16.0, "D6", 2.2, 1.08, None, 0.125),
-    (18.5, "F#6", 2.8, 1.12, "330", 0.125),
-    (22.0, "E6", 1.8, 1.06, None, 0.125),
-    (24.0, "D6", 2.0, 1.06, None, 0.125),
-    (26.5, "C#6", 2.0, 1.06, None, 0.125),
-    (29.0, "A5", 2.8, 1.04, None, 0.25),
+    (0.0, "F#6", 4.0, 1.14, None, 0.125),
+    (4.0, "E6", 2.0, 1.08, None, 0.125),
+    (6.0, "C#6", 4.0, 1.08, None, 0.125),
+    (10.0, "F#6", 5.5, 1.14, None, 0.125),
+    # Bar 62 (Dmaj7 — Call Landing + ~1.4-beat rest [26.5..32.0] for 0xy arp answer)
+    (16.0, "D6", 4.0, 1.08, None, 0.125),
+    (20.0, "F#6", 4.0, 1.12, None, 0.125),
+    (24.0, "A5", 2.5, 1.04, None, 0.25),
     # Bar 63 (E6)
-    (32.0, "E6", 2.5, 1.12, None, 0.125),
-    (35.0, "C#6", 1.8, 1.06, None, 0.125),
-    (37.0, "B5", 2.0, 1.04, None, 0.25),
-    (39.5, "E6", 2.5, 1.10, "330", 0.125),
-    (42.5, "G#6", 3.0, 1.14, "328", 0.125),
-    (46.0, "E6", 1.8, 1.08, None, 0.125),
-    # Bar 64 (C#m7)
-    (48.0, "C#6", 2.5, 1.10, None, 0.125),
-    (51.0, "B5", 1.8, 1.06, None, 0.25),
-    (53.0, "G#5", 1.8, 1.02, None, 0.25),
-    (55.0, "B5", 2.2, 1.06, None, 0.125),
-    (57.5, "C#6", 2.2, 1.10, "338", 0.125),
-    (60.0, "E6", 3.5, 1.14, "E92", 0.125),
+    (32.0, "E6", 4.0, 1.12, None, 0.125),
+    (36.0, "B5", 2.0, 1.04, None, 0.25),
+    (38.0, "E6", 2.0, 1.10, None, 0.125),
+    (40.0, "G#6", 6.0, 1.14, None, 0.125),
+    # Bar 64 (C#m7 — Bar-4 Turnaround: 328 portamento & E92 retrigger)
+    (48.0, "C#6", 4.0, 1.10, None, 0.125),
+    (52.0, "E6", 4.0, 1.12, "328", 0.125),
+    (58.0, "E6", 4.5, 1.14, "E92", 0.125),
     # Bar 65 (F#m7)
-    (64.0, "F#6", 2.8, 1.14, "328", 0.125),
-    (67.0, "E6", 1.8, 1.08, None, 0.125),
-    (69.0, "C#6", 2.2, 1.08, None, 0.125),
-    (71.5, "F#6", 3.0, 1.14, "328", 0.125),
-    (75.0, "E6", 2.2, 1.08, None, 0.125),
-    (77.5, "C#6", 2.2, 1.08, None, 0.125),
-    # Bar 66 (Dmaj7)
-    (80.0, "D6", 2.5, 1.10, None, 0.125),
-    (83.0, "A5", 1.8, 1.04, None, 0.25),
-    (85.0, "D6", 2.2, 1.08, None, 0.125),
-    (87.5, "E6", 2.5, 1.12, "330", 0.125),
-    (90.5, "F#6", 5.0, 1.14, "328", 0.125),
-    # Bar 67 (C#7): heroic ascending dominant fanfare + E92 burst into Bar 68 cadence
-    (96.0, "G#5", 1.8, 1.06, None, 0.125),
-    (98.0, "B5", 1.8, 1.08, None, 0.125),
-    (100.0, "C#6", 2.2, 1.10, "338", 0.125),
-    (102.5, "F6", 2.5, 1.12, "330", 0.125),
-    (105.5, "G#6", 2.5, 1.14, "328", 0.125),
+    (64.0, "F#6", 6.0, 1.14, None, 0.125),
+    (70.0, "E6", 2.0, 1.08, None, 0.125),
+    (72.0, "C#6", 2.0, 1.08, None, 0.125),
+    (74.0, "F#6", 5.5, 1.14, None, 0.125),
+    # Bar 66 (Dmaj7 — Call Landing + ~1.4-beat rest [90.5..96.0] for 0xy arp answer)
+    (80.0, "D6", 4.0, 1.10, None, 0.125),
+    (84.0, "E6", 2.0, 1.10, None, 0.125),
+    (86.0, "F#6", 4.5, 1.14, None, 0.125),
+    # Bar 67 (C#7 — Dominant Cadence Turnaround: 330 climb & E92 burst into Bar 68)
+    (96.0, "C#6", 4.0, 1.10, None, 0.125),
+    (100.0, "F6", 4.0, 1.12, "330", 0.125),
+    (104.0, "G#6", 3.0, 1.14, None, 0.125),
     (108.0, "C#6", 3.8, 1.14, "E92", 0.125),
-    # Bar 68 (F#m7): decisive late-90s cracktro tonic cadence!
+    # Bar 68 (F#m7 — Decisive late-90s cracktro tonic cadence!)
     (112.0, "F#6", 2.0, 1.16, None, 0.125),
     (114.0, "C#6", 2.0, 1.10, None, 0.125),
-    (116.0, "A5", 2.0, 1.08, None, 0.25),
-    (118.0, "C#6", 2.0, 1.12, None, 0.125),
-    (120.0, "F#6", 7.6, 1.16, "328", 0.125),
+    (116.0, "A5", 4.0, 1.08, None, 0.25),
+    (120.0, "F#6", 7.6, 1.16, None, 0.125),
 )
+
+
+def lead_breathing_gaps(
+    rows: tuple[LeadRow, ...],
+    bars: int,
+    *,
+    min_gap_steps: float = 2.0,
+) -> list[tuple[int, float, float]]:
+    """Return ``(bar_idx, gap_start_in_bar, gap_end_in_bar)`` open rest windows in ``rows``."""
+    gaps: list[tuple[int, float, float]] = []
+    for b_idx in range(max(1, int(bars))):
+        b0 = float(b_idx * 16)
+        b1 = b0 + 16.0
+        intervals: list[tuple[float, float]] = []
+        for st, _, dur, _, _, _ in rows:
+            s0 = max(b0, float(st))
+            s1 = min(b1, float(st) + float(dur))
+            if s1 > s0:
+                intervals.append((s0 - b0, s1 - b0))
+        intervals.sort()
+        cursor = 0.0
+        for s0, s1 in intervals:
+            if s0 - cursor >= min_gap_steps:
+                gaps.append((b_idx, cursor, s0))
+            cursor = max(cursor, s1)
+        if 16.0 - cursor >= min_gap_steps:
+            gaps.append((b_idx, cursor, 16.0))
+    return gaps
+
+
+def lead_negative_space_ratio(rows: tuple[LeadRow, ...], bars: int) -> float:
+    """Return fraction of 16th steps across ``bars`` left open (resting) in ``rows``."""
+    total_steps = max(1, int(bars) * 16)
+    grid = np.zeros(total_steps * 4, dtype=bool)  # quarter-step resolution
+    for st, _, dur, _, _, _ in rows:
+        i0 = max(0, int(round(float(st) * 4.0)))
+        i1 = min(grid.size, int(round((float(st) + float(dur)) * 4.0)))
+        if i1 > i0:
+            grid[i0:i1] = True
+    return float(1.0 - np.mean(grid))
 
 
 def _to_tracker_events(rows: tuple[LeadRow, ...]) -> list[TrackerStepEvent]:
@@ -649,6 +606,150 @@ def lead_opl_fm_loop(
 # ---------------------------------------------------------------------------
 
 
+_MODE_LEAD_PATTERNS: dict[str, tuple[tuple[LeadRow, ...], int]] = {
+    "launch": (MAIN_LEAD_8BAR, 8),
+    "overdrive": (OVERDRIVE_LEAD_8BAR, 8),
+    "breakdown": (BREAKDOWN_BELL_8BAR, 8),
+    "copper_return": (COPPER_RETURN_12BAR, 12),
+    "climax": (CLIMAX_FINALE_8BAR, 8),
+}
+
+
+def _append_breakdown_arp_bar(
+    arp_events: list[TrackerStepEvent],
+    answer_events: list[TrackerStepEvent],
+    *,
+    b_idx: int,
+    bar_step: float,
+    arp_root: str,
+    arp_code: str,
+    chord_notes: tuple[str, ...],
+    pan_dir: float,
+    bar_gaps: list[tuple[float, float]],
+) -> None:
+    """Append full shimmering 50 Hz 0xy arps + gap-tucked plucks for Breakdown bars."""
+    for st_off, dur_st, vel in (
+        (0.0, 3.6, 0.94),
+        (4.0, 3.6, 0.90),
+        (8.0, 3.6, 0.96),
+        (12.0, 3.6, 0.92),
+    ):
+        arp_events.append(
+            TrackerStepEvent(
+                step=bar_step + st_off,
+                note=arp_root,
+                duration_steps=dur_st,
+                velocity=vel,
+                effect=arp_code,
+                pan=pan_dir if (st_off < 8.0) else -pan_dir,
+                duty=0.25 if (st_off < 8.0) else 0.125,
+            )
+        )
+    for g_start, g_end in bar_gaps:
+        if (g_end - g_start) < 3.0:
+            continue
+        for k_i, rel_off in enumerate((0.5, 2.5)):
+            if g_start + rel_off + 1.2 <= g_end:
+                answer_events.append(
+                    TrackerStepEvent(
+                        step=bar_step + g_start + rel_off,
+                        note=chord_notes[(k_i + b_idx) % len(chord_notes)],
+                        duration_steps=1.3,
+                        velocity=0.72,
+                        effect=None,
+                        pan=-pan_dir if k_i == 0 else pan_dir,
+                        duty=0.50,
+                    )
+                )
+
+
+def _append_active_gap_arp_bar(
+    arp_events: list[TrackerStepEvent],
+    answer_events: list[TrackerStepEvent],
+    *,
+    b_idx: int,
+    bar_step: float,
+    arp_root: str,
+    arp_code: str,
+    chord_notes: tuple[str, ...],
+    pan_dir: float,
+    bar_gaps: list[tuple[float, float]],
+) -> None:
+    """Step forward with 50 Hz 0xy bursts inside lead breathing gaps; step back otherwise."""
+    if not bar_gaps:
+        # Lead is actively playing its main hook across this bar: step back to a single
+        # gentle offbeat chord pluck on beat 4-and (leaving beats 1-3.5 completely clear)
+        answer_events.append(
+            TrackerStepEvent(
+                step=bar_step + 14.0,
+                note=chord_notes[(b_idx + 2) % len(chord_notes)],
+                duration_steps=0.9,
+                velocity=0.30,
+                effect=None,
+                pan=-pan_dir,
+                duty=0.50,
+            )
+        )
+        return
+
+    for g_start, g_end in bar_gaps:
+        g_len = g_end - g_start
+        if g_len < 4.0:
+            # Short 0.5-beat breath gap: single tight 50 Hz 0xy sparkle accent
+            arp_events.append(
+                TrackerStepEvent(
+                    step=bar_step + g_start + 0.15,
+                    note=arp_root,
+                    duration_steps=max(1.3, g_len - 0.30),
+                    velocity=0.86,
+                    effect=arp_code,
+                    pan=pan_dir,
+                    duty=0.125,
+                )
+            )
+            continue
+
+        # Wide 1.0-1.6 beat phrase-landing gap (Bars 2, 6, 58, 59, 62, 66)
+        burst_start = g_start + 0.35
+        usable = max(2.2, g_end - burst_start - 0.20)
+        half_u = usable * 0.50
+        arp_events.append(
+            TrackerStepEvent(
+                step=bar_step + burst_start,
+                note=arp_root,
+                duration_steps=max(1.4, half_u - 0.10),
+                velocity=0.92,
+                effect=arp_code,
+                pan=pan_dir,
+                duty=0.125,
+            )
+        )
+        arp_events.append(
+            TrackerStepEvent(
+                step=bar_step + burst_start + half_u,
+                note=arp_root,
+                duration_steps=max(1.4, half_u - 0.15),
+                velocity=0.96,
+                effect=arp_code,
+                pan=-pan_dir,
+                duty=0.125,
+            )
+        )
+        for k_i, rel_off in enumerate((0.5, 2.5)):
+            if burst_start + rel_off + 1.0 <= g_end:
+                answer_events.append(
+                    TrackerStepEvent(
+                        step=bar_step + burst_start + rel_off,
+                        note=chord_notes[(k_i + b_idx + 1) % len(chord_notes)],
+                        duration_steps=1.1,
+                        velocity=0.68,
+                        effect=None,
+                        pan=-pan_dir if k_i == 0 else pan_dir,
+                        duty=0.50,
+                    )
+                )
+
+
 def counter_chip_arp_loop(
     bars: int = 8,
     *,
@@ -656,80 +757,68 @@ def counter_chip_arp_loop(
     start_bar: int = 1,
     seed: int = 8901,
 ) -> np.ndarray:
-    """Render rapid 50 Hz TrackerEffectSequencer (0xy) chord blurs & answering counter-melody."""
+    """Render call-and-response 50 Hz (0xy) chord blurs stepping forward in lead breathing gaps."""
     n_bars = max(1, int(bars))
     arp_events: list[TrackerStepEvent] = []
     answer_events: list[TrackerStepEvent] = []
+
+    lead_rows, pat_bars = _MODE_LEAD_PATTERNS.get(mode, (MAIN_LEAD_8BAR, 8))
+    gaps_by_pat_bar: dict[int, list[tuple[float, float]]] = {}
+    for pat_b_idx, g_start, g_end in lead_breathing_gaps(lead_rows, pat_bars, min_gap_steps=2.0):
+        gaps_by_pat_bar.setdefault(pat_b_idx, []).append((g_start, g_end))
 
     for b_idx in range(n_bars):
         g_bar = int(start_bar) + b_idx
         bar_step = float(b_idx * 16)
         if g_bar == 68:
             arp_root, arp_code = ("F#4", "037")
+            chord_notes: tuple[str, ...] = ("F#4", "A4", "C#5", "E5")
         elif g_bar == 67:
             arp_root, arp_code = ("C#4", "04A")
+            chord_notes = ("C#4", "F4", "G#4", "B4")
         else:
             arp_root, arp_code = ARP_CODES_8BAR[(g_bar - 1) % len(ARP_CODES_8BAR)]
+            chord_notes = CHORD_PROGRESSION_8BAR[(g_bar - 1) % len(CHORD_PROGRESSION_8BAR)][1]
 
         pan_dir = -0.26 if (b_idx % 2 == 0) else 0.26
-        if mode == "breakdown":
-            # Full shimmering 50 Hz 0xy chord arpeggio bursts taking center stage
-            for st_off, dur_st, vel in (
-                (0.0, 3.6, 0.94),
-                (4.0, 3.6, 0.90),
-                (8.0, 3.6, 0.96),
-                (12.0, 3.6, 0.92),
-            ):
-                arp_events.append(
-                    TrackerStepEvent(
-                        step=bar_step + st_off,
-                        note=arp_root,
-                        duration_steps=dur_st,
-                        velocity=vel,
-                        effect=arp_code,
-                        pan=pan_dir if (st_off < 8.0) else -pan_dir,
-                        duty=0.25 if (st_off < 8.0) else 0.125,
-                    )
-                )
-        else:
-            # Driving syncopated 50 Hz 0xy keygen chord blurs
-            for st_off, dur_st, vel in (
-                (0.0, 2.8, 0.86),
-                (3.0, 2.6, 0.80),
-                (6.0, 2.6, 0.84),
-                (9.0, 2.6, 0.82),
-                (12.0, 3.4, 0.88),
-            ):
-                arp_events.append(
-                    TrackerStepEvent(
-                        step=bar_step + st_off,
-                        note=arp_root,
-                        duration_steps=dur_st,
-                        velocity=vel,
-                        effect=arp_code,
-                        pan=pan_dir,
-                        duty=0.125,
-                    )
-                )
+        bar_gaps = gaps_by_pat_bar.get(b_idx % pat_bars, [])
 
-        # Answering counter-melody hook locked cleanly to active chord tones
-        chord_notes = CHORD_PROGRESSION_8BAR[(g_bar - 1) % len(CHORD_PROGRESSION_8BAR)][1]
-        if g_bar == 68:
-            chord_notes = ("F#4", "A4", "C#5", "E5")
-        elif g_bar == 67:
-            chord_notes = ("C#4", "F4", "G#4", "B4")
-        for k_i, st_off in enumerate((2.0, 6.0, 10.0, 14.0)):
-            n_pick = chord_notes[(k_i + b_idx) % len(chord_notes)]
-            answer_events.append(
+        if mode == "breakdown":
+            _append_breakdown_arp_bar(
+                arp_events,
+                answer_events,
+                b_idx=b_idx,
+                bar_step=bar_step,
+                arp_root=arp_root,
+                arp_code=arp_code,
+                chord_notes=chord_notes,
+                pan_dir=pan_dir,
+                bar_gaps=bar_gaps,
+            )
+        elif g_bar == 68:
+            # Final Bar 68 cadence: celebratory tonic 0xy shimmer under the sustained F#6
+            arp_events.append(
                 TrackerStepEvent(
-                    step=bar_step + st_off,
-                    note=n_pick,
-                    duration_steps=1.4,
-                    velocity=0.72 if mode != "breakdown" else 0.80,
-                    effect=None,
-                    pan=-pan_dir,
-                    duty=0.50,
+                    step=bar_step + 8.0,
+                    note=arp_root,
+                    duration_steps=7.2,
+                    velocity=0.84,
+                    effect=arp_code,
+                    pan=0.0,
+                    duty=0.25,
                 )
+            )
+        else:
+            _append_active_gap_arp_bar(
+                arp_events,
+                answer_events,
+                b_idx=b_idx,
+                bar_step=bar_step,
+                arp_root=arp_root,
+                arp_code=arp_code,
+                chord_notes=chord_notes,
+                pan_dir=pan_dir,
+                bar_gaps=bar_gaps,
             )
 
     arp_seq = TrackerEffectSequencer(
@@ -752,7 +841,7 @@ def counter_chip_arp_loop(
         sample_rate=SAMPLE_RATE,
     )
     arp_buf = arp_seq.render(arp_events, bars=n_bars, gain=0.84, start_bar=start_bar, harmony=HARMONY_TRACK)
-    ans_buf = ans_seq.render(answer_events, bars=n_bars, gain=0.46, start_bar=start_bar, harmony=HARMONY_TRACK)
+    ans_buf = ans_seq.render(answer_events, bars=n_bars, gain=0.44, start_bar=start_bar, harmony=HARMONY_TRACK)
     combined = arp_buf + ans_buf
     return effect_dotted_delay(
         combined,
@@ -978,6 +1067,8 @@ __all__ = [
     "collect_arrangement_note_events",
     "counter_chip_arp_loop",
     "drums_tracker_loop",
+    "lead_breathing_gaps",
+    "lead_negative_space_ratio",
     "lead_opl_fm_loop",
     "orch_stab_hits_loop",
     "pad_democrystal_loop",
