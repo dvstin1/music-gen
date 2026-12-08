@@ -60,13 +60,17 @@ STRIDE_CYCLE_PX: float = 28.0  # horizontal ground scroll pixels per full 6-fram
 PATH_TOP_Y: int = 192
 PATH_GROUND_Y: int = 207
 
-# Breakdown bars (1-based inclusive) for relaxed stroll pacing & sunlit clearing palette
-BREAKDOWN_START_BAR: int = 65
-BREAKDOWN_END_BAR: int = 80
+# Breakdown bars (1-based inclusive) for relaxed 3-stage stroll & sunlit clearing palette
+BREAKDOWN_START_BAR: int = 33
+BREAKDOWN_END_BAR: int = 56
+
+# Falling canopy leaf density & pool cap (80% reduced: 0.20x spawn rate, max 5 active leaves)
+LEAF_SPAWN_SCALE: float = 0.20
+MAX_ACTIVE_LEAVES: int = 5
 
 
 # ---------------------------------------------------------------------------
-# Section Palettes (Smooth Crossfades Across 5 Stages)
+# Section Palettes (Smooth Crossfades Across 6 Stages)
 # ---------------------------------------------------------------------------
 
 
@@ -119,7 +123,7 @@ STAGE_PALETTES: tuple[ForestPalette, ...] = (
         mid_tree_hi=(58, 148, 84),
         canopy_tint=(255, 255, 248),
     ),
-    # Stage 3: Sunlit Clearing Breakdown (warm golden-amber sunlit glade)
+    # Stage 3A: Breakdown — Minimal Playful Core (warm golden-amber sunlit glade)
     ForestPalette(
         sky_top=(68, 132, 196),
         sky_mid=(146, 198, 216),
@@ -134,7 +138,22 @@ STAGE_PALETTES: tuple[ForestPalette, ...] = (
         mid_tree_hi=(96, 154, 76),
         canopy_tint=(255, 244, 218),
     ),
-    # Stage 4: Second Wind Return (bright heroic high-contrast afternoon)
+    # Stage 3B: Breakdown — Counterpoint & Bass Lift (warm glowing sunlit canopy)
+    ForestPalette(
+        sky_top=(58, 126, 204),
+        sky_mid=(124, 192, 228),
+        sky_horizon=(236, 236, 196),
+        sun_core=(255, 250, 210),
+        sun_glow=(255, 216, 126),
+        cloud_hi=(252, 248, 236),
+        cloud_sh=(198, 202, 204),
+        mtn_far=(78, 110, 144),
+        mtn_hi=(146, 170, 190),
+        mid_tree_dark=(36, 90, 56),
+        mid_tree_hi=(78, 150, 82),
+        canopy_tint=(255, 248, 232),
+    ),
+    # Stage 3C: Breakdown — Rising Build & Drum Roll (bright heroic high-contrast afternoon)
     ForestPalette(
         sky_top=(42, 118, 214),
         sky_mid=(98, 182, 244),
@@ -149,7 +168,7 @@ STAGE_PALETTES: tuple[ForestPalette, ...] = (
         mid_tree_hi=(60, 146, 86),
         canopy_tint=(255, 255, 250),
     ),
-    # Stage 5: Summit Overdrive & Cadence (triumphant golden-hour ridge glow)
+    # Stage 4: Summit Overdrive & Cadence (triumphant golden-hour ridge glow)
     ForestPalette(
         sky_top=(54, 88, 172),
         sky_mid=(146, 144, 204),
@@ -221,8 +240,8 @@ class ForestAudioData:  # pylint: disable=too-many-instance-attributes
     arp_air: np.ndarray             # chip_arp_sparkle / high-band air energy [0..1]
     beat_phase_1x: np.ndarray       # 1x beat cycle phase [0..1)
     beat_phase_2x: np.ndarray       # 2x double-time phase [0..1)
-    breakdown_mask: np.ndarray      # smooth [0..1] weight (1.0 inside Bars 65-80 breakdown)
-    section_a: np.ndarray           # primary stage index (0..4)
+    breakdown_mask: np.ndarray      # smooth [0..1] weight (1.0 inside Bars 33-56 breakdown)
+    section_a: np.ndarray           # primary stage index (0..5)
     section_b: np.ndarray           # neighbor stage index for smooth boundary blend
     section_blend: np.ndarray       # crossfade weight [0..1]
 
@@ -280,7 +299,7 @@ def _build_section_and_breakdown_curves(
     fps: int,
     bpm: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Build smooth per-frame stage palette indices and Bars 65-80 breakdown weight."""
+    """Build smooth per-frame stage palette indices and Bars 33-56 breakdown weight."""
     sec_a = np.zeros(total_frames, dtype=np.int32)
     sec_b = np.zeros(total_frames, dtype=np.int32)
     blend = np.zeros(total_frames, dtype=np.float32)
@@ -312,7 +331,7 @@ def _build_section_and_breakdown_curves(
                 sec_b[s0:s1] = bounds[b_i][2]
                 blend[s0:s1] = (0.5 * (1.0 - np.cos(np.pi * u))).astype(np.float32)
 
-    # Locate Bars 65-80 breakdown window accurately from arrangement_map or BPM math
+    # Locate Bars 33-56 3-stage breakdown window accurately from arrangement_map or BPM math
     bars_meta = amap.get("bars", [])
     if len(bars_meta) >= BREAKDOWN_END_BAR:
         bd_s0 = float(bars_meta[BREAKDOWN_START_BAR - 1].get("start_sec", 0.0))
@@ -502,6 +521,7 @@ class ForestSimCache:
 def simulate_forest_world(  # pylint: disable=too-many-locals
     audio: ForestAudioData,
     seed: int = 7901,
+    max_leaves: int = MAX_ACTIVE_LEAVES,
 ) -> ForestSimCache:
     """Deterministically simulate parallax scroll, ground-locked 6-frame stride, birds & leaves."""
     n_f = audio.total_frames
@@ -575,19 +595,22 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
                         )
             bird_cooldown = min_bird_gap
 
-    # 2) Audio-reactive falling leaves: chip_arp_sparkle / air energy spawns fluttering canopy leaves
+    # 2) Audio-reactive falling leaves: occasional stray canopy leaves (80% reduced density & cap)
     leaves_by_frame: list[list[PixelLeafInstance]] = [[] for _ in range(n_f)]
     leaf_accum = 0.0
     leaves_spawned = 0
+    leaf_cap = max(1, int(max_leaves))
 
     for f in range(n_f):
         air_e = float(audio.arp_air[f])
         bd = float(audio.breakdown_mask[f])
-        # Higher arp/air energy (and sunlit clearing chimes) spawns more gentle leaves
-        spawn_rate_per_sec = 1.6 + 6.8 * air_e + 2.2 * bd
+        # Scale down leaf spawn probability by 80% (0.20x) and enforce active pool cap
+        spawn_rate_per_sec = (1.6 + 6.8 * air_e + 2.2 * bd) * LEAF_SPAWN_SCALE
         leaf_accum += spawn_rate_per_sec * dt
         while leaf_accum >= 1.0:
             leaf_accum -= 1.0
+            if len(leaves_by_frame[f]) >= leaf_cap:
+                continue
             leaves_spawned += 1
             lx0 = float(rng.uniform(10.0, NATIVE_W + 46.0))
             ly0 = float(rng.uniform(10.0, 44.0))
@@ -608,7 +631,7 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
                 if ly > PATH_GROUND_Y + 10.0:
                     break
                 lx = lx0 + drift_vx * t_rel + sway_amp * math.sin(2.0 * math.pi * sway_hz * t_rel + phase0)
-                if -8.0 <= lx <= NATIVE_W + 8.0:
+                if -8.0 <= lx <= NATIVE_W + 8.0 and len(leaves_by_frame[fi]) < leaf_cap:
                     flip_f = 0 if math.cos(2.0 * math.pi * sway_hz * t_rel + phase0) >= 0.0 else 1
                     leaves_by_frame[fi].append(
                         PixelLeafInstance(x=lx, y=ly, flip_frame=flip_f, color_id=col_id)

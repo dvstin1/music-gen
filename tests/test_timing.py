@@ -4211,19 +4211,20 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         assert arr.shape == (2 * spb, 2) and arr.dtype == np.float32 and np.isfinite(arr).all()
         assert float(np.max(np.abs(arr))) > 0.08
 
-    # 5) forest_sprint track specs: 148 BPM, 144 bars (~233.51s / 03:53), D Major / Mixolydian
+    # 5) forest_sprint track specs: 148 BPM, 76 bars (~123.24s / 02:03, within 1:40-2:20), D Major
     assert forest_cfg.TRACK_ID == "forest_sprint"
     assert forest_cfg.BPM == 148
     assert forest_cfg.SAMPLES_PER_BEAT == 17878
     assert forest_cfg.SAMPLES_PER_BAR == 71512
-    assert forest_cfg.TOTAL_BARS == 144
-    assert forest_cfg.TOTAL_SAMPLES == 71512 * 144
-    assert math.isclose(forest_cfg.TOTAL_DURATION_SECONDS, 233.5086, abs_tol=1e-2)
+    assert forest_cfg.TOTAL_BARS == 76
+    assert forest_cfg.TOTAL_SAMPLES == 71512 * 76
+    assert 100.0 <= forest_cfg.TOTAL_DURATION_SECONDS <= 140.0
+    assert math.isclose(forest_cfg.TOTAL_DURATION_SECONDS, 123.2406, abs_tol=1e-2)
     assert len(forest_cfg.TRACK_NAMES) == 6
     fs_colors = [player.TRACK_COLORS[name] for name in forest_cfg.TRACK_NAMES]
     assert len(set(fs_colors)) == 6
 
-    # Harmony progression: D -> A/C# -> Bm7 -> Gmaj7 -> Em7 -> A7sus4
+    # Harmony progression: D -> A/C# -> Bm7 -> Gmaj7 -> Em7 -> A7sus4, Bar 76 resolves on D
     assert [forest_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 7)] == [
         "D",
         "A/C#",
@@ -4232,7 +4233,7 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         "Em7",
         "A7sus4",
     ]
-    assert forest_cfg.HARMONY_TRACK.chord_at(144).name == "D"
+    assert forest_cfg.HARMONY_TRACK.chord_at(76).name == "D"
 
     # Archived v1 motif integrity under tracks/motifs/forest_sprint_v1_melody.py
     assert forest_sprint_v1_melody.ROOT_NOTE == "D"
@@ -4273,11 +4274,11 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     }
     for var_name, raw_h, sb in (
         ("sprint", forest_patterns.MAIN_HOOK_A, 1),
-        ("canopy", forest_patterns.CANOPY_HOOK_B, 33),
-        ("breakdown", forest_patterns.BREAKDOWN_ECHO_HOOK, 65),
-        ("return", forest_patterns.CANOPY_HOOK_B, 81),
-        ("overdrive", forest_patterns.CANOPY_HOOK_B, 113),
-        ("cadence", forest_patterns.OVERDRIVE_CADENCE_8BAR, 137),
+        ("canopy", forest_patterns.CANOPY_HOOK_B, 17),
+        ("breakdown_3b", forest_patterns.BREAKDOWN_ECHO_HOOK, 41),
+        ("breakdown_3c", forest_patterns.BREAKDOWN_ECHO_HOOK, 49),
+        ("overdrive", forest_patterns.CANOPY_HOOK_B, 57),
+        ("cadence", forest_patterns.OVERDRIVE_CADENCE_8BAR, 69),
     ):
         c_evs = forest_patterns.build_counter_harmony_events(raw_h, variant=var_name, start_bar=sb)
         assert len(c_evs) >= 16
@@ -4295,26 +4296,45 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
                         f"Half-step rub between counter {cev.note} and lead midi {lm} at step {c0}"
                     )
 
-    # Verify pattern clips, strict mono triangle bass & zero heavy kicks in breakdown
+    # Verify pattern clips, strict mono triangle bass & 3-stage layered breakdown build
     d_spr, sc_spr = forest_patterns.drums_chip_loop(8, mode="sprint")
-    d_bd, sc_bd = forest_patterns.drums_chip_loop(8, mode="breakdown")
+    d_bd_3a, sc_bd_3a = forest_patterns.drums_chip_loop(8, mode="breakdown_3a")
+    d_bd_3b, sc_bd_3b = forest_patterns.drums_chip_loop(8, mode="breakdown_3b")
+    d_bd_3c, sc_bd_3c = forest_patterns.drums_chip_loop(8, mode="breakdown_3c")
     d_fill = forest_patterns.make_breakdown_exit_fill_1bar()
     b_spr = forest_patterns.triangle_bass_loop(8, mode="sprint")
+    b_bd_3a = forest_patterns.triangle_bass_loop(8, mode="breakdown_3a")
+    b_bd_3b = forest_patterns.triangle_bass_loop(8, mode="breakdown_3b")
+    b_bd_3c = forest_patterns.triangle_bass_loop(8, mode="breakdown_3c")
     l_spr, c_spr, a_spr = forest_patterns.render_counterpoint_8bars(variant="sprint", start_bar=1)
+    _, _, a_bd_3a = forest_patterns.render_counterpoint_8bars(variant="breakdown_3a", start_bar=33)
+    _, c_bd_3b, _ = forest_patterns.render_counterpoint_8bars(variant="breakdown_3b", start_bar=41)
+    l_bd_3c, _, _ = forest_patterns.render_counterpoint_8bars(variant="breakdown_3c", start_bar=49)
     pad_w = forest_patterns.modern_pad_glow_loop(8, mode="warm")
 
     assert float(np.max(np.abs(sc_spr))) > 0.40
-    assert float(np.max(np.abs(sc_bd))) == 0.0  # Zero heavy kick triggers in Sunlit Clearing Breakdown
+    assert float(np.max(np.abs(sc_bd_3a))) == 0.0  # Zero heavy kick triggers in Stage 3A minimal core
+    assert float(np.max(np.abs(sc_bd_3b))) > 0.05  # Light filtered kick pulse enters in Stage 3B
+    assert float(np.max(np.abs(sc_bd_3c))) > 0.10  # Rising drum build in Stage 3C
     assert np.allclose(b_spr[:, 0], b_spr[:, 1], atol=1e-6)  # Strictly mono NES triangle bass
+    assert np.allclose(b_bd_3a[:, 0], b_bd_3a[:, 1], atol=1e-6)
 
     for arr, exp_bars in (
         (d_spr, 8),
-        (d_bd, 8),
+        (d_bd_3a, 8),
+        (d_bd_3b, 8),
+        (d_bd_3c, 8),
         (d_fill, 1),
         (b_spr, 8),
+        (b_bd_3a, 8),
+        (b_bd_3b, 8),
+        (b_bd_3c, 8),
         (l_spr, 8),
         (c_spr, 8),
         (a_spr, 8),
+        (a_bd_3a, 8),
+        (c_bd_3b, 8),
+        (l_bd_3c, 8),
         (pad_w, 8),
     ):
         assert arr.dtype == np.float32
@@ -4322,21 +4342,22 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
         assert np.isfinite(arr).all()
         assert float(np.max(np.abs(arr))) > 0.02
 
-    # Arrangement map: 5 stages, Bar 1 immediate full-speed launch, Bars 65-80 breakdown, Bar 81 return
+    # Arrangement map: 6 stages spanning 76 bars (~02:03) with 3-stage breakdown (33-56) & Bar 57 return
     amap = forest_song.build_arrangement_map()
     assert amap["track_name"] == "forest_sprint"
     assert amap["audio_file"] == "master.ogg"
     assert amap["bpm"] == 148
-    assert amap["total_bars"] == 144
-    assert amap["duration_formatted"] == "03:53"
-    assert len(amap["bars"]) == 144
-    assert len(amap["sections"]) == 5
+    assert amap["total_bars"] == 76
+    assert amap["duration_formatted"] == "02:03"
+    assert len(amap["bars"]) == 76
+    assert len(amap["sections"]) == 6
     assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == (
-        (1, 32),
-        (33, 64),
-        (65, 80),
-        (81, 112),
-        (113, 144),
+        (1, 16),
+        (17, 32),
+        (33, 40),
+        (41, 48),
+        (49, 56),
+        (57, 76),
     )
     assert set(forest_song.ARRANGEMENT_GRID) == set(forest_cfg.TRACK_NAMES)
     # Bar 1 Beat 1 starts immediately at full speed (drums, bass, lead, counter all active)
@@ -4344,10 +4365,31 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     for active_layer in ("drums_chip", "triangle_bass", "lead_pulse", "counter_harmony"):
         assert bar1_tr[active_layer]["active"] is True
         assert bar1_tr[active_layer]["gain_start"] >= 0.90
-    # Bar 80 runs the breakdown snare fill & Bar 81 slams straight back to full speed
-    assert amap["bars"][79]["tracks"]["drums_chip"]["clip"] == "drums_break_fill"
-    assert amap["bars"][80]["tracks"]["drums_chip"]["clip"] == "drums_return"
-    assert amap["bars"][80]["tracks"]["triangle_bass"]["clip"] == "bass_return"
+    # 3-Stage Breakdown progressive layering:
+    # Stage 3A (Bar 33): stripped to bouncy bass + ticks/hats + chimes (lead, counter, pad off)
+    bar33_tr = amap["bars"][32]["tracks"]
+    assert bar33_tr["drums_chip"]["clip"] == "drums_bd_3a"
+    assert bar33_tr["triangle_bass"]["clip"] == "bass_bd_3a"
+    assert bar33_tr["chip_arp_sparkle"]["clip"] == "arp_bd_3a"
+    assert bar33_tr["lead_pulse"]["active"] is False
+    assert bar33_tr["counter_harmony"]["active"] is False
+    assert bar33_tr["modern_pad_glow"]["active"] is False
+    # Stage 3B (Bar 41): counter_harmony & modern_pad_glow enter while lead_pulse still rests
+    bar41_tr = amap["bars"][40]["tracks"]
+    assert bar41_tr["drums_chip"]["clip"] == "drums_bd_3b"
+    assert bar41_tr["counter_harmony"]["active"] is True
+    assert bar41_tr["modern_pad_glow"]["active"] is True
+    assert bar41_tr["lead_pulse"]["active"] is False
+    # Stage 3C (Bar 49): rising lead_pulse enters alongside accelerating snare build
+    bar49_tr = amap["bars"][48]["tracks"]
+    assert bar49_tr["drums_chip"]["clip"] == "drums_bd_3c"
+    assert bar49_tr["lead_pulse"]["active"] is True
+    # Stage 4 (Bar 57): slams straight back to full speed with all 6 layers active
+    bar57_tr = amap["bars"][56]["tracks"]
+    for layer_name in forest_cfg.TRACK_NAMES:
+        assert bar57_tr[layer_name]["active"] is True
+    assert bar57_tr["drums_chip"]["clip"] == "drums_overdrive"
+    assert bar57_tr["triangle_bass"]["clip"] == "bass_overdrive"
     assert {ev.kind for ev in player.extract_timeline_events(amap)} == {
         "automation",
         "cutout",
@@ -4363,10 +4405,10 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
     assert cli_args.track == "forest_sprint"
     assert cli_args.render is True and cli_args.stems is True and cli_args.export_video is True
 
-    # 2) Build synthetic audio spanning both full-speed & breakdown timestamps to test pacing + spawns
+    # 2) Build synthetic audio spanning full-speed & 3-stage breakdown timestamps to test pacing + spawns
     amap = forest_song.build_arrangement_map()
     sr_fast = 4000
-    dur_s = 120.0  # Covers Bars 1..74 (includes Stage 1/2 full speed AND Bars 65-80 breakdown @ ~103.8s)
+    dur_s = 120.0  # Covers Bars 1..74 (includes Stage 1/2 sprint, Bars 33-56 breakdown @ ~52-91s & Stage 4)
     n_s = int(sr_fast * dur_s)
     t_s = np.arange(n_s, dtype=np.float32) / float(sr_fast)
     master = (0.20 * np.sin(2.0 * math.pi * 110.0 * t_s)).astype(np.float32)
@@ -4397,10 +4439,15 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
 
     sim = forest_vis.simulate_forest_world(adata)
     assert sim.total_birds_spawned >= 20
-    assert sim.total_leaves_spawned >= 100
-    # Full-speed scroll delta (t=10s) must be noticeably brisker than breakdown stroll (t=110s, inside Bars 65-80)
+    # Falling leaf count reduced by 80% (0.20x spawn scale & MAX_ACTIVE_LEAVES <= 5 active cap)
+    assert math.isclose(forest_vis.LEAF_SPAWN_SCALE, 0.20, abs_tol=1e-6)
+    assert forest_vis.MAX_ACTIVE_LEAVES == 5
+    max_concurrent_leaves = max(len(frame_leaves) for frame_leaves in sim.leaves_by_frame)
+    assert 0 < sim.total_leaves_spawned <= 180
+    assert 1 <= max_concurrent_leaves <= forest_vis.MAX_ACTIVE_LEAVES
+    # Full-speed scroll delta (t=10s) must be noticeably brisker than breakdown stroll (t=65s, Bars 33-56)
     f_sprint = 10 * 30
-    f_break = 110 * 30
+    f_break = 65 * 30
     assert float(adata.breakdown_mask[f_sprint]) < 0.05
     assert float(adata.breakdown_mask[f_break]) > 0.95
     v_sprint = float(sim.scroll_x[f_sprint + 30] - sim.scroll_x[f_sprint])

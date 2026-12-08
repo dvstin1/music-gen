@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Forest Sprint: 144-bar (~03:53) 148 BPM D Major / Mixolydian upbeat chiptune renderer."""
+"""Forest Sprint: 76-bar (~02:03) 148 BPM D Major upbeat chiptune renderer."""
 
 from __future__ import annotations
 
@@ -45,7 +45,6 @@ from tracks.forest_sprint.config import (
 )
 from tracks.forest_sprint.patterns import (
     drums_chip_loop,
-    make_breakdown_exit_fill_1bar,
     modern_pad_glow_loop,
     render_counterpoint_8bars,
     triangle_bass_loop,
@@ -77,104 +76,116 @@ class TrackBlock:
     lp_sweep: Optional[tuple[float, float]] = None
 
 
-# 5 Sections spanning exact 144 bars (~233.51s / 03:53 at 148 BPM)
+# 6 Sections spanning exact 76 bars (~123.24s / 02:03 at 148 BPM)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
-        "Stage 1: Trailhead Sprint",
+        "Stage 1: Full-Speed Launch",
         1,
-        32,
+        16,
         (1.12, 1.16),
-        "Full-Speed Bar 1 Launch + Duty Switch",
-        "trailhead_sprint",
-        "Immediate 148 BPM launch with bouncy NES triangle bass, crisp 8-bit drums & catchy pulse hook",
+        "Full-Speed Bar 1 Launch + 25% Pulse",
+        "full_speed_launch",
+        "Instant 148 BPM start with main D-major lead_pulse hook, counter_harmony, triangle_bass & drums",
     ),
     SectionSpec(
-        "Stage 2: Canopy Counterpoint",
-        33,
-        64,
+        "Stage 2: Canopy Counterpoint Chorus",
+        17,
+        32,
         (1.16, 1.20),
-        "3-Voice Counterpoint + 48 Hz Arp",
-        "canopy_counterpoint",
-        "All 3 melodic chip voices interlock over driving 8-bit drums and 20% modern stereo glue",
+        "Twin-Harmonized Chorus + 48 Hz Arp",
+        "canopy_counterpoint_chorus",
+        "Full arrangement with octave-doubled 12.5% chorus lift, chord-tone answers & chip_arp_sparkle",
     ),
     SectionSpec(
-        "Stage 3: Sunlit Clearing Breakdown",
-        65,
-        80,
-        (1.06, 1.12),
-        "Shimmering 1/32 Chip Arp + Bar 80 Fill",
-        "sunlit_clearing -> second_wind",
-        "~26s breakdown: kicks drop out for shimmering chip chimes, soft triangle bass & Bar 80 snare fill",
+        "Stage 3A: Breakdown — Minimal Playful Core",
+        33,
+        40,
+        (1.06, 1.08),
+        "Stripped Triangle + Hats/Rim + Chimes",
+        "breakdown_3a_minimal",
+        "Heavy kicks/leads drop out for bouncy triangle_bass, closed hats/rim clicks & music-box plucks",
     ),
     SectionSpec(
-        "Stage 4: Second Wind Return",
-        81,
-        112,
-        (1.18, 1.22),
-        "Twin-Harmonized Leads + 54 Hz Arp",
-        "second_wind_return",
-        "Slams straight back to full speed on Bar 81 with twin-harmonized 3rd/6th leads & energized arps",
+        "Stage 3B: Breakdown — Counterpoint & Bass Lift",
+        41,
+        48,
+        (1.08, 1.14),
+        "Counter-Harmony + Octave Bass + Pad",
+        "breakdown_3b_lift",
+        "Layers playful counter_harmony answers, warmer octave triangle_bass, light kicks & pad swell",
     ),
     SectionSpec(
-        "Stage 5: Summit Overdrive & Cadence",
-        113,
-        144,
+        "Stage 3C: Breakdown — Rising Build & Drum Roll",
+        49,
+        56,
+        (1.14, 1.22),
+        "Rising Lead + 1/16->1/32 Snare Roll",
+        "breakdown_3c -> summit_overdrive",
+        "Layers rising lead_pulse, accelerating 1/16->1/32 snare build & Bar 56 beat-repeat turnaround",
+    ),
+    SectionSpec(
+        "Stage 4: Summit Overdrive & Cadence",
+        57,
+        76,
         (1.22, 1.26),
-        "60 Hz Arp + 16th Chip Fills + D Cadence",
+        "All 6 Layers + Triumphant D Cadence",
         "summit_overdrive -> cadence",
-        "Peak multi-voice counterpoint, rapid 16th-note chip fills, and decisive triumphant D-major cadence",
+        "Full-speed triumphant return with all 6 layers locked together & decisive Bar 76 D-major cadence",
     ),
 )
 
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_chip": (
-        TrackBlock(1, 32, "drums_sprint", 1.00, 1.00),
-        TrackBlock(33, 64, "drums_canopy", 1.00, 1.02),
-        TrackBlock(65, 79, "drums_breakdown", 0.84, 0.90),
-        TrackBlock(80, 80, "drums_break_fill", 0.96, 1.05),
-        TrackBlock(81, 112, "drums_return", 1.02, 1.04),
-        TrackBlock(113, 136, "drums_overdrive", 1.04, 1.06),
-        TrackBlock(137, 144, "drums_cadence", 1.04, 1.06),
+        TrackBlock(1, 16, "drums_sprint", 1.00, 1.00),
+        TrackBlock(17, 32, "drums_canopy", 1.00, 1.02),
+        TrackBlock(33, 40, "drums_bd_3a", 0.90, 0.94),
+        TrackBlock(41, 48, "drums_bd_3b", 0.92, 0.98),
+        TrackBlock(49, 56, "drums_bd_3c", 0.96, 1.06),
+        TrackBlock(57, 68, "drums_overdrive", 1.04, 1.06),
+        TrackBlock(69, 76, "drums_cadence", 1.04, 1.06),
     ),
     "triangle_bass": (
-        TrackBlock(1, 32, "bass_sprint", 1.00, 1.00),
-        TrackBlock(33, 64, "bass_canopy", 1.00, 1.02),
-        TrackBlock(65, 79, "bass_breakdown", 0.78, 0.84),
-        TrackBlock(81, 112, "bass_return", 1.02, 1.04),
-        TrackBlock(113, 136, "bass_overdrive", 1.04, 1.06),
-        TrackBlock(137, 144, "bass_cadence", 1.04, 1.08),
+        TrackBlock(1, 16, "bass_sprint", 1.00, 1.00),
+        TrackBlock(17, 32, "bass_canopy", 1.00, 1.02),
+        TrackBlock(33, 40, "bass_bd_3a", 0.88, 0.92),
+        TrackBlock(41, 48, "bass_bd_3b", 0.92, 0.98),
+        TrackBlock(49, 56, "bass_bd_3c", 0.96, 1.02),
+        TrackBlock(57, 68, "bass_overdrive", 1.04, 1.06),
+        TrackBlock(69, 76, "bass_cadence", 1.04, 1.08),
     ),
     "lead_pulse": (
-        TrackBlock(1, 32, "lead_sprint", 1.00, 1.02),
-        TrackBlock(33, 64, "lead_canopy", 1.00, 1.04),
-        TrackBlock(65, 80, "lead_breakdown", 0.82, 0.90),
-        TrackBlock(81, 112, "lead_return", 1.02, 1.05),
-        TrackBlock(113, 136, "lead_overdrive", 1.04, 1.06),
-        TrackBlock(137, 144, "lead_cadence", 1.06, 1.08),
+        TrackBlock(1, 16, "lead_sprint", 1.00, 1.02),
+        TrackBlock(17, 32, "lead_canopy", 1.00, 1.04),
+        # Stage 3A (33-40) & Stage 3B (41-48): lead_pulse rests so playful core & counter shine
+        TrackBlock(49, 56, "lead_bd_3c", 0.78, 1.02),
+        TrackBlock(57, 68, "lead_overdrive", 1.04, 1.06),
+        TrackBlock(69, 76, "lead_cadence", 1.06, 1.08),
     ),
     "counter_harmony": (
-        TrackBlock(1, 32, "counter_sprint", 0.92, 1.00),
-        TrackBlock(33, 64, "counter_canopy", 1.00, 1.04),
-        TrackBlock(65, 79, "counter_breakdown", 0.74, 0.84),
-        TrackBlock(81, 112, "counter_return", 1.02, 1.06),
-        TrackBlock(113, 136, "counter_overdrive", 1.04, 1.08),
-        TrackBlock(137, 144, "counter_cadence", 1.06, 1.08),
+        TrackBlock(1, 16, "counter_sprint", 0.94, 1.00),
+        TrackBlock(17, 32, "counter_canopy", 1.00, 1.04),
+        # Stage 3A (33-40): stripped to bass + ticks + chimes; Stage 3B (41-48) enters playfully
+        TrackBlock(41, 48, "counter_bd_3b", 0.86, 0.98),
+        TrackBlock(49, 56, "counter_bd_3c", 0.94, 1.04),
+        TrackBlock(57, 68, "counter_overdrive", 1.04, 1.08),
+        TrackBlock(69, 76, "counter_cadence", 1.06, 1.08),
     ),
     "chip_arp_sparkle": (
-        TrackBlock(17, 32, "arp_sprint", 0.82, 0.96),
-        TrackBlock(33, 64, "arp_canopy", 0.96, 1.02),
-        TrackBlock(65, 80, "arp_breakdown", 1.02, 1.08),
-        TrackBlock(81, 112, "arp_return", 1.00, 1.04),
-        TrackBlock(113, 136, "arp_overdrive", 1.04, 1.08),
-        TrackBlock(137, 144, "arp_cadence", 1.04, 1.08),
+        TrackBlock(9, 16, "arp_sprint", 0.78, 0.92),
+        TrackBlock(17, 32, "arp_canopy", 0.96, 1.02),
+        TrackBlock(33, 40, "arp_bd_3a", 0.98, 1.04),
+        TrackBlock(41, 48, "arp_bd_3b", 0.96, 1.04),
+        TrackBlock(49, 56, "arp_bd_3c", 1.00, 1.08),
+        TrackBlock(57, 68, "arp_overdrive", 1.04, 1.08),
+        TrackBlock(69, 76, "arp_cadence", 1.04, 1.08),
     ),
     "modern_pad_glow": (
-        TrackBlock(17, 32, "pad_warm", 0.72, 0.90),
-        TrackBlock(33, 64, "pad_warm", 0.90, 0.98),
-        TrackBlock(65, 80, "pad_breakdown", 0.98, 1.08),
-        TrackBlock(81, 112, "pad_warm", 0.92, 1.00),
-        TrackBlock(113, 136, "pad_overdrive", 1.00, 1.06),
-        TrackBlock(137, 144, "pad_cadence", 1.04, 1.00),
+        TrackBlock(17, 32, "pad_warm", 0.88, 0.98),
+        # Stage 3A stays dry & playful; Stage 3B-3C swells warm stereo glow underneath
+        TrackBlock(41, 48, "pad_breakdown", 0.76, 1.04),
+        TrackBlock(49, 56, "pad_breakdown", 1.00, 1.10),
+        TrackBlock(57, 68, "pad_overdrive", 1.00, 1.06),
+        TrackBlock(69, 76, "pad_cadence", 1.04, 1.00),
     ),
 }
 
@@ -190,57 +201,62 @@ TRACK_MIX_GAINS: dict[str, float] = {
 }
 
 STRUCTURAL_CUTOUTS: tuple[tuple[int, float, float, str], ...] = (
-    (64, 3.0, 4.0, "clearing_breath_cutout"),
-    (80, 0.0, 4.0, "bass_drop_into_second_wind"),
+    (32, 3.0, 4.0, "breakdown_entry_breath"),
+    (56, 2.0, 4.0, "pre_summit_bass_lift"),
 )
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
-    (16, "chip_tom_turnaround"),
-    (32, "effect_beat_repeat_16th"),
-    (48, "canopy_chip_fill"),
-    (64, "clearing_entry_stutter"),
-    (80, "breakdown_snare_fill_and_beat_repeat"),
-    (96, "effect_beat_repeat_16th"),
-    (112, "overdrive_launch_stutter"),
-    (128, "summit_16th_chip_fill"),
-    (144, "triumphant_d_major_cadence"),
+    (16, "effect_beat_repeat_16th"),
+    (32, "clearing_entry_stutter"),
+    (40, "stage_3b_counterpoint_entry"),
+    (48, "stage_3c_lead_build_entry"),
+    (56, "breakdown_snare_roll_and_beat_repeat"),
+    (68, "summit_cadence_pickup"),
+    (76, "triumphant_d_major_cadence"),
 )
 
 KNOB_AUTOMATIONS: tuple[dict, ...] = (
     {
-        "name": "Trailhead Full-Speed Launch",
+        "name": "Stage 1 Full-Speed Launch",
         "start_bar": 1,
-        "end_bar": 32,
+        "end_bar": 16,
         "target": "lead_pulse + triangle_bass",
-        "range": "148 BPM Bar 1 Beat 1 | 12.5/25/50% duty",
+        "range": "148 BPM Bar 1 Beat 1 | 25% D-Major hook",
     },
     {
-        "name": "Canopy 3-Voice Counterpoint",
-        "start_bar": 33,
-        "end_bar": 64,
+        "name": "Stage 2 Canopy Chorus Lift",
+        "start_bar": 17,
+        "end_bar": 32,
         "target": "lead_pulse + counter_harmony + chip_arp_sparkle",
-        "range": "48 Hz chip arp + stereo_width_sculpt",
+        "range": "12.5% octave chorus + 48 Hz chip arp",
     },
     {
-        "name": "Sunlit Clearing Breakdown Shimmer",
-        "start_bar": 65,
-        "end_bar": 80,
-        "target": "chip_arp_sparkle + modern_pad_glow",
-        "range": "Zero heavy kick | 1/32 chimes + Bar 80 fill",
+        "name": "Stage 3A Minimal Playful Core",
+        "start_bar": 33,
+        "end_bar": 40,
+        "target": "triangle_bass + drums_chip + chip_arp_sparkle",
+        "range": "Zero heavy kick/lead | bouncy bass & music-box chimes",
     },
     {
-        "name": "Second Wind Twin-Harmony Return",
-        "start_bar": 81,
-        "end_bar": 112,
-        "target": "lead_pulse + counter_harmony",
-        "range": "Instant full-speed slam | 3rd/6th twin leads",
+        "name": "Stage 3B Counterpoint & Bass Lift",
+        "start_bar": 41,
+        "end_bar": 48,
+        "target": "counter_harmony + triangle_bass + modern_pad_glow",
+        "range": "Chord-tone answers + octave bass + pad swell",
     },
     {
-        "name": "Summit Overdrive & D-Major Cadence",
-        "start_bar": 113,
-        "end_bar": 144,
+        "name": "Stage 3C Rising Build & Snare Roll",
+        "start_bar": 49,
+        "end_bar": 56,
+        "target": "lead_pulse + drums_chip + chip_arp_sparkle",
+        "range": "1/16 -> 1/32 snare roll + Bar 56 beat repeat",
+    },
+    {
+        "name": "Stage 4 Summit Overdrive & Cadence",
+        "start_bar": 57,
+        "end_bar": 76,
         "target": "all_voices",
-        "range": "60 Hz chip arp + 16th fills -> D6 cadence",
+        "range": "All 6 layers full speed -> Bar 76 D6 cadence",
     },
 )
 
@@ -438,22 +454,22 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
 
 
 def print_summary_table(arrangement_map: dict) -> None:
-    """Print the 5-section arrangement summary table."""
+    """Print the 6-section arrangement summary table."""
     print()
-    print("=" * 100)
+    print("=" * 108)
     print(
-        f"  FOREST SPRINT — {BPM} BPM | {ROOT_NOTE} Major / Mixolydian | "
+        f"  FOREST SPRINT — {BPM} BPM | {ROOT_NOTE} Major | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
-    print("=" * 100)
-    print(f"  {'SECTION':<38} {'BARS':<9} {'TIME SPAN':<17} KNOB FOCUS")
-    print("-" * 100)
+    print("=" * 108)
+    print(f"  {'SECTION':<48} {'BARS':<9} {'TIME SPAN':<17} KNOB FOCUS")
+    print("-" * 108)
     for sec in arrangement_map["sections"]:
         span = f"{sec['start_bar']:>3d}-{sec['end_bar']:<3d}"
         tspan = f"{sec['start_time']} - {sec['end_time']}"
-        print(f"  {sec['name']:<38} {span:<9} {tspan:<17} {sec['knob_focus']}")
-    print("=" * 100)
+        print(f"  {sec['name']:<48} {span:<9} {tspan:<17} {sec['knob_focus']}")
+    print("=" * 108)
     print()
 
 
@@ -462,7 +478,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 144-bar (~03:53) Forest Sprint upbeat chiptune track to OGG."""
+    """Render the full 76-bar (~02:03) Forest Sprint upbeat chiptune track to OGG."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -471,65 +487,68 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
             f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars / {TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM)..."
         )
 
-    # 1) Build clip library across all 6 layers
+    # 1) Build clip library across all 6 layers & 3-stage breakdown build
     if not quiet:
-        print("  [1/6] Crisp 8-bit chiptune drums (LFSR noise, choked hats & parallel glue)...")
+        print("  [1/6] Crisp 8-bit chiptune drums (LFSR noise, 3-stage breakdown & parallel glue)...")
     d_sprint, sc_sprint = drums_chip_loop(8, mode="sprint", seed=7501)
     d_canopy, sc_canopy = drums_chip_loop(8, mode="canopy", seed=7502)
-    d_break, sc_break = drums_chip_loop(8, mode="breakdown", seed=7503)
-    d_break_fill = make_breakdown_exit_fill_1bar(seed=7599)
-    d_return, sc_return = drums_chip_loop(8, mode="return", seed=7504)
-    d_overdrive, sc_overdrive = drums_chip_loop(8, mode="overdrive", seed=7505)
-    d_cadence, sc_cadence = drums_chip_loop(8, mode="cadence", seed=7506)
+    d_bd_3a, sc_bd_3a = drums_chip_loop(8, mode="breakdown_3a", seed=7503)
+    d_bd_3b, sc_bd_3b = drums_chip_loop(8, mode="breakdown_3b", seed=7504)
+    d_bd_3c, sc_bd_3c = drums_chip_loop(8, mode="breakdown_3c", seed=7505)
+    d_overdrive, sc_overdrive = drums_chip_loop(8, mode="overdrive", seed=7506)
+    d_cadence, sc_cadence = drums_chip_loop(8, mode="cadence", seed=7507)
 
     if not quiet:
         print("  [2/6] 16-step 4-bit NES triangle bass (80% crunch + 20% clean mono sub)...")
     b_sprint = triangle_bass_loop(8, mode="sprint", seed=7601)
     b_canopy = triangle_bass_loop(8, mode="canopy", seed=7602)
-    b_break = triangle_bass_loop(8, mode="breakdown", seed=7603)
-    b_return = triangle_bass_loop(8, mode="return", seed=7604)
-    b_overdrive = triangle_bass_loop(8, mode="overdrive", seed=7605)
-    b_cadence = triangle_bass_loop(8, mode="cadence", seed=7606)
+    b_bd_3a = triangle_bass_loop(8, mode="breakdown_3a", seed=7603)
+    b_bd_3b = triangle_bass_loop(8, mode="breakdown_3b", seed=7604)
+    b_bd_3c = triangle_bass_loop(8, mode="breakdown_3c", seed=7605)
+    b_overdrive = triangle_bass_loop(8, mode="overdrive", seed=7606)
+    b_cadence = triangle_bass_loop(8, mode="cadence", seed=7607)
 
     if not quiet:
-        print("  [3/6] 3-Voice ChiptuneCounterpointEngine (Lead Pulse, Counter Square, Chip Arp)...")
+        print("  [3/6] Pure D-Major lead_pulse, chord-tone counter_harmony & chip_arp_sparkle...")
     l_sprint, c_sprint, a_sprint = render_counterpoint_8bars(variant="sprint", start_bar=1, seed=7701)
-    l_canopy, c_canopy, a_canopy = render_counterpoint_8bars(variant="canopy", start_bar=33, seed=7702)
-    l_break, c_break, a_break = render_counterpoint_8bars(variant="breakdown", start_bar=65, seed=7703)
-    l_return, c_return, a_return = render_counterpoint_8bars(variant="return", start_bar=81, seed=7704)
-    l_over, c_over, a_over = render_counterpoint_8bars(variant="overdrive", start_bar=113, seed=7705)
-    l_cad, c_cad, a_cad = render_counterpoint_8bars(variant="cadence", start_bar=137, seed=7706)
+    l_canopy, c_canopy, a_canopy = render_counterpoint_8bars(variant="canopy", start_bar=17, seed=7702)
+    _, _, a_bd_3a = render_counterpoint_8bars(variant="breakdown_3a", start_bar=33, seed=7703)
+    _, c_bd_3b, a_bd_3b = render_counterpoint_8bars(variant="breakdown_3b", start_bar=41, seed=7704)
+    l_bd_3c, c_bd_3c, a_bd_3c = render_counterpoint_8bars(variant="breakdown_3c", start_bar=49, seed=7705)
+    l_over, c_over, a_over = render_counterpoint_8bars(variant="overdrive", start_bar=57, seed=7706)
+    l_cad, c_cad, a_cad = render_counterpoint_8bars(variant="cadence", start_bar=69, seed=7707)
 
     clip_lib: dict[str, np.ndarray] = {
         "drums_sprint": d_sprint,
         "drums_canopy": d_canopy,
-        "drums_breakdown": d_break,
-        "drums_break_fill": d_break_fill,
-        "drums_return": d_return,
+        "drums_bd_3a": d_bd_3a,
+        "drums_bd_3b": d_bd_3b,
+        "drums_bd_3c": d_bd_3c,
         "drums_overdrive": d_overdrive,
         "drums_cadence": d_cadence,
         "bass_sprint": b_sprint,
         "bass_canopy": b_canopy,
-        "bass_breakdown": b_break,
-        "bass_return": b_return,
+        "bass_bd_3a": b_bd_3a,
+        "bass_bd_3b": b_bd_3b,
+        "bass_bd_3c": b_bd_3c,
         "bass_overdrive": b_overdrive,
         "bass_cadence": b_cadence,
         "lead_sprint": l_sprint,
         "lead_canopy": l_canopy,
-        "lead_breakdown": l_break,
-        "lead_return": l_return,
+        "lead_bd_3c": l_bd_3c,
         "lead_overdrive": l_over,
         "lead_cadence": l_cad,
         "counter_sprint": c_sprint,
         "counter_canopy": c_canopy,
-        "counter_breakdown": c_break,
-        "counter_return": c_return,
+        "counter_bd_3b": c_bd_3b,
+        "counter_bd_3c": c_bd_3c,
         "counter_overdrive": c_over,
         "counter_cadence": c_cad,
         "arp_sprint": a_sprint,
         "arp_canopy": a_canopy,
-        "arp_breakdown": a_break,
-        "arp_return": a_return,
+        "arp_bd_3a": a_bd_3a,
+        "arp_bd_3b": a_bd_3b,
+        "arp_bd_3c": a_bd_3c,
         "arp_overdrive": a_over,
         "arp_cadence": a_cad,
         "pad_warm": modern_pad_glow_loop(8, mode="warm"),
@@ -541,14 +560,14 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
     sc_clips: dict[str, np.ndarray] = {
         "drums_sprint": sc_sprint,
         "drums_canopy": sc_canopy,
-        "drums_breakdown": sc_break,
-        "drums_break_fill": make_stereo_buffer(SAMPLES_PER_BAR),
-        "drums_return": sc_return,
+        "drums_bd_3a": sc_bd_3a,
+        "drums_bd_3b": sc_bd_3b,
+        "drums_bd_3c": sc_bd_3c,
         "drums_overdrive": sc_overdrive,
         "drums_cadence": sc_cadence,
     }
 
-    # 2) Assemble 144-bar timeline buffers
+    # 2) Assemble 76-bar timeline buffers
     tracks: dict[str, np.ndarray] = {name: make_stereo_buffer(TOTAL_SAMPLES) for name in TRACK_NAMES}
     sc_trigger = make_stereo_buffer(TOTAL_SAMPLES)
 
@@ -558,24 +577,26 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
             if t_name == "drums_chip":
                 _place_block(sc_trigger, sc_clips[blk.clip], blk)
 
-    # 3) Perform FX: Breakdown LockState shimmer morph & crisp beat-repeat turnarounds
+    # 3) Perform FX: Stage 3B-3C LockState pad swell & crisp beat-repeat turnarounds
     if not quiet:
-        print("  [4/6] Applying Sunlit Clearing LockState shimmer & beat-repeat turnarounds...")
+        print("  [4/6] Applying Stage 3B-3C LockState pad swell & Bar 56 beat-repeat turnaround...")
 
-    # Sunlit Clearing Breakdown (Bars 65-80): gentle sunlit pad shimmer opening toward Bar 81 return
-    s_bd0, s_bd1 = bar_to_sample(64), bar_to_sample(80)
-    st_clear_in = LockState("clearing_in", {"modern_pad_glow": 0.92}, lpf_hz=2600.0, reverb_wet=0.20)
-    st_clear_out = LockState("clearing_out", {"modern_pad_glow": 1.08}, lpf_hz=6800.0, reverb_wet=0.28)
+    # Stage 3B-3C (Bars 41-56): warm pad shimmer swelling cleanly toward Bar 57 Summit Overdrive
+    s_bd0, s_bd1 = bar_to_sample(40), bar_to_sample(56)
+    st_clear_in = LockState("clearing_in", {"modern_pad_glow": 0.88}, lpf_hz=2200.0, reverb_wet=0.18)
+    st_clear_out = LockState("clearing_out", {"modern_pad_glow": 1.12}, lpf_hz=7200.0, reverb_wet=0.28)
     tracks["modern_pad_glow"][s_bd0:s_bd1] = apply_state_morph(
         tracks, st_clear_in, st_clear_out, s_bd0, s_bd1, curve="cosine", bus_tracks=("modern_pad_glow",)
     )
 
-    # Beat-repeat chip turnarounds on Bars 32, 64, 80, 96, 112
-    for rep_bar in (32, 96, 112):
-        _apply_beat_repeat_bar(tracks, rep_bar, target_names=("drums_chip", "chip_arp_sparkle"), beats_span=1.0)
-    _apply_beat_repeat_bar(tracks, 64, target_names=("drums_chip",), beats_span=1.0)
-    # Bar 80: crisp beat-repeat stutter on chip_arp_sparkle over the accelerating snare buildup
-    _apply_beat_repeat_bar(tracks, 80, target_names=("chip_arp_sparkle",), beats_span=1.5)
+    # Beat-repeat chip turnarounds on Bars 16, 32, and Bar 56 launching cleanly into Summit Overdrive
+    _apply_beat_repeat_bar(
+        tracks, 16, target_names=("drums_chip", "chip_arp_sparkle"), beats_span=1.0
+    )
+    _apply_beat_repeat_bar(tracks, 32, target_names=("drums_chip",), beats_span=1.0)
+    _apply_beat_repeat_bar(
+        tracks, 56, target_names=("chip_arp_sparkle", "lead_pulse"), beats_span=1.5
+    )
 
     # 4) Light modern sidechain breathing on pad & arp (preserving dry 80% chip punch)
     if not quiet:
@@ -603,7 +624,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
     )
     master_glued = soft_clip(master_sculpted * np.float32(0.76), drive=1.18)
 
-    # Clean 0.35s end micro-fade after decisive Bar 144 D-major cadence ring
+    # Clean 0.35s end micro-fade after decisive Bar 76 D-major cadence ring
     end_fade = min(TOTAL_SAMPLES // 20, int(0.35 * SAMPLE_RATE))
     if end_fade > 2:
         fade_curve = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, end_fade, dtype=np.float32)))
@@ -655,7 +676,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-man
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 144-bar (~03:53) 148 BPM Forest Sprint upbeat chiptune track."
+        description="Render the 76-bar (~02:03) 148 BPM Forest Sprint upbeat chiptune track."
     )
     parser.add_argument(
         "--stems",

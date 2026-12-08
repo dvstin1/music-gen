@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Forest Sprint config: 148 BPM, 144 bars (~233.51s / 03:53), D Major / Mixolydian."""
+"""Forest Sprint config: 148 BPM, 76 bars (~123.24s / 02:03), D Major / Mixolydian."""
 
 from __future__ import annotations
 
@@ -22,15 +22,15 @@ TRACK_TITLE: str = "Forest Sprint (148 BPM Upbeat Chiptune)"
 
 BPM: int = 148
 BEATS_PER_BAR: int = 4
-TOTAL_BARS: int = 144
+TOTAL_BARS: int = 76
 ROOT_NOTE: str = "D"
 SCALE: str = "major_mixolydian"
 
 # Exact integer timing: floor(44100 * 60 / 148) == 17878 samples/beat
 SAMPLES_PER_BEAT: int = (SAMPLE_RATE * 60) // BPM  # 17878
 SAMPLES_PER_BAR: int = SAMPLES_PER_BEAT * BEATS_PER_BAR  # 71512
-TOTAL_SAMPLES: int = SAMPLES_PER_BAR * TOTAL_BARS  # 10,297,728
-TOTAL_DURATION_SECONDS: float = TOTAL_SAMPLES / float(SAMPLE_RATE)  # ~233.51s / 03:53
+TOTAL_SAMPLES: int = SAMPLES_PER_BAR * TOTAL_BARS  # 5,434,912
+TOTAL_DURATION_SECONDS: float = TOTAL_SAMPLES / float(SAMPLE_RATE)  # ~123.24s / 02:03
 
 # 6 live-looper / stem layers (plus stem_bass.ogg mapped to triangle_bass under --stems)
 TRACK_NAMES: tuple[str, ...] = (
@@ -81,13 +81,20 @@ BASS_ROOT_8BAR: tuple[str, ...] = (
 
 def build_harmony_track(total_bars: int = TOTAL_BARS) -> HarmonyTrack:
     """Build bar-indexed HarmonyTrack cycling D -> A/C# -> Bm7 -> Gmaj7 -> Em7 -> A7sus4."""
+    n_bars = int(total_bars)
+    cadence_start = max(1, n_bars - 7)
     spans: list[tuple[int, int, str, tuple[str, ...]]] = []
-    for bar_num in range(1, int(total_bars) + 1):
-        if bar_num == int(total_bars):
+    for bar_num in range(1, n_bars + 1):
+        if bar_num == n_bars:
             # Final triumphant D-major resolution cadence
             ch_name, ch_notes = "D", ("D4", "F#4", "A4")
-        elif bar_num == int(total_bars) - 1:
+        elif bar_num == n_bars - 1:
             ch_name, ch_notes = "A7sus4", ("A3", "D4", "E4", "G4")
+        elif n_bars >= 8 and bar_num >= cadence_start:
+            # Align the final 8-bar Summit Cadence cleanly to the 8-bar progression
+            ch_name, ch_notes = CHORD_PROGRESSION_8BAR[
+                (bar_num - cadence_start) % len(CHORD_PROGRESSION_8BAR)
+            ]
         else:
             ch_name, ch_notes = CHORD_PROGRESSION_8BAR[(bar_num - 1) % len(CHORD_PROGRESSION_8BAR)]
         spans.append((bar_num, bar_num, ch_name, ch_notes))

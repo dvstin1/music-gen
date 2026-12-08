@@ -371,10 +371,12 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
     Modes:
     - ``"sprint"``: Immediate Bar 1 full-speed 148 BPM bouncy kick + crisp LFSR snare & hats.
     - ``"canopy"``: Driving syncopated kicks + lively 16th choked hats & woodblock clicks.
-    - ``"breakdown"``: Heavy kicks drop out completely (0 kicks); soft ticks & gentle air hats only.
-    - ``"return"``: Slams back to full speed with punchy kick/snare & double-time 16th energy.
-    - ``"overdrive"``: Peak driving drums + rapid 16th-note chip fills at phrase ends.
-    - ``"cadence"``: Final 8 bars ending in a decisive triumphant Bar 144 D-major cadence hit.
+    - ``"breakdown_3a"`` / ``"breakdown"``: Heavy kick/snare drop out (0 kicks); crisp closed
+      hi-hats & bouncy rim-click tick pattern.
+    - ``"breakdown_3b"``: Light low-passed kick pulse + crisp closed hats & playful rim clicks.
+    - ``"breakdown_3c"``: Rising filtered kicks + accelerating 1/16 -> 1/32 8-bit snare/noise build.
+    - ``"return"`` / ``"overdrive"``: Peak driving drums + rapid 16th-note chip fills.
+    - ``"cadence"``: Final 8 bars ending in a decisive triumphant Bar 76 D-major cadence hit.
     """
     n_bars = max(1, int(bars))
     total_samples = n_bars * SAMPLES_PER_BAR
@@ -384,6 +386,7 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
     kick_base = synth_8bit_kick(
         duration=0.22, start_freq=185.0, end_freq=48.0, sweep_ms=34.0, bits=5, decimate=3
     )
+    kick_light = lowpass_filter(kick_base, cutoff_hz=260.0, order=2, sample_rate=SAMPLE_RATE)
     snare_base = synth_glitch_snare_hat(
         duration=0.14, style="snare", bits=5, decimate=3, seed=seed + 11
     )
@@ -406,13 +409,66 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
         hat_open, layers=3, pitch_cents=9.0, lpf_min_hz=8000.0, lpf_max_hz=16500.0, seed=seed + 67
     )
 
-    # 1) Kick & Snare layer (zero heavy kicks in breakdown!)
-    if mode != "breakdown":
+    is_bd_3a = mode in ("breakdown", "breakdown_3a")
+    is_bd_3b = mode == "breakdown_3b"
+    is_bd_3c = mode == "breakdown_3c"
+    is_any_bd = is_bd_3a or is_bd_3b or is_bd_3c
+
+    # 1) Kick & Snare layer (zero heavy kicks in 3A; light filtered kicks in 3B; rising build in 3C)
+    if is_bd_3b:
+        for b_idx in range(n_bars):
+            bar_off = b_idx * SAMPLES_PER_BAR
+            for st, vel in ((0, 0.56), (6, 0.42), (8, 0.52), (14, 0.40)):
+                pos = bar_off + step_to_sample(st)
+                mix_into(drums, kick_light, pos, gain=vel)
+                mix_into(sc_trigger, kick_light, pos, gain=vel * 0.45)
+    elif is_bd_3c:
+        for b_idx in range(n_bars):
+            bar_off = b_idx * SAMPLES_PER_BAR
+            if b_idx < n_bars - 2:
+                # Bars 49-54: rising filtered kicks + snappy 8th/16th snare build
+                prog = b_idx / max(1.0, float(n_bars - 2))
+                for st in (0, 4, 8, 12):
+                    pos = bar_off + step_to_sample(st)
+                    g_k = 0.58 + 0.24 * prog
+                    mix_into(drums, kick_light, pos, gain=g_k)
+                    mix_into(sc_trigger, kick_light, pos, gain=g_k * 0.55)
+                sn_steps = (4, 12) if b_idx < 2 else (4, 10, 12, 14)
+                for st in sn_steps:
+                    pos = bar_off + step_to_sample(st)
+                    mix_into(drums, snare_rr.hit(0.66 + 0.24 * prog), pos, gain=0.62 + 0.22 * prog)
+        # Bars 55-56 (final 2 bars of 3C): accelerating 1/8 -> 1/16 -> 1/32 8-bit snare/noise build
+        if n_bars >= 2:
+            roll_2bars = render_note_repeat(
+                snare_base,
+                samples_per_bar=SAMPLES_PER_BAR,
+                rate_stages=((2.0, "1/8"), (3.0, "1/16"), (3.0, "1/32")),
+                velocity_start=0.50,
+                velocity_end=1.06,
+                velocity_curve="exp",
+                pan_spread=0.26,
+                sample_rate=SAMPLE_RATE,
+            )
+            roll_start = (n_bars - 2) * SAMPLES_PER_BAR
+            mix_into(drums, roll_2bars, roll_start, gain=0.92)
+            # Ascending 8-bit chip pickup blips on Bar 56 beat 4 into Bar 57 summit return
+            for idx, n_name in enumerate(("A4", "B4", "C#5", "D5")):
+                blip = synth_pulse_duty_lead(
+                    freq_of(n_name),
+                    duration=0.075,
+                    duty=0.125,
+                    vibrato_depth=0.0,
+                    velocity=0.88 + 0.05 * idx,
+                    seed=seed + 510 + idx,
+                )
+                pos = (n_bars - 1) * SAMPLES_PER_BAR + step_to_sample(12 + idx)
+                mix_into(drums, blip, pos, gain=0.62, pan=-0.22 + 0.15 * idx)
+    elif not is_bd_3a:
         for b_idx in range(n_bars):
             bar_off = b_idx * SAMPLES_PER_BAR
             is_final_bar = mode == "cadence" and b_idx == n_bars - 1
             if is_final_bar:
-                # Decisive triumphant cadence hits on Bar 144 (beat 1, beat 2&, beat 3 hold)
+                # Decisive triumphant cadence hits on final bar (beat 1, beat 2&, beat 3 hold)
                 for st, vel in ((0, 1.08), (6, 0.94), (8, 1.12)):
                     pos = bar_off + step_to_sample(st)
                     mix_into(drums, kick_base, pos, gain=vel * 0.95)
@@ -465,16 +521,20 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
                     f_pan = -0.35 + 0.70 * ((f_st - 8) / 7.0)
                     mix_into(drums, f_click, bar_off + step_to_sample(f_st), gain=0.68, pan=f_pan)
 
-    # 2) Choked 8-bit Hi-Hats (`render_choke_group`) + Euclidean chip ticks
+    # 2) Choked 8-bit Hi-Hats (`render_choke_group`) + Euclidean rim-click ticks
     hat_events: list[tuple[int, np.ndarray, float, float]] = []
     for b_idx in range(n_bars):
         if mode == "cadence" and b_idx == n_bars - 1:
             hat_events.append((b_idx * SAMPLES_PER_BAR + step_to_sample(8), hat_o_rr.hit(0.95), 0.72, 0.22))
             continue
         bar_off = b_idx * SAMPLES_PER_BAR
-        if mode == "breakdown":
-            # Soft sparse offbeat air ticks during Sunlit Clearing Breakdown
-            steps_hat = [2, 6, 10, 14]
+        if is_bd_3a:
+            # Crisp bouncy closed hi-hat offbeat & 16th tick pattern
+            steps_hat = [0, 2, 4, 6, 8, 10, 12, 14]
+        elif is_bd_3b:
+            steps_hat = [0, 2, 3, 4, 6, 8, 10, 11, 12, 14, 15]
+        elif is_bd_3c:
+            steps_hat = list(range(16)) if b_idx < n_bars - 1 else [0, 2, 4, 6, 8, 10, 12, 14]
         elif mode in ("canopy", "return", "overdrive", "cadence"):
             steps_hat = list(range(16))
         else:
@@ -484,8 +544,8 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
             steps_hat, SAMPLES_PER_BAR, swing=0.51, jitter_ms=0.8, seed=seed + 200 + b_idx * 13
         )
         for st, (pos_in_bar, vel_m) in zip(steps_hat, h_hum):
-            is_open = (mode != "breakdown") and (st in (6, 14) and b_idx % 2 == 1)
-            base_g = 0.28 if mode == "breakdown" else (0.58 if is_open else 0.44)
+            is_open = (not is_any_bd) and (st in (6, 14) and b_idx % 2 == 1)
+            base_g = 0.36 if is_bd_3a else (0.40 if is_bd_3b else (0.58 if is_open else 0.44))
             smp = hat_o_rr.hit(vel_m) if is_open else hat_c_rr.hit(vel_m)
             h_pan = -0.18 if (st % 2 == 0) else 0.20
             hat_events.append((bar_off + pos_in_bar, smp, base_g * vel_m, h_pan))
@@ -493,19 +553,20 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
     hats_buf = render_choke_group(hat_events, total_samples, choke_fade_ms=3.5, sample_rate=SAMPLE_RATE)
     drums += hats_buf
 
-    # Playful Euclidean 8-bit woodblock clicks (`E(5, 16)`) adding retro platformer bounce
-    if mode in ("canopy", "return", "overdrive", "breakdown"):
-        eu_steps = euclidean_pattern(5, 16, rotation=2 if mode != "breakdown" else 1)
+    # Playful Euclidean 8-bit woodblock / rim-click ticks (`E(5, 16)`) adding retro platformer bounce
+    if mode in ("canopy", "return", "overdrive", "breakdown", "breakdown_3a", "breakdown_3b", "breakdown_3c"):
+        eu_steps = euclidean_pattern(5, 16, rotation=2 if not is_bd_3a else 1)
+        click_vel = 0.42 if is_bd_3a else (0.38 if is_bd_3b else 0.36)
         click_evs = [
             StepEvent(
                 step=int(st),
                 note_or_fn=click_hi if (i % 2 == 0) else click_lo,
-                velocity=(0.24 if mode == "breakdown" else 0.36),
+                velocity=click_vel,
                 pan=(-0.28 if (i % 2 == 0) else 0.28),
             )
             for i, st in enumerate(eu_steps)
         ]
-        click_bars = n_bars - 1 if mode == "cadence" else n_bars
+        click_bars = n_bars - 1 if mode in ("cadence", "breakdown_3c") else n_bars
         clicks_buf = render_step_sequence(
             click_evs,
             SAMPLES_PER_BAR,
@@ -517,13 +578,13 @@ def drums_chip_loop(  # pylint: disable=too-many-locals,too-many-branches,too-ma
         mix_into(drums, clicks_buf, 0, gain=1.0)
 
     # 80/20 Retro-Modern polish: subtle transient snap & light New York parallel drum glue (20% wet)
-    if mode != "breakdown":
+    if not is_bd_3a:
         drums = transient_shaper(drums, attack_boost=0.22, sustain_cut=0.14, sample_rate=SAMPLE_RATE)
         drums = parallel_drum_glue(
             drums,
             threshold_db=-17.0,
             ratio=4.0,
-            wet=0.22,
+            wet=0.22 if not is_bd_3b else 0.14,
             attack_ms=4.5,
             release_ms=55.0,
             sample_rate=SAMPLE_RATE,
@@ -601,12 +662,46 @@ def triangle_bass_loop(  # pylint: disable=too-many-locals
                 lead_in_midi, bar=(b_idx % 8) + 1, mode="scale"
             )
 
-            if mode == "breakdown":
-                # Soft breathing triangle bass during Sunlit Clearing Breakdown
+            if mode in ("breakdown", "breakdown_3a"):
+                # Stage 3A: fun, bouncy stripped-back NES triangle groove
                 notes_bar = (
-                    (0, root_midi, 6.0, 0.68),
-                    (8, fifth_midi, 5.5, 0.62),
+                    (0, root_midi, 1.8, 0.86),
+                    (6, fifth_midi, 1.6, 0.78),
+                    (8, root_midi, 1.8, 0.84),
+                    (14, oct_midi, 1.5, 0.76),
                 )
+            elif mode == "breakdown_3b":
+                # Stage 3B: warmer octave-bouncing triangle bass lifting energy
+                notes_bar = (
+                    (0, root_midi, 2.0, 0.94),
+                    (2, oct_midi, 1.6, 0.84),
+                    (4, root_midi, 1.8, 0.88),
+                    (6, fifth_midi, 1.8, 0.86),
+                    (8, root_midi, 2.0, 0.94),
+                    (10, oct_midi, 1.6, 0.86),
+                    (12, fifth_midi, 1.8, 0.88),
+                    (14, lead_in_midi, 1.8, 0.90),
+                )
+            elif mode == "breakdown_3c":
+                # Stage 3C: rising bass build dropping cleanly on Bar 56 beats 3-4 before drop
+                if b_idx == n_bars - 1:
+                    notes_bar = (
+                        (0, root_midi, 2.0, 0.98),
+                        (2, oct_midi, 1.6, 0.92),
+                        (4, root_midi, 2.0, 0.98),
+                        (6, fifth_midi, 1.5, 0.94),
+                    )
+                else:
+                    notes_bar = (
+                        (0, root_midi, 1.8, 0.98),
+                        (2, oct_midi, 1.5, 0.90),
+                        (4, root_midi, 1.8, 0.94),
+                        (6, fifth_midi, 1.6, 0.92),
+                        (8, root_midi, 1.8, 0.98),
+                        (10, oct_midi, 1.5, 0.92),
+                        (12, fifth_midi, 1.8, 0.94),
+                        (14, lead_in_midi, 1.8, 0.96),
+                    )
             elif mode in ("overdrive", "return", "cadence"):
                 # Driving octave-bouncing 8th/16th NES adventure bass
                 notes_bar = (
@@ -634,13 +729,14 @@ def triangle_bass_loop(  # pylint: disable=too-many-locals
         for idx, (st, pitch, dur_st, vel) in enumerate(notes_bar):
             f_hz = freq_of(pitch) if isinstance(pitch, str) else float(440.0 * (2.0 ** ((pitch - 69) / 12.0)))
             dur_s = (dur_st * (SAMPLES_PER_BAR / 16.0)) / float(SAMPLE_RATE)
+            is_soft_bd = mode in ("breakdown", "breakdown_3a")
             note_sig = synth_nes_triangle_bass(
                 f_hz,
                 duration=dur_s,
                 retro_mix=0.80,
-                punch_semitones=4.0 if mode == "breakdown" else 7.0,
-                punch_ms=12.0 if mode == "breakdown" else 16.0,
-                cutoff_hz=2400.0 if mode == "breakdown" else 4200.0,
+                punch_semitones=5.5 if is_soft_bd else 7.0,
+                punch_ms=14.0 if is_soft_bd else 16.0,
+                cutoff_hz=3000.0 if is_soft_bd else 4200.0,
                 velocity=vel,
                 seed=seed + b_idx * 29 + idx,
                 sample_rate=SAMPLE_RATE,
@@ -680,15 +776,36 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
         arp_oct = 5
         arp_mask = (1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1)
         lead_gain, counter_gain, arp_gain = 0.92, 0.72, 0.54
-    elif variant == "breakdown":
+    elif variant == "breakdown_3a":
+        # Stage 3A: sparse music-box-like 12.5% pulse chimes (lead & counter rest in grid)
+        raw_hook = BREAKDOWN_ECHO_HOOK
+        octave_double = False
+        arp_rate_hz = None
+        arp_div = "1/32"
+        arp_pat = "up"
+        arp_oct = 5
+        arp_mask = (1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0)
+        lead_gain, counter_gain, arp_gain = 0.68, 0.64, 0.66
+    elif variant == "breakdown_3b":
+        # Stage 3B: playful counter_harmony answering motif over sparkling chimes
         raw_hook = BREAKDOWN_ECHO_HOOK
         octave_double = False
         arp_rate_hz = None
         arp_div = "1/32"
         arp_pat = "ping_pong"
         arp_oct = 5
-        arp_mask = (1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0)
-        lead_gain, counter_gain, arp_gain = 0.70, 0.48, 0.64
+        arp_mask = (1, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0)
+        lead_gain, counter_gain, arp_gain = 0.72, 0.74, 0.64
+    elif variant in ("breakdown", "breakdown_3c"):
+        # Stage 3C: rising lead_pulse + answering counter_harmony + energized arp build
+        raw_hook = BREAKDOWN_ECHO_HOOK
+        octave_double = False
+        arp_rate_hz = 52.0
+        arp_div = None
+        arp_pat = "up_down"
+        arp_oct = 5
+        arp_mask = (1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1)
+        lead_gain, counter_gain, arp_gain = 0.84, 0.74, 0.62
     elif variant == "return":
         raw_hook = CANOPY_HOOK_B
         octave_double = True
@@ -726,10 +843,11 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
         arp_mask = (1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0)
         lead_gain, counter_gain, arp_gain = 0.92, 0.68, 0.46
 
+    is_bd_var = variant in ("breakdown", "breakdown_3a", "breakdown_3b", "breakdown_3c")
     # 1) Lead Pulse: pure D-Major singable theme with warm sustained envelopes & chorus octave lift
     lead = make_stereo_buffer(total_samples)
     lead_events = _to_chip_events(raw_hook)
-    vib_depth = 0.0052 if variant == "breakdown" else 0.0068
+    vib_depth = 0.0052 if is_bd_var else 0.0068
 
     for idx, ev in enumerate(lead_events):
         pos = int(round(ev.step * step_samples))
@@ -752,7 +870,7 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
             decay_s=0.14,
             sustain=0.86,
             release_s=0.045,
-            brightness_hz=9200.0 if variant == "breakdown" else 11800.0,
+            brightness_hz=9600.0 if is_bd_var else 11800.0,
             velocity=ev.velocity,
             seed=seed + idx * 7,
             sample_rate=SAMPLE_RATE,
@@ -807,8 +925,8 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
         )
         mix_into(counter, smp, pos, gain=counter_gain, pan=0.28)
 
-    # 3) Rapid Chip Arp Sparkle: 100% preserved identical ChipArpSequencer rendering
-    arp_duty = 0.25 if variant == "breakdown" else 0.125
+    # 3) Rapid Chip Arp Sparkle: crisp 12.5% music-box chimes in 3A, 25% in 3B/3C, 12.5% full speed
+    arp_duty = 0.25 if variant in ("breakdown", "breakdown_3b", "breakdown_3c") else 0.125
     arp_sequencer = ChipArpSequencer(
         samples_per_bar=SAMPLES_PER_BAR,
         rate_hz=arp_rate_hz,
@@ -833,7 +951,7 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
     )
     arp = (arp * np.float32(arp_gain)).astype(np.float32)
 
-    # Trim final Bar 144 tail cleanly in cadence mode so the final D-major hit rings crisp and ends
+    # Trim final cadence bar tail cleanly so the final D-major hit rings crisp and ends
     if variant == "cadence":
         arp_seq = ChipArpSequencer(
             SAMPLES_PER_BAR,
@@ -854,22 +972,22 @@ def render_counterpoint_8bars(  # pylint: disable=too-many-arguments,too-many-lo
         mix_into(arp, final_chord_arp, bar8_s0, gain=0.62)
 
     # 80/20 Retro-Modern polish: light dotted-eighth echo (15% wet normal, 24% wet in breakdown)
-    delay_mix = 0.24 if variant == "breakdown" else 0.15
+    delay_mix = 0.24 if is_bd_var else 0.15
     lead = effect_dotted_delay(
         lead, bpm=float(BPM), mix=delay_mix, feedback=0.34, cutoff_hz=3800.0, sample_rate=SAMPLE_RATE
     )
     arp = effect_dotted_delay(
         arp,
         bpm=float(BPM),
-        mix=0.26 if variant == "breakdown" else 0.14,
-        feedback=0.38 if variant == "breakdown" else 0.28,
+        mix=0.26 if is_bd_var else 0.14,
+        feedback=0.38 if is_bd_var else 0.28,
         cutoff_hz=4600.0,
         sample_rate=SAMPLE_RATE,
     )
 
-    if variant == "breakdown":
+    if is_bd_var:
         arp = stereo_reverb_swell(
-            arp, wet_curve=0.26, feedback=0.72, damp=0.40, sample_rate=SAMPLE_RATE
+            arp, wet_curve=0.24, feedback=0.72, damp=0.40, sample_rate=SAMPLE_RATE
         )
         lead = stereo_reverb_swell(
             lead, wet_curve=0.20, feedback=0.68, damp=0.42, sample_rate=SAMPLE_RATE

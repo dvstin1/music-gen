@@ -55,7 +55,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `fractured_revelation` (92 BPM): `SAMPLES_PER_BEAT = 28761`, `SAMPLES_PER_BAR = 115044`, 46 bars (`120.00s` / `02:00`).
   - `trackside_farewell` (108 BPM): `SAMPLES_PER_BEAT = 24500`, `SAMPLES_PER_BAR = 98000`, 81 bars (`180.00s` / `03:00` exact).
   - `cold_dominion` (138 BPM): `SAMPLES_PER_BEAT = 19173`, `SAMPLES_PER_BAR = 76692`, 156 bars (`271.29s` / `04:31`).
-  - `forest_sprint` (148 BPM): `SAMPLES_PER_BEAT = 17878`, `SAMPLES_PER_BAR = 71512`, 144 bars (`233.51s` / `03:53`).
+  - `forest_sprint` (148 BPM): `SAMPLES_PER_BEAT = 17878`, `SAMPLES_PER_BAR = 71512`, 76 bars (`123.24s` / `02:03`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
