@@ -63,6 +63,7 @@ from tracks.motifs import (  # noqa: E402
     bird_bath_v2_sustained,
     crimson_horizon_v1_hook,
     forest_sprint_v1_melody,
+    forest_sprint_v2_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     trackside_farewell_v1_melody,
@@ -4235,13 +4236,20 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
     ]
     assert forest_cfg.HARMONY_TRACK.chord_at(76).name == "D"
 
-    # Archived v1 motif integrity under tracks/motifs/forest_sprint_v1_melody.py
+    # Archived v1 & v2 motif integrity under tracks/motifs/
     assert forest_sprint_v1_melody.ROOT_NOTE == "D"
     assert forest_sprint_v1_melody.TEMPO_BPM == 148
     assert len(forest_sprint_v1_melody.MAIN_HOOK_V1_A) >= 40
     assert len(forest_sprint_v1_melody.CANOPY_HOOK_V1_B) >= 40
     assert len(forest_sprint_v1_melody.BREAKDOWN_ECHO_V1) >= 12
     assert len(forest_sprint_v1_melody.OVERDRIVE_CADENCE_V1) >= 40
+
+    assert forest_sprint_v2_melody.ROOT_NOTE == "D"
+    assert forest_sprint_v2_melody.TEMPO_BPM == 148
+    assert len(forest_sprint_v2_melody.MAIN_HOOK_V2_A) >= 24
+    assert len(forest_sprint_v2_melody.CANOPY_HOOK_V2_B) >= 24
+    assert len(forest_sprint_v2_melody.BREAKDOWN_ECHO_V2) >= 12
+    assert len(forest_sprint_v2_melody.OVERDRIVE_CADENCE_V2) >= 24
 
     # Strictly diatonic pure D Major (D, E, F#, G, A, B, C# — zero C natural or chromatic clashes)
     d_major_pcs = {2, 4, 6, 7, 9, 11, 1}
@@ -4256,16 +4264,34 @@ def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
             if slide_from is not None:
                 assert (config.note_to_midi(slide_from) % 12) in d_major_pcs
 
-    # Verify singable Call/Response & Chorus melodic arcs
-    call_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st < 64.0]
-    resp_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st >= 64.0]
+    # Verify v3 "Breezy Sunlit Stage" Call/Response, Second Half & Canopy Chorus arcs
+    call_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if st < 32.0]
+    resp_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if 32.0 <= st < 64.0]
+    second_notes = [n for st, n, _, _, _, _ in forest_patterns.MAIN_HOOK_A if 64.0 <= st < 96.0]
     chorus_notes = [n for st, n, _, _, _, _ in forest_patterns.CANOPY_HOOK_B if st < 64.0]
-    assert call_notes[:5] == ["F#5", "A5", "B5", "A5", "F#5"]
-    assert call_notes[-2:] == ["E5", "D5"]
-    assert resp_notes[:4] == ["E5", "F#5", "G5", "B5"]
-    assert ["A5", "F#5", "E5", "D5"] == resp_notes[7:11]
-    assert chorus_notes[:5] == ["A5", "B5", "D6", "B5", "A5"]
-    assert chorus_notes[9:15] == ["D6", "B5", "A5", "F#5", "G5", "A5"]
+    assert call_notes[:7] == ["A4", "D5", "F#5", "E5", "D5", "B4", "D5"]
+    assert resp_notes == ["E5", "F#5", "A5", "F#5", "E5", "D5"]
+    assert second_notes[:7] == ["B4", "D5", "G5", "F#5", "E5", "C#5", "D5"]
+    assert chorus_notes == [
+        "D5",
+        "F#5",
+        "A5",
+        "B5",
+        "A5",
+        "F#5",
+        "G5",
+        "A5",
+        "B5",
+        "A5",
+        "F#5",
+        "E5",
+        "F#5",
+        "D5",
+    ]
+    # Stage 3B lyrical lower-octave preview sits below C5 on average and stays strictly diatonic
+    bd_3b_midis = [config.note_to_midi(n) for _, n, _, _ in forest_patterns.BREAKDOWN_3B_LYRICAL_PREVIEW]
+    assert all((m % 12) in d_major_pcs for m in bd_3b_midis)
+    assert float(np.mean(bd_3b_midis)) < 68.5
 
     # Every counter_harmony note is strictly a chord tone (3rd/5th/octave) w/ zero half-step rubs
     chord_allowed_pcs = {

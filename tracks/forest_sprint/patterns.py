@@ -54,167 +54,227 @@ from tracks.forest_sprint.config import (
 
 PURE_D_MAJOR_PCS: frozenset[int] = frozenset({2, 4, 6, 7, 9, 11, 1})
 
-# Strict chord-tone voicing tables (3rd, 5th, and root/octave ONLY) per active bar chord
+# Strict chord-tone voicing tables (root, 3rd, 5th, octave ONLY) per active bar chord
 CHORD_COUNTER_VOICINGS: dict[str, tuple[str, ...]] = {
-    "D": ("D4", "F#4", "A4", "D5", "F#5", "A5"),
-    "A/C#": ("A4", "C#5", "E5", "A5"),
-    "Bm7": ("B4", "D5", "F#5", "B5"),
-    "Gmaj7": ("G4", "B4", "D5", "G5"),
+    "D": ("A3", "D4", "F#4", "A4", "D5", "F#5", "A5"),
+    "A/C#": ("A3", "C#4", "E4", "A4", "C#5", "E5", "A5"),
+    "Bm7": ("B3", "D4", "F#4", "B4", "D5", "F#5", "B5"),
+    "Gmaj7": ("G3", "B3", "D4", "G4", "B4", "D5", "G5"),
     "Em7": ("E4", "G4", "B4", "E5", "G5"),
-    "A7sus4": ("A4", "E5", "A5"),
+    "A7sus4": ("A3", "E4", "A4", "E5", "A5"),
 }
 
+# v3 "Breezy Sunlit Stage" Pure D-Major Platformer Theme (D, E, F#, G, A, B, C#)
 MAIN_HOOK_A: tuple[
     tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
 ] = (
-    # Bars 1-4 (Call Phrase): F#5 -> A5 -> B5 -> A5 -> F#5 -> E5 -> D5 (25% verse pulse)
-    # Bar 1 (D): syncopated ascending hook landing & singing warmly on F#5
-    (0.0, "F#5", 2.0, 0.98, 0.25, None),
-    (2.0, "A5", 2.0, 0.98, 0.25, None),
-    (4.0, "B5", 2.5, 1.02, 0.25, None),
-    (6.5, "A5", 2.5, 0.98, 0.25, None),
-    (9.0, "F#5", 6.5, 1.00, (0.25, 0.50), None),
-    # Bar 2 (A/C#): bright chord-tone answer singing on sustained A5
-    (16.0, "E5", 3.0, 0.96, 0.25, None),
-    (19.0, "C#5", 2.0, 0.92, 0.25, None),
-    (21.0, "E5", 3.0, 0.96, 0.25, None),
-    (24.0, "A5", 7.0, 1.02, (0.25, 0.50), "E5"),
-    # Bar 3 (Bm7): cohesive call reprise leading downward through E5 -> D5
-    (32.0, "F#5", 2.0, 0.98, 0.25, None),
-    (34.0, "A5", 2.0, 0.98, 0.25, None),
-    (36.0, "B5", 3.0, 1.02, 0.25, None),
-    (39.0, "A5", 2.5, 0.96, 0.25, None),
-    (41.5, "F#5", 3.5, 0.98, 0.25, None),
-    (45.0, "E5", 3.0, 0.96, 0.25, None),
-    # Bar 4 (Gmaj7): ringing sustained D5 + counter answering pocket on beats 3-4
-    (48.0, "D5", 8.0, 1.00, (0.25, 0.50), None),
-    # Bars 5-8 (Response Phrase): E5 -> F#5 -> G5 -> B5 -> A5 -> F#5 -> E5 -> D5
-    # Bar 5 (Em7): uplifting climbing arc landing on singing B5
-    (64.0, "E5", 2.0, 0.96, 0.25, None),
-    (66.0, "F#5", 2.0, 0.96, 0.25, None),
-    (68.0, "G5", 2.5, 1.00, 0.25, None),
-    (70.5, "B5", 6.5, 1.04, (0.25, 0.50), "G5"),
-    # Bar 6 (A7sus4): poised suspension over A5 -> E5 -> A5
-    (80.0, "A5", 4.0, 1.00, 0.25, None),
-    (84.0, "E5", 3.0, 0.94, 0.25, None),
-    (87.0, "A5", 7.0, 1.02, (0.25, 0.50), None),
-    # Bar 7 (D): warm tonic resolution A5 -> F#5 -> E5 -> D5
-    (96.0, "A5", 2.5, 1.00, 0.25, None),
-    (98.5, "F#5", 2.5, 0.98, 0.25, None),
-    (101.0, "E5", 2.5, 0.96, 0.25, None),
-    (103.5, "D5", 8.0, 1.04, (0.25, 0.50), None),
-    # Bar 8 (A7sus4): uplifting dominant turnaround leaving pickup room for counter
+    # Bars 1-2 (2-Bar Call): A4 -> D5 -> F#5 -> E5 -> D5 -> B4 -> D5 (bouncy 8ths + held dotted-qtr)
+    # Bar 1 (D): buoyant upbeat leap into expressive singing F#5 with warm vibrato
+    (0.0, "A4", 1.8, 0.94, 0.25, None),
+    (2.0, "D5", 2.0, 0.98, 0.25, None),
+    (4.0, "F#5", 5.5, 1.03, (0.25, 0.50), None),
+    (10.0, "E5", 1.8, 0.96, 0.25, None),
+    (12.0, "D5", 3.5, 0.98, 0.25, None),
+    # Bar 2 (A/C#): playful dip to B4 -> D5, landing on C#5 w/ open tail for 3-note counter echo
+    (16.0, "B4", 2.0, 0.94, 0.25, None),
+    (18.0, "D5", 4.5, 0.99, (0.25, 0.50), None),
+    (23.5, "C#5", 3.5, 0.96, 0.25, None),
+    # Bars 3-4 (2-Bar Response): E5 -> F#5 -> A5 -> F#5 -> E5 -> D5
+    # Bar 3 (Bm7): brisk pickup soaring to singing A5 apex then breezing downward
+    (32.0, "E5", 1.8, 0.96, 0.25, None),
+    (34.0, "F#5", 2.0, 0.98, 0.25, None),
+    (36.0, "A5", 5.5, 1.04, (0.25, 0.50), "F#5"),
+    (42.0, "F#5", 2.0, 0.98, 0.25, None),
+    (44.0, "E5", 3.5, 0.96, 0.25, None),
+    # Bar 4 (Gmaj7): warm held D5 resolution leaving open gap for 3-note staccato counter echo
+    (48.0, "D5", 7.0, 1.02, (0.25, 0.50), None),
+    # Bars 5-8 (Uplifting Second Half): B4 -> D5 -> G5 -> F#5 -> E5 -> C#5 -> D5 + tonic resolve
+    # Bar 5 (Em7): radiant climb onto singing G5 (m3 of Em7) stepping back down
+    (64.0, "B4", 1.8, 0.95, 0.25, None),
+    (66.0, "D5", 2.0, 0.98, 0.25, None),
+    (68.0, "G5", 5.5, 1.04, (0.25, 0.50), "D5"),
+    (74.0, "F#5", 2.0, 0.98, 0.25, None),
+    (76.0, "E5", 3.5, 0.96, 0.25, None),
+    # Bar 6 (A7sus4): classic C#5 -> D5 resolution over sus4 lift w/ breathing gap
+    (80.0, "C#5", 2.5, 0.96, 0.25, None),
+    (82.5, "D5", 5.0, 1.01, (0.25, 0.50), None),
+    (88.0, "E5", 3.5, 0.96, 0.25, None),
+    # Bar 7 (D): joyful tonic cadence singing warmly on D5 with vibrato
+    (96.0, "F#5", 2.0, 1.00, 0.25, None),
+    (98.0, "A5", 2.0, 1.01, 0.25, None),
+    (100.0, "F#5", 2.0, 0.98, 0.25, None),
+    (102.0, "E5", 2.0, 0.96, 0.25, None),
+    (104.0, "D5", 7.0, 1.04, (0.25, 0.50), None),
+    # Bar 8 (A7sus4): bright dominant turnaround leaving open tail for 3-note counter pickup
     (112.0, "E5", 3.0, 0.96, 0.25, None),
-    (115.0, "A5", 6.5, 1.02, (0.25, 0.50), None),
+    (115.0, "A5", 5.0, 1.02, (0.25, 0.50), None),
 )
 
 CANOPY_HOOK_B: tuple[
     tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
 ] = (
-    # Chorus / Stage 2 & Stage 4 Lift (12.5% sparkle): A5 -> B5 -> D6 -> B5 -> A5 -> F#5 -> G5 -> A5
-    # Bar 1 (D): soaring chorus hook
-    (0.0, "A5", 2.0, 1.02, 0.125, None),
-    (2.0, "B5", 2.0, 1.02, 0.125, None),
-    (4.0, "D6", 4.0, 1.06, (0.125, 0.25), "B5"),
-    (8.0, "B5", 2.0, 1.00, 0.125, None),
-    (10.0, "A5", 5.5, 1.02, (0.125, 0.25), None),
-    # Bar 2 (A/C#): gleaming A/C# answer lifting to C#6
-    (16.0, "A5", 2.5, 1.00, 0.125, None),
-    (18.5, "E5", 2.5, 0.96, 0.125, None),
-    (21.0, "A5", 3.0, 1.00, 0.125, None),
-    (24.0, "C#6", 7.0, 1.06, (0.125, 0.25), "A5"),
-    # Bar 3 (Bm7): descending heroic arc D6 -> B5 -> A5 -> F#5
-    (32.0, "D6", 2.5, 1.04, 0.125, None),
-    (34.5, "B5", 2.5, 1.02, 0.125, None),
-    (37.0, "A5", 2.5, 1.00, 0.125, None),
-    (39.5, "F#5", 6.5, 1.02, (0.125, 0.25), None),
-    # Bar 4 (Gmaj7): sunlit lift G5 -> A5 -> B5 sustained
-    (48.0, "G5", 3.0, 1.00, 0.125, None),
-    (51.0, "A5", 2.5, 1.00, 0.125, None),
-    (53.5, "B5", 7.5, 1.04, (0.125, 0.25), None),
-    # Bar 5 (Em7): radiant Em7 climb G5 -> B5 -> D6 -> B5
-    (64.0, "G5", 2.0, 1.00, 0.125, None),
-    (66.0, "B5", 2.5, 1.02, 0.125, None),
-    (68.5, "D6", 4.0, 1.06, (0.125, 0.25), "B5"),
-    (72.5, "B5", 3.5, 1.00, 0.125, None),
-    (76.0, "G5", 3.5, 0.98, 0.125, None),
-    # Bar 6 (A7sus4): clear resonant suspension on A5 -> E5 -> A5
-    (80.0, "A5", 3.5, 1.02, 0.125, None),
-    (83.5, "E5", 2.5, 0.96, 0.125, None),
-    (86.0, "A5", 8.0, 1.04, (0.125, 0.25), None),
-    # Bar 7 (D): triumphant tonic descent D6 -> B5 -> A5 -> F#5 -> D5
-    (96.0, "D6", 3.0, 1.06, (0.125, 0.25), None),
-    (99.0, "B5", 2.0, 1.00, 0.125, None),
-    (101.0, "A5", 2.5, 1.00, 0.125, None),
-    (103.5, "F#5", 3.0, 1.00, 0.125, None),
-    (106.5, "D5", 5.5, 1.04, (0.125, 0.25), None),
-    # Bar 8 (A7sus4): bright turnaround leading cleanly back to chorus Bar 1
-    (112.0, "E5", 3.0, 0.98, 0.125, None),
-    (115.0, "A5", 7.0, 1.04, (0.125, 0.25), None),
+    # Chorus / Canopy Lift (12.5% sparkle):
+    # D5 -> F#5 -> A5 -> B5 -> A5 -> F#5 -> G5 -> A5 -> B5 -> A5 -> F#5 -> E5 -> F#5 -> D5
+    # Bar 1 (D): triumphant upper-register launch
+    (0.0, "D5", 1.8, 1.00, 0.125, None),
+    (2.0, "F#5", 2.0, 1.02, 0.125, None),
+    (4.0, "A5", 4.5, 1.06, (0.125, 0.25), "F#5"),
+    (9.0, "B5", 2.5, 1.06, 0.125, None),
+    (12.0, "A5", 3.5, 1.04, 0.125, None),
+    # Bar 2 (A/C#): sunlit step F#5 -> G5 -> sustained A5 w/ open tail for 3-note staccato echo
+    (16.0, "F#5", 2.0, 1.00, 0.125, None),
+    (18.0, "G5", 2.0, 1.00, 0.125, None),
+    (20.0, "A5", 6.5, 1.06, (0.125, 0.25), None),
+    # Bar 3 (Bm7): joyful crest B5 -> A5 -> F#5 -> E5 -> F#5
+    (32.0, "B5", 3.5, 1.06, (0.125, 0.25), None),
+    (36.0, "A5", 2.0, 1.02, 0.125, None),
+    (38.0, "F#5", 2.0, 1.02, 0.125, None),
+    (40.0, "E5", 2.0, 0.98, 0.125, None),
+    (42.0, "F#5", 4.5, 1.04, (0.125, 0.25), None),
+    # Bar 4 (Gmaj7): radiant held D5 landing w/ open gap for 3-note staccato counter fill
+    (48.0, "D5", 7.0, 1.04, (0.125, 0.25), None),
+    # Bar 5 (Em7): breezy canopy soar G5 -> A5 -> B5 -> D6 -> B5
+    (64.0, "G5", 1.8, 1.01, 0.125, None),
+    (66.0, "A5", 2.0, 1.02, 0.125, None),
+    (68.0, "B5", 4.5, 1.07, (0.125, 0.25), "G5"),
+    (73.0, "D6", 2.5, 1.08, 0.125, "B5"),
+    (76.0, "B5", 3.5, 1.04, 0.125, None),
+    # Bar 6 (A7sus4): poised sunlit lift A5 -> G5 -> E5 -> sustained A5
+    (80.0, "A5", 3.5, 1.04, 0.125, None),
+    (84.0, "G5", 2.0, 1.00, 0.125, None),
+    (86.0, "E5", 2.0, 0.98, 0.125, None),
+    (88.0, "A5", 5.5, 1.06, (0.125, 0.25), None),
+    # Bar 7 (D): celebratory descending sparkle resolving cleanly on singing D5
+    (96.0, "F#5", 2.0, 1.02, 0.125, None),
+    (98.0, "A5", 2.0, 1.04, 0.125, None),
+    (100.0, "B5", 2.0, 1.06, 0.125, None),
+    (102.0, "A5", 2.0, 1.02, 0.125, None),
+    (104.0, "F#5", 2.0, 1.02, 0.125, None),
+    (106.0, "D5", 5.5, 1.06, (0.125, 0.25), None),
+    # Bar 8 (A7sus4): joyful turnaround w/ open pickup space
+    (112.0, "E5", 2.5, 1.00, 0.125, None),
+    (115.0, "A5", 5.0, 1.04, (0.125, 0.25), None),
 )
 
+# Stage 3C (Bars 49-56): sequential rising climb of the new hook into Bar 56 turnaround & Bar 57 drop
 BREAKDOWN_ECHO_HOOK: tuple[
     tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
 ] = (
-    # Sunlit Clearing Breakdown: gentle, warm 50% square echoes of the pure D-Major theme
-    (0.0, "F#5", 3.5, 0.76, 0.50, None),
-    (4.0, "A5", 4.0, 0.78, 0.50, None),
-    (9.0, "F#5", 6.0, 0.74, 0.50, None),
-    (16.0, "E5", 4.0, 0.74, 0.50, None),
-    (22.0, "A5", 7.0, 0.78, (0.50, 0.25), "E5"),
-    (32.0, "F#5", 4.0, 0.76, 0.50, None),
-    (38.0, "B5", 5.0, 0.78, 0.50, None),
-    (48.0, "D5", 7.5, 0.76, 0.50, None),
-    (64.0, "E5", 3.0, 0.74, 0.50, None),
-    (68.0, "G5", 3.5, 0.76, 0.50, None),
-    (72.0, "B5", 6.5, 0.80, 0.50, "G5"),
-    (80.0, "A5", 5.5, 0.76, 0.50, None),
-    (88.0, "E5", 5.5, 0.72, 0.50, None),
-    (96.0, "F#5", 3.5, 0.76, 0.50, None),
-    (100.0, "D6", 7.5, 0.82, (0.25, 0.50), "A5"),
-    (112.0, "A5", 6.5, 0.78, 0.50, None),
+    # Bar 49 (D): gentle mid-register awakening (A4 -> D5 -> F#5)
+    (0.0, "A4", 2.0, 0.78, 0.50, None),
+    (2.0, "D5", 2.0, 0.80, 0.50, None),
+    (4.0, "F#5", 6.0, 0.84, (0.50, 0.25), None),
+    # Bar 50 (A/C#): stepping brighter (E5 -> C#5 -> E5 -> A5)
+    (16.0, "E5", 2.5, 0.80, 0.50, None),
+    (19.0, "C#5", 2.0, 0.78, 0.50, None),
+    (21.5, "E5", 5.0, 0.84, (0.50, 0.25), None),
+    # Bar 51 (Bm7): sequential step up (E5 -> F#5 -> A5)
+    (32.0, "E5", 2.0, 0.82, 0.25, None),
+    (34.0, "F#5", 2.0, 0.85, 0.25, None),
+    (36.0, "A5", 6.5, 0.90, (0.25, 0.50), "F#5"),
+    # Bar 52 (Gmaj7): glowing plateau (G5 -> B5)
+    (48.0, "G5", 3.0, 0.86, 0.25, None),
+    (51.5, "B5", 6.5, 0.92, (0.25, 0.50), "G5"),
+    # Bar 53 (Em7): climbing sequence (G5 -> A5 -> B5)
+    (64.0, "G5", 2.0, 0.88, 0.25, None),
+    (66.0, "A5", 2.0, 0.90, 0.25, None),
+    (68.0, "B5", 6.5, 0.94, (0.25, 0.125), None),
+    # Bar 54 (A7sus4): energized dominant climb (A5 -> B5 -> A5)
+    (80.0, "A5", 3.0, 0.92, 0.25, None),
+    (83.5, "B5", 3.0, 0.94, 0.25, None),
+    (87.0, "A5", 5.5, 0.96, (0.25, 0.125), None),
+    # Bar 55 (D): exhilarating fanfare surge (F#5 -> A5 -> B5 -> D6)
+    (96.0, "F#5", 2.0, 0.96, 0.125, None),
+    (98.0, "A5", 2.0, 0.98, 0.125, None),
+    (100.0, "B5", 2.5, 1.00, 0.125, None),
+    (103.0, "D6", 7.0, 1.04, (0.125, 0.25), "B5"),
+    # Bar 56 (A7sus4 -> pre-drop launch): bright E5 -> A5 -> B5 -> C#6 into Bar 57 drop!
+    (112.0, "E5", 2.0, 0.98, 0.125, None),
+    (114.0, "A5", 2.0, 1.00, 0.125, None),
+    (116.0, "B5", 2.0, 1.02, 0.125, None),
+    (118.0, "C#6", 5.5, 1.06, (0.125, 0.25), "B5"),
+)
+
+# Stage 3B (Bars 41-48): warm, lyrical lower-octave chord-tone preview of the new hook
+BREAKDOWN_3B_LYRICAL_PREVIEW: tuple[tuple[float, str, float, float], ...] = (
+    # Bar 41 (D): warm lower-octave call A3 -> D4 -> F#4 -> D4
+    (0.0, "A3", 2.0, 0.78),
+    (2.0, "D4", 2.0, 0.82),
+    (4.0, "F#4", 6.0, 0.86),
+    (11.0, "D4", 4.0, 0.80),
+    # Bar 42 (A/C#): gentle chord-tone answer E4 -> C#4 -> E4 -> A4
+    (16.0, "E4", 2.5, 0.80),
+    (19.0, "C#4", 2.5, 0.78),
+    (22.0, "E4", 2.5, 0.82),
+    (25.0, "A4", 5.5, 0.86),
+    # Bar 43 (Bm7): lyrical contour F#4 -> B4 -> F#4 -> D4
+    (32.0, "F#4", 2.5, 0.82),
+    (35.0, "B4", 5.0, 0.88),
+    (41.0, "F#4", 2.5, 0.82),
+    (44.0, "D4", 3.5, 0.80),
+    # Bar 44 (Gmaj7): warm sunlit rest B3 -> D4 -> G4 -> D4
+    (48.0, "B3", 2.0, 0.78),
+    (50.0, "D4", 2.5, 0.82),
+    (53.0, "G4", 5.5, 0.86),
+    (59.5, "D4", 3.5, 0.80),
+    # Bar 45 (Em7): ascending lyrical swell E4 -> G4 -> B4 -> G4
+    (64.0, "E4", 2.0, 0.80),
+    (66.0, "G4", 2.0, 0.84),
+    (68.0, "B4", 6.0, 0.88),
+    (75.0, "G4", 3.5, 0.82),
+    # Bar 46 (A7sus4): open fifth hover E4 -> A4 -> E5
+    (80.0, "E4", 3.5, 0.82),
+    (84.0, "A4", 4.0, 0.86),
+    (88.5, "E5", 5.5, 0.88),
+    # Bar 47 (D): warm tonic bloom F#4 -> A4 -> D5 -> A4
+    (96.0, "F#4", 2.5, 0.84),
+    (99.0, "A4", 2.5, 0.86),
+    (102.0, "D5", 6.0, 0.90),
+    (108.5, "A4", 3.0, 0.84),
+    # Bar 48 (A7sus4): buoyant lift E4 -> A4 into Stage 3C
+    (112.0, "E4", 3.5, 0.84),
+    (116.0, "A4", 6.5, 0.90),
 )
 
 OVERDRIVE_CADENCE_8BAR: tuple[
     tuple[float, str, float, float, float | tuple[float, ...], str | None], ...
 ] = (
-    # Bars 137-144: pure D-Major summit reprise ending on a resounding D6 tonic cadence
-    # Bar 137 (D)
-    (0.0, "A5", 2.0, 1.04, 0.125, None),
-    (2.0, "B5", 2.0, 1.04, 0.125, None),
-    (4.0, "D6", 4.0, 1.08, (0.125, 0.25), "B5"),
-    (8.0, "B5", 2.0, 1.02, 0.125, None),
-    (10.0, "A5", 5.5, 1.04, (0.125, 0.25), None),
-    # Bar 138 (A/C#)
-    (16.0, "A5", 2.5, 1.02, 0.125, None),
-    (18.5, "E5", 2.5, 0.98, 0.125, None),
-    (21.0, "A5", 3.0, 1.02, 0.125, None),
-    (24.0, "C#6", 7.0, 1.08, (0.125, 0.25), "A5"),
-    # Bar 139 (Bm7)
-    (32.0, "D6", 2.5, 1.06, 0.125, None),
-    (34.5, "B5", 2.5, 1.04, 0.125, None),
-    (37.0, "A5", 2.5, 1.02, 0.125, None),
-    (39.5, "F#5", 6.5, 1.04, (0.125, 0.25), None),
-    # Bar 140 (Gmaj7)
-    (48.0, "G5", 3.0, 1.02, 0.125, None),
-    (51.0, "A5", 2.5, 1.02, 0.125, None),
-    (53.5, "B5", 7.5, 1.06, (0.125, 0.25), None),
-    # Bar 141 (Em7)
-    (64.0, "E5", 2.0, 1.00, 0.125, None),
-    (66.0, "G5", 2.0, 1.02, 0.125, None),
-    (68.0, "B5", 4.0, 1.06, (0.125, 0.25), "G5"),
-    (72.0, "G5", 2.0, 1.00, 0.125, None),
-    (74.0, "B5", 4.5, 1.04, 0.125, None),
-    # Bar 142 (A7sus4)
-    (80.0, "A5", 3.5, 1.04, 0.125, None),
-    (83.5, "E5", 2.5, 1.00, 0.125, None),
-    (86.0, "A5", 7.5, 1.06, (0.125, 0.25), None),
-    # Bar 143 (A7sus4 -> ascending pure D-major fanfare build)
-    (96.0, "E5", 2.5, 1.02, 0.125, None),
-    (98.5, "A5", 2.5, 1.04, 0.125, None),
-    (101.0, "B5", 3.0, 1.06, 0.125, None),
+    # Bars 69-76: triumphant Breezy Sunlit Stage Canopy Finale ending on a resounding Bar 76 D6!
+    # Bar 69 (D)
+    (0.0, "D5", 1.8, 1.02, 0.125, None),
+    (2.0, "F#5", 2.0, 1.04, 0.125, None),
+    (4.0, "A5", 4.5, 1.08, (0.125, 0.25), "F#5"),
+    (9.0, "B5", 2.5, 1.08, 0.125, None),
+    (12.0, "A5", 3.5, 1.06, 0.125, None),
+    # Bar 70 (A/C#)
+    (16.0, "F#5", 2.0, 1.02, 0.125, None),
+    (18.0, "G5", 2.0, 1.02, 0.125, None),
+    (20.0, "A5", 6.5, 1.08, (0.125, 0.25), None),
+    # Bar 71 (Bm7)
+    (32.0, "B5", 3.5, 1.08, (0.125, 0.25), None),
+    (36.0, "A5", 2.0, 1.04, 0.125, None),
+    (38.0, "F#5", 2.0, 1.04, 0.125, None),
+    (40.0, "E5", 2.0, 1.00, 0.125, None),
+    (42.0, "F#5", 4.5, 1.06, (0.125, 0.25), None),
+    # Bar 72 (Gmaj7)
+    (48.0, "D5", 7.0, 1.06, (0.125, 0.25), None),
+    # Bar 73 (Em7)
+    (64.0, "G5", 1.8, 1.02, 0.125, None),
+    (66.0, "A5", 2.0, 1.04, 0.125, None),
+    (68.0, "B5", 4.5, 1.08, (0.125, 0.25), "G5"),
+    (73.0, "D6", 2.5, 1.10, 0.125, "B5"),
+    (76.0, "B5", 3.5, 1.06, 0.125, None),
+    # Bar 74 (A7sus4)
+    (80.0, "A5", 3.5, 1.06, 0.125, None),
+    (84.0, "G5", 2.0, 1.02, 0.125, None),
+    (86.0, "E5", 2.0, 1.00, 0.125, None),
+    (88.0, "A5", 5.5, 1.08, (0.125, 0.25), None),
+    # Bar 75 (A7sus4 -> ascending pure D-major fanfare build)
+    (96.0, "E5", 2.5, 1.04, 0.125, None),
+    (98.5, "A5", 2.5, 1.06, 0.125, None),
+    (101.0, "B5", 3.0, 1.08, 0.125, None),
     (104.0, "C#6", 7.0, 1.10, (0.125, 0.25), "B5"),
-    # Bar 144 (D): decisive triumphant D-major cadence!
+    # Bar 76 (D): decisive triumphant D-major cadence!
     (112.0, "D6", 2.0, 1.10, 0.125, None),
     (114.0, "A5", 2.0, 1.06, 0.125, None),
     (116.0, "F#5", 2.0, 1.06, 0.125, None),
@@ -244,8 +304,10 @@ def _pick_consonant_chord_tone(
     chord_name: str,
     target_midi: int,
     active_lead_midis: list[int],
+    *,
+    prefer_third_sixth: bool = False,
 ) -> str:
-    """Pick a strict chord tone (3rd, 5th, or octave) near target_midi with zero half-step rub."""
+    """Pick a strict chord tone near target_midi preferring 3rds/6ths with zero half-step rub."""
     pool = CHORD_COUNTER_VOICINGS.get(chord_name, ("D4", "F#4", "A4", "D5"))
     best_note = pool[0]
     best_score = 10_000
@@ -254,10 +316,17 @@ def _pick_consonant_chord_tone(
         # Strictly forbid minor 2nd / major 7th half-step rubs against any simultaneous lead note
         if any(abs(c_midi - lm) % 12 in (1, 11) for lm in active_lead_midis):
             continue
-        # Prefer consonant 3rds/5ths/6ths over exact unison when lead is active
-        unison_pen = 6 if any(c_midi == lm for lm in active_lead_midis) else 0
+        unison_pen = 10 if any(c_midi == lm for lm in active_lead_midis) else 0
+        # Reward clean consonant 3rds (3, 4 st) and 6ths (8, 9 st) below sustained lead notes
+        harmony_bonus = 0
+        if prefer_third_sixth and active_lead_midis:
+            iv = (active_lead_midis[0] - c_midi) % 12
+            if iv in (3, 4, 8, 9):
+                harmony_bonus = -5
+            elif iv in (5, 7):
+                harmony_bonus = -1
         dist = abs(c_midi - target_midi)
-        score = dist + unison_pen
+        score = dist + unison_pen + harmony_bonus
         if score < best_score:
             best_score = score
             best_note = cand
@@ -270,11 +339,25 @@ def build_counter_harmony_events(  # pylint: disable=too-many-locals
     variant: str = "sprint",
     start_bar: int = 1,
 ) -> list[ChipNoteEvent]:
-    """Build strictly chord-tone (3rd, 5th, octave) answering & twin-harmony counter events.
+    """Build interlocking chord-tone 3rd/6th harmonies & 3-note staccato echoing fills.
 
-    Every note belongs strictly to the active bar's chord (`D`, `A/C#`, `Bm7`, `Gmaj7`, `Em7`,
-    `A7sus4`) and never rubs a half-step against any simultaneous ``lead_pulse`` note.
+    - In ``breakdown_3b`` (Bars 41-48), renders the warm lyrical lower-octave preview of the
+      new Breezy Sunlit Stage melody strictly on active chord tones.
+    - In all other stages, harmonizes sustained lead notes cleanly in 3rds/6ths and plays
+      playful 3-note staccato echoing fills in the open gaps between lead phrases.
     """
+    if variant == "breakdown_3b":
+        return [
+            ChipNoteEvent(
+                step=st,
+                note=n_name,
+                duration_steps=dur_st,
+                velocity=vel,
+                duty=0.50,
+            )
+            for st, n_name, dur_st, vel in BREAKDOWN_3B_LYRICAL_PREVIEW
+        ]
+
     lead_spans: list[tuple[float, float, int]] = [
         (st, st + dur, note_to_midi(note)) for st, note, dur, _, _, _ in raw_hook
     ]
@@ -284,6 +367,7 @@ def build_counter_harmony_events(  # pylint: disable=too-many-locals
         return [lm for a0, a1, lm in lead_spans if a0 < s1 - 1e-4 and a1 > step_pos + 1e-4]
 
     is_chorus_lift = variant in ("canopy", "return", "overdrive", "cadence")
+    is_bd = variant in ("breakdown", "breakdown_3a", "breakdown_3c")
     events: list[ChipNoteEvent] = []
 
     for b_idx in range(8):
@@ -291,9 +375,11 @@ def build_counter_harmony_events(  # pylint: disable=too-many-locals
         chord_name = HARMONY_TRACK.chord_at(global_bar).name
         bar_step = float(b_idx * 16)
         voicing = CHORD_COUNTER_VOICINGS.get(chord_name, ("D4", "F#4", "A4", "D5"))
+        # Upper-mid chord tones for bright staccato echoing fills
+        echo_pool = [n for n in voicing if note_to_midi(n) >= 62] or list(voicing)
 
         if variant == "cadence" and b_idx == 7:
-            # Triumphant Bar 144 D-major cadence twin-harmony chord answer
+            # Triumphant Bar 76 D-major cadence twin-harmony chord answer
             for off_st, n_name, dur_st, vel in (
                 (0.0, "F#5", 2.0, 0.92),
                 (2.0, "D5", 2.0, 0.88),
@@ -312,41 +398,66 @@ def build_counter_harmony_events(  # pylint: disable=too-many-locals
                 )
             continue
 
-        # 1) Twin-harmonized 3rd/5th chord-tone support on beat 1-2 in chorus/lift sections
-        if is_chorus_lift:
-            for st, note, dur, vel, _, _ in raw_hook:
-                if bar_step <= st < bar_step + 8.0 and dur >= 2.0:
-                    lead_m = note_to_midi(note)
-                    active_lm = _active_leads(st, min(dur, 4.0))
-                    h_note = _pick_consonant_chord_tone(chord_name, lead_m - 4, active_lm)
-                    events.append(
-                        ChipNoteEvent(
-                            step=st,
-                            note=h_note,
-                            duration_steps=min(dur, 4.0),
-                            velocity=vel * 0.76,
-                            duty=0.50,
-                        )
+        # 1) Clean 3rd / 6th chord-tone harmony beneath sustained lead notes (dur >= 3.5 steps)
+        bar_leads = [
+            (st, note, dur, vel)
+            for st, note, dur, vel, _, _ in raw_hook
+            if bar_step <= st < bar_step + 16.0
+        ]
+        for st, note, dur, vel in bar_leads:
+            if dur >= 3.5:
+                lead_m = note_to_midi(note)
+                h_dur = min(dur, 5.5)
+                active_lm = _active_leads(st, h_dur)
+                # Aim 4 semitones (3rd) or 8-9 semitones (6th) below lead note
+                target_m = lead_m - (4 if is_chorus_lift else 8)
+                h_note = _pick_consonant_chord_tone(
+                    chord_name, target_m, active_lm, prefer_third_sixth=True
+                )
+                events.append(
+                    ChipNoteEvent(
+                        step=st,
+                        note=h_note,
+                        duration_steps=h_dur,
+                        velocity=vel * (0.78 if is_chorus_lift else 0.72),
+                        duty=0.50,
                     )
+                )
 
-        # 2) Rhythmic chord-tone answering fills during the lead's sustained notes (beats 3-4)
-        fill_steps = (8.0, 10.0, 12.0, 14.0) if variant != "breakdown" else (8.0, 12.0)
-        fill_dur = 1.85 if variant != "breakdown" else 3.4
-        base_vel = 0.62 if variant == "breakdown" else (0.82 if is_chorus_lift else 0.76)
+        # 2) Playful 3-note staccato echoing fills in empty phrase gaps (beats 3-4 tail)
+        last_lead_end = max((st + dur for st, _, dur, _ in bar_leads), default=bar_step + 8.0)
+        if last_lead_end <= bar_step + 12.2:
+            gap_start = max(bar_step + 10.0, float(int(last_lead_end + 0.75)))
+            step_inc = min(1.5, max(1.0, (bar_step + 15.6 - gap_start) / 3.0))
+            echo_offsets = (
+                gap_start - bar_step,
+                gap_start - bar_step + step_inc,
+                gap_start - bar_step + 2.0 * step_inc,
+            )
+            staccato_dur = 0.85
+            fill_vel = 0.72 if is_bd else (0.84 if is_chorus_lift else 0.80)
+        else:
+            # Sustained bar: light 3-note staccato sparkle tucked softly on off-beats
+            echo_offsets = (10.0, 12.0, 14.0)
+            staccato_dur = 0.90
+            fill_vel = 0.66 if is_bd else (0.76 if is_chorus_lift else 0.72)
 
-        for k, off_st in enumerate(fill_steps):
+        for k, off_st in enumerate(echo_offsets):
             abs_st = bar_step + off_st
-            active_lm = _active_leads(abs_st, fill_dur)
-            # Pick ascending chord-tone pattern (root/3rd -> 5th -> octave -> 5th)
-            pat_idx = (k + (b_idx % 2)) % len(voicing)
-            desired_midi = note_to_midi(voicing[pat_idx])
-            chosen = _pick_consonant_chord_tone(chord_name, desired_midi, active_lm)
+            if abs_st >= bar_step + 15.8:
+                continue
+            active_lm = _active_leads(abs_st, staccato_dur)
+            pat_idx = (k + (b_idx % 2)) % len(echo_pool)
+            desired_midi = note_to_midi(echo_pool[pat_idx])
+            chosen = _pick_consonant_chord_tone(
+                chord_name, desired_midi, active_lm, prefer_third_sixth=True
+            )
             events.append(
                 ChipNoteEvent(
                     step=abs_st,
                     note=chosen,
-                    duration_steps=fill_dur,
-                    velocity=base_vel * (1.04 if k == 0 else 0.94),
+                    duration_steps=staccato_dur,
+                    velocity=fill_vel * (1.04 if k == 2 else 0.94),
                     duty=0.50,
                 )
             )
@@ -1043,6 +1154,7 @@ def modern_pad_glow_loop(
 
 
 __all__ = [
+    "BREAKDOWN_3B_LYRICAL_PREVIEW",
     "BREAKDOWN_ECHO_HOOK",
     "CANOPY_HOOK_B",
     "CHORD_COUNTER_VOICINGS",
