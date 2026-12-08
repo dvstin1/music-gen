@@ -27,6 +27,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "when_the_ssh_drops_vocal": "visualizer_when_the_ssh_drops",
     "trackside_farewell": "visualizer_trackside_farewell",
     "cold_dominion": "visualizer_cold_dominion",
+    "forest_sprint": "visualizer_forest_sprint",
 }
 
 
@@ -129,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                     "when_the_ssh_drops_vocal",
                     "trackside_farewell",
                     "cold_dominion",
+                    "forest_sprint",
                 )
                 and do_visual
             )

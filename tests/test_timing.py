@@ -42,6 +42,9 @@ from tracks.crimson_horizon import song as crimson_song  # noqa: E402
 from tracks.evening_bike_ride import config as ride_cfg  # noqa: E402
 from tracks.evening_bike_ride import patterns as ride_patterns  # noqa: E402
 from tracks.evening_bike_ride import song as ride_song  # noqa: E402
+from tracks.forest_sprint import config as forest_cfg  # noqa: E402
+from tracks.forest_sprint import patterns as forest_patterns  # noqa: E402
+from tracks.forest_sprint import song as forest_song  # noqa: E402
 from tracks.fractured_revelation import config as frac_cfg  # noqa: E402
 from tracks.fractured_revelation import patterns as frac_patterns  # noqa: E402
 from tracks.fractured_revelation import song as frac_song  # noqa: E402
@@ -93,6 +96,7 @@ import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
+import visualizer_forest_sprint as forest_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
@@ -126,6 +130,7 @@ def test_registry_and_cli_defaults():
         "fractured_revelation",
         "trackside_farewell",
         "cold_dominion",
+        "forest_sprint",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -4105,4 +4110,281 @@ def test_cold_dominion_visualizer_headless_cooldown_and_vhs_glitch(monkeypatch):
         assert int(np.max(glitched_hi)) <= 224
     finally:
         pygame.quit()
+
+
+def test_batch7_chiptune_dsp_groovebox_and_forest_sprint(monkeypatch):
+    sr = config.SAMPLE_RATE
+    spb = forest_cfg.SAMPLES_PER_BAR  # 71512 samples/bar @ 148 BPM
+
+    # 1) synth_pulse_duty_lead: 12.5%, 25%, 50% duty cycles, mid-note switching & NumPy fallback
+    f_a4 = 440.0
+    p_125 = synth.synth_pulse_duty_lead(f_a4, duration=0.35, duty=0.125, vibrato_depth=0.0, seed=7101)
+    p_25 = synth.synth_pulse_duty_lead(f_a4, duration=0.35, duty=0.25, vibrato_depth=0.0, seed=7101)
+    p_50 = synth.synth_pulse_duty_lead(f_a4, duration=0.35, duty=0.50, vibrato_depth=0.0, seed=7101)
+    p_sw = synth.synth_pulse_duty_lead(
+        f_a4,
+        duration=0.35,
+        duty=(0.125, 0.25, 0.50),
+        vibrato_depth=0.006,
+        seed=7101,
+    )
+    p_sw2 = synth.synth_pulse_duty_lead(
+        f_a4,
+        duration=0.35,
+        duty=(0.125, 0.25, 0.50),
+        vibrato_depth=0.006,
+        seed=7101,
+    )
+    assert np.array_equal(p_sw, p_sw2)
+    for arr in (p_125, p_25, p_50, p_sw):
+        assert arr.dtype == np.float32 and arr.ndim == 1
+        assert np.isfinite(arr).all()
+        assert 0.20 < float(np.max(np.abs(arr))) <= 0.97
+
+    # 50% square cancels even harmonics (2nd harmonic @ 880 Hz << 25% & 12.5% pulse)
+    mid_s0, mid_s1 = int(0.06 * sr), int(0.28 * sr)
+    win = np.hanning(mid_s1 - mid_s0)
+    freqs_p = np.fft.rfftfreq(mid_s1 - mid_s0, d=1.0 / float(sr))
+    spec_50 = np.abs(np.fft.rfft(p_50[mid_s0:mid_s1] * win))
+    spec_25 = np.abs(np.fft.rfft(p_25[mid_s0:mid_s1] * win))
+    m_f1 = (freqs_p >= 415.0) & (freqs_p <= 465.0)
+    m_f2 = (freqs_p >= 855.0) & (freqs_p <= 905.0)
+    h2_ratio_50 = float(np.max(spec_50[m_f2])) / max(1e-6, float(np.max(spec_50[m_f1])))
+    h2_ratio_25 = float(np.max(spec_25[m_f2])) / max(1e-6, float(np.max(spec_25[m_f1])))
+    assert h2_ratio_50 < 0.08
+    assert h2_ratio_25 > 0.35
+
+    # 2) synth_nes_triangle_bass: 16-step quantized 4-bit NES triangle (80%) + 20% mono sub + punch
+    f_d2 = forest_cfg.freq_of("D2")
+    tb1 = synth.synth_nes_triangle_bass(f_d2, duration=0.35, retro_mix=0.80, punch_semitones=7.0, seed=7201)
+    tb2 = synth.synth_nes_triangle_bass(f_d2, duration=0.35, retro_mix=0.80, punch_semitones=7.0, seed=7201)
+    assert np.array_equal(tb1, tb2)
+    assert tb1.dtype == np.float32 and tb1.ndim == 1 and np.isfinite(tb1).all()
+    assert 0.30 < float(np.max(np.abs(tb1))) <= 0.97
+    # Pure NumPy fallback (scipy_signal=None) works cleanly for both Batch 7 synths
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    p_np = synth.synth_pulse_duty_lead(f_a4, duration=0.20, duty=0.125, duty_end=0.50)
+    tb_np = synth.synth_nes_triangle_bass(f_d2, duration=0.20, retro_mix=0.80)
+    monkeypatch.undo()
+    assert np.isfinite(p_np).all() and np.isfinite(tb_np).all()
+    assert float(np.max(np.abs(p_np))) > 0.20 and float(np.max(np.abs(tb_np))) > 0.20
+
+    # 3) ChipArpSequencer: rapid 30-60 Hz and 1/32-1/64 chord arps with continuous phase
+    arp_hz = groovebox.ChipArpSequencer(spb, rate_hz=50.0, duty=0.25, pattern="up", seed=7301)
+    arp_div = groovebox.ChipArpSequencer(spb, division="1/64", duty=0.125, pattern="up_down", seed=7301)
+    chord_buf = arp_hz.render_chord(("D5", "F#5", "A5"), duration_samples=spb)
+    prog_buf = arp_div.render_progression(forest_cfg.HARMONY_TRACK, bars=4, start_bar=1, octave=5)
+    assert chord_buf.shape == (spb, 2) and chord_buf.dtype == np.float32 and np.isfinite(chord_buf).all()
+    assert prog_buf.shape == (4 * spb, 2) and prog_buf.dtype == np.float32 and np.isfinite(prog_buf).all()
+    assert float(np.max(np.abs(chord_buf))) > 0.20
+    assert float(np.max(np.abs(prog_buf))) > 0.20
+
+    # 4) ChiptuneCounterpointEngine: 3 interlocking voices locked to HarmonyTrack, 3rds/6ths & rest answers
+    cp_engine = groovebox.ChiptuneCounterpointEngine(
+        spb, forest_cfg.HARMONY_TRACK, lead_duty=0.25, counter_duty=0.50, arp_duty=0.125, arp_rate_hz=45.0
+    )
+    sample_lead = [
+        groovebox.ChipNoteEvent(0.0, "D5", 2.0, 0.95, 0.25),
+        groovebox.ChipNoteEvent(2.0, "F#5", 2.0, 0.95, 0.25),
+        groovebox.ChipNoteEvent(4.0, "A5", 2.0, 1.00, 0.50),
+        # Steps 6..15 intentionally open rest so counter_harmony answers cleanly!
+    ]
+    planned = cp_engine.plan_voices(sample_lead, bars=1, start_bar=1, answer_in_rests=True, harmonize_lead=True)
+    assert len(planned["lead"]) == 3
+    assert len(planned["counter"]) >= 4
+    # Counter-melody contains both harmonized notes on lead steps and answering notes in rest (>= step 6)
+    lead_steps = {ev.step: int(ev.note) for ev in planned["lead"]}
+    rest_answers = [ev for ev in planned["counter"] if ev.step >= 6.0]
+    assert len(rest_answers) >= 2
+    for cev in planned["counter"]:
+        # Every counter note snaps cleanly to bar 1 D-major harmony and avoids semitone/tritone clashes
+        assert (int(cev.note) % 12) in forest_cfg.HARMONY_TRACK.chord_at(1).scale_tones
+        if cev.step in lead_steps:
+            iv = abs(int(cev.note) - lead_steps[cev.step]) % 12
+            assert iv not in (0, 1, 6, 11)
+            assert iv in (3, 4, 8, 9)  # Consonant diatonic 3rd or 6th
+
+    rendered_cp = cp_engine.render(sample_lead, bars=2, start_bar=1)
+    assert set(rendered_cp.keys()) == {"lead", "counter", "arp", "mix"}
+    for arr in rendered_cp.values():
+        assert arr.shape == (2 * spb, 2) and arr.dtype == np.float32 and np.isfinite(arr).all()
+        assert float(np.max(np.abs(arr))) > 0.08
+
+    # 5) forest_sprint track specs: 148 BPM, 144 bars (~233.51s / 03:53), D Major / Mixolydian
+    assert forest_cfg.TRACK_ID == "forest_sprint"
+    assert forest_cfg.BPM == 148
+    assert forest_cfg.SAMPLES_PER_BEAT == 17878
+    assert forest_cfg.SAMPLES_PER_BAR == 71512
+    assert forest_cfg.TOTAL_BARS == 144
+    assert forest_cfg.TOTAL_SAMPLES == 71512 * 144
+    assert math.isclose(forest_cfg.TOTAL_DURATION_SECONDS, 233.5086, abs_tol=1e-2)
+    assert len(forest_cfg.TRACK_NAMES) == 6
+    fs_colors = [player.TRACK_COLORS[name] for name in forest_cfg.TRACK_NAMES]
+    assert len(set(fs_colors)) == 6
+
+    # Harmony progression: D -> A/C# -> Bm7 -> Gmaj7 -> Em7 -> A7sus4
+    assert [forest_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 7)] == [
+        "D",
+        "A/C#",
+        "Bm7",
+        "Gmaj7",
+        "Em7",
+        "A7sus4",
+    ]
+    assert forest_cfg.HARMONY_TRACK.chord_at(144).name == "D"
+
+    # Verify pattern clips, strict mono triangle bass & zero heavy kicks in breakdown
+    d_spr, sc_spr = forest_patterns.drums_chip_loop(8, mode="sprint")
+    d_bd, sc_bd = forest_patterns.drums_chip_loop(8, mode="breakdown")
+    d_fill = forest_patterns.make_breakdown_exit_fill_1bar()
+    b_spr = forest_patterns.triangle_bass_loop(8, mode="sprint")
+    l_spr, c_spr, a_spr = forest_patterns.render_counterpoint_8bars(variant="sprint", start_bar=1)
+    pad_w = forest_patterns.modern_pad_glow_loop(8, mode="warm")
+
+    assert float(np.max(np.abs(sc_spr))) > 0.40
+    assert float(np.max(np.abs(sc_bd))) == 0.0  # Zero heavy kick triggers in Sunlit Clearing Breakdown
+    assert np.allclose(b_spr[:, 0], b_spr[:, 1], atol=1e-6)  # Strictly mono NES triangle bass
+
+    for arr, exp_bars in (
+        (d_spr, 8),
+        (d_bd, 8),
+        (d_fill, 1),
+        (b_spr, 8),
+        (l_spr, 8),
+        (c_spr, 8),
+        (a_spr, 8),
+        (pad_w, 8),
+    ):
+        assert arr.dtype == np.float32
+        assert arr.shape == (spb * exp_bars, 2)
+        assert np.isfinite(arr).all()
+        assert float(np.max(np.abs(arr))) > 0.02
+
+    # Arrangement map: 5 stages, Bar 1 immediate full-speed launch, Bars 65-80 breakdown, Bar 81 return
+    amap = forest_song.build_arrangement_map()
+    assert amap["track_name"] == "forest_sprint"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 148
+    assert amap["total_bars"] == 144
+    assert amap["duration_formatted"] == "03:53"
+    assert len(amap["bars"]) == 144
+    assert len(amap["sections"]) == 5
+    assert tuple((s["start_bar"], s["end_bar"]) for s in amap["sections"]) == (
+        (1, 32),
+        (33, 64),
+        (65, 80),
+        (81, 112),
+        (113, 144),
+    )
+    assert set(forest_song.ARRANGEMENT_GRID) == set(forest_cfg.TRACK_NAMES)
+    # Bar 1 Beat 1 starts immediately at full speed (drums, bass, lead, counter all active)
+    bar1_tr = amap["bars"][0]["tracks"]
+    for active_layer in ("drums_chip", "triangle_bass", "lead_pulse", "counter_harmony"):
+        assert bar1_tr[active_layer]["active"] is True
+        assert bar1_tr[active_layer]["gain_start"] >= 0.90
+    # Bar 80 runs the breakdown snare fill & Bar 81 slams straight back to full speed
+    assert amap["bars"][79]["tracks"]["drums_chip"]["clip"] == "drums_break_fill"
+    assert amap["bars"][80]["tracks"]["drums_chip"]["clip"] == "drums_return"
+    assert amap["bars"][80]["tracks"]["triangle_bass"]["clip"] == "bass_return"
+    assert {ev.kind for ev in player.extract_timeline_events(amap)} == {
+        "automation",
+        "cutout",
+        "turnaround",
+    }
+
+
+def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
+    # 1) CLI wiring & visualizer registration
+    assert cli_main.resolve_visualizer_module("forest_sprint") == "visualizer_forest_sprint"
+    assert cli_main._load_visualizer("forest_sprint") is forest_vis
+    cli_args = cli_main.parse_args(["--track", "forest_sprint", "--render", "--stems", "--export-video"])
+    assert cli_args.track == "forest_sprint"
+    assert cli_args.render is True and cli_args.stems is True and cli_args.export_video is True
+
+    # 2) Build synthetic audio spanning both full-speed & breakdown timestamps to test pacing + spawns
+    amap = forest_song.build_arrangement_map()
+    sr_fast = 4000
+    dur_s = 120.0  # Covers Bars 1..74 (includes Stage 1/2 full speed AND Bars 65-80 breakdown @ ~103.8s)
+    n_s = int(sr_fast * dur_s)
+    t_s = np.arange(n_s, dtype=np.float32) / float(sr_fast)
+    master = (0.20 * np.sin(2.0 * math.pi * 110.0 * t_s)).astype(np.float32)
+    bass = (0.35 * np.sin(2.0 * math.pi * 73.4 * t_s)).astype(np.float32)
+    drums = np.zeros(n_s, dtype=np.float32)
+    lead = np.zeros(n_s, dtype=np.float32)
+    arp = (0.45 * np.sin(2.0 * math.pi * 1760.0 * t_s)).astype(np.float32)
+
+    # Inject sharp snare & lead transients every 0.8s so startled birds trigger deterministically
+    for idx in range(2, 145):
+        p0 = int(idx * 0.8 * sr_fast)
+        p1 = min(n_s, p0 + int(0.06 * sr_fast))
+        drums[p0:p1] = 0.92
+        lead[p0:p1] = 0.85 * np.sin(2.0 * math.pi * 880.0 * t_s[p0:p1])
+
+    adata = forest_vis.extract_forest_audio_data(
+        master + drums * 0.35 + arp * 0.25,
+        sr_fast,
+        amap,
+        fps=30,
+        bass_mono=bass,
+        lead_mono=lead,
+        arp_mono=arp,
+        drums_mono=drums,
+    )
+    assert adata.total_frames == 3600
+    assert set(adata.loaded_stems) == {"bass", "drums_chip", "lead_pulse", "chip_arp_sparkle"}
+
+    sim = forest_vis.simulate_forest_world(adata)
+    assert sim.total_birds_spawned >= 20
+    assert sim.total_leaves_spawned >= 100
+    # Full-speed scroll delta (t=10s) must be noticeably brisker than breakdown stroll (t=110s, inside Bars 65-80)
+    f_sprint = 10 * 30
+    f_break = 110 * 30
+    assert float(adata.breakdown_mask[f_sprint]) < 0.05
+    assert float(adata.breakdown_mask[f_break]) > 0.95
+    v_sprint = float(sim.scroll_x[f_sprint + 30] - sim.scroll_x[f_sprint])
+    v_break = float(sim.scroll_x[f_break + 30] - sim.scroll_x[f_break])
+    assert v_sprint > v_break * 2.0
+
+    # 3) Headless Pygame smoke check: 320x240 native canvas, 4-frame 16x24 sprite, nearest-neighbor upscale
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        char_sprites = forest_vis.build_character_sprites(pygame)
+        assert len(char_sprites) == 4
+        for spr in char_sprites:
+            assert spr.get_size() == (16, 24)
+        bird_sprites = forest_vis.build_bird_sprites(pygame)
+        assert len(bird_sprites) == 3
+        leaf_sprites = forest_vis.build_leaf_sprites(pygame)
+        assert len(leaf_sprites) == 4
+
+        renderer = forest_vis.ForestSprintRenderer(
+            pygame, adata, sim, out_width=forest_vis.PREVIEW_W, out_height=forest_vis.PREVIEW_H
+        )
+        nat0 = renderer.render_native_frame(f_sprint)
+        arr_nat0 = pygame.surfarray.array3d(nat0).copy()
+        assert nat0.get_size() == (320, 240)
+        assert float(np.std(arr_nat0)) > 15.0
+
+        # Upscaled live preview frame is exact 960x720 nearest-neighbor (each 3x3 block uniform)
+        up0 = renderer.render_frame(f_sprint)
+        assert up0.get_size() == (960, 720)
+        arr_up0 = pygame.surfarray.array3d(up0)
+        assert np.array_equal(arr_up0[0::3, 0::3, :], arr_up0[1::3, 1::3, :])
+        assert np.array_equal(arr_up0[0::3, 0::3, :], arr_nat0)
+
+        # Motion & breakdown palette shift visibly change frames
+        nat1 = renderer.render_native_frame(f_sprint + 12)
+        arr_nat1 = pygame.surfarray.array3d(nat1).copy()
+        assert not np.array_equal(arr_nat0, arr_nat1)
+
+        nat_bd = renderer.render_native_frame(f_break)
+        arr_bd = pygame.surfarray.array3d(nat_bd).copy()
+        assert not np.array_equal(arr_nat0, arr_bd)
+    finally:
+        pygame.quit()
+
 

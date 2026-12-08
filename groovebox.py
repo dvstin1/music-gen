@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
@@ -13,6 +14,7 @@ import numpy as np
 from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
     acoustic_drum_kit_mix,
+    adsr_envelope,
     amp_cab_sim,
     bitcrush,
     dj_varispeed_render,
@@ -40,7 +42,9 @@ from synth import (
     synth_baile_vocal_chop,
     synth_cuica_perc,
     synth_metal_guitar,
+    synth_nes_triangle_bass,
     synth_pancadao_snare,
+    synth_pulse_duty_lead,
     to_stereo,
     trance_gate_chopper,
     transient_shaper,
@@ -3720,11 +3724,661 @@ class ChopBassSequencer:  # pylint: disable=too-many-instance-attributes
         return self.render_sub(notes, bars=bars, cutouts_samples=cutouts_samples)
 
 
+# ---------------------------------------------------------------------------
+# 22. Hardware-Style Rapid Chiptune Arpeggiator (`ChipArpSequencer`)
+# ---------------------------------------------------------------------------
+
+_ARP_DIVISIONS_PER_BAR: dict[str, int] = {
+    "1/16": 16,
+    "1/16T": 24,
+    "1/32": 32,
+    "1/32T": 48,
+    "1/64": 64,
+}
+
+
+def _resolve_midi_note(note: Any) -> int:
+    """Resolve a MIDI int or note string ('D5') into an integer MIDI number."""
+    if isinstance(note, (int, np.integer)):
+        return int(note)
+    if isinstance(note, str):
+        return note_to_midi(note)
+    raise TypeError(f"Expected MIDI int or note name string; got {type(note).__name__}")
+
+
+def _chord_span_to_midi_notes(span: ChordSpan, octave: int = 5) -> tuple[int, ...]:
+    """Expand a ChordSpan's pitch classes into an ascending chord voicing around ``octave``."""
+    base_c = (int(octave) + 1) * 12
+    pcs = span.chord_tones if span.chord_tones else span.scale_tones[:3]
+    if not pcs:
+        return (base_c, base_c + 4, base_c + 7)
+    notes = sorted(base_c + int(pc) for pc in pcs)
+    return tuple(notes)
+
+
+def _chip_polyblep(frac: np.ndarray, dt: np.ndarray) -> np.ndarray:
+    """Lightweight vectorized 2-sample PolyBLEP residual for click-free rapid chip arps."""
+    safe_dt = np.maximum(1e-7, dt)
+    out = np.zeros_like(frac, dtype=np.float64)
+    m0 = frac < safe_dt
+    if np.any(m0):
+        t = frac[m0] / safe_dt[m0]
+        out[m0] = t + t - t * t - 1.0
+    m1 = frac > (1.0 - safe_dt)
+    if np.any(m1):
+        t = (frac[m1] - 1.0) / safe_dt[m1]
+        out[m1] = t * t + t + t + 1.0
+    return out
+
+
+class ChipArpSequencer:  # pylint: disable=too-many-instance-attributes
+    """Hardware-style rapid chord arpeggiator (30-60 Hz or 1/32-1/64 synced) with continuous phase.
+
+    Cycles chord intervals cleanly through a single phase-continuous variable-duty pulse
+    oscillator (12.5%, 25%, or 50% duty) for classic 8-bit/16-bit broken-chord sparkle.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        rate_hz: Optional[float] = 45.0,
+        division: Optional[str] = None,
+        duty: float = 0.25,
+        pattern: str = "up",
+        octave_span: int = 1,
+        attack_s: float = 0.003,
+        release_s: float = 0.022,
+        cutoff_hz: float = 9800.0,
+        seed: int = 7301,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(32, int(samples_per_bar))
+        self.rate_hz = float(np.clip(rate_hz, 8.0, 120.0)) if rate_hz is not None else None
+        self.division = division
+        self.duty = float(np.clip(duty, 0.08, 0.92))
+        self.pattern = str(pattern).strip().lower()
+        self.octave_span = max(1, min(2, int(octave_span)))
+        self.attack_s = max(0.0008, float(attack_s))
+        self.release_s = max(0.004, float(release_s))
+        self.cutoff_hz = float(np.clip(cutoff_hz, 1200.0, float(sample_rate) * 0.44))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _resolve_tick_samples(
+        self,
+        rate_hz: Optional[float],
+        division: Optional[str],
+    ) -> int:
+        """Compute exact integer sample length of one hardware arp tick."""
+        div = division if division is not None else self.division
+        if div is not None:
+            key = str(div).strip().upper()
+            if key not in _ARP_DIVISIONS_PER_BAR:
+                valid = ", ".join(sorted(_ARP_DIVISIONS_PER_BAR))
+                raise ValueError(f"Unknown arp division {div!r}; expected one of: {valid}")
+            return max(16, self.samples_per_bar // _ARP_DIVISIONS_PER_BAR[key])
+        hz = float(rate_hz) if rate_hz is not None else (self.rate_hz or 45.0)
+        hz = float(np.clip(hz, 8.0, 120.0))
+        return max(16, int(round(float(self.sample_rate) / hz)))
+
+    def _order_freqs(
+        self,
+        chord_notes: Sequence[Any],
+        pattern: str,
+        octave_span: int,
+        rng: np.random.Generator,
+    ) -> list[float]:
+        """Build ordered arpeggio frequency cycle from chord notes."""
+        base_freqs = sorted({_resolve_pitch_hz(n) for n in chord_notes if n is not None})
+        if not base_freqs:
+            return []
+        expanded = list(base_freqs)
+        if octave_span >= 2:
+            expanded.extend(f * 2.0 for f in base_freqs)
+
+        pat = pattern.strip().lower()
+        if pat == "up":
+            return expanded
+        if pat == "down":
+            return list(reversed(expanded))
+        if pat in ("up_down", "ping_pong"):
+            if len(expanded) <= 2:
+                return expanded
+            return expanded + list(reversed(expanded[1:-1]))
+        if pat == "random":
+            idx = rng.permutation(len(expanded))
+            return [expanded[int(i)] for i in idx]
+        raise ValueError(
+            f"Unknown arp pattern {pattern!r}; expected 'up', 'down', 'up_down', 'ping_pong', or 'random'"
+        )
+
+    def render_chord(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        chord_notes: Sequence[Any],
+        duration_samples: int,
+        *,
+        pattern: Optional[str] = None,
+        duty: Optional[float] = None,
+        rate_hz: Optional[float] = None,
+        division: Optional[str] = None,
+        velocity: float = 1.0,
+        pan: float = 0.0,
+        octave_span: Optional[int] = None,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Render a phase-continuous rapid chiptune chord arpeggio into a stereo buffer."""
+        n = max(0, int(duration_samples))
+        if n == 0 or not chord_notes:
+            return make_stereo_buffer(n)
+
+        pat = pattern if pattern is not None else self.pattern
+        oct_span = max(1, min(2, int(octave_span))) if octave_span is not None else self.octave_span
+        d_val = float(np.clip(duty if duty is not None else self.duty, 0.08, 0.92))
+        vel = float(np.clip(velocity, 0.05, 1.35))
+        tick_n = self._resolve_tick_samples(rate_hz=rate_hz, division=division)
+
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        cycle = self._order_freqs(chord_notes, pat, oct_span, rng)
+        if not cycle:
+            return make_stereo_buffer(n)
+
+        # Build exact per-sample instantaneous frequency schedule and integrate continuously
+        step_indices = (np.arange(n, dtype=np.int64) // tick_n) % len(cycle)
+        cycle_arr = np.asarray(cycle, dtype=np.float64)
+        f_inst = cycle_arr[step_indices]
+
+        dt = np.clip(f_inst / float(self.sample_rate), 1e-6, 0.45)
+        phase = np.cumsum(dt)
+        frac = phase % 1.0
+
+        # Zero-DC PolyBLEP pulse wave across continuous phase transitions
+        pulse = np.where(frac < d_val, 1.0, -1.0)
+        pulse += _chip_polyblep(frac, dt)
+        pulse -= _chip_polyblep((frac - d_val) % 1.0, dt)
+        pulse -= 2.0 * d_val - 1.0
+
+        # Subtle hardware tick shimmer (tiny micro-envelope accent per arp step)
+        tick_pos = (np.arange(n, dtype=np.float64) % float(tick_n)) / float(tick_n)
+        shimmer = 0.88 + 0.12 * np.exp(-tick_pos * 2.5)
+
+        sig = (pulse * shimmer).astype(np.float32)
+        sig = lowpass_filter(sig, cutoff_hz=self.cutoff_hz, order=2, sample_rate=self.sample_rate)
+        sig = highpass_filter(sig, cutoff_hz=140.0, order=1, sample_rate=self.sample_rate)
+
+        dur_s = n / float(self.sample_rate)
+        env = adsr_envelope(
+            n,
+            attack_s=min(self.attack_s, dur_s * 0.20),
+            decay_s=min(0.08, dur_s * 0.35),
+            sustain=0.78,
+            release_s=min(self.release_s, dur_s * 0.30),
+            sample_rate=self.sample_rate,
+        )
+        mono = (sig * env * np.float32(0.68 * vel)).astype(np.float32)
+        return to_stereo(mono, pan=float(np.clip(pan, -1.0, 1.0)))
+
+    def render_progression(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        harmony: HarmonyTrack,
+        bars: int,
+        *,
+        start_bar: int = 1,
+        octave: int = 5,
+        pattern: Optional[str] = None,
+        duty: Optional[float] = None,
+        rate_hz: Optional[float] = None,
+        division: Optional[str] = None,
+        gate_mask: Optional[Sequence[int | float]] = None,
+        steps_per_bar: int = 16,
+        velocity: float = 0.85,
+        pan: float = 0.0,
+        pan_spread: float = 0.22,
+    ) -> np.ndarray:
+        """Render ``bars`` of HarmonyTrack-locked rapid chip arpeggios into a stereo buffer."""
+        n_bars = max(0, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        buf = make_stereo_buffer(total_samples)
+        if n_bars == 0:
+            return buf
+
+        spread = float(np.clip(pan_spread, -0.85, 0.85))
+        for b_idx in range(n_bars):
+            global_bar = int(start_bar) + b_idx
+            span = harmony.chord_at(global_bar)
+            chord_midi = _chord_span_to_midi_notes(span, octave=octave)
+            bar_s0 = b_idx * self.samples_per_bar
+            bar_pan = float(np.clip(pan + (spread if (b_idx % 2 == 1) else -spread), -0.9, 0.9))
+
+            if gate_mask is None:
+                chunk = self.render_chord(
+                    chord_midi,
+                    self.samples_per_bar,
+                    pattern=pattern,
+                    duty=duty,
+                    rate_hz=rate_hz,
+                    division=division,
+                    velocity=velocity,
+                    pan=bar_pan,
+                    seed_offset=global_bar * 13,
+                )
+                mix_into(buf, chunk, bar_s0, gain=1.0)
+            else:
+                mask = [float(v) for v in gate_mask] if len(gate_mask) > 0 else [1.0]
+                st_idx = 0
+                while st_idx < steps_per_bar:
+                    w = mask[st_idx % len(mask)]
+                    if w <= 1e-4:
+                        st_idx += 1
+                        continue
+                    run_start = st_idx
+                    while st_idx < steps_per_bar and mask[st_idx % len(mask)] > 1e-4:
+                        st_idx += 1
+                    s0 = (run_start * self.samples_per_bar) // steps_per_bar
+                    s1 = (st_idx * self.samples_per_bar) // steps_per_bar
+                    seg_pan = float(
+                        np.clip(
+                            pan + (spread if ((run_start // 2 + b_idx) % 2 == 1) else -spread),
+                            -0.9,
+                            0.9,
+                        )
+                    )
+                    chunk = self.render_chord(
+                        chord_midi,
+                        s1 - s0,
+                        pattern=pattern,
+                        duty=duty,
+                        rate_hz=rate_hz,
+                        division=division,
+                        velocity=velocity * w,
+                        pan=seg_pan,
+                        seed_offset=global_bar * 31 + run_start,
+                    )
+                    mix_into(buf, chunk, bar_s0 + s0, gain=1.0)
+
+        return buf.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 23. 3-Voice Chiptune Counterpoint Engine (`ChipNoteEvent`, `ChiptuneCounterpointEngine`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChipNoteEvent:
+    """Single chiptune melodic event with variable duty cycle and optional slide."""
+
+    step: float
+    note: int | str
+    duration_steps: float = 1.0
+    velocity: float = 1.0
+    duty: float | str | tuple[float, ...] = 0.25
+    slide_from: Optional[int | str] = None
+
+
+def _coerce_chip_note(item: Any, default_duty: float = 0.25) -> ChipNoteEvent:
+    """Normalize a ChipNoteEvent, dict, or tuple into a ChipNoteEvent."""
+    if isinstance(item, ChipNoteEvent):
+        return item
+    if isinstance(item, dict):
+        return ChipNoteEvent(
+            step=float(item["step"]),
+            note=item["note"],
+            duration_steps=float(item.get("duration_steps", 1.0)),
+            velocity=float(item.get("velocity", 1.0)),
+            duty=item.get("duty", default_duty),
+            slide_from=item.get("slide_from"),
+        )
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        step = float(item[0])
+        note = item[1]
+        dur = float(item[2]) if len(item) > 2 else 1.0
+        vel = float(item[3]) if len(item) > 3 else 1.0
+        duty = item[4] if len(item) > 4 else default_duty
+        slide_from = item[5] if len(item) > 5 else None
+        return ChipNoteEvent(
+            step=step,
+            note=note,
+            duration_steps=dur,
+            velocity=vel,
+            duty=duty,
+            slide_from=slide_from,
+        )
+    raise TypeError(
+        "ChiptuneCounterpointEngine expects ChipNoteEvent, dict, or "
+        "(step, note[, dur, vel, duty, slide_from]) tuples"
+    )
+
+
+class ChiptuneCounterpointEngine:  # pylint: disable=too-many-instance-attributes
+    """Coordinates Lead Pulse, Counter-Harmony Square, and Rapid Chip Arp on a HarmonyTrack.
+
+    Counter-melodies harmonize lead sustains in diatonic 3rds/6ths (strictly avoiding semitone
+    clashes) and weave chord-locked answering figures during lead rests.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        harmony: HarmonyTrack,
+        *,
+        steps_per_bar: int = 16,
+        lead_duty: float = 0.25,
+        counter_duty: float = 0.50,
+        arp_duty: float = 0.125,
+        arp_rate_hz: Optional[float] = 45.0,
+        arp_division: Optional[str] = None,
+        lead_pan: float = -0.10,
+        counter_pan: float = 0.28,
+        arp_pan: float = -0.24,
+        seed: int = 7401,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(32, int(samples_per_bar))
+        self.harmony = harmony
+        self.steps_per_bar = max(4, int(steps_per_bar))
+        self.lead_duty = float(np.clip(lead_duty, 0.08, 0.92))
+        self.counter_duty = float(np.clip(counter_duty, 0.08, 0.92))
+        self.arp_duty = float(np.clip(arp_duty, 0.08, 0.92))
+        self.arp_rate_hz = arp_rate_hz
+        self.arp_division = arp_division
+        self.lead_pan = float(np.clip(lead_pan, -0.85, 0.85))
+        self.counter_pan = float(np.clip(counter_pan, -0.85, 0.85))
+        self.arp_pan = float(np.clip(arp_pan, -0.85, 0.85))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+        self.arp_sequencer = ChipArpSequencer(
+            samples_per_bar=self.samples_per_bar,
+            rate_hz=arp_rate_hz,
+            division=arp_division,
+            duty=self.arp_duty,
+            pattern="up",
+            seed=self.seed + 19,
+            sample_rate=self.sample_rate,
+        )
+
+    def harmonize_note(  # pylint: disable=too-many-locals
+        self,
+        lead_midi: int,
+        bar: int,  # pylint: disable=disallowed-name
+        *,
+        prefer_interval: str = "third_below",
+    ) -> int:
+        """Choose a diatonic 3rd or 6th locked to ``HarmonyTrack`` with zero semitone clash."""
+        span = self.harmony.chord_at(bar)
+        scale_pcs = set(span.scale_tones) | set(span.chord_tones)
+        chord_pcs = set(span.chord_tones)
+        lead_m = int(lead_midi)
+
+        # Build sorted diatonic MIDI ladder around lead_midi
+        ladder = [
+            m
+            for m in range(max(36, lead_m - 15), min(96, lead_m + 15))
+            if m % 12 in scale_pcs
+        ]
+        if not ladder:
+            return lead_m - 4
+
+        # Locate lead position on ladder (or nearest scale tone)
+        idx = min(range(len(ladder)), key=lambda i: abs(ladder[i] - lead_m))
+        pref = prefer_interval.strip().lower()
+        if pref == "third_above":
+            degree_offsets = (2, 5, -2, -5)
+        elif pref == "sixth_below":
+            degree_offsets = (-5, -2, 2, -4)
+        elif pref == "sixth_above":
+            degree_offsets = (5, 2, -2, -5)
+        else:  # "third_below" default
+            degree_offsets = (-2, -5, 2, -4)
+
+        candidates: list[tuple[int, int]] = []
+        for rank, deg_off in enumerate(degree_offsets):
+            c_idx = idx + deg_off
+            if 0 <= c_idx < len(ladder):
+                cand = ladder[c_idx]
+                iv = abs(cand - lead_m) % 12
+                # Strictly forbid unison (0), minor 2nd (1), major 7th (11), and tritone (6)
+                if iv in (0, 1, 6, 11):
+                    continue
+                is_chord = cand % 12 in chord_pcs
+                # Prefer 3rds/6ths (iv in 3,4,8,9) & chord tones
+                consonant_bonus = 0 if iv in (3, 4, 8, 9) else 3
+                chord_bonus = 0 if is_chord else 1
+                candidates.append((rank + consonant_bonus + chord_bonus, cand))
+
+        if candidates:
+            candidates.sort(key=lambda pair: pair[0])
+            return candidates[0][1]
+
+        # Safe fallback: minor/major 3rd below snapped to harmony without clashing
+        for delta in (-3, -4, -8, -9, 3, 4):
+            cand = lead_m + delta
+            if cand % 12 in scale_pcs and abs(cand - lead_m) % 12 not in (0, 1, 6, 11):
+                return cand
+        return lead_m - 4
+
+    def plan_voices(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements
+        self,
+        lead_events: Sequence[Any],
+        bars: int,
+        *,
+        start_bar: int = 1,
+        answer_in_rests: bool = True,
+        harmonize_lead: bool = True,
+        prefer_interval: str = "third_below",
+    ) -> dict[str, list[ChipNoteEvent]]:
+        """Plan snapped lead events and non-clashing 3rd/6th counter-harmony + rest answers."""
+        n_bars = max(1, int(bars))
+        total_steps = n_bars * self.steps_per_bar
+        parsed = sorted(
+            (_coerce_chip_note(ev, default_duty=self.lead_duty) for ev in lead_events),
+            key=lambda e: e.step,
+        )
+
+        snapped_lead: list[ChipNoteEvent] = []
+        occupied = np.zeros(total_steps, dtype=bool)
+        for ev in parsed:
+            if ev.step < 0.0 or ev.step >= float(total_steps):
+                continue
+            bar_idx = int(ev.step) // self.steps_per_bar
+            global_bar = int(start_bar) + bar_idx
+            raw_midi = _resolve_midi_note(ev.note)
+            locked_midi = self.harmony.snap_to_harmony(raw_midi, bar=global_bar, mode="chord_or_scale")
+            s_from = (
+                self.harmony.snap_to_harmony(
+                    _resolve_midi_note(ev.slide_from), bar=global_bar, mode="chord_or_scale"
+                )
+                if ev.slide_from is not None
+                else None
+            )
+            snapped_lead.append(
+                ChipNoteEvent(
+                    step=ev.step,
+                    note=locked_midi,
+                    duration_steps=ev.duration_steps,
+                    velocity=ev.velocity,
+                    duty=ev.duty,
+                    slide_from=s_from,
+                )
+            )
+            st0 = max(0, int(math.floor(ev.step)))
+            st1 = min(total_steps, max(st0 + 1, int(math.ceil(ev.step + ev.duration_steps))))
+            occupied[st0:st1] = True
+
+        counter_events: list[ChipNoteEvent] = []
+
+        # 1) Diatonic 3rd/6th harmony shadowing lead phrases cleanly
+        if harmonize_lead:
+            for idx, ev in enumerate(snapped_lead):
+                # Shadow sustained notes (>= 1.5 steps) or accented phrase peaks for rich counterpoint
+                if ev.duration_steps >= 1.5 or (idx % 3 == 0 and ev.velocity >= 0.85):
+                    bar_idx = int(ev.step) // self.steps_per_bar
+                    global_bar = int(start_bar) + bar_idx
+                    pref = prefer_interval if (idx % 4 != 3) else "sixth_below"
+                    h_midi = self.harmonize_note(int(ev.note), global_bar, prefer_interval=pref)
+                    counter_events.append(
+                        ChipNoteEvent(
+                            step=ev.step,
+                            note=h_midi,
+                            duration_steps=max(0.75, ev.duration_steps * 0.92),
+                            velocity=ev.velocity * 0.72,
+                            duty=self.counter_duty,
+                        )
+                    )
+
+        # 2) Lively chord-locked answering arpeggio/pickup figures inside lead rest windows (>= 2 steps)
+        if answer_in_rests:
+            st = 0
+            while st < total_steps:
+                if occupied[st]:
+                    st += 1
+                    continue
+                gap_start = st
+                while st < total_steps and not occupied[st]:
+                    st += 1
+                gap_len = st - gap_start
+                if gap_len < 2:
+                    continue
+
+                # Leave 1-step breathing space after a lead note when gap is wide enough
+                ans_start = gap_start + 1 if gap_len >= 4 else gap_start
+                ans_end = st
+                n_notes = min(4, max(1, (ans_end - ans_start) // 2))
+                for k in range(n_notes):
+                    n_step = ans_start + k * 2
+                    if n_step >= ans_end:
+                        break
+                    bar_idx = n_step // self.steps_per_bar
+                    global_bar = int(start_bar) + bar_idx
+                    span = self.harmony.chord_at(global_bar)
+                    chord_midi = _chord_span_to_midi_notes(span, octave=4)
+                    # Ascending/arch chord-tone answer in octave 4-5
+                    pick_idx = (k + bar_idx) % len(chord_midi)
+                    note_m = chord_midi[pick_idx]
+                    if k == n_notes - 1 and note_m < 64:
+                        note_m += 12
+                    counter_events.append(
+                        ChipNoteEvent(
+                            step=float(n_step),
+                            note=int(note_m),
+                            duration_steps=min(1.5, float(ans_end - n_step)),
+                            velocity=0.78 if k == 0 else 0.70,
+                            duty=self.counter_duty,
+                        )
+                    )
+
+        counter_events.sort(key=lambda e: e.step)
+        return {"lead": snapped_lead, "counter": counter_events}
+
+    def render(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        lead_events: Sequence[Any],
+        bars: int,
+        *,
+        start_bar: int = 1,
+        answer_in_rests: bool = True,
+        harmonize_lead: bool = True,
+        prefer_interval: str = "third_below",
+        arp_octave: int = 5,
+        arp_pattern: str = "up",
+        arp_active: bool = True,
+        arp_gate_mask: Optional[Sequence[int | float]] = None,
+        lead_vibrato_depth: float = 0.0055,
+        lead_gain: float = 0.88,
+        counter_gain: float = 0.64,
+        arp_gain: float = 0.52,
+    ) -> dict[str, np.ndarray]:
+        """Render interlocking ``lead``, ``counter``, ``arp``, and ``mix`` stereo buffers."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        lead_buf = make_stereo_buffer(total_samples)
+        counter_buf = make_stereo_buffer(total_samples)
+
+        planned = self.plan_voices(
+            lead_events,
+            bars=n_bars,
+            start_bar=start_bar,
+            answer_in_rests=answer_in_rests,
+            harmonize_lead=harmonize_lead,
+            prefer_interval=prefer_interval,
+        )
+
+        step_samples = self.samples_per_bar / float(self.steps_per_bar)
+
+        for idx, ev in enumerate(planned["lead"]):
+            pos = int(round(ev.step * step_samples))
+            if pos >= total_samples:
+                continue
+            dur_s = max(0.03, (ev.duration_steps * step_samples) / float(self.sample_rate))
+            f_hz = midi_to_freq(int(ev.note))
+            slide_hz = midi_to_freq(int(ev.slide_from)) if ev.slide_from is not None else None
+            smp = synth_pulse_duty_lead(
+                f_hz,
+                duration=dur_s,
+                duty=ev.duty,
+                slide_from_freq=slide_hz,
+                vibrato_hz=5.8,
+                vibrato_depth=lead_vibrato_depth if ev.duration_steps >= 1.5 else 0.0025,
+                velocity=ev.velocity,
+                seed=self.seed + idx * 7,
+                sample_rate=self.sample_rate,
+            )
+            mix_into(lead_buf, smp, pos, gain=lead_gain, pan=self.lead_pan)
+
+        for idx, ev in enumerate(planned["counter"]):
+            pos = int(round(ev.step * step_samples))
+            if pos >= total_samples:
+                continue
+            dur_s = max(0.03, (ev.duration_steps * step_samples) / float(self.sample_rate))
+            f_hz = midi_to_freq(int(ev.note))
+            smp = synth_pulse_duty_lead(
+                f_hz,
+                duration=dur_s,
+                duty=ev.duty,
+                vibrato_hz=5.2,
+                vibrato_depth=0.003,
+                brightness_hz=8600.0,
+                velocity=ev.velocity,
+                seed=self.seed + 900 + idx * 11,
+                sample_rate=self.sample_rate,
+            )
+            mix_into(counter_buf, smp, pos, gain=counter_gain, pan=self.counter_pan)
+
+        if arp_active:
+            arp_buf = self.arp_sequencer.render_progression(
+                self.harmony,
+                bars=n_bars,
+                start_bar=start_bar,
+                octave=arp_octave,
+                pattern=arp_pattern,
+                duty=self.arp_duty,
+                gate_mask=arp_gate_mask,
+                steps_per_bar=self.steps_per_bar,
+                velocity=0.85,
+                pan=self.arp_pan,
+                pan_spread=0.18,
+            )
+            arp_buf = (arp_buf * np.float32(arp_gain)).astype(np.float32)
+        else:
+            arp_buf = make_stereo_buffer(total_samples)
+
+        mix_buf = (lead_buf + counter_buf + arp_buf).astype(np.float32)
+        return {
+            "lead": lead_buf.astype(np.float32),
+            "counter": counter_buf.astype(np.float32),
+            "arp": arp_buf.astype(np.float32),
+            "mix": mix_buf,
+        }
+
+
 __all__ = [
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
     "CARIOCA_VELOCITY_ACCENTS",
     "CallResponseSequencer",
+    "ChipArpSequencer",
+    "ChipNoteEvent",
+    "ChiptuneCounterpointEngine",
     "ChopBassNote",
     "ChopBassSequencer",
     "ChordSpan",
@@ -3771,6 +4425,8 @@ __all__ = [
     "synth_baile_vocal_chop",
     "synth_cuica_perc",
     "synth_metal_guitar",
+    "synth_nes_triangle_bass",
+    "synth_pulse_duty_lead",
     "trance_gate_chopper",
     "transient_shaper",
 ]

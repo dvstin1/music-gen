@@ -157,6 +157,13 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "synth_chop_bass": (176, 68, 224),
     "thin_obsidian_lead": (98, 214, 232),
     "gated_resin_pad": (86, 148, 216),
+    # Forest Sprint (148 BPM D Major / Mixolydian Upbeat Chiptune)
+    "drums_chip": (255, 112, 74),
+    "triangle_bass": (138, 96, 252),
+    "lead_pulse": (74, 238, 128),
+    "counter_harmony": (84, 212, 255),
+    "chip_arp_sparkle": (255, 226, 78),
+    "modern_pad_glow": (186, 148, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

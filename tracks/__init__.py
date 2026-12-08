@@ -289,6 +289,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "cold_dominion" / "song.py",
         ),
     ),
+    "forest_sprint": TrackSpec(
+        name="forest_sprint",
+        title="Forest Sprint (148 BPM Upbeat Chiptune)",
+        module_path="tracks.forest_sprint.song",
+        source_files=(
+            _TRACKS_DIR / "forest_sprint" / "config.py",
+            _TRACKS_DIR / "forest_sprint" / "patterns.py",
+            _TRACKS_DIR / "forest_sprint" / "song.py",
+        ),
+    ),
 }
 
 

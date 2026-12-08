@@ -5454,3 +5454,290 @@ def morphing_synth_voice(  # pylint: disable=too-many-arguments,too-many-locals
     return shaped.astype(np.float32)
 
 
+# =============================================================================
+# Batch 7 Chiptune & Hybrid Polish DSP: Variable-Duty Pulse & NES Triangle Bass
+# =============================================================================
+
+_VALID_CHIP_DUTIES: tuple[float, ...] = (0.125, 0.25, 0.50)
+
+
+def _coerce_duty_value(val: float | str) -> float:
+    """Parse a chiptune duty cycle (0.125, 0.25, 0.50 or '12.5%', '25%', '50%')."""
+    if isinstance(val, str):
+        cleaned = val.strip().rstrip("%")
+        num = float(cleaned)
+        if num > 1.0:
+            num *= 0.01
+        return float(np.clip(num, 0.06, 0.94))
+    num = float(val)
+    if num > 1.0:
+        num *= 0.01
+    return float(np.clip(num, 0.06, 0.94))
+
+
+def _polyblep_residual(frac: np.ndarray, dt: np.ndarray) -> np.ndarray:
+    """Vectorized 2-sample PolyBLEP residual reducing high-frequency pulse aliasing."""
+    safe_dt = np.maximum(1e-7, dt)
+    out = np.zeros_like(frac, dtype=np.float64)
+    m_start = frac < safe_dt
+    if np.any(m_start):
+        t = frac[m_start] / safe_dt[m_start]
+        out[m_start] = t + t - t * t - 1.0
+    m_end = frac > (1.0 - safe_dt)
+    if np.any(m_end):
+        t = (frac[m_end] - 1.0) / safe_dt[m_end]
+        out[m_end] = t * t + t + t + 1.0
+    return out
+
+
+def _build_duty_curve(
+    num_samples: int,
+    duty: float | str | Sequence[float | str],
+    duty_end: Optional[float | str],
+    duty_switch_at: float,
+    duty_smooth_ms: float,
+    sample_rate: int,
+) -> np.ndarray:
+    """Build a smooth per-sample duty-cycle curve supporting 12.5%, 25%, and 50% switches."""
+    n = max(1, int(num_samples))
+    smooth_n = max(1, int(round(max(0.2, float(duty_smooth_ms)) * 0.001 * float(sample_rate))))
+
+    if isinstance(duty, (list, tuple)) and len(duty) > 0:
+        stages = [_coerce_duty_value(d) for d in duty]
+        if len(stages) == 1:
+            return np.full(n, stages[0], dtype=np.float64)
+        curve = np.empty(n, dtype=np.float64)
+        k_stages = len(stages)
+        for idx, d_val in enumerate(stages):
+            s0 = (idx * n) // k_stages
+            s1 = ((idx + 1) * n) // k_stages
+            curve[s0:s1] = d_val
+        for idx in range(1, k_stages):
+            b_pos = (idx * n) // k_stages
+            half = min(smooth_n // 2, max(1, (n // k_stages) // 3))
+            a0 = max(0, b_pos - half)
+            a1 = min(n, b_pos + half)
+            if a1 > a0:
+                u = np.linspace(0.0, 1.0, a1 - a0, dtype=np.float64)
+                w = 0.5 * (1.0 - np.cos(np.pi * u))
+                curve[a0:a1] = stages[idx - 1] * (1.0 - w) + stages[idx] * w
+        return curve
+
+    d_start = _coerce_duty_value(duty)  # type: ignore[arg-type]
+    if duty_end is None:
+        return np.full(n, d_start, dtype=np.float64)
+
+    d_stop = _coerce_duty_value(duty_end)
+    if abs(d_stop - d_start) < 1e-5:
+        return np.full(n, d_start, dtype=np.float64)
+
+    sw_pos = int(round(float(np.clip(duty_switch_at, 0.05, 0.95)) * n))
+    half = min(smooth_n // 2, max(1, min(sw_pos, n - sw_pos)))
+    curve = np.empty(n, dtype=np.float64)
+    curve[:sw_pos] = d_start
+    curve[sw_pos:] = d_stop
+    a0 = max(0, sw_pos - half)
+    a1 = min(n, sw_pos + half)
+    if a1 > a0:
+        u = np.linspace(0.0, 1.0, a1 - a0, dtype=np.float64)
+        w = 0.5 * (1.0 - np.cos(np.pi * u))
+        curve[a0:a1] = d_start * (1.0 - w) + d_stop * w
+    return curve
+
+
+def synth_pulse_duty_lead(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.25,
+    *,
+    duty: float | str | Sequence[float | str] = 0.25,
+    duty_end: Optional[float | str] = None,
+    duty_switch_at: float = 0.45,
+    duty_smooth_ms: float = 5.0,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 28.0,
+    vibrato_hz: float = 5.8,
+    vibrato_depth: float = 0.006,
+    vibrato_delay_s: float = 0.065,
+    attack_s: float = 0.0025,
+    decay_s: float = 0.075,
+    sustain: float = 0.74,
+    release_s: float = 0.022,
+    brightness_hz: float = 11500.0,
+    velocity: float = 1.0,
+    seed: int = 7101,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Authentic 8-bit/16-bit variable duty-cycle pulse oscillator (12.5%, 25%, 50%).
+
+    Supports smooth mid-note or multi-step duty switching (e.g., ``duty=0.125, duty_end=0.25``
+    or ``duty=(0.125, 0.25, 0.50)``), subtle delayed vibrato, optional portamento glide,
+    PolyBLEP alias-reduced crisp edges, and DC-free duty transitions.
+    """
+    dur = max(0.015, float(duration))
+    n = max(16, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(28.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+
+    rng = np.random.default_rng(int(seed))
+    micro_cents = float(rng.uniform(-1.5, 1.5))
+    f_target = f0 * (2.0 ** (micro_cents / 1200.0))
+
+    if slide_from_freq is not None and abs(float(slide_from_freq) - f0) > 0.1:
+        f_from = max(28.0, float(slide_from_freq))
+        glide_s = min(max(0.006, float(glide_ms) * 0.001), dur * 0.45)
+        prog = np.clip(t / glide_s, 0.0, 1.0)
+        smooth_p = prog * prog * (3.0 - 2.0 * prog)
+        base_f = f_from * np.power(f_target / f_from, smooth_p)
+    else:
+        base_f = np.full(n, f_target, dtype=np.float64)
+
+    vib_d = max(0.0, float(vibrato_depth))
+    if vib_d > 1e-6:
+        v_del = min(float(vibrato_delay_s), dur * 0.45)
+        vib_onset = np.clip((t - v_del) / max(0.025, min(0.11, dur * 0.35)), 0.0, 1.0)
+        vib_mod = 1.0 + vib_d * vib_onset * np.sin(2.0 * np.pi * float(vibrato_hz) * t)
+        f_inst = base_f * vib_mod
+    else:
+        f_inst = base_f
+
+    dt = np.clip(f_inst / float(sample_rate), 1e-6, 0.45)
+    phase = np.cumsum(dt)
+    frac = phase % 1.0
+
+    duty_curve = _build_duty_curve(
+        n,
+        duty=duty,
+        duty_end=duty_end,
+        duty_switch_at=duty_switch_at,
+        duty_smooth_ms=duty_smooth_ms,
+        sample_rate=sample_rate,
+    )
+
+    # Crisp PolyBLEP pulse with zero-DC offset compensation across duty switches
+    raw_pulse = np.where(frac < duty_curve, 1.0, -1.0)
+    raw_pulse += _polyblep_residual(frac, dt)
+    shifted_frac = (frac - duty_curve) % 1.0
+    raw_pulse -= _polyblep_residual(shifted_frac, dt)
+    dc_bias = 2.0 * duty_curve - 1.0
+    zero_mean_pulse = raw_pulse - dc_bias
+
+    # Gentle RMS compensation so 12.5% duty stays lively alongside 50% square
+    rms_comp = 0.78 + 0.22 / np.sqrt(np.maximum(0.32, 4.0 * duty_curve * (1.0 - duty_curve)))
+    sig = (zero_mean_pulse * rms_comp).astype(np.float32)
+
+    # Crisp 8-bit/16-bit DAC bandwidth guard (keeps bright pulse harmonics without harsh fizz)
+    bright_lim = float(np.clip(brightness_hz, 1200.0, float(sample_rate) * 0.44))
+    sig = lowpass_filter(sig, cutoff_hz=bright_lim, order=2, sample_rate=sample_rate)
+    sig = highpass_filter(sig, cutoff_hz=55.0, order=1, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(float(attack_s), dur * 0.20),
+        decay_s=min(float(decay_s), dur * 0.45),
+        sustain=float(np.clip(sustain, 0.05, 1.0)),
+        release_s=min(float(release_s), dur * 0.30),
+        sample_rate=sample_rate,
+    )
+    out = sig * env * np.float32(0.76 * vel)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out = (out * np.float32(0.96 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+def synth_nes_triangle_bass(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.25,
+    *,
+    retro_mix: float = 0.80,
+    punch_semitones: float = 7.0,
+    punch_ms: float = 16.0,
+    slide_to_freq: Optional[float] = None,
+    cutoff_hz: float = 4200.0,
+    sub_cutoff_hz: float = 120.0,
+    attack_s: float = 0.002,
+    release_s: float = 0.016,
+    velocity: float = 1.0,
+    seed: int = 7201,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """16-step quantized 4-bit NES triangle bass (80%) + clean mono sub fundamental (20%).
+
+    Reproduces the authentic NES 2A03 32-step / 16-level quantized triangle staircase crunch
+    blended with a clean mono sub-fundamental and a crisp pitch-drop attack punch.
+    """
+    dur = max(0.015, float(duration))
+    n = max(16, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(24.0, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    r_mix = float(np.clip(retro_mix, 0.0, 1.0))
+    sub_mix = 1.0 - r_mix
+
+    rng = np.random.default_rng(int(seed))
+    phase_init = float(rng.uniform(0.0, 0.02))
+
+    # Optional glide to next bass note
+    if slide_to_freq is not None and abs(float(slide_to_freq) - f0) > 0.1:
+        f_end = max(24.0, float(slide_to_freq))
+        prog = np.clip((t - dur * 0.40) / max(0.018, dur * 0.45), 0.0, 1.0)
+        base_f = f0 * np.power(f_end / f0, prog)
+    else:
+        base_f = np.full(n, f0, dtype=np.float64)
+
+    # Pitch-drop attack punch (gives crisp NES bass definition without losing low weight)
+    p_st = max(0.0, float(punch_semitones))
+    p_s = max(0.0, float(punch_ms)) * 0.001
+    if p_st > 1e-4 and p_s > 1e-4:
+        punch_env = np.exp(-t / max(0.0018, p_s * 0.28))
+        f_curve = base_f * np.power(2.0, (p_st * punch_env) / 12.0)
+    else:
+        f_curve = base_f
+
+    phase = phase_init + np.cumsum(f_curve) / float(sample_rate)
+    frac = phase % 1.0
+
+    # Exact NES 2A03 32-step / 16-level 4-bit quantized triangle wave (values 0..15 -> [-1, +1])
+    step32 = np.floor(frac * 32.0).astype(np.int32)
+    nes_lvl = np.where(step32 < 16, 15 - step32, step32 - 16).astype(np.float64)
+    nes_tri = ((nes_lvl / 7.5) - 1.0).astype(np.float32)
+
+    # Gentle DAC lowpass preserves authentic 4-bit staircase crunch without ugly Nyquist hash
+    nes_filt = lowpass_filter(
+        nes_tri,
+        cutoff_hz=float(np.clip(cutoff_hz, 800.0, float(sample_rate) * 0.42)),
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    # Clean mono modern sub-fundamental (20% weight by default)
+    sub_sine = np.sin(2.0 * np.pi * phase).astype(np.float32)
+    sub_clean = lowpass_filter(
+        sub_sine,
+        cutoff_hz=float(np.clip(sub_cutoff_hz, 60.0, 220.0)),
+        order=3,
+        sample_rate=sample_rate,
+    )
+
+    combined = (nes_filt * np.float32(r_mix) + sub_clean * np.float32(sub_mix * 1.15)).astype(
+        np.float32
+    )
+
+    # Crisp NES-style punchy gate envelope with smooth anti-click attack & release
+    att_n = min(n // 4, max(2, int(round(max(0.0008, float(attack_s)) * float(sample_rate)))))
+    rel_n = min(n // 2, max(4, int(round(max(0.004, float(release_s)) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    # Slight natural sustain sag keeps bouncing bass lines tight
+    env *= (0.86 + 0.14 * np.exp(-t / max(0.045, dur * 0.55))).astype(np.float32)
+    if att_n >= 2:
+        env[:att_n] *= np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(combined * env * np.float32(0.92 * vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out = (out * np.float32(0.96 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
