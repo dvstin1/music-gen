@@ -44,12 +44,37 @@ EXPORT_W: int = 1280   # 4x exact integer nearest-neighbor
 EXPORT_H: int = 960
 EXPORT_FPS: int = 30
 
-# Exact 5-layer parallax speed multipliers
+# Exact 7-layer parallax speed multipliers
 PARALLAX_CLOUD_SPEED: float = 0.12
 PARALLAX_MOUNTAIN_SPEED: float = 0.25
-PARALLAX_MID_FOREST_SPEED: float = 0.50
+PARALLAX_FAR_FOREST_SPEED: float = 0.42
+PARALLAX_MID_FOREST_SPEED: float = PARALLAX_FAR_FOREST_SPEED  # backward-compatible alias
+PARALLAX_MID_FAR_TREE_SPEED: float = 0.62
 PARALLAX_FORE_TREE_SPEED: float = 0.85
 PARALLAX_PATH_SPEED: float = 1.00
+PARALLAX_NEAR_TREE_SPEED: float = 1.35
+
+# Wide-spaced tile widths & descriptors for mid-far lone trees and near-camera framing trees
+MID_FAR_TILE_W: int = 680     # 3 lone trees (220-235 px spacing, strictly within 190-260 px)
+NEAR_TREE_TILE_W: int = 600   # 2 framing trees (292-308 px spacing, strictly within 260-340 px)
+
+# Sparse mid-far lone tree specs: (x_pos, trunk_w, crown_top_y, crown_rad, kind)
+MID_FAR_LONE_TREES: tuple[tuple[int, int, int, int, str], ...] = (
+    (70, 7, 98, 20, "deciduous"),
+    (290, 6, 112, 17, "pine"),
+    (515, 8, 103, 22, "deciduous"),
+)
+
+# Near-camera framing tree specs: (x_pos, trunk_w) anchored at bottom edge (y = 240)
+NEAR_CAMERA_TREES: tuple[tuple[int, int], ...] = (
+    (84, 24),
+    (392, 28),
+)
+
+# Per-layer depth-scaled pixel bird dimensions: (width, height) in native 320x240 space
+BIRD_MID_FAR_SIZE: tuple[int, int] = (3, 2)
+BIRD_TRAILSIDE_SIZE: tuple[int, int] = (5, 3)
+BIRD_NEAR_SIZE: tuple[int, int] = (7, 4)
 
 # Character & ground baseline in native 320x240 coordinates
 CHARACTER_W: int = 16
@@ -487,13 +512,14 @@ def _load_optional_forest_stems(track_name: str) -> dict[str, np.ndarray]:
 
 @dataclass(frozen=True)
 class PixelBirdInstance:
-    """Active startled pixel bird rendered at frame f."""
+    """Active startled pixel bird rendered at frame f on a specific parallax depth layer."""
 
     x: float
     y: float
     wing_frame: int     # 0=wings up, 1=wings down
     facing_right: bool
-    palette_id: int     # 0=robin, 1=bluebird, 2=goldfinch
+    palette_id: int     # 0=robin, 1=bluebird, 2=goldfinch (or atmospheric silhouettes for mid_far)
+    layer: str = "trailside"  # "mid_far" (3x2), "trailside" (5x3), or "near" (7x4)
 
 
 @dataclass(frozen=True)
@@ -508,14 +534,121 @@ class PixelLeafInstance:
 
 @dataclass
 class ForestSimCache:
-    """Deterministic pre-simulated scroll distance, 6-frame stride phase, birds & leaves."""
+    """Deterministic pre-simulated scroll distance, 6-frame stride phase, layered birds & leaves."""
 
     scroll_x: np.ndarray                     # cumulative world pixels scrolled (F,)
     stride_phase: np.ndarray                 # 6-frame walk/run cycle phase in [0, 6) (F,)
+    mid_far_birds_by_frame: list[list[PixelBirdInstance]]
+    trailside_birds_by_frame: list[list[PixelBirdInstance]]
+    near_birds_by_frame: list[list[PixelBirdInstance]]
     birds_by_frame: list[list[PixelBirdInstance]]
     leaves_by_frame: list[list[PixelLeafInstance]]
+    total_mid_far_birds_spawned: int
+    total_trailside_birds_spawned: int
+    total_near_birds_spawned: int
     total_birds_spawned: int
     total_leaves_spawned: int
+
+
+def _simulate_bird_layer(  # pylint: disable=too-many-arguments,too-many-locals
+    scroll_x: np.ndarray,
+    trigger_curve: np.ndarray,
+    breakdown_mask: np.ndarray,
+    *,
+    layer: str,
+    parallax_speed: float,
+    fps: float,
+    rng: np.random.Generator,
+    min_gap_sec: float,
+    thresh_sprint: float,
+    thresh_break: float,
+    y_range: tuple[float, float],
+    vx_range: tuple[float, float],
+    arc_range: tuple[float, float],
+    flight_sec_range: tuple[float, float],
+    flap_sec: float,
+    anchor_tile_w: int | None = None,
+    anchor_xs: tuple[int, ...] = (),
+    anchor_ys: tuple[float, ...] = (),
+    upward_drift: float = 22.0,
+) -> tuple[list[list[PixelBirdInstance]], int]:
+    """Simulate an independent depth-scaled bird spawner locked to a tree layer's scroll speed."""
+    n_f = scroll_x.shape[0]
+    dt = 1.0 / max(1.0, fps)
+    out: list[list[PixelBirdInstance]] = [[] for _ in range(n_f)]
+    cooldown = 0
+    min_gap_f = max(4, int(round(min_gap_sec * fps)))
+    flap_step = max(2, int(round(fps * flap_sec)))
+    spawned = 0
+
+    for f in range(n_f):
+        if cooldown > 0:
+            cooldown -= 1
+            continue
+        bd = float(breakdown_mask[f])
+        trig = float(trigger_curve[f])
+        thresh = thresh_sprint if bd < 0.5 else thresh_break
+        if trig < thresh:
+            continue
+
+        flock_n = 2 if (trig > thresh + 0.20 and bd < 0.5) else 1
+        # Find visible tree crown anchors on screen for this layer so birds launch from real crowns
+        visible_anchors: list[tuple[float, float]] = []
+        if anchor_tile_w and anchor_xs:
+            layer_shift = float(scroll_x[f]) * parallax_speed
+            for idx, ax in enumerate(anchor_xs):
+                sx = (float(ax) - layer_shift) % float(anchor_tile_w)
+                if 24.0 <= sx <= NATIVE_W - 18.0:
+                    ay = float(anchor_ys[idx]) if idx < len(anchor_ys) else float(rng.uniform(*y_range))
+                    visible_anchors.append((sx, ay))
+
+        for k in range(flock_n):
+            spawned += 1
+            if visible_anchors:
+                ax, ay = visible_anchors[int(rng.integers(0, len(visible_anchors)))]
+                start_x = ax + float(rng.uniform(-10.0, 12.0))
+                start_y = ay + float(rng.uniform(0.0, 10.0))
+            else:
+                start_x = float(rng.uniform(96.0, NATIVE_W - 22.0))
+                start_y = float(rng.uniform(*y_range))
+            go_right = bool(rng.random() < 0.70)
+            vx = float(rng.uniform(*vx_range)) * (1.0 if go_right else -1.0)
+            arc_h = float(rng.uniform(*arc_range))
+            flight_sec = float(rng.uniform(*flight_sec_range))
+            dur_f = max(10, int(round(flight_sec * fps)))
+            pal_id = int(rng.integers(0, 3))
+            flap_off = int(rng.integers(0, 6)) + k * 2
+            scroll_f0 = float(scroll_x[f])
+
+            for df in range(dur_f):
+                fi = f + df
+                if fi >= n_f:
+                    break
+                t_rel = df * dt
+                u = df / float(dur_f)
+                # Couple horizontal flight to this tree layer's exact parallax scroll delta
+                layer_dx = (float(scroll_x[fi]) - scroll_f0) * parallax_speed
+                bx = start_x + vx * t_rel - layer_dx * 0.35
+                by = (
+                    start_y
+                    - arc_h * math.sin(min(math.pi * 0.88, u * math.pi * 0.92))
+                    - upward_drift * u
+                )
+                if -14.0 <= bx <= NATIVE_W + 14.0 and -10.0 <= by <= NATIVE_H:
+                    wing_f = 0 if ((df + flap_off) // flap_step) % 2 == 0 else 1
+                    out[fi].append(
+                        PixelBirdInstance(
+                            x=bx,
+                            y=by,
+                            wing_frame=wing_f,
+                            facing_right=go_right,
+                            palette_id=pal_id,
+                            layer=layer,
+                        )
+                    )
+        cooldown = min_gap_f
+
+    return out, spawned
 
 
 def simulate_forest_world(  # pylint: disable=too-many-locals
@@ -523,7 +656,7 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
     seed: int = 7901,
     max_leaves: int = MAX_ACTIVE_LEAVES,
 ) -> ForestSimCache:
-    """Deterministically simulate parallax scroll, ground-locked 6-frame stride, birds & leaves."""
+    """Deterministically simulate parallax scroll, 6-frame stride, 3-layer birds & leaves."""
     n_f = audio.total_frames
     fps = float(max(1, audio.fps))
     dt = 1.0 / fps
@@ -545,55 +678,88 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
             NUM_CHAR_FRAMES
         )
 
-    # 1) Audio-reactive startled birds: snare/drum or lead transients launch birds out of trees
-    birds_by_frame: list[list[PixelBirdInstance]] = [[] for _ in range(n_f)]
-    bird_cooldown = 0
-    min_bird_gap = max(5, int(round(0.32 * fps)))
-    birds_spawned = 0
+    # 1) Independent per-layer depth-scaled startled bird flocks (0.62x, 0.85x, 1.35x)
+    # 1a) Mid-Far Layer Birds (0.62x scroll, 3x2 px silhouettes launching from lone tree crowns)
+    mid_far_trig = np.maximum(audio.lead_transient * 0.96, audio.drums_transient * 0.85)
+    mid_far_birds, mid_far_n = _simulate_bird_layer(
+        scroll_x,
+        mid_far_trig,
+        audio.breakdown_mask,
+        layer="mid_far",
+        parallax_speed=PARALLAX_MID_FAR_TREE_SPEED,
+        fps=fps,
+        rng=rng,
+        min_gap_sec=0.68,
+        thresh_sprint=0.58,
+        thresh_break=0.66,
+        y_range=(98.0, 118.0),
+        vx_range=(28.0, 46.0),
+        arc_range=(24.0, 44.0),
+        flight_sec_range=(1.90, 2.85),
+        flap_sec=0.10,
+        anchor_tile_w=MID_FAR_TILE_W,
+        anchor_xs=tuple(t[0] for t in MID_FAR_LONE_TREES),
+        anchor_ys=tuple(float(t[2]) for t in MID_FAR_LONE_TREES),
+        upward_drift=18.0,
+    )
 
-    for f in range(n_f):
-        if bird_cooldown > 0:
-            bird_cooldown -= 1
-            continue
-        bd = float(audio.breakdown_mask[f])
-        trig = max(float(audio.drums_transient[f]), float(audio.lead_transient[f]) * 0.92)
-        thresh = 0.56 if bd < 0.5 else 0.68
-        if trig >= thresh:
-            flock_n = 2 if (trig > 0.78 and bd < 0.5) else 1
-            for k in range(flock_n):
-                birds_spawned += 1
-                start_x = float(rng.uniform(118.0, 290.0))
-                start_y = float(rng.uniform(76.0, 146.0))
-                go_right = bool(rng.random() < 0.72)
-                vx = float(rng.uniform(44.0, 74.0)) * (1.0 if go_right else -1.0)
-                arc_h = float(rng.uniform(34.0, 68.0))
-                flight_sec = float(rng.uniform(1.65, 2.55))
-                dur_f = max(12, int(round(flight_sec * fps)))
-                pal_id = int(rng.integers(0, 3))
-                flap_off = int(rng.integers(0, 6)) + k * 2
+    # 1b) Trailside Layer Birds (0.85x scroll, 5x3 px animated birds from trailside canopies)
+    trailside_trig = np.maximum(audio.drums_transient, audio.lead_transient * 0.92)
+    trailside_birds, trailside_n = _simulate_bird_layer(
+        scroll_x,
+        trailside_trig,
+        audio.breakdown_mask,
+        layer="trailside",
+        parallax_speed=PARALLAX_FORE_TREE_SPEED,
+        fps=fps,
+        rng=rng,
+        min_gap_sec=0.38,
+        thresh_sprint=0.56,
+        thresh_break=0.68,
+        y_range=(54.0, 88.0),
+        vx_range=(46.0, 74.0),
+        arc_range=(28.0, 52.0),
+        flight_sec_range=(1.60, 2.40),
+        flap_sec=0.08,
+        anchor_tile_w=NATIVE_W,
+        anchor_xs=(35, 119, 204, 285),
+        anchor_ys=(56.0, 62.0, 52.0, 60.0),
+        upward_drift=20.0,
+    )
 
-                for df in range(dur_f):
-                    fi = f + df
-                    if fi >= n_f:
-                        break
-                    t_rel = df * dt
-                    u = df / float(dur_f)
-                    bx = start_x + vx * t_rel
-                    # Arc steeply up out of trees then glide gently across the sky
-                    by = start_y - arc_h * math.sin(min(math.pi * 0.88, u * math.pi * 0.92)) - 22.0 * u
-                    if -14.0 <= bx <= NATIVE_W + 14.0 and -10.0 <= by <= NATIVE_H:
-                        # 2x wingbeat flap synchronized with double-time energy
-                        wing_f = 0 if ((df + flap_off) // max(2, int(round(fps * 0.08)))) % 2 == 0 else 1
-                        birds_by_frame[fi].append(
-                            PixelBirdInstance(
-                                x=bx,
-                                y=by,
-                                wing_frame=wing_f,
-                                facing_right=go_right,
-                                palette_id=pal_id,
-                            )
-                        )
-            bird_cooldown = min_bird_gap
+    # 1c) Near-Camera Layer Birds (1.35x scroll, 7x4 px detailed birds on strong snare/arp hits)
+    arp_flux = np.maximum(0.0, np.diff(audio.arp_air, prepend=audio.arp_air[:1])) * 4.0
+    near_trig = np.clip(
+        np.maximum(audio.drums_transient * 0.88 + audio.arp_air * 0.22, arp_flux),
+        0.0,
+        1.0,
+    )
+    near_birds, near_n = _simulate_bird_layer(
+        scroll_x,
+        near_trig,
+        audio.breakdown_mask,
+        layer="near",
+        parallax_speed=PARALLAX_NEAR_TREE_SPEED,
+        fps=fps,
+        rng=rng,
+        min_gap_sec=0.88,
+        thresh_sprint=0.72,
+        thresh_break=0.80,
+        y_range=(16.0, 38.0),
+        vx_range=(68.0, 108.0),
+        arc_range=(14.0, 28.0),
+        flight_sec_range=(1.15, 1.80),
+        flap_sec=0.07,
+        anchor_tile_w=NEAR_TREE_TILE_W,
+        anchor_xs=tuple(t[0] + t[1] // 2 for t in NEAR_CAMERA_TREES),
+        anchor_ys=(22.0, 20.0),
+        upward_drift=10.0,
+    )
+
+    birds_by_frame = [
+        mid_far_birds[i] + trailside_birds[i] + near_birds[i] for i in range(n_f)
+    ]
+    birds_spawned = mid_far_n + trailside_n + near_n
 
     # 2) Audio-reactive falling leaves: occasional stray canopy leaves (80% reduced density & cap)
     leaves_by_frame: list[list[PixelLeafInstance]] = [[] for _ in range(n_f)]
@@ -640,8 +806,14 @@ def simulate_forest_world(  # pylint: disable=too-many-locals
     return ForestSimCache(
         scroll_x=scroll_x,
         stride_phase=stride_phase,
+        mid_far_birds_by_frame=mid_far_birds,
+        trailside_birds_by_frame=trailside_birds,
+        near_birds_by_frame=near_birds,
         birds_by_frame=birds_by_frame,
         leaves_by_frame=leaves_by_frame,
+        total_mid_far_birds_spawned=mid_far_n,
+        total_trailside_birds_spawned=trailside_n,
+        total_near_birds_spawned=near_n,
         total_birds_spawned=birds_spawned,
         total_leaves_spawned=leaves_spawned,
     )
@@ -930,23 +1102,52 @@ def _render_articulated_character_frame(
     outlined.blit(surf, (0, 0))
     return outlined
 
-# 2-frame 9x6 pixel bird sprites (wings up / wings down)
-_BIRD_FRAMES_ASCII: tuple[tuple[str, ...], ...] = (
+# Per-layer depth-scaled 2-frame pixel bird sprites (wings up / wings down)
+# 1) Mid-Far Layer (0.62x): smaller 3x2 px silhouette birds behind trailside trees
+_BIRD_MID_FAR_ASCII: tuple[tuple[str, ...], ...] = (
     (
-        "..WW.....",
-        "...WW....",
-        ".TTBBBHH.",
-        "TTTBBBEHY",
-        "...BBBB..",
-        ".........",
+        "W.W",
+        ".B.",
     ),
     (
-        ".........",
-        ".........",
-        ".TTBBBHH.",
-        "TTTBBBEHY",
-        "...WWBB..",
-        "..WW.....",
+        ".B.",
+        "W.W",
+    ),
+)
+
+_BIRD_MID_FAR_PALETTES: tuple[dict[str, tuple[int, int, int]], ...] = (
+    {"B": (52, 74, 86), "W": (38, 56, 70)},
+    {"B": (62, 84, 96), "W": (46, 66, 80)},
+    {"B": (74, 86, 82), "W": (54, 68, 66)},
+)
+
+# 2) Trailside Layer (0.85x): crisp 5x3 px animated birds bursting from trailside canopies
+_BIRD_TRAILSIDE_ASCII: tuple[tuple[str, ...], ...] = (
+    (
+        ".W...",
+        "TBBHY",
+        "..B..",
+    ),
+    (
+        ".....",
+        "TBBHY",
+        ".WB..",
+    ),
+)
+
+# 3) Near-Camera Layer (1.35x): larger 7x4 px detailed 2-frame flapping foreground birds
+_BIRD_NEAR_ASCII: tuple[tuple[str, ...], ...] = (
+    (
+        "..WW...",
+        ".TBBHH.",
+        "TTBBEHY",
+        "..BBB..",
+    ),
+    (
+        ".......",
+        ".TBBHH.",
+        "TTBBEHY",
+        ".WWBB..",
     ),
 )
 
@@ -977,6 +1178,36 @@ _BIRD_PALETTES: tuple[dict[str, tuple[int, int, int]], ...] = (
         "T": (42, 42, 48),
         "E": (16, 18, 22),
         "Y": (242, 134, 54),
+    },
+)
+
+_BIRD_NEAR_PALETTES: tuple[dict[str, tuple[int, int, int]], ...] = (
+    # 0: Rich foreground robin
+    {
+        "B": (108, 66, 44),
+        "H": (236, 78, 54),
+        "W": (72, 42, 28),
+        "T": (58, 36, 24),
+        "E": (12, 14, 18),
+        "Y": (255, 218, 84),
+    },
+    # 1: Rich foreground bluebird
+    {
+        "B": (52, 132, 224),
+        "H": (88, 178, 252),
+        "W": (32, 82, 162),
+        "T": (28, 68, 138),
+        "E": (12, 14, 18),
+        "Y": (255, 220, 92),
+    },
+    # 2: Rich foreground goldfinch
+    {
+        "B": (248, 202, 48),
+        "H": (255, 234, 102),
+        "W": (36, 34, 42),
+        "T": (32, 32, 38),
+        "E": (12, 14, 18),
+        "Y": (246, 126, 44),
     },
 )
 
@@ -1029,16 +1260,41 @@ def build_character_sprites(pygame_mod, *, posture: str = "sprint") -> tuple[obj
     )
 
 
-def build_bird_sprites(pygame_mod) -> list[tuple[tuple[object, object], tuple[object, object]]]:
-    """Build 2-frame pixel bird sprites (right & left facing) for all 3 bird palettes."""
+def build_bird_sprites(
+    pygame_mod,
+    *,
+    layer: str = "trailside",
+) -> list[tuple[tuple[object, object], tuple[object, object]]]:
+    """Build 2-frame depth-scaled pixel bird sprites for 'mid_far' (3x2), 'trailside' (5x3), or 'near' (7x4)."""
+    if layer == "mid_far":
+        frames_ascii = _BIRD_MID_FAR_ASCII
+        palettes = _BIRD_MID_FAR_PALETTES
+    elif layer == "near":
+        frames_ascii = _BIRD_NEAR_ASCII
+        palettes = _BIRD_NEAR_PALETTES
+    else:
+        frames_ascii = _BIRD_TRAILSIDE_ASCII
+        palettes = _BIRD_PALETTES
+
     out: list[tuple[tuple[object, object], tuple[object, object]]] = []
-    for pal in _BIRD_PALETTES:
-        r0 = _render_ascii_sprite(pygame_mod, _BIRD_FRAMES_ASCII[0], pal)
-        r1 = _render_ascii_sprite(pygame_mod, _BIRD_FRAMES_ASCII[1], pal)
+    for pal in palettes:
+        r0 = _render_ascii_sprite(pygame_mod, frames_ascii[0], pal)
+        r1 = _render_ascii_sprite(pygame_mod, frames_ascii[1], pal)
         l0 = pygame_mod.transform.flip(r0, True, False)
         l1 = pygame_mod.transform.flip(r1, True, False)
         out.append(((r0, r1), (l0, l1)))
     return out
+
+
+def build_layered_bird_sprites(
+    pygame_mod,
+) -> dict[str, list[tuple[tuple[object, object], tuple[object, object]]]]:
+    """Build all 3 depth-scaled bird sprite banks ('mid_far' 3x2, 'trailside' 5x3, 'near' 7x4)."""
+    return {
+        "mid_far": build_bird_sprites(pygame_mod, layer="mid_far"),
+        "trailside": build_bird_sprites(pygame_mod, layer="trailside"),
+        "near": build_bird_sprites(pygame_mod, layer="near"),
+    }
 
 
 def build_leaf_sprites(pygame_mod) -> list[tuple[object, object]]:
@@ -1053,7 +1309,7 @@ def build_leaf_sprites(pygame_mod) -> list[tuple[object, object]]:
 
 
 def _build_foreground_trees_tile(pygame_mod, tile_w: int = 320):
-    """Build seamless Layer 4 (0.85x) pixel-art tree trunks, overhanging leafy boughs & ferns."""
+    """Build seamless Layer 5 (0.85x) trailside trees (canopy tops y=48..72) grounded behind path."""
     surf = pygame_mod.Surface((tile_w, NATIVE_H), pygame_mod.SRCALPHA)
     rng = np.random.default_rng(7911)
 
@@ -1065,12 +1321,18 @@ def _build_foreground_trees_tile(pygame_mod, tile_w: int = 320):
     leaf_hi = (88, 182, 86, 255)
     leaf_sun = (154, 224, 114, 255)
 
-    # 4 well-spaced foreground tree trunks framing the trail cleanly
-    trunk_specs = ((26, 18), (112, 14), (194, 20), (278, 15))
-    for tx, tw in trunk_specs:
-        # Trunk runs from overhanging canopy down into path verge
-        for y in range(28, PATH_TOP_Y + 6):
-            # Subtle organic trunk root flare near ground
+    # 4 trailside trees immediately behind the path with crown tops in y = 48..72
+    # Tuple: (trunk_x, trunk_w, crown_top_y, crown_rad)
+    trunk_specs = (
+        (26, 17, 52, 24),
+        (112, 14, 66, 21),
+        (194, 19, 48, 26),
+        (278, 15, 62, 22),
+    )
+    for tx, tw, top_y, rad in trunk_specs:
+        crown_cy = top_y + rad
+        # Trunk rises from grounded path verge up into leafy crown
+        for y in range(crown_cy + 4, PATH_TOP_Y + 6):
             flare = max(0, (y - (PATH_TOP_Y - 18)) // 6)
             x0 = tx - flare
             w_cur = tw + flare * 2
@@ -1079,15 +1341,15 @@ def _build_foreground_trees_tile(pygame_mod, tile_w: int = 320):
                 pygame_mod.draw.line(surf, trunk_mid, (x0 + 2, y), (x0 + w_cur - 3, y))
             if w_cur > 8:
                 pygame_mod.draw.line(surf, trunk_hi, (x0 + 3, y), (x0 + 5, y))
-            # Pixel bark texture grooves
             if (y + tx) % 7 == 0 and w_cur > 6:
                 surf.set_at((min(tile_w - 1, x0 + w_cur // 2), y), trunk_dark)
 
-        # Diagonal upper boughs reaching into top leafy canopy
-        pygame_mod.draw.line(surf, trunk_dark, (tx + tw // 2, 54), (tx - 16, 26), 4)
-        pygame_mod.draw.line(surf, trunk_mid, (tx + tw // 2, 54), (tx - 15, 26), 2)
-        pygame_mod.draw.line(surf, trunk_dark, (tx + tw // 2, 48), (tx + tw + 18, 22), 4)
-        pygame_mod.draw.line(surf, trunk_mid, (tx + tw // 2, 48), (tx + tw + 17, 22), 2)
+        # Diagonal upper boughs reaching into each tree's rounded leafy crown
+        cx_tr = tx + tw // 2
+        pygame_mod.draw.line(surf, trunk_dark, (cx_tr, crown_cy + 16), (cx_tr - 15, crown_cy), 4)
+        pygame_mod.draw.line(surf, trunk_mid, (cx_tr, crown_cy + 16), (cx_tr - 14, crown_cy), 2)
+        pygame_mod.draw.line(surf, trunk_dark, (cx_tr, crown_cy + 14), (cx_tr + 16, crown_cy - 2), 4)
+        pygame_mod.draw.line(surf, trunk_mid, (cx_tr, crown_cy + 14), (cx_tr + 15, crown_cy - 2), 2)
 
         # Small pixel fern & red-cap forest mushroom at trunk base
         fx = (tx + tw + 6) % tile_w
@@ -1103,25 +1365,112 @@ def _build_foreground_trees_tile(pygame_mod, tile_w: int = 320):
         pygame_mod.draw.rect(surf, (238, 228, 206, 255), (mx, PATH_TOP_Y - 1, 2, 3))
         pygame_mod.draw.rect(surf, (224, 62, 58, 255), ((mx - 1) % tile_w, PATH_TOP_Y - 3, 4, 2))
 
-    # Overhanging lush top leafy canopy boughs with dappled pixel clusters (seamless wrap)
-    clusters = (
-        (16, 18, 26), (52, 12, 22), (88, 20, 24), (126, 14, 25), (164, 18, 22),
-        (202, 14, 28), (242, 20, 23), (280, 14, 26), (308, 18, 20),
-    )
-    for cx, cy, rad in clusters:
-        for wrap_dx in (-tile_w, 0, tile_w):
-            px = cx + wrap_dx
-            if px + rad < 0 or px - rad >= tile_w:
-                continue
-            pygame_mod.draw.circle(surf, leaf_sh, (px, cy + 5), rad)
-            pygame_mod.draw.circle(surf, leaf_mid, (px, cy + 1), max(4, rad - 3))
-            pygame_mod.draw.circle(surf, leaf_hi, (px - 2, cy - 3), max(3, rad - 7))
-            # Sunlit leaf pixel sparkles
-            for _ in range(9):
-                sx = px + int(rng.integers(-rad + 4, rad - 3))
-                sy = cy + int(rng.integers(-rad // 2, rad // 2))
-                if 0 <= sx < tile_w and 0 <= sy < 52:
-                    surf.set_at((sx, sy), leaf_sun)
+        # Sculpted pixel canopy lobes keeping tops strictly in y = 48..72 (clear beneath near-camera boughs)
+        sub_lobes = (
+            (cx_tr, crown_cy, rad),
+            (cx_tr - rad + 5, crown_cy + 7, max(12, rad - 6)),
+            (cx_tr + rad - 5, crown_cy + 6, max(12, rad - 5)),
+        )
+        for lx, ly, lrad in sub_lobes:
+            for wrap_dx in (-tile_w, 0, tile_w):
+                px = lx + wrap_dx
+                if px + lrad < 0 or px - lrad >= tile_w:
+                    continue
+                pygame_mod.draw.circle(surf, leaf_sh, (px, ly + 4), lrad)
+                pygame_mod.draw.circle(surf, leaf_mid, (px, ly + 1), max(4, lrad - 3))
+                pygame_mod.draw.circle(surf, leaf_hi, (px - 2, ly - 3), max(3, lrad - 7))
+                for _ in range(7):
+                    sx = px + int(rng.integers(-lrad + 4, lrad - 3))
+                    sy = ly + int(rng.integers(-lrad // 2, lrad // 2))
+                    if 0 <= sx < tile_w and top_y <= sy < crown_cy + lrad:
+                        surf.set_at((sx, sy), leaf_sun)
+
+    return surf
+
+
+def _build_near_camera_trees_tile(pygame_mod, tile_w: int = NEAR_TREE_TILE_W):
+    """Build seamless Layer 7 (1.35x) near-camera framing trees anchored at y=240 with canopy y=0..38."""
+    surf = pygame_mod.Surface((tile_w, NATIVE_H), pygame_mod.SRCALPHA)
+    rng = np.random.default_rng(7951)
+
+    bark_deep = (20, 13, 10, 255)
+    bark_dark = (38, 24, 17, 255)
+    bark_mid = (56, 36, 24, 255)
+    bark_rim = (76, 50, 32, 255)
+    fol_deep = (10, 34, 20, 255)
+    fol_dark = (20, 60, 34, 255)
+    fol_mid = (36, 94, 48, 255)
+    fol_hi = (66, 134, 68, 255)
+
+    for tx, tw in NEAR_CAMERA_TREES:
+        # Thick rich foreground trunk running cleanly from top canopy down to bottom frame edge (y=240)
+        for y in range(18, NATIVE_H):
+            flare = max(0, (y - (NATIVE_H - 34)) // 5)
+            x0 = tx - flare
+            w_cur = tw + flare * 2
+            pygame_mod.draw.line(surf, bark_deep, (x0, y), (x0 + w_cur - 1, y))
+            if w_cur > 6:
+                pygame_mod.draw.line(surf, bark_dark, (x0 + 3, y), (x0 + w_cur - 4, y))
+            if w_cur > 12:
+                pygame_mod.draw.line(surf, bark_mid, (x0 + 5, y), (x0 + w_cur // 2 + 1, y))
+                pygame_mod.draw.line(surf, bark_rim, (x0 + 5, y), (x0 + 7, y))
+            # Coarse vertical bark grooves for foreground texture
+            if (y + tx) % 6 == 0 and w_cur > 10:
+                surf.set_at((min(tile_w - 1, x0 + w_cur // 2 + 2), y), bark_deep)
+                surf.set_at((min(tile_w - 1, x0 + w_cur // 3), y), bark_deep)
+
+        # High thick framing boughs strictly inside y = 0..38 (leaving y = 42..165 unobstructed!)
+        cx_tr = tx + tw // 2
+        pygame_mod.draw.line(surf, bark_deep, (cx_tr, 32), (cx_tr - 52, 8), 7)
+        pygame_mod.draw.line(surf, bark_dark, (cx_tr, 32), (cx_tr - 51, 8), 3)
+        pygame_mod.draw.line(surf, bark_deep, (cx_tr, 30), (cx_tr + 56, 6), 7)
+        pygame_mod.draw.line(surf, bark_dark, (cx_tr, 30), (cx_tr + 55, 6), 3)
+
+        # Grounded foreground fern silhouette tufts hugging bottom edge next to trunk base (y=224..240)
+        for side_dx in (-12, tw + 10):
+            fx = (tx + side_dx) % tile_w
+            for dx in range(-7, 8):
+                fh = max(2, 11 - abs(dx))
+                pygame_mod.draw.line(
+                    surf,
+                    fol_dark if dx % 2 == 0 else fol_deep,
+                    ((fx + dx) % tile_w, NATIVE_H - 1),
+                    ((fx + dx) % tile_w, NATIVE_H - 1 - fh),
+                )
+
+        # High overhanging foreground canopy clusters strictly capped so bottom stays <= y = 38
+        bough_clusters = (
+            (cx_tr - 58, 6, 22),
+            (cx_tr - 26, 8, 25),
+            (cx_tr + 2, 6, 28),
+            (cx_tr + 32, 8, 24),
+            (cx_tr + 64, 5, 21),
+        )
+        for bx, by, rad in bough_clusters:
+            for wrap_dx in (-tile_w, 0, tile_w):
+                px = bx + wrap_dx
+                if px + rad < 0 or px - rad >= tile_w:
+                    continue
+                # Clamp cluster extent strictly to y <= 38 so viewing band y = 42..165 stays open
+                r_eff = min(rad, max(6, 38 - by))
+                pygame_mod.draw.circle(surf, fol_deep, (px, by + 2), r_eff)
+                pygame_mod.draw.circle(surf, fol_dark, (px, by), max(4, r_eff - 3))
+                pygame_mod.draw.circle(surf, fol_mid, (px - 2, max(0, by - 3)), max(3, r_eff - 7))
+                for _ in range(6):
+                    sx = px + int(rng.integers(-r_eff + 3, max(-r_eff + 4, r_eff - 2)))
+                    sy = max(0, by + int(rng.integers(-r_eff // 2, max(1, r_eff // 2))))
+                    if 0 <= sx < tile_w and 0 <= sy <= 36:
+                        surf.set_at((sx, sy), fol_hi)
+
+    # Guarantee hard unobstructed viewing band clearance away from trunks (y = 39..165)
+    sorted_trunks = sorted(NEAR_CAMERA_TREES, key=lambda item: item[0])
+    cur_x = 0
+    for tx, tw in sorted_trunks:
+        if tx > cur_x:
+            surf.fill((0, 0, 0, 0), pygame_mod.Rect(cur_x, 39, tx - cur_x, 127))
+        cur_x = max(cur_x, tx + tw)
+    if cur_x < tile_w:
+        surf.fill((0, 0, 0, 0), pygame_mod.Rect(cur_x, 39, tile_w - cur_x, 127))
 
     return surf
 
@@ -1189,7 +1538,7 @@ def _build_forest_path_tile(pygame_mod, tile_w: int = 320):
 
 
 class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
-    """Procedural 320x240 5-layer parallax forest pixel-art renderer w/ nearest-neighbor upscale."""
+    """Procedural 320x240 7-layer parallax forest pixel-art renderer w/ nearest-neighbor upscale."""
 
     def __init__(
         self,
@@ -1209,13 +1558,15 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self.canvas = pygame_mod.Surface((NATIVE_W, NATIVE_H))
         self.output_surf = pygame_mod.Surface((self.out_w, self.out_h))
 
-        # Procedural sprites & static foreground/path tiles
+        # Procedural sprites & static tree/path parallax tiles
         self.char_frames_sprint = build_character_sprites(pygame_mod, posture="sprint")
         self.char_frames_stroll = build_character_sprites(pygame_mod, posture="stroll")
         self.char_frames = self.char_frames_sprint
-        self.bird_sprites = build_bird_sprites(pygame_mod)
+        self.bird_sprites_by_layer = build_layered_bird_sprites(pygame_mod)
+        self.bird_sprites = self.bird_sprites_by_layer["trailside"]
         self.leaf_sprites = build_leaf_sprites(pygame_mod)
         self.fore_trees_tile = _build_foreground_trees_tile(pygame_mod, tile_w=NATIVE_W)
+        self.near_trees_tile = _build_near_camera_trees_tile(pygame_mod, tile_w=NEAR_TREE_TILE_W)
         self.path_tile = _build_forest_path_tile(pygame_mod, tile_w=NATIVE_W)
 
         # Deterministic mountain silhouette profile (Layer 2, 0.25x, seamless 320px wrap)
@@ -1228,7 +1579,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         # Quantize to crisp 2-pixel stair-stepped ridges
         self.mtn_heights = (132.0 - np.round(mtn_wave / 2.0) * 2.0).astype(np.int32)
 
-        # Midground pine/deciduous forest tree descriptors (Layer 3, 0.50x, seamless 320px wrap)
+        # Far horizon pine/deciduous forest treeline descriptors (Layer 3, 0.42x, seamless 320px wrap)
         rng = np.random.default_rng(7933)
         self.mid_trees: list[tuple[int, int, int, str]] = []
         for idx in range(18):
@@ -1286,7 +1637,7 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self.pg.draw.circle(self.canvas, pal.sun_glow, (sun_x, sun_y), sun_r + 5)
         self.pg.draw.circle(self.canvas, pal.sun_core, (sun_x, sun_y), sun_r)
 
-        # Golden sunlit clearing diagonal light shafts during Bars 65-80 breakdown
+        # Golden sunlit clearing diagonal light shafts during Bars 33-56 breakdown
         if bd > 0.08:
             beam_surf = self.pg.Surface((NATIVE_W, NATIVE_H), self.pg.SRCALPHA)
             alpha = int(round(min(68.0, 56.0 * bd)))
@@ -1320,8 +1671,8 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
                 self.pg.draw.rect(self.canvas, pal.mtn_hi, (x, h_y, 2, min(10, base_y - h_y)))
 
     def _draw_midground_forest(self, pal: ForestPalette, scroll: float, sway_px: int) -> None:
-        """Layer 3 (0.50x): midground pine & deciduous forest silhouette."""
-        shift = int(round(scroll * PARALLAX_MID_FOREST_SPEED)) % NATIVE_W
+        """Layer 3 (0.42x): far horizon continuous pine & deciduous treeline silhouette."""
+        shift = int(round(scroll * PARALLAX_FAR_FOREST_SPEED)) % NATIVE_W
         base_y = PATH_TOP_Y + 4
         # Solid lower forest wall behind trunks
         self.pg.draw.rect(self.canvas, pal.mid_tree_dark, (0, base_y - 34, NATIVE_W, 38))
@@ -1360,6 +1711,81 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
                         self.canvas, pal.mid_tree_hi, (cx + sway_px + 2, top_y + rad - 2), max(4, rad - 3)
                     )
 
+    def _draw_mid_far_lone_trees(self, pal: ForestPalette, scroll: float, sway_px: int) -> None:
+        """Layer 4 (0.62x): sparse widely spaced mid-far lone trees (crown tops y=95..115)."""
+        shift = int(round(scroll * PARALLAX_MID_FAR_TREE_SPEED)) % MID_FAR_TILE_W
+        base_y = PATH_TOP_Y + 2
+        # Desaturated atmospheric mid-green/blue-tinted shading blended lightly toward horizon haze
+        trunk_sh = _lerp_rgb((56, 62, 60), pal.sky_horizon, 0.14)
+        trunk_hi = _lerp_rgb((78, 86, 78), pal.sky_horizon, 0.14)
+        fol_sh = _lerp_rgb((30, 82, 74), pal.mtn_far, 0.22)
+        fol_mid = _lerp_rgb((50, 114, 92), pal.sky_horizon, 0.14)
+        fol_hi = _lerp_rgb((82, 148, 114), pal.sky_horizon, 0.16)
+
+        for tx0, tw, crown_top_y, rad, kind in MID_FAR_LONE_TREES:
+            tx = (tx0 - shift) % MID_FAR_TILE_W
+            for wrap_dx in (-MID_FAR_TILE_W, 0, MID_FAR_TILE_W):
+                cx = tx + wrap_dx
+                if cx + rad + 12 < 0 or cx - rad - 12 >= NATIVE_W:
+                    continue
+                if kind == "pine":
+                    # Atmospheric slender lone pine/cedar landmark
+                    trunk_top = crown_top_y + rad * 2
+                    self.pg.draw.rect(
+                        self.canvas, trunk_sh, (cx - tw // 2, trunk_top, tw, base_y - trunk_top)
+                    )
+                    self.pg.draw.rect(
+                        self.canvas, trunk_hi, (cx - tw // 2 + 1, trunk_top, max(1, tw // 3), base_y - trunk_top)
+                    )
+                    tier_span = max(14, (base_y - 26 - crown_top_y) // 3)
+                    for tier in range(3):
+                        ty0 = crown_top_y + tier * (tier_span - 3)
+                        half_w = rad // 2 + 4 + tier * 5
+                        th_t = tier_span + 6
+                        pts = (
+                            (cx + sway_px, ty0),
+                            (cx - half_w, ty0 + th_t),
+                            (cx + half_w, ty0 + th_t),
+                        )
+                        self.pg.draw.polygon(self.canvas, fol_sh, pts)
+                        hi_pts = (
+                            (cx + sway_px, ty0),
+                            (cx + 1, ty0 + th_t),
+                            (cx + half_w - 2, ty0 + th_t),
+                        )
+                        self.pg.draw.polygon(self.canvas, fol_mid, hi_pts)
+                        rim_pts = (
+                            (cx + sway_px, ty0),
+                            (cx + half_w // 2, ty0 + th_t - 2),
+                            (cx + half_w - 2, ty0 + th_t),
+                        )
+                        self.pg.draw.polygon(self.canvas, fol_hi, rim_pts)
+                else:
+                    # Atmospheric lone deciduous clearing tree
+                    crown_cy = crown_top_y + rad
+                    self.pg.draw.rect(
+                        self.canvas, trunk_sh, (cx - tw // 2, crown_cy + 4, tw, base_y - (crown_cy + 4))
+                    )
+                    self.pg.draw.rect(
+                        self.canvas,
+                        trunk_hi,
+                        (cx - tw // 2 + 1, crown_cy + 4, max(2, tw // 3), base_y - (crown_cy + 4)),
+                    )
+                    # Subtle mid-distance forked boughs
+                    self.pg.draw.line(self.canvas, trunk_sh, (cx, crown_cy + 12), (cx - 10, crown_cy + 1), 2)
+                    self.pg.draw.line(self.canvas, trunk_sh, (cx, crown_cy + 10), (cx + 11, crown_cy), 2)
+                    # Softly layered atmospheric crown lobes
+                    for lx, ly, lrad in (
+                        (cx - rad // 2, crown_cy + 5, max(9, rad - 6)),
+                        (cx + rad // 2, crown_cy + 4, max(9, rad - 5)),
+                        (cx, crown_cy, rad),
+                    ):
+                        self.pg.draw.circle(self.canvas, fol_sh, (lx + sway_px, ly + 3), lrad)
+                        self.pg.draw.circle(self.canvas, fol_mid, (lx + sway_px, ly), max(4, lrad - 3))
+                        self.pg.draw.circle(
+                            self.canvas, fol_hi, (lx + sway_px + 2, ly - 3), max(3, lrad - 7)
+                        )
+
     def _blit_scrolling_tile(self, tile, scroll_px: float, y_pos: int) -> None:
         """Blit a seamless 320px tile wrapped horizontally at integer pixel scroll_px."""
         w = tile.get_width()
@@ -1388,18 +1814,35 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         )
         self.canvas.blit(frames[stride_idx], (cx, cy))
 
-    def _draw_birds_and_leaves(self, frame_idx: int) -> None:
-        """Draw audio-reactive startled 2-frame pixel birds & fluttering canopy leaves."""
-        for bird in self.sim.birds_by_frame[frame_idx]:
-            pair = self.bird_sprites[bird.palette_id % len(self.bird_sprites)]
+    def _draw_bird_layer(self, frame_idx: int, layer: str) -> None:
+        """Draw depth-scaled startled 2-frame pixel birds belonging to one tree parallax layer."""
+        if layer == "mid_far":
+            birds = self.sim.mid_far_birds_by_frame[frame_idx]
+        elif layer == "near":
+            birds = self.sim.near_birds_by_frame[frame_idx]
+        else:
+            birds = self.sim.trailside_birds_by_frame[frame_idx]
+
+        bank = self.bird_sprites_by_layer[layer]
+        for bird in birds:
+            pair = bank[bird.palette_id % len(bank)]
             sprites = pair[0] if bird.facing_right else pair[1]
             spr = sprites[bird.wing_frame % 2]
             self.canvas.blit(spr, (int(round(bird.x)), int(round(bird.y))))
 
+    def _draw_leaves(self, frame_idx: int) -> None:
+        """Draw sparse audio-reactive fluttering canopy leaves (80% reduced density)."""
         for leaf in self.sim.leaves_by_frame[frame_idx]:
             pair = self.leaf_sprites[leaf.color_id % len(self.leaf_sprites)]
             spr = pair[leaf.flip_frame % 2]
             self.canvas.blit(spr, (int(round(leaf.x)), int(round(leaf.y))))
+
+    def _draw_birds_and_leaves(self, frame_idx: int) -> None:
+        """Draw all bird layers and falling leaves (helper retained for compatibility)."""
+        self._draw_bird_layer(frame_idx, "mid_far")
+        self._draw_bird_layer(frame_idx, "trailside")
+        self._draw_leaves(frame_idx)
+        self._draw_bird_layer(frame_idx, "near")
 
     def _draw_title_overlay(self, t_sec: float) -> None:
         """Draw brief pixel-crisp intro (0-4.5s) & outro title card fading cleanly out."""
@@ -1450,16 +1893,21 @@ class ForestSprintRenderer:  # pylint: disable=too-many-instance-attributes
         self._draw_sky_and_clouds(pal, scroll, bass, bd)
         # Layer 2 (0.25x): Distant mountain range
         self._draw_mountains(pal, scroll)
-        # Layer 3 (0.50x): Midground pine/deciduous forest silhouette
+        # Layer 3 (0.42x): Far horizon continuous treeline silhouette
         self._draw_midground_forest(pal, scroll, sway_px)
-        # Layer 4 (0.85x): Foreground tree trunks & overhanging leafy boughs
+        # Layer 4 (0.62x): Sparse mid-far lone trees + 3x2 px silhouette birds behind trailside trees
+        self._draw_mid_far_lone_trees(pal, scroll, sway_px)
+        self._draw_bird_layer(f, "mid_far")
+        # Layer 5 (0.85x): Main trailside trees (tops y=48..72) + 5x3 px birds + sparse falling leaves
         self._blit_scrolling_tile(self.fore_trees_tile, scroll * PARALLAX_FORE_TREE_SPEED, 0)
-        # Layer 5 (1.00x): Scrolling dirt/cobble forest path
+        self._draw_bird_layer(f, "trailside")
+        self._draw_leaves(f)
+        # Layer 6 (1.00x): Scrolling dirt/cobble forest path + 6-frame articulated walker
         self._blit_scrolling_tile(self.path_tile, scroll * PARALLAX_PATH_SPEED, PATH_TOP_Y - 2)
-        # Walking/running 6-frame 16x24 articulated pixel-art character on the path
         self._draw_character(f)
-        # Audio-reactive startled birds & fluttering canopy leaves
-        self._draw_birds_and_leaves(f)
+        # Layer 7 (1.35x): Near-camera framing trees (drawn in front of path & walker) + 7x4 px birds
+        self._blit_scrolling_tile(self.near_trees_tile, scroll * PARALLAX_NEAR_TREE_SPEED, 0)
+        self._draw_bird_layer(f, "near")
         # Clean brief intro/outro title overlay
         self._draw_title_overlay(t_sec)
         return self.canvas

@@ -4438,8 +4438,39 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
     assert set(adata.loaded_stems) == {"bass", "drums_chip", "lead_pulse", "chip_arp_sparkle"}
 
     sim = forest_vis.simulate_forest_world(adata)
-    assert sim.total_birds_spawned >= 20
-    # Falling leaf count reduced by 80% (0.20x spawn scale & MAX_ACTIVE_LEAVES <= 5 active cap)
+    # 7-layer parallax depth speed multipliers
+    assert (
+        forest_vis.PARALLAX_CLOUD_SPEED,
+        forest_vis.PARALLAX_MOUNTAIN_SPEED,
+        forest_vis.PARALLAX_FAR_FOREST_SPEED,
+        forest_vis.PARALLAX_MID_FAR_TREE_SPEED,
+        forest_vis.PARALLAX_FORE_TREE_SPEED,
+        forest_vis.PARALLAX_PATH_SPEED,
+        forest_vis.PARALLAX_NEAR_TREE_SPEED,
+    ) == (0.12, 0.25, 0.42, 0.62, 0.85, 1.00, 1.35)
+    # Sparse mid-far lone tree spacing (190-260 px) & crown top heights (y = 95..115)
+    mf_xs = sorted(t[0] for t in forest_vis.MID_FAR_LONE_TREES)
+    mf_gaps = [mf_xs[i + 1] - mf_xs[i] for i in range(len(mf_xs) - 1)] + [
+        (mf_xs[0] + forest_vis.MID_FAR_TILE_W) - mf_xs[-1]
+    ]
+    assert all(190 <= g <= 260 for g in mf_gaps)
+    assert all(95 <= t[2] <= 115 for t in forest_vis.MID_FAR_LONE_TREES)
+    # Near-camera framing tree spacing (260-340 px)
+    nc_xs = sorted(t[0] for t in forest_vis.NEAR_CAMERA_TREES)
+    nc_gaps = [nc_xs[i + 1] - nc_xs[i] for i in range(len(nc_xs) - 1)] + [
+        (nc_xs[0] + forest_vis.NEAR_TREE_TILE_W) - nc_xs[-1]
+    ]
+    assert all(260 <= g <= 340 for g in nc_gaps)
+    # All 3 independent per-layer bird spawners trigger deterministically
+    assert sim.total_mid_far_birds_spawned >= 10
+    assert sim.total_trailside_birds_spawned >= 15
+    assert sim.total_near_birds_spawned >= 8
+    assert sim.total_birds_spawned == (
+        sim.total_mid_far_birds_spawned
+        + sim.total_trailside_birds_spawned
+        + sim.total_near_birds_spawned
+    )
+    # Falling leaf count remains reduced by 80% (0.20x spawn scale & MAX_ACTIVE_LEAVES <= 5 active cap)
     assert math.isclose(forest_vis.LEAF_SPAWN_SCALE, 0.20, abs_tol=1e-6)
     assert forest_vis.MAX_ACTIVE_LEAVES == 5
     max_concurrent_leaves = max(len(frame_leaves) for frame_leaves in sim.leaves_by_frame)
@@ -4491,12 +4522,40 @@ def test_forest_sprint_visualizer_headless_parallax_sprites(monkeypatch):
 
         bird_sprites = forest_vis.build_bird_sprites(pygame)
         assert len(bird_sprites) == 3
+        layered_birds = forest_vis.build_layered_bird_sprites(pygame)
+        assert set(layered_birds.keys()) == {"mid_far", "trailside", "near"}
+        for layer_key, exp_size in (
+            ("mid_far", (3, 2)),
+            ("trailside", (5, 3)),
+            ("near", (7, 4)),
+        ):
+            bank = layered_birds[layer_key]
+            assert len(bank) == 3
+            for (r0, r1), (l0, l1) in bank:
+                assert r0.get_size() == exp_size and r1.get_size() == exp_size
+                assert l0.get_size() == exp_size and l1.get_size() == exp_size
+                assert pygame.image.tobytes(r0, "RGBA") != pygame.image.tobytes(r1, "RGBA")
+
         leaf_sprites = forest_vis.build_leaf_sprites(pygame)
         assert len(leaf_sprites) == 4
 
         renderer = forest_vis.ForestSprintRenderer(
             pygame, adata, sim, out_width=forest_vis.PREVIEW_W, out_height=forest_vis.PREVIEW_H
         )
+        # Verify near-camera framing tile anchors trunks at bottom edge (y=239), has canopy in y=0..38,
+        # and leaves unobstructed viewing band y=42..165 strictly transparent away from the 2 trunks
+        near_tile = renderer.near_trees_tile
+        assert near_tile.get_size() == (forest_vis.NEAR_TREE_TILE_W, 240)
+        for tx, tw in forest_vis.NEAR_CAMERA_TREES:
+            assert near_tile.get_at((tx + tw // 2, 239)).a == 255
+            assert any(near_tile.get_at((tx + tw // 2, y)).a == 255 for y in range(0, 38))
+        # Midpoint between the two wide framing trunks must be 100% transparent across y=42..165
+        mid_gap_x = (forest_vis.NEAR_CAMERA_TREES[0][0] + forest_vis.NEAR_CAMERA_TREES[0][1] + forest_vis.NEAR_CAMERA_TREES[1][0]) // 2
+        assert all(near_tile.get_at((mid_gap_x, y)).a == 0 for y in range(42, 166))
+        # Main trailside tree tops sit cleanly inside y=48..72 underneath near-camera boughs
+        fore_tile = renderer.fore_trees_tile
+        assert any(fore_tile.get_at((x, y)).a == 255 for x in range(320) for y in range(48, 73))
+        assert all(fore_tile.get_at((x, y)).a == 0 for x in range(320) for y in range(0, 42))
         nat0 = renderer.render_native_frame(f_sprint)
         arr_nat0 = pygame.surfarray.array3d(nat0).copy()
         assert nat0.get_size() == (320, 240)
