@@ -5423,13 +5423,13 @@ def test_boreal_night_watch_timing_arrangement_and_patterns():
     assert boreal_cfg.step_to_sample(8) == spb // 2
     assert boreal_cfg.bar_to_sample(92) == boreal_cfg.TOTAL_SAMPLES
     assert boreal_cfg.TRACK_NAMES == (
-        "drums_lofi", "sub_bass", "mid_bass", "rhodes_chords", "wistful_lead", "forest_night_air",
+        "drums_lofi", "sub_bass", "mid_bass", "rhodes_chords", "wistful_lead", "hand_drum",
     )
     assert [boreal_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 9)] == [
         "Fm9", "Bb13", "Dbmaj7", "C7alt", "Abmaj7", "Gm7", "Fm9", "Eb6/9",
     ]
     assert get_track("boreal_night_watch").module_path == "tracks.boreal_night_watch.song"
-    for name in ("drums_lofi", "rhodes_chords", "wistful_lead", "forest_night_air"):
+    for name in ("drums_lofi", "rhodes_chords", "wistful_lead", "hand_drum"):
         assert name in player.TRACK_COLORS
     assert cli_main.VISUALIZER_MODULES["boreal_night_watch"] == "visualizer_boreal_night_watch"
 
@@ -5473,6 +5473,12 @@ def test_boreal_night_watch_timing_arrangement_and_patterns():
     assert lead.shape == bells.shape == (4 * spb, 2) and not np.allclose(lead, bells)
     # Rest windows (beats 3-4 of each call/response half) stay quiet apart from delay tails
     assert float(np.max(np.abs(lead))) > 0.02
+    # Gentle, rapid, high-pitched F Dorian hand_drum layer (zero white-noise/water hiss)
+    hd_roll = boreal_patterns.hand_drum_loop(4, mode="rolling")
+    hd_sparse = boreal_patterns.hand_drum_loop(4, mode="sparse")
+    assert hd_roll.shape == hd_sparse.shape == (4 * spb, 2) and np.isfinite(hd_roll).all()
+    assert 0.05 < float(np.max(np.abs(hd_roll))) <= 1.0
+    assert float(np.sqrt(np.mean(hd_roll ** 2))) > float(np.sqrt(np.mean(hd_sparse ** 2)))
 
 
 def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):

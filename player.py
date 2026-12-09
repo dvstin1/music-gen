@@ -182,7 +182,7 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "drums_lofi": (176, 138, 104),
     "rhodes_chords": (212, 170, 120),
     "wistful_lead": (132, 190, 186),
-    "forest_night_air": (96, 130, 150),
+    "hand_drum": (194, 146, 114),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

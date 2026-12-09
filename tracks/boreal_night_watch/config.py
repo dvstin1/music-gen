@@ -40,7 +40,7 @@ TRACK_NAMES: tuple[str, ...] = (
     "mid_bass",
     "rhodes_chords",
     "wistful_lead",
-    "forest_night_air",
+    "hand_drum",
 )
 
 OUTPUT_DIR: Path = track_output_dir(TRACK_ID)

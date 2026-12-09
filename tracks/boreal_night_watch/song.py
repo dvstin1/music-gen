@@ -48,7 +48,7 @@ from tracks.boreal_night_watch.patterns import (
     CYCLE_BARS,
     bass_bus_loop,
     drums_lofi_loop,
-    forest_night_air_loop,
+    hand_drum_loop,
     mid_bass_loop,
     rhodes_chords_loop,
     sub_bass_loop,
@@ -84,8 +84,8 @@ class TrackBlock:
 
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
-        "Dusk Perch", 1, 12, "Tape-Warm Rhodes + Breeze Air", "forest_roost",
-        "Tape-warm Rhodes, soft breeze air, gentle shaker/rim pulse",
+        "Dusk Perch", 1, 12, "Tape-Warm Rhodes + Sparse Hand Drum", "forest_roost",
+        "Tape-warm Rhodes, soft high-pitched hand-drum finger taps, gentle shaker/rim pulse",
     ),
     SectionSpec(
         "Quiet Canopy", 13, 28, "Sub/Mid Bass + Dusty Boom-Bap Lock-In", "forest_roost",
@@ -141,12 +141,12 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(65, 80, "counter", 0.96, 0.96),
         TrackBlock(81, 88, "bells_only", 0.84, 0.0, lp_sweep=(1600.0, 420.0)),
     ),
-    "forest_night_air": (
-        TrackBlock(1, 12, "dusk", 0.70, 0.92),
-        TrackBlock(13, 48, "canopy", 0.90, 0.92),
-        TrackBlock(49, 64, "hollow", 0.96, 1.02),
-        TrackBlock(65, 80, "canopy", 0.92, 0.90),
-        TrackBlock(81, 92, "dawn", 0.92, 0.34, lp_sweep=(1600.0, 420.0)),
+    "hand_drum": (
+        TrackBlock(1, 12, "sparse", 0.55, 0.85),
+        TrackBlock(13, 48, "rolling", 0.88, 0.96),
+        TrackBlock(49, 64, "breakdown", 0.82, 0.92),
+        TrackBlock(65, 80, "rolling", 0.96, 0.92),
+        TrackBlock(81, 92, "taper", 0.84, 0.18, lp_sweep=(1600.0, 420.0)),
     ),
 }
 
@@ -156,27 +156,27 @@ TRACK_MIX_GAINS: dict[str, float] = {
     "mid_bass": 0.30,
     "rhodes_chords": 2.30,
     "wistful_lead": 1.90,
-    "forest_night_air": 1.90,
+    "hand_drum": 0.24,
 }
 BASS_BUS_GAIN: float = 0.31
 
 KNOB_AUTOMATIONS: tuple[dict, ...] = (
     {
-        "name": "Dusk Perch Air Opening",
+        "name": "Dusk Perch Hand-Drum Opening",
         "start_bar": 1, "end_bar": 12,
-        "target": "forest_night_air",
-        "range": "LockState lpf 2.2k -> 9k, reverb 22% -> 12%",
+        "target": "hand_drum",
+        "range": "LockState lpf 2.2k -> 4.6k, reverb 18% -> 8%",
     },
     {
         "name": "Meadow Watch Suspense Reverb Swell",
         "start_bar": 49, "end_bar": 64,
-        "target": "wistful_lead + rhodes_chords + forest_night_air",
+        "target": "wistful_lead + rhodes_chords + hand_drum",
         "range": "stereo_reverb_swell wet 20% -> 50% + LockState hush",
     },
     {
         "name": "Pre-Dawn Live-Looper Mute-Out",
         "start_bar": 81, "end_bar": 92,
-        "target": "drums_lofi -> mid_bass -> lead -> sub_bass -> rhodes -> air",
+        "target": "drums_lofi -> mid_bass -> lead -> sub_bass -> rhodes -> hand_drum",
         "range": "layers drop out in order; low-pass 1600 Hz -> 420 Hz",
     },
 )
@@ -187,7 +187,7 @@ FX_TELEMETRY: dict[str, dict] = {
     "mid_bass": {"band_hz": [120, 480], "bus": "bus_soft_clip 1.28/0.42/1.22"},
     "rhodes_chords": {"tape_wobble": True, "chorus_mix": 0.30, "pad_cutoff_hz": 1650},
     "wistful_lead": {"dotted_delay_mix": 0.22, "delay_cutoff_hz": 1650},
-    "forest_night_air": {"lowpass_hz": 1200, "speaker": "cassette"},
+    "hand_drum": {"band_hz": [180, 4600], "pitches_hz": [349.23, 392.0, 523.25, 587.33]},
 }
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
@@ -213,7 +213,7 @@ MUTE_OUT_BARS: dict[str, int] = {
     "wistful_lead": 88,
     "sub_bass": 90,
     "rhodes_chords": 92,
-    "forest_night_air": 92,
+    "hand_drum": 92,
 }
 
 
@@ -397,10 +397,10 @@ def _build_clip_library() -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]
         "wistful_lead:theme": wistful_lead_loop(8, variant="theme"),
         "wistful_lead:bells_only": wistful_lead_loop(8, variant="bells_only"),
         "wistful_lead:counter": wistful_lead_loop(8, variant="counter"),
-        "forest_night_air:dusk": forest_night_air_loop(8, mode="dusk"),
-        "forest_night_air:canopy": forest_night_air_loop(8, mode="canopy"),
-        "forest_night_air:hollow": forest_night_air_loop(8, mode="hollow"),
-        "forest_night_air:dawn": forest_night_air_loop(8, mode="dawn"),
+        "hand_drum:sparse": hand_drum_loop(8, mode="sparse", seed=8611),
+        "hand_drum:rolling": hand_drum_loop(8, mode="rolling", seed=8612),
+        "hand_drum:breakdown": hand_drum_loop(8, mode="breakdown", seed=8613),
+        "hand_drum:taper": hand_drum_loop(8, mode="taper", seed=8614),
     }
     sc = {
         "intro": sc_intro, "pocket": sc_pocket, "breakdown": sc_break,
@@ -423,7 +423,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM)..."
     )
 
-    say("  [1/6] Synthesizing lo-fi drums, bass, Rhodes, lead/bell, forest air clips...")
+    say("  [1/6] Synthesizing lo-fi drums, bass, Rhodes, lead/bell, hand-drum clips...")
     clips, sc_clips = _build_clip_library()
 
     say("  [2/6] Assembling timeline blocks aligned to the global bar grid...")
@@ -436,24 +436,24 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
             if t_name == "drums_lofi":
                 _place_block(sc_trigger, sc_clips[blk.clip], blk, clip_bars)
 
-    say("  [3/6] LockState air morph & Meadow Watch reverb swell...")
+    say("  [3/6] LockState hand-drum opening & Meadow Watch reverb swell...")
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(12)
-    st_dusk = LockState("dusk_perch", {"forest_night_air": 0.9}, lpf_hz=2200.0, reverb_wet=0.22)
-    st_open = LockState("quiet_canopy", {"forest_night_air": 1.0}, lpf_hz=9000.0, reverb_wet=0.12)
-    tracks["forest_night_air"][s_i0:s_i1] = apply_state_morph(
-        tracks, st_dusk, st_open, s_i0, s_i1, curve="cosine", bus_tracks=("forest_night_air",)
+    st_dusk = LockState("dusk_perch", {"hand_drum": 0.85}, lpf_hz=2200.0, reverb_wet=0.18)
+    st_open = LockState("quiet_canopy", {"hand_drum": 1.0}, lpf_hz=4600.0, reverb_wet=0.08)
+    tracks["hand_drum"][s_i0:s_i1] = apply_state_morph(
+        tracks, st_dusk, st_open, s_i0, s_i1, curve="cosine", bus_tracks=("hand_drum",)
     )
     s_b0, s_b1 = bar_to_sample(48), bar_to_sample(64)
-    st_hush = LockState("meadow_hush", {"forest_night_air": 1.0}, lpf_hz=5200.0, reverb_wet=0.18)
-    st_hunt = LockState("meadow_hunt", {"forest_night_air": 1.0}, lpf_hz=3000.0, reverb_wet=0.34)
-    tracks["forest_night_air"][s_b0:s_b1] = apply_state_morph(
-        tracks, st_hush, st_hunt, s_b0, s_b1, curve="cosine", bus_tracks=("forest_night_air",)
+    st_hush = LockState("meadow_hush", {"hand_drum": 0.95}, lpf_hz=4200.0, reverb_wet=0.14)
+    st_hunt = LockState("meadow_hunt", {"hand_drum": 0.95}, lpf_hz=2800.0, reverb_wet=0.28)
+    tracks["hand_drum"][s_b0:s_b1] = apply_state_morph(
+        tracks, st_hush, st_hunt, s_b0, s_b1, curve="cosine", bus_tracks=("hand_drum",)
     )
     wet = np.linspace(0.20, 0.50, s_b1 - s_b0, dtype=np.float32)
     for name, fb, damp, scale in (
         ("wistful_lead", 0.78, 0.46, 1.0),
         ("rhodes_chords", 0.74, 0.50, 0.7),
-        ("forest_night_air", 0.80, 0.44, 0.6),
+        ("hand_drum", 0.72, 0.52, 0.45),
     ):
         tracks[name][s_b0:s_b1] = stereo_reverb_swell(
             tracks[name][s_b0:s_b1], wet_curve=wet * np.float32(scale), feedback=fb, damp=damp
@@ -466,8 +466,8 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     tracks["mid_bass"] *= compute_sidechain_envelope(
         sc_trigger, duck_depth=0.30, release_ms=120.0
     )[:, None]
-    tracks["forest_night_air"] *= compute_sidechain_envelope(
-        sc_trigger, duck_depth=0.18, release_ms=140.0
+    tracks["hand_drum"] *= compute_sidechain_envelope(
+        sc_trigger, duck_depth=0.14, release_ms=110.0
     )[:, None]
     bass_bus = bass_bus_loop(tracks["sub_bass"], tracks["mid_bass"])
 

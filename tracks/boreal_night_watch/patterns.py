@@ -10,15 +10,16 @@ import numpy as np
 
 from groovebox import (
     CallResponseSequencer,
+    StepEvent,
     VelocityRoundRobinVoice,
+    euclidean_pattern,
     humanize_grid,
+    render_step_sequence,
 )
 from synth import (
-    bandpass_filter,
     bus_soft_clip,
     effect_12bit_sampler,
     effect_dotted_delay,
-    effect_speaker_flavor,
     effect_stereo_chorus,
     effect_tape_wobble,
     highpass_filter,
@@ -26,13 +27,11 @@ from synth import (
     make_stereo_buffer,
     mix_into,
     parallel_drum_glue,
-    stereo_reverb_swell,
     stereo_width_sculpt,
-    synth_analog_strings,
+    synth_atabaque_tom,
     synth_dusty_kick,
     synth_epiano_chord,
     synth_groovy_mid_bass,
-    synth_harmony_pad,
     synth_kalimba_tine,
     synth_room_snare_rim,
     synth_shaker,
@@ -41,6 +40,7 @@ from synth import (
     synth_warm_minor_pad,
     synth_warm_sub_bass,
     synth_wistful_lead,
+    synth_wood_xylophone,
     transient_shaper,
 )
 from tracks.boreal_night_watch.config import (
@@ -407,77 +407,143 @@ def synth_wistful_lead_note(freq: float, duration: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 5. Nocturnal boreal ambience (`forest_night_air`)
+# 5. Gentle, rapid, high-pitched hand drum (`hand_drum`)
 # ---------------------------------------------------------------------------
 
-_CHIME_NOTES: tuple[str, ...] = ("C6", "Eb6", "G5", "Ab5", "F6", "Bb5")
+# Tuned F Dorian high hand-drum pitches: (pitch_hz, duration_s)
+_HAND_DRUM_PITCHES: tuple[tuple[float, float], ...] = (
+    (349.23, 0.105),  # F4
+    (392.00, 0.095),  # G4
+    (523.25, 0.085),  # C5
+    (587.33, 0.075),  # D5
+)
 
 
-def _breeze_bed(  # pylint: disable=too-many-locals
-    bars: int, level: float, seed: int
+def _build_hand_drum_voices(seed: int) -> tuple[VelocityRoundRobinVoice, ...]:
+    """Build 4 F Dorian high-pitched hand-drum voices with organic finger-tap transients."""
+    voices: list[VelocityRoundRobinVoice] = []
+    for idx, (pitch_hz, dur_s) in enumerate(_HAND_DRUM_PITCHES):
+        skin = synth_atabaque_tom(
+            pitch_hz=pitch_hz,
+            duration=dur_s,
+            drive=1.15,
+            seed=seed + idx * 17,
+            sample_rate=SAMPLE_RATE,
+        )
+        # Subtle high-tuned kalimba/xylophone finger-tap transient blended onto the skin
+        if idx % 2 == 0:
+            tap = synth_kalimba_tine(
+                pitch_hz * 2.0,
+                duration=dur_s,
+                velocity=0.38,
+                brightness=0.35,
+                body_resonance=0.25,
+                thumb_buzz=0.12,
+                seed=seed + 100 + idx,
+                sample_rate=SAMPLE_RATE,
+            )
+        else:
+            tap = synth_wood_xylophone(
+                pitch_hz * 2.0,
+                duration=dur_s,
+                velocity=0.36,
+                mallet_hardness=0.34,
+                decay_s=0.028,
+                seed=seed + 200 + idx,
+                sample_rate=SAMPLE_RATE,
+            )
+        n = min(skin.shape[0], tap.shape[0])
+        blended = (skin[:n] * np.float32(0.76) + tap[:n] * np.float32(0.24)).astype(np.float32)
+        blended = highpass_filter(blended, 180.0, order=2, sample_rate=SAMPLE_RATE)
+        blended = lowpass_filter(blended, 4600.0, order=2, sample_rate=SAMPLE_RATE)
+        voices.append(
+            VelocityRoundRobinVoice(
+                blended,
+                layers=4,
+                pitch_cents=12.0,
+                lpf_min_hz=2600.0,
+                lpf_max_hz=6200.0,
+                transient_snap=0.10,
+                seed=seed + 300 + idx,
+                sample_rate=SAMPLE_RATE,
+            )
+        )
+    return tuple(voices)
+
+
+def hand_drum_loop(  # pylint: disable=too-many-locals
+    bars: int = 8, *, mode: str = "rolling", seed: int = 8601
 ) -> np.ndarray:
-    """Slow breathing breeze noise (band-limited) plus soft cassette-style vinyl crackle."""
-    n = bars * SAMPLES_PER_BAR
-    rng = np.random.default_rng(seed)
-    noise = rng.standard_normal(n).astype(np.float32)
-    band = bandpass_filter(noise, 260.0, 2300.0, order=2, sample_rate=SAMPLE_RATE)
-    t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
-    cycle_s = bars * SAMPLES_PER_BAR / SAMPLE_RATE
-    lfo = 0.55 + 0.30 * np.sin(2 * np.pi * t / cycle_s * 2.0) + 0.15 * np.sin(2 * np.pi * t / 3.1)
-    breeze = (band * lfo.astype(np.float32) * np.float32(level * 0.9)).astype(np.float32)
-    crackle = np.zeros(n, dtype=np.float32)
-    n_clicks = max(1, int(bars * 5))
-    for pos in rng.integers(0, max(1, n - 400), n_clicks):
-        crackle[pos : pos + 24] += (rng.standard_normal(24) * 0.05).astype(np.float32)
-    crackle = highpass_filter(crackle, 1800.0, order=2, sample_rate=SAMPLE_RATE)
-    mono = breeze + crackle * np.float32(level * 1.4)
-    st = np.stack((mono, np.roll(mono, 211)), axis=1).astype(np.float32)
-    return effect_speaker_flavor(st, "cassette", sample_rate=SAMPLE_RATE)
+    """Render gentle, rapid, high-pitched F Dorian hand-drum finger patterns.
 
-
-def forest_night_air_loop(  # pylint: disable=too-many-locals
-    bars: int = 8, *, mode: str = "canopy", seed: int = 8601
-) -> np.ndarray:
-    """Gentle low-passed pad/strings (1200 Hz), cassette breeze air and sparse kalimba chimes.
-
-    Modes: ``dusk`` (breeze-forward), ``canopy``, ``hollow`` (breakdown pad bloom) and ``dawn``.
+    Modes: ``sparse`` (Dusk Perch), ``rolling`` (Quiet Canopy / Moonlit Vigil / Deep Focus),
+    ``breakdown`` (delicate brushed finger-roll fills), ``taper`` (Pre-Dawn Roost).
     """
     n_bars = max(1, int(bars))
     key = str(mode).strip().lower()
-    buf = make_stereo_buffer((n_bars + 1) * SAMPLES_PER_BAR)
-    bar_s = _step_seconds(16.0)
-    pad_gain = {"dusk": 0.34, "canopy": 0.40, "hollow": 0.52, "dawn": 0.36}.get(key, 0.40)
-    air_level = {"dusk": 0.060, "canopy": 0.040, "hollow": 0.034, "dawn": 0.048}.get(key, 0.040)
+    voices = _build_hand_drum_voices(seed)
+
+    pulses = {"sparse": 5, "rolling": 11, "breakdown": 7, "taper": 4}.get(key, 11)
+    events: list[StepEvent] = []
     for b_idx in range(n_bars):
-        _, notes = CHORD_PROGRESSION_8BAR[b_idx % CYCLE_BARS]
-        freqs = [freq_of(n) * 0.5 for n in notes[:4]]
-        off = b_idx * SAMPLES_PER_BAR
-        pad = synth_harmony_pad(freqs, bar_s * 1.15, cutoff_hz=1200.0)
-        mix_into(buf, pad, off, gain=pad_gain)
-        if b_idx % 2 == 0:
-            strings = synth_analog_strings(freqs, bar_s * 1.15, cutoff_hz=1200.0)
-            mix_into(buf, strings, off, gain=pad_gain * 0.55)
-    body = _fold_tail(buf, n_bars)
+        base = b_idx * 16
+        euc_steps = euclidean_pattern(pulses, 16, rotation=(b_idx * 3) % 16)
+        euc_set = set(euc_steps)
+        for step in range(16):
+            is_accent = step in euc_set
+            # Add soft rapid ghost-tap fills in rolling and breakdown modes
+            if not is_accent:
+                if key == "rolling" and step % 2 == 1:
+                    vel = 0.24 if (step + b_idx) % 4 else 0.30
+                elif key == "breakdown" and b_idx % 2 == 1 and step in (11, 13, 14, 15):
+                    vel = 0.26
+                else:
+                    continue
+            else:
+                vel = 0.50 if step % 4 == 0 else (0.40 if step % 2 == 0 else 0.32)
+                if key in ("sparse", "taper"):
+                    vel *= 0.80
 
-    chimes = make_stereo_buffer(n_bars * SAMPLES_PER_BAR + 2 * SAMPLES_PER_BAR)
-    rng = np.random.default_rng(seed + 5)
-    chime_every = {"dusk": 4, "canopy": 3, "hollow": 2, "dawn": 4}.get(key, 3)
-    for b_idx in range(0, n_bars, 1):
-        if b_idx % chime_every != 1 % chime_every:
-            continue
-        note = _CHIME_NOTES[int(rng.integers(0, len(_CHIME_NOTES)))]
-        step = int(rng.choice((3, 6, 9, 13)))
-        tine = synth_kalimba_tine(
-            freq_of(note), 1.1, velocity=0.62, brightness=0.42, seed=seed + 40 + b_idx
-        )
-        mix_into(chimes, tine, b_idx * SAMPLES_PER_BAR + (step * SAMPLES_PER_BAR) // 16,
-                 gain=0.34, pan=float(rng.uniform(-0.5, 0.5)))
-    chimes = stereo_reverb_swell(chimes, wet_curve=0.38, feedback=0.78, damp=0.46)
-    chimes_loop = _fold_tail(chimes, n_bars)
+            # Rapid 32nd-note / triplet finger rolls on tasteful offbeats & turnarounds
+            ratchet = 1
+            if key == "rolling" and step in (6, 14) and b_idx % 2 == 1:
+                ratchet = 2
+            elif key == "rolling" and step == 15 and b_idx % 4 == 3:
+                ratchet = 3
+            elif key == "breakdown" and step in (12, 14) and b_idx % 2 == 1:
+                ratchet = 3
+            elif key == "sparse" and step == 14 and b_idx % 2 == 1:
+                ratchet = 2
 
-    air = _breeze_bed(n_bars, air_level, seed)
-    mix = body + chimes_loop * np.float32(0.9) + air
-    return effect_speaker_flavor(
-        lowpass_filter(mix, 3400.0, order=2, sample_rate=SAMPLE_RATE), "cassette",
+            tone_idx = (step + b_idx * 2 + (1 if ratchet > 1 else 0)) % len(voices)
+            pan = float(0.22 * math.sin(0.65 * (base + step)))
+            events.append(
+                StepEvent(
+                    step=base + step,
+                    note_or_fn=tone_idx,
+                    velocity=vel,
+                    prob=1.0,
+                    ratchet=ratchet,
+                    pan=pan,
+                    duration_steps=1.0,
+                )
+            )
+
+    def _voice_fn(tone_idx: int, _dur_s: float, vel: float) -> np.ndarray:
+        return voices[int(tone_idx)].hit(vel)
+
+    buf = render_step_sequence(
+        events,
+        SAMPLES_PER_BAR,
+        bars=n_bars,
+        steps_per_bar=16,
+        swing=SWING,
+        jitter_ms=3.0,
+        velocity_accents=FLAT_ACCENTS,
+        voice_fn=_voice_fn,
+        seed=seed + 50,
         sample_rate=SAMPLE_RATE,
-    ).astype(np.float32)
+    )
+    buf = highpass_filter(buf, 180.0, order=2, sample_rate=SAMPLE_RATE)
+    buf = lowpass_filter(buf, 4600.0, order=2, sample_rate=SAMPLE_RATE)
+    return buf.astype(np.float32)
