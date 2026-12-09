@@ -50,6 +50,14 @@ ROOST_YAW: float = 3.0  # owl faces the camera, turned slightly toward screen-ri
 HEAD_YAW_OPTIONS: tuple[float, ...] = (-1.92, -0.96, 0.0, 0.96, 1.92)  # +/-110 deg, +/-55 deg
 HEAD_YAW_WEIGHTS: tuple[float, ...] = (0.18, 0.12, 0.40, 0.12, 0.18)
 
+# Fixed celestial moon direction (world-space unit vector, translation-invariant)
+MOON_WORLD_DIR: np.ndarray = np.array([0.28, 0.34, 0.897], dtype=np.float32)
+MOON_WORLD_DIR /= float(np.linalg.norm(MOON_WORLD_DIR))
+
+# Meadow-edge weathered pine snag / fencepost perch & stray vole target patch
+MEADOW_PERCH_POS: np.ndarray = np.array([3.2, 2.05, 4.6], dtype=np.float32)
+STRAY_VOLE_TARGET: tuple[float, float] = (-1.55, 2.45)
+
 DEFAULT_MEADOW_CUTS: tuple[tuple[int, int, str], ...] = (
     (21, 22, "drop_in"),
     (45, 46, "drop_in"),
@@ -386,7 +394,11 @@ def extract_boreal_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
 
 @dataclass
 class OwlState:  # pylint: disable=too-many-instance-attributes
-    """Per-frame owl pose + scene selection."""
+    """Per-frame owl pose + scene selection.
+
+    Pitch convention: positive ``body_pitch`` / ``head_pitch`` tilts nose-down (+Z forward);
+    negative tilts nose-up / back-leaning (e.g. landing airbrake flare).
+    """
 
     scene: str = "forest"
     pose: str = "roost"
@@ -407,12 +419,15 @@ class OwlState:  # pylint: disable=too-many-instance-attributes
     tail_spread: float = 0.2
     tail_pitch: float = 0.0
     grip: float = 1.0
+    flight_blend: float = 0.0
+    landing_flare: float = 0.0
     preen: float = 0.0
     preen_side: int = 1
     shake: float = 0.0
     arrival: float = 0.0
     meadow_b: float = 0.0
     meadow_kind: str = ""
+    meadow_shot: str = "perch_watch"
     fade: float = 1.0
 
 
@@ -428,68 +443,130 @@ class OwlSim:
 ROOST_POS = np.array([0.0, 1.285, -0.02], dtype=np.float32)
 
 
-def _meadow_pose(kind: str, b: float, beat_1x: float) -> dict:  # pylint: disable=too-many-locals,too-many-statements,too-many-branches
-    """Meadow flight script. ``b`` = bars since the cut began."""
-    flap_slow = math.sin(2 * math.pi * beat_1x * 0.5)  # one wingbeat per two beats (slow-motion)
-    d: dict = {"pose": "glide", "fold": 0.0, "pitch": 0.0, "roll": 0.0, "head_roll": 0.0,
-               "head_pitch": 0.0, "grip": 0.0, "tail_pitch": 0.1, "tail_spread": 0.7,
-               "flap": 0.55 * flap_slow + 0.25}
+def _meadow_pose(  # pylint: disable=too-many-locals,too-many-statements,too-many-branches
+    kind: str, b: float, beat_1x: float, cut_start_bar: int, bass: float
+) -> dict:
+    """4-shot perch-and-pounce meadow hunting script. ``b`` = bars since the cut began."""
+    perch = tuple(float(v) for v in MEADOW_PERCH_POS)
+    flap_cruise = math.sin(2 * math.pi * beat_1x * 0.5)
+    flap_brake = math.sin(2 * math.pi * beat_1x * 1.1)  # 2.2x faster braking wingstrokes
+    d: dict = {
+        "pose": "perch_watch",
+        "shot": "perch_watch",
+        "pos": perch,
+        "yaw": 4.05,  # facing out over the meadow toward (-X, -Z)
+        "pitch": 0.06,
+        "roll": 0.0,
+        "head_yaw": 0.28 * math.sin(2 * math.pi * beat_1x / 8.0),
+        "head_pitch": 0.24,
+        "head_roll": 0.16 * math.sin(2 * math.pi * beat_1x / 4.0) * (0.6 + 0.4 * bass),
+        "fold": 1.0,
+        "flap": 0.0,
+        "grip": 1.0,
+        "flight_blend": 0.0,
+        "landing_flare": 0.0,
+        "tail_pitch": 0.0,
+        "tail_spread": 0.22,
+    }
     if kind == "drop_in":
-        u = _smoothstep(0.0, 2.0, b)
-        d["pos"] = (_lerp(5.2, -4.6, u), 1.12 + 0.07 * math.sin(b * 2.6), _lerp(4.2, 3.6, u))
-        d["yaw"] = _lerp(4.32, 4.0, u)
-        d["roll"] = 0.14 * math.sin(b * 2.0)
-        d["head_roll"] = 0.30 * _smoothstep(0.7, 1.1, b) * (1 - _smoothstep(1.3, 1.7, b))
-        d["head_pitch"] = -0.20 * _smoothstep(0.7, 1.1, b) * (1 - _smoothstep(1.3, 1.7, b))
+        # Brief drop-in cuts: Bars 45-46 foreshadow the voles; Bars 21-22 & 77-78 perch watch
+        if cut_start_bar == 45:
+            d["pose"] = "grass_voles"
+            d["shot"] = "grass_voles"
         return d
-    if b < 5.0:  # A: silent glide in over the grass
-        u = _smoothstep(0.0, 5.0, b)
-        d["pos"] = (_lerp(6.0, -0.4, u), 1.15 + 0.07 * math.sin(b * 1.7), _lerp(4.6, 3.7, u))
-        d["yaw"] = _lerp(4.32, 3.9, u)
-        d["roll"] = 0.12 * math.sin(b * 1.3)
-    elif b < 9.0:  # B: arc and turn to face the field
-        u = _smoothstep(5.0, 9.0, b)
-        d["pos"] = (_lerp(-0.4, -2.0, u), 1.12 - 0.08 * u, 3.7)
-        d["yaw"] = _lerp(3.9, 3.0, u)
-        d["flap"] = (0.50 - 0.12 * u) * flap_slow + 0.22
-        d["pitch"] = 0.30 * u
-    elif b < 12.5:  # C: hover and listen, facial disc tilted
-        u = _smoothstep(9.0, 10.0, b)
-        d["pose"] = "hover"
-        d["pos"] = (-2.0, 1.02 + 0.05 * math.sin(b * 2.2), 3.7)
-        d["yaw"] = 3.0
-        d["pitch"] = 0.34
-        d["flap"] = 0.34 * flap_slow + 0.30
-        d["head_roll"] = 0.50 * math.sin(b * 1.1) * u
-        d["head_pitch"] = -0.38 * u
-        d["tail_pitch"] = 0.55
-        d["tail_spread"] = 0.9
-    elif b < 14.5:  # D: drop softly toward the rodent
-        u = _smoothstep(12.5, 14.5, b)
-        d["pose"] = "dive"
-        d["pos"] = (_lerp(-2.0, -2.6, u), _lerp(1.0, 0.25, u), _lerp(3.7, 3.1, u))
-        d["yaw"] = _lerp(3.0, 3.7, u)
-        d["pitch"] = _lerp(0.34, -0.45, u)
-        d["flap"] = _lerp(0.4, 0.95, u)
-        d["fold"] = 0.08
-        d["head_pitch"] = -0.40
-        d["tail_pitch"] = _lerp(0.55, 0.0, u)
-    elif b < 15.3:  # E: settle into the tall grass
-        u = _smoothstep(14.5, 15.3, b)
-        d["pose"] = "pounce"
-        d["pos"] = (-2.6, _lerp(0.25, 0.17, u), 3.1)
-        d["yaw"] = 3.7
-        d["pitch"] = _lerp(-0.45, -0.1, u)
-        d["flap"] = _lerp(0.95, 0.55, u)
-        d["fold"] = _lerp(0.08, 0.45, u)
-        d["head_pitch"] = -0.35
-    else:  # F: lift off and depart toward the forest
-        u = _smoothstep(15.3, 16.0, b)
-        d["pose"] = "depart"
-        d["pos"] = (_lerp(-2.6, -4.6, u), _lerp(0.17, 1.1, u), _lerp(3.1, 3.5, u))
-        d["yaw"] = _lerp(3.7, 5.03, u)
-        d["flap"] = 0.7 * math.sin(2 * math.pi * beat_1x * 0.75) + 0.4
-        d["pitch"] = 0.2 * u
+
+    if b < 5.0:
+        # Shot 1 (Bars 49-53): Meadow-edge perch watch on weathered pine snag / fencepost
+        d["pose"] = "perch_watch"
+        d["shot"] = "perch_watch"
+        d["head_yaw"] = 0.36 * math.sin(b * 0.85)
+        d["head_roll"] = 0.22 * math.sin(2 * math.pi * beat_1x / 4.0) * (0.55 + 0.45 * bass)
+        d["head_pitch"] = 0.26 + 0.05 * math.sin(b * 1.2)
+    elif b < 9.0:
+        # Shot 2 (Bars 54-57): Ground-level meadow grass & voles foraging / straying into open
+        d["pose"] = "grass_voles"
+        d["shot"] = "grass_voles"
+        d["head_yaw"] = 0.12
+        d["head_pitch"] = 0.34
+    elif b < 12.0:
+        # Shot 3 (Bars 58-60): Tight close-up — head-lock snap, crouch, and launch into stoop
+        d["shot"] = "head_lock_launch"
+        if b < 10.2:
+            snap = _smoothstep(9.0, 9.25, b)
+            d["pose"] = "head_lock"
+            d["head_yaw"] = _lerp(0.28, -0.18, snap)
+            d["head_pitch"] = _lerp(0.22, 0.42, snap)
+            d["head_roll"] = 0.14 * snap
+        elif b < 10.85:
+            u = _smoothstep(10.2, 10.85, b)
+            d["pose"] = "crouch"
+            d["pos"] = (perch[0] - 0.10 * u, perch[1] - 0.10 * u, perch[2] - 0.06 * u)
+            d["pitch"] = _lerp(0.06, 0.48, u)
+            d["head_yaw"] = -0.18
+            d["head_pitch"] = _lerp(0.42, -0.34, u)
+            d["fold"] = _lerp(1.0, 0.55, u)
+            d["flap"] = 0.25 * u
+            d["flight_blend"] = 0.25 * u
+        else:
+            u = _smoothstep(10.85, 12.0, b)
+            d["pose"] = "launch"
+            d["pos"] = (
+                _lerp(perch[0] - 0.10, 1.45, u),
+                _lerp(perch[1] - 0.10, 1.38, u * u),
+                _lerp(perch[2] - 0.06, 3.85, u),
+            )
+            d["yaw"] = 4.18
+            d["pitch"] = _lerp(0.48, 0.68, u)  # +39 deg nose-down shallow stoop
+            d["head_yaw"] = -0.05 * (1.0 - u)
+            d["head_pitch"] = -0.52  # -30 deg counter-pitch keeps eyes locked forward
+            d["fold"] = _lerp(0.55, 0.0, min(1.0, u * 1.8))
+            d["flap"] = 0.85 * math.sin(u * math.pi * 2.4) + 0.15
+            d["grip"] = max(0.0, 1.0 - u * 3.0)
+            d["flight_blend"] = _lerp(0.25, 1.0, min(1.0, u * 1.6))
+            d["tail_spread"] = _lerp(0.22, 0.58, u)
+    else:
+        # Shot 4 (Bars 61-64): Low swoop over grass tips -> strike flare -> clean cut before impact
+        d["shot"] = "low_swoop"
+        if b < 15.0:
+            u = _smoothstep(12.0, 15.0, b)
+            d["pose"] = "swoop"
+            d["pos"] = (
+                _lerp(2.15, -0.85, u),
+                _lerp(1.22, 0.52, u) + 0.04 * math.sin(b * 2.1),
+                _lerp(3.75, 2.68, u),
+            )
+            d["yaw"] = _lerp(4.22, 4.30, u)
+            d["pitch"] = _lerp(0.68, 0.60, u)  # +34..+39 deg streamlined nose-down stoop
+            d["roll"] = 0.10 * math.sin(b * 1.4)
+            d["head_yaw"] = 0.0
+            d["head_pitch"] = -0.52  # -30 deg counter-pitch: eyes locked forward on vole
+            d["fold"] = 0.0
+            d["flap"] = 0.42 * flap_cruise + 0.14
+            d["grip"] = 0.0
+            d["flight_blend"] = 1.0
+            d["landing_flare"] = 0.0
+            d["tail_spread"] = 0.55
+            d["tail_pitch"] = 0.05
+        else:
+            # Final bar before Bar 65 cut: flare wings & extend talons into grass before impact
+            u = _smoothstep(15.0, 16.0, b)
+            d["pose"] = "strike_flare"
+            d["pos"] = (
+                _lerp(-0.85, -1.32, u * (2.0 - u)),
+                _lerp(0.52, 0.34, u),
+                _lerp(2.68, 2.50, u * (2.0 - u)),
+            )
+            d["yaw"] = 4.32
+            d["pitch"] = _lerp(0.60, -0.52, u)  # -30 deg back-leaning airbrake flare
+            d["head_yaw"] = 0.0
+            d["head_pitch"] = _lerp(-0.52, 0.44, u)
+            d["fold"] = 0.0
+            d["flap"] = 0.92 * flap_brake + 0.22
+            d["grip"] = 0.0
+            d["flight_blend"] = 1.0
+            d["landing_flare"] = u
+            d["tail_spread"] = _lerp(0.55, 1.60, u)  # 1.6x airbrake tail fan
+            d["tail_pitch"] = _lerp(0.05, 0.55, u)
     return d
 
 
@@ -606,9 +683,10 @@ def simulate_owl(audio: BorealAudioData) -> OwlSim:  # pylint: disable=too-many-
 
         if scene == "meadow" and cut is not None:
             b_off = bar_pos - cut[0]
-            pm = _meadow_pose(cut[2], b_off, b1)
+            pm = _meadow_pose(cut[2], b_off, b1, cut[0], bass)
             st.scene = "meadow"
             st.pose = pm["pose"]
+            st.meadow_shot = pm["shot"]
             st.pos = np.array(pm["pos"], dtype=np.float32)
             st.body_yaw = pm["yaw"]
             st.body_pitch = pm["pitch"]
@@ -616,19 +694,22 @@ def simulate_owl(audio: BorealAudioData) -> OwlSim:  # pylint: disable=too-many-
             st.wing_fold = pm["fold"]
             st.wing_flap = pm["flap"]
             st.grip = pm["grip"]
+            st.flight_blend = pm["flight_blend"]
+            st.landing_flare = pm["landing_flare"]
             st.tail_pitch = pm["tail_pitch"]
             st.tail_spread = pm["tail_spread"]
-            st.head_yaw = 0.35 * (head_yaw / 1.92) if pm["pose"] in ("hover", "dive") else 0.0
+            st.head_yaw = pm["head_yaw"]
             st.head_roll = pm["head_roll"]
             st.head_pitch = pm["head_pitch"]
             st.meadow_b = b_off
             st.meadow_kind = cut[2]
-            st.blink = 0.0 if pm["pose"] in ("hover", "dive", "glide") else st.blink
+            if pm["pose"] in ("head_lock", "crouch", "launch", "swoop", "strike_flare"):
+                st.blink = 0.0
         else:
             st.scene = "forest"
             st.pose = "roost"
             st.pos = ROOST_POS.copy()
-            st.head_yaw, st.head_roll, st.head_pitch = head_yaw, head_roll, head_pitch
+            st.head_yaw, st.head_roll, st.head_pitch = head_yaw, head_roll, -head_pitch
             if abs(head_yaw) > 0.5:
                 st.pose = "head_turn"
             # Preening on 2x lead/pluck phrases
@@ -641,7 +722,7 @@ def simulate_owl(audio: BorealAudioData) -> OwlSim:  # pylint: disable=too-many-
                     nib = math.sin(2 * math.pi * b2) * (0.6 + 0.4 * float(audio.lead_flux[f]))
                     st.preen, st.preen_side = e, w_side
                     st.head_yaw = _lerp(head_yaw, w_side * 1.95, e)
-                    st.head_pitch = _lerp(head_pitch, -0.78 + 0.13 * nib, e)
+                    st.head_pitch = _lerp(-head_pitch, 0.78 - 0.13 * nib, e)
                     st.head_roll = _lerp(head_roll, -w_side * 0.22, e)
                     if e > 0.3:
                         st.pose = "preen"
@@ -650,25 +731,54 @@ def simulate_owl(audio: BorealAudioData) -> OwlSim:  # pylint: disable=too-many-
                     else:
                         st.wing_lift_r = 0.16 * e
                     break
-            # Landing back on the branch after a meadow cut
+            # Return flight & explicit landing flare (final 0.95s before touchdown)
             since = (f - scene_change_frame) / float(fps)
+            flare_start = arrival_dur - 0.95  # 1.45s approach glide, 0.95s braking flare
             if scene_change_frame >= 0 and since < arrival_dur and f > 5:
-                a = 1.0 - _smoothstep(0.0, arrival_dur, since)
-                a_ease = a * a
-                st.arrival = a
-                st.pose = "land"
+                rem = 1.0 - _smoothstep(0.0, arrival_dur, since)
+                # Quadratic deceleration bleeds forward speed smoothly into touchdown
+                dist_k = rem * rem
+                st.arrival = rem
                 st.pos = ROOST_POS + np.array(
-                    [-1.6 * a, 0.75 * a_ease + 0.12 * math.sin(a * 3.1), -0.1 * a],
+                    [
+                        -1.55 * dist_k,
+                        0.62 * dist_k + 0.08 * math.sin(rem * math.pi),
+                        -0.14 * dist_k,
+                    ],
                     dtype=np.float32,
                 )
-                st.body_yaw = _lerp(ROOST_YAW, 2.13, a)
-                st.body_pitch = -0.25 * a
-                st.wing_fold = 1.0 - min(1.0, a * 1.4)
-                st.wing_flap = (0.7 * math.sin(2 * math.pi * 2.3 * since) + 0.35) * a
-                st.grip = 1.0 - a
-                st.tail_spread = _lerp(0.2, 0.9, a)
-                st.tail_pitch = 0.5 * a
-                st.head_yaw = head_yaw * (1.0 - a)
+                st.body_yaw = _lerp(ROOST_YAW, 2.25, dist_k)
+                st.head_yaw = head_yaw * (1.0 - rem)
+                if since < flare_start:
+                    # Forward cruise approach: streamlined torso pitched nose-down (+36 deg)
+                    st.pose = "approach"
+                    st.flight_blend = 1.0
+                    st.landing_flare = _smoothstep(flare_start - 0.25, flare_start, since) * 0.25
+                    st.body_pitch = _lerp(0.64, 0.40, st.landing_flare * 4.0)
+                    st.head_pitch = -0.52  # -30 deg counter-pitch keeps eyes level
+                    st.wing_fold = 0.0
+                    st.wing_flap = 0.48 * math.sin(2 * math.pi * b1 * 0.5) + 0.16
+                    st.grip = 0.0
+                    st.tail_spread = _lerp(0.55, 0.90, st.landing_flare * 4.0)
+                    st.tail_pitch = 0.10
+                else:
+                    # Final 0.95s braking landing flare: back-leaning, 1.6x tail, 2.2x wingstrokes
+                    fu = (since - flare_start) / max(0.01, arrival_dur - flare_start)
+                    flare_env = _smoothstep(0.0, 0.14, fu) * (1.0 - _smoothstep(0.76, 1.0, fu))
+                    settle = _smoothstep(0.74, 1.0, fu)
+                    st.pose = "landing_flare"
+                    st.flight_blend = 1.0 - settle
+                    st.landing_flare = flare_env
+                    st.body_pitch = _lerp(-0.58 * flare_env, 0.0, settle)  # -33 deg back-lean
+                    st.head_pitch = 0.42 * flare_env
+                    st.wing_fold = settle
+                    brake_hz = 2.2 * (audio.bpm / 60.0)
+                    st.wing_flap = (0.95 * math.sin(2 * math.pi * brake_hz * since) + 0.22) * (
+                        1.0 - settle
+                    )
+                    st.grip = settle
+                    st.tail_spread = _lerp(1.60, 0.20, settle)
+                    st.tail_pitch = 0.58 * (1.0 - settle)
             # Shake-out of ruffled feathers on section transitions and after landing
             shake = 0.0
             for s_f in shake_starts:
@@ -708,12 +818,25 @@ DISC_COLORS = ((160, 150, 136), (116, 108, 98), (170, 160, 146), (96, 88, 80))
 
 
 def _wing_feathers(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-    mesh: LowPolyMesh, sgn: float, fold: float, flap: float, lift: float, shake: float
+    mesh: LowPolyMesh,
+    sgn: float,
+    fold: float,
+    flap: float,
+    lift: float,
+    shake: float,
+    *,
+    shoulder_pos: np.ndarray | None = None,
+    flare: float = 0.0,
 ) -> None:
     """Fan of primaries/secondaries + covert layers; ``fold`` 0 = spread, 1 = tucked."""
     fold = float(np.clip(fold - lift, 0.0, 1.0))
-    shoulder = np.array([0.17 * sgn, 0.50, 0.02], dtype=np.float32)
-    rz = rot_z(flap * sgn)
+    shoulder = (
+        shoulder_pos
+        if shoulder_pos is not None
+        else np.array([0.17 * sgn, 0.50, 0.02], dtype=np.float32)
+    )
+    # Steeper forward-swept braking stroke plane during landing flare
+    rz = rot_y(-0.34 * flare * sgn) @ rot_z(flap * sgn)
     n_f = 8
     for i in range(n_f):
         u = i / (n_f - 1)
@@ -755,52 +878,100 @@ def _wing_feathers(  # pylint: disable=too-many-arguments,too-many-positional-ar
         )
 
 
+def _add_owl_legs(  # pylint: disable=too-many-locals
+    body: LowPolyMesh, fb: float, lf: float, grip: float
+) -> None:
+    """Append feathered tarsi & talons: perched, cruise-tucked under tail, or 2.4x flare-splayed."""
+    cruise = fb * (1.0 - lf)
+    for sgn in (-1.0, 1.0):
+        # Hip root -> ankle position interpolates smoothly across perched, cruise-tucked, and flare
+        hip = np.array([0.07 * sgn * _lerp(1.0, 0.78, cruise), 0.16, 0.01], dtype=np.float32)
+        ank_perch = np.array([0.07 * sgn, 0.025, 0.05], dtype=np.float32)
+        ank_cruise = np.array([0.048 * sgn, 0.07, -0.15], dtype=np.float32)
+        ank_flare = np.array([0.07 * 2.4 * sgn, -0.05, 0.22], dtype=np.float32)
+        ank = ank_perch * (1.0 - fb) + ank_cruise * cruise + ank_flare * lf
+        mid = 0.5 * (hip + ank)
+        if lf > 0.05:
+            # Visible angled tarsus limb reaching forward and wide apart
+            body.add_limb(hip, ank, 0.038, 0.024, (176, 160, 128), rim=0.2, bias=-0.02)
+        else:
+            tarsus_r = (0.055 * _lerp(1.0, 0.65, cruise), 0.10 * _lerp(1.0, 0.75, cruise), 0.055)
+            add_ellipsoid(
+                body, (float(mid[0]), float(mid[1]), float(mid[2])),
+                tarsus_r, (176, 160, 128), rings=2, sides=6, rim=0.2,
+            )
+        # Talons: gripped on perch, tucked back in cruise, or widely splayed open in landing flare
+        for tx in (-1.0, 0.0, 1.0):
+            toe_perch = ank + np.array([0.02 * tx, -0.012, 0.075], dtype=np.float32)
+            toe_cruise = ank + np.array([0.008 * tx, 0.01, -0.055], dtype=np.float32)
+            toe_flare = ank + np.array(
+                [0.038 * tx + 0.015 * sgn, -0.032, 0.105], dtype=np.float32
+            )
+            p1 = (
+                toe_perch * (1.0 - fb)
+                + toe_cruise * cruise
+                + toe_flare * lf
+            )
+            if fb < 0.05 and grip < 0.99:
+                p1 = toe_perch * grip + (ank + np.array([0.012 * tx, 0.04, 0.05])) * (1.0 - grip)
+            body.add_limb(ank, p1, 0.012, 0.006, (196, 182, 138), rim=0.3, bias=-0.02)
+
+
 def build_owl_mesh(state: OwlState, t_sec: float) -> LowPolyMesh:  # pylint: disable=too-many-locals,too-many-statements
     """Build the articulated low-poly Great Grey Owl in world pose for ``state``."""
     m = LowPolyMesh()
-    breath = 1.0 + 0.045 * state.breath
-    puff = 1.0 + 0.10 * state.shake * abs(math.sin(t_sec * 24.0))
+    fb = float(np.clip(state.flight_blend, 0.0, 1.0))
+    lf = float(np.clip(state.landing_flare, 0.0, 1.0))
+    rx_s = _lerp(1.0, 0.68, fb)  # sleek 0.68x radial compression when airborne
+    rz_s = _lerp(1.0, 0.68, fb)
+    ry_s = _lerp(1.0, 1.22, fb)  # elongated 1.22x aerodynamic profile
+    breath = 1.0 + 0.045 * state.breath * (1.0 - 0.7 * fb)
+    puff = 1.0 + 0.10 * state.shake * abs(math.sin(t_sec * 24.0)) * (1.0 - fb)
     # --- body + layered chest plumage ---
     body = LowPolyMesh()
-    add_ellipsoid(body, (0.0, 0.30, 0.0), (0.255 * breath * puff, 0.28, 0.230 * breath * puff),
-                  OWL_BODY, rings=3, sides=8)
+    add_ellipsoid(
+        body, (0.0, 0.30 * ry_s, 0.0),
+        (0.255 * breath * puff * rx_s, 0.28 * ry_s, 0.230 * breath * puff * rz_s),
+        OWL_BODY, rings=3, sides=8,
+    )
     for i, (cy, rx, col) in enumerate(((0.43, 0.15, OWL_CHEST_LT), (0.32, 0.17, OWL_CHEST),
                                        (0.22, 0.15, OWL_CHEST_LT))):
-        add_ellipsoid(body, (0.0, cy, 0.105 * breath), (rx * breath, 0.075, 0.095), col,
-                      rings=2, sides=6, bias=-0.03 * (i + 1), rim=0.35)
+        add_ellipsoid(
+            body, (0.0, cy * ry_s, 0.105 * breath * rz_s),
+            (rx * breath * rx_s, 0.075 * ry_s, 0.095 * rz_s), col,
+            rings=2, sides=6, bias=-0.03 * (i + 1), rim=0.35,
+        )
     for sx in (-0.08, -0.04, 0.0, 0.04, 0.08):  # soft dark chest streaks
-        a = body.add_v(sx, 0.47, 0.20 * breath)
-        b_ = body.add_v(sx + 0.014, 0.47, 0.20 * breath)
-        c = body.add_v(sx + 0.007, 0.37 - abs(sx) * 0.6, 0.215 * breath)
+        sx_s = sx * rx_s
+        a = body.add_v(sx_s, 0.47 * ry_s, 0.20 * breath * rz_s)
+        b_ = body.add_v(sx_s + 0.014 * rx_s, 0.47 * ry_s, 0.20 * breath * rz_s)
+        c = body.add_v(sx_s + 0.007 * rx_s, (0.37 - abs(sx) * 0.6) * ry_s, 0.215 * breath * rz_s)
         body.add_tri(a, b_, c, (104, 94, 84), bias=-0.08)
     # --- legs / feet ---
-    for sgn in (-1.0, 1.0):
-        add_ellipsoid(body, (0.07 * sgn, 0.10, 0.02), (0.055, 0.10, 0.055), (176, 160, 128),
-                      rings=2, sides=6, rim=0.2)
-        for tx in (-1.0, 0.0, 1.0):
-            p0 = np.array([0.07 * sgn, 0.025, 0.05], dtype=np.float32)
-            tuck = 1.0 - state.grip
-            p1 = p0 + np.array([0.02 * tx, -0.012, 0.075], dtype=np.float32)
-            p1_tuck = p0 + np.array([0.012 * tx, 0.05, 0.05], dtype=np.float32)
-            p1 = p1 * (1.0 - tuck) + p1_tuck * tuck
-            body.add_limb(p0, p1, 0.012, 0.007, (196, 182, 138), rim=0.3, bias=-0.02)
+    _add_owl_legs(body, fb, lf, state.grip)
     # --- wings ---
     flap = state.wing_flap
-    _wing_feathers(body, 1.0, state.wing_fold, flap, state.wing_lift_l, state.shake)
-    _wing_feathers(body, -1.0, state.wing_fold, flap, state.wing_lift_r, state.shake)
-    # --- tail fan ---
-    spread = state.tail_spread
-    for i in range(5):
-        phi = (i - 2) * 0.17 * (0.45 + spread)
-        d = np.array(
-            [math.sin(phi), -0.30 - 0.5 * state.tail_pitch, -math.cos(phi)], dtype=np.float32
+    for sgn, lift_v in ((1.0, state.wing_lift_l), (-1.0, state.wing_lift_r)):
+        sh_p = np.array([0.17 * rx_s * sgn, 0.50 * ry_s, 0.02 * rz_s], dtype=np.float32)
+        _wing_feathers(
+            body, sgn, state.wing_fold, flap, lift_v, state.shake, shoulder_pos=sh_p, flare=lf
         )
-        add_feather(body, np.array([0.0, 0.16, -0.17], dtype=np.float32), d,
-                    np.array([0.0, 1.0, 0.0], dtype=np.float32), 0.34, 0.085,
-                    (82, 74, 68) if i % 2 == 0 else (112, 102, 92), bias=0.02 * i)
+    # --- tail fan (7 feathers; fans wide 1.6x as airbrake during landing flare) ---
+    spread = state.tail_spread
+    tail_base = np.array([0.0, 0.14 * ry_s, -0.17 * rz_s], dtype=np.float32)
+    for i in range(7):
+        phi = (i - 3) * 0.145 * (0.42 + 0.62 * spread)
+        d = np.array(
+            [math.sin(phi), -0.30 - 0.48 * state.tail_pitch, -math.cos(phi)], dtype=np.float32
+        )
+        add_feather(
+            body, tail_base, d, np.array([0.0, 1.0, 0.0], dtype=np.float32),
+            0.35 + 0.04 * fb, 0.080,
+            (82, 74, 68) if i % 2 == 0 else (112, 102, 92), bias=0.015 * i,
+        )
 
     # --- head on articulated neck ---
-    neck = np.array([0.0, 0.575 + state.bob, 0.05], dtype=np.float32)
+    neck = np.array([0.0, 0.575 * ry_s + state.bob, 0.05 * rz_s], dtype=np.float32)
     head = LowPolyMesh()
     add_ellipsoid(head, (0.0, 0.12, 0.0), (0.16, 0.15, 0.115), OWL_BODY, rings=2, sides=8, rim=0.2)
     add_ellipsoid(head, (0.0, -0.02, -0.01), (0.17, 0.07, 0.12), (92, 84, 76), rings=2, sides=8)
@@ -840,17 +1011,21 @@ def build_owl_mesh(state: OwlState, t_sec: float) -> LowPolyMesh:  # pylint: dis
         b_ = head.add_v(0.0, 0.07, 0.140)
         c = head.add_v(0.0, 0.025, 0.139)
         head.add_tri(a, b_, c, (226, 222, 214), bias=-0.2)
-    head_rot = rot_y(state.head_yaw) @ rot_x(-state.head_pitch) @ rot_z(state.head_roll)
+    head_rot = rot_y(state.head_yaw) @ rot_x(state.head_pitch) @ rot_z(state.head_roll)
     head.transform(head_rot, neck)
     body.extend_from(head)
-    # ruffled-feather collar around the neck base
-    add_ellipsoid(body, (0.0, 0.57, 0.04), (0.19 * puff, 0.06, 0.15 * puff), OWL_CHEST_LT,
-                  rings=1, sides=8, bias=-0.04)
+    # ruffled-feather collar around the neck base (streamlines when airborne)
+    collar_s = _lerp(1.0, 0.72, fb)
+    add_ellipsoid(
+        body, (0.0, 0.57 * ry_s, 0.04 * rz_s),
+        (0.19 * puff * collar_s, 0.06, 0.15 * puff * collar_s), OWL_CHEST_LT,
+        rings=1, sides=8, bias=-0.04,
+    )
 
     # --- world transform (body yaw / pitch / roll + position) ---
     shake_roll = 0.09 * state.shake * math.sin(t_sec * 34.0)
     rot_body = (
-        rot_y(state.body_yaw) @ rot_x(-state.body_pitch) @ rot_z(state.body_roll + shake_roll)
+        rot_y(state.body_yaw) @ rot_x(state.body_pitch) @ rot_z(state.body_roll + shake_roll)
     )
     body.transform(rot_body, state.pos.astype(np.float32))
     m.extend_from(body)
@@ -1042,8 +1217,8 @@ def build_meadow_static() -> StaticMesh:  # pylint: disable=too-many-locals
             ridge.add_quad(bots[i], bots[i + 1], tops[i + 1], tops[i], c_r)
         sb.add(ridge)
     ground = LowPolyMesh()
-    gx = np.linspace(-30.0, 30.0, 14)
-    gz = np.linspace(-3.0, 40.0, 11)
+    gx = np.linspace(-28.0, 28.0, 28)
+    gz = np.concatenate((np.linspace(-1.0, 8.5, 18), np.linspace(10.5, 40.0, 8)))
     idx = [
         [ground.add_v(xv, 0.18 * math.sin(xv * 0.45) * math.cos(zv * 0.35), zv) for xv in gx]
         for zv in gz
@@ -1057,9 +1232,31 @@ def build_meadow_static() -> StaticMesh:  # pylint: disable=too-many-locals
     sb.add(ground)
     for (bx, bz) in ((-3.6, 2.2), (-1.2, 3.4), (2.4, 4.2), (4.6, 2.8)):  # burrow mounds
         mound = LowPolyMesh()
-        mound.add_octahedron((bx, 0.02, bz), 0.28, (52, 44, 38), scale_y=0.45, rim=0.1)
-        mound.add_octahedron((bx, 0.0, bz - 0.14), 0.09, (10, 8, 8), scale_y=0.4, bias=-0.1)
+        gy = meadow_ground_y(bx, bz)
+        mound.add_octahedron((bx, gy + 0.02, bz), 0.28, (52, 44, 38), scale_y=0.45, rim=0.1)
+        mound.add_octahedron((bx, gy, bz - 0.14), 0.09, (10, 8, 8), scale_y=0.4, bias=-0.1)
         sb.add(mound)
+    # Meadow-edge weathered pine snag / fencepost perch for Shot 1 & Shot 3 still-hunting
+    snag = LowPolyMesh()
+    px, py, pz = float(MEADOW_PERCH_POS[0]), float(MEADOW_PERCH_POS[1]), float(MEADOW_PERCH_POS[2])
+    snag_g = meadow_ground_y(px, pz)
+    snag.add_limb(
+        np.array([px, snag_g - 0.1, pz], dtype=np.float32),
+        np.array([px, py + 0.03, pz], dtype=np.float32),
+        0.13, 0.09, (84, 72, 62), rim=0.18,
+    )
+    # Weathered top cross-stub & side knot so the owl perches naturally
+    snag.add_limb(
+        np.array([px - 0.42, py - 0.04, pz - 0.10], dtype=np.float32),
+        np.array([px + 0.36, py + 0.02, pz + 0.08], dtype=np.float32),
+        0.055, 0.045, (96, 84, 72), rim=0.20,
+    )
+    snag.add_limb(
+        np.array([px + 0.05, py - 0.65, pz], dtype=np.float32),
+        np.array([px + 0.42, py - 0.35, pz + 0.14], dtype=np.float32),
+        0.045, 0.020, (78, 66, 56), rim=0.15,
+    )
+    sb.add(snag)
     for _ in range(14):
         rk = LowPolyMesh()
         rk_pos = (float(rng.uniform(-8, 8)), 0.05, float(rng.uniform(5, 12)))
@@ -1139,17 +1336,23 @@ def grass_arrays(field_: GrassField, beat_1x: float, bass: float) -> tuple[np.nd
     return verts, faces, field_.color
 
 
+def meadow_ground_y(x: float, z: float) -> float:
+    """Analytical meadow terrain height matching ``build_meadow_static`` & ``build_grass_field``."""
+    return 0.18 * math.sin(x * 0.45) * math.cos(z * 0.35)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic props: voles, lichen, fireflies, bats, distant deer
 # ---------------------------------------------------------------------------
 
 VOLE_PATHS: tuple[tuple[tuple[float, float], ...], ...] = (
-    ((-3.6, 2.2), (-2.6, 2.7), (-1.6, 2.5), (-1.2, 3.4), (-0.4, 3.1)),
-    ((2.4, 4.2), (1.5, 4.8), (0.6, 4.4), (1.2, 3.6)),
-    ((4.6, 2.8), (3.8, 3.5), (3.0, 3.1), (3.5, 2.4)),
+    ((-1.2, 3.4), (-1.45, 3.15), (-1.05, 3.05), (-1.25, 3.32)),
+    ((-3.6, 2.2), (-3.1, 2.45), (-2.75, 2.25), (-3.25, 2.15)),
+    ((2.4, 4.2), (1.75, 4.45), (1.25, 4.15), (1.85, 3.85)),
 )
+# Stray vole emerges from burrow (-1.2, 3.4), forages cautiously, then ventures into open grass
 HUNT_VOLE_PATH: tuple[tuple[float, float], ...] = (
-    (-1.2, 3.4), (-1.9, 3.3), (-2.7, 3.0), (-3.3, 2.6), (-3.6, 2.2),
+    (-1.20, 3.40), (-1.30, 3.12), (-1.42, 2.85), (-1.50, 2.62), STRAY_VOLE_TARGET,
 )
 
 
@@ -1174,61 +1377,104 @@ def _path_point(path: tuple[tuple[float, float], ...], s: float) -> tuple[float,
     return float(pts[-1][0]), float(pts[-1][1]), 0.0
 
 
-def build_vole(x: float, z: float, yaw: float, scurry: float) -> LowPolyMesh:
-    """Tiny low-poly vole/field mouse (body, head, ears, tail), stylized ~1.8x for readability."""
-    m = LowPolyMesh()
-    rot = rot_y(yaw) * np.float32(1.8)
-    cen = np.array([x, 0.0, z], dtype=np.float32)
-    fur = (142, 112, 80)
+def build_vole(x: float, z: float, yaw: float, scurry: float) -> LowPolyMesh:  # pylint: disable=too-many-locals
+    """Complete low-poly vole mesh parented to one root transform (earth-brown/charcoal fur)."""
+    v = LowPolyMesh()
+    fur_mid = (74, 63, 55)   # #4a3f37 warm muted earth-brown
+    fur_dk = (56, 48, 42)    # #38302a deep charcoal-brown
+    fur_sh = (66, 56, 48)    # shoulder/snout midtone
+    ear_col = (68, 56, 48)
+    tail_col = (62, 52, 46)
+    nose_col = (52, 42, 40)
+    eye_col = (16, 14, 14)
+
+    # 3-segment elongated ovoid torso (rump, mid-back, shoulders)
     add_ellipsoid(
-        m, (0.0, 0.065, 0.0), (0.055, 0.050, 0.095), fur, rot=rot, rings=2, sides=6, rim=0.2
+        v, (0.0, 0.056, -0.052), (0.048, 0.044, 0.052), fur_dk, rings=2, sides=7, rim=0.14
     )
     add_ellipsoid(
-        m, (0.0, 0.07, 0.095), (0.038, 0.036, 0.048), (158, 126, 92), rot=rot, rings=1, sides=6
+        v, (0.0, 0.062, 0.004), (0.052, 0.048, 0.058), fur_mid, rings=2, sides=7, rim=0.16
     )
+    add_ellipsoid(v, (0.0, 0.056, 0.058), (0.044, 0.042, 0.045), fur_sh, rings=2, sides=6, rim=0.14)
+
+    # Tapered head & snout
+    add_ellipsoid(
+        v, (0.0, 0.060, 0.105), (0.036, 0.033, 0.040), fur_mid, rings=2, sides=6, rim=0.15
+    )
+    add_ellipsoid(v, (0.0, 0.052, 0.140), (0.023, 0.021, 0.028), fur_sh, rings=1, sides=6, rim=0.12)
+    v.add_octahedron((0.0, 0.052, 0.168), 0.008, nose_col, rim=0.05)
+
+    # Small rounded ears & dark bead eyes
     for sx in (-1.0, 1.0):
         add_ellipsoid(
-            m, (0.03 * sx, 0.11, 0.095), (0.016, 0.02, 0.006),
-            (150, 110, 100), rot=rot, rings=1, sides=5,
+            v, (0.027 * sx, 0.090, 0.092), (0.013, 0.016, 0.007), ear_col,
+            rings=1, sides=5, rim=0.10,
         )
-    tail = np.array([0.0, 0.05, -0.095], dtype=np.float32)
-    tail_tip = np.array([0.02 * math.sin(scurry * 6.3), 0.07, -0.19], dtype=np.float32)
-    m.add_limb(rot @ tail + cen, rot @ tail_tip + cen, 0.008, 0.003, (150, 120, 110), rim=0.1)
-    nose = tuple((rot @ np.array([0.0, 0.068, 0.145], dtype=np.float32) + cen).tolist())
-    m.add_octahedron(nose, 0.008, (20, 16, 16), rim=0.0)
-    return m
+        v.add_octahedron((0.025 * sx, 0.068, 0.122), 0.007, eye_col, rim=0.0, bias=-0.03)
+
+    # 4 short legs with subtle scurry stride
+    stride = 0.016 * math.sin(scurry * 6.28)
+    for sx in (-1.0, 1.0):
+        for lz, ph in ((0.048, 1.0), (-0.042, -1.0)):
+            p0 = np.array([0.032 * sx, 0.034, lz], dtype=np.float32)
+            p1 = np.array([0.035 * sx, 0.003, lz + stride * ph * sx], dtype=np.float32)
+            v.add_limb(p0, p1, 0.011, 0.007, fur_dk, rim=0.08)
+
+    # Tapered 2-segment tail properly attached to rump
+    t0 = np.array([0.0, 0.040, -0.096], dtype=np.float32)
+    t1 = np.array([0.012 * math.sin(scurry * 6.3), 0.034, -0.152], dtype=np.float32)
+    t2 = np.array([0.022 * math.sin(scurry * 6.3 + 0.6), 0.044, -0.205], dtype=np.float32)
+    v.add_limb(t0, t1, 0.010, 0.006, tail_col, rim=0.08)
+    v.add_limb(t1, t2, 0.006, 0.003, tail_col, rim=0.08)
+
+    # Parent all parts cleanly to one world transform on the meadow ground surface
+    scale_rot = rot_y(yaw) * np.float32(1.45)
+    gy = meadow_ground_y(x, z)
+    v.transform(scale_rot, np.array([x, gy, z], dtype=np.float32))
+    return v
 
 
 def vole_meshes(audio: BorealAudioData, f: int, st: OwlState) -> LowPolyMesh:  # pylint: disable=too-many-locals
-    """All voles: 2x-quantized darts between tufts/burrows plus the scripted hunt vole."""
+    """All voles: 2x-quantized foraging near burrows plus the stray vole venturing into the open."""
     out = LowPolyMesh()
     b2 = float(audio.beat_2x[f])
     for i, path in enumerate(VOLE_PATHS):
         k = b2 * 0.5 + i * 3.7
         step = math.floor(k)
-        dart = _smoothstep(0.0, 0.45, k - step)
-        s = (step + dart) * 0.55
+        dart = _smoothstep(0.0, 0.42, k - step)
+        s = (step + dart) * 0.35
         x, z, yaw = _path_point(path, s)
         out.extend_from(build_vole(x, z, yaw, dart))
-    # Scripted hunt vole: waits, then darts burrow-ward on 2x steps (reaches burrow before owl)
-    if st.meadow_kind == "breakdown_hunt":
-        start_b = 9.5
-        end_b = 14.6
-        n_steps = int(round((end_b - start_b) * 4 * 2))
-        bars_pos = st.meadow_b
-        p = (bars_pos - start_b) / (end_b - start_b)
-        if p < 0.0:
-            x, z, yaw = HUNT_VOLE_PATH[0][0], HUNT_VOLE_PATH[0][1], 3.0
-            out.extend_from(build_vole(x, z, yaw, 0.0))
-        elif p < 1.0:
-            q = p * n_steps
+    # Stray target vole: emerges from burrow in Shot 2 (Bars 54-57), ventures into open patch,
+    # freezes/startles as the owl swoops in Shot 4 (Bars 61-64)
+    if st.meadow_kind == "breakdown_hunt" or st.meadow_shot == "grass_voles":
+        total_len = sum(
+            math.hypot(
+                HUNT_VOLE_PATH[j + 1][0] - HUNT_VOLE_PATH[j][0],
+                HUNT_VOLE_PATH[j + 1][1] - HUNT_VOLE_PATH[j][1],
+            )
+            for j in range(len(HUNT_VOLE_PATH) - 1)
+        )
+        if st.meadow_kind == "breakdown_hunt":
+            # Progresses from burrow (b=5.0) out to open patch (b=9.0), then startled dart at b=14.5
+            p = float(np.clip((st.meadow_b - 5.0) / 4.0, 0.0, 1.0))
+            q = p * 16.0
             step = math.floor(q)
-            s_norm = (step + _smoothstep(0.0, 0.5, q - step)) / n_steps
-            total = sum(math.hypot(HUNT_VOLE_PATH[j + 1][0] - HUNT_VOLE_PATH[j][0],
-                                   HUNT_VOLE_PATH[j + 1][1] - HUNT_VOLE_PATH[j][1])
-                        for j in range(len(HUNT_VOLE_PATH) - 1))
-            x, z, yaw = _path_point(HUNT_VOLE_PATH, s_norm * total * 0.999)
-            out.extend_from(build_vole(x, z, yaw, q - step))
+            s_norm = (step + _smoothstep(0.0, 0.48, q - step)) / 16.0
+            x, z, yaw = _path_point(HUNT_VOLE_PATH, min(0.999, s_norm) * total_len)
+            scurry = (
+                (q - step)
+                if p < 0.99
+                else (0.5 * math.sin(b2 * 3.0) if st.meadow_b > 14.5 else 0.0)
+            )
+            if st.meadow_b > 14.5:
+                # Startled turn away right before the owl's strike flare cut
+                yaw += 1.2 * _smoothstep(14.5, 15.6, st.meadow_b)
+        else:
+            p = float(np.clip(st.meadow_b / 2.0, 0.0, 0.65))
+            x, z, yaw = _path_point(HUNT_VOLE_PATH, p * total_len)
+            scurry = b2 % 1.0
+        out.extend_from(build_vole(x, z, yaw, scurry))
     return out
 
 
@@ -1352,29 +1598,61 @@ def sky_palette(phase: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     )
 
 
+def project_sky_direction(
+    world_dir: np.ndarray, cam_rot: np.ndarray, width: int, height: int
+) -> tuple[float, float] | None:
+    """Project an infinitely distant world-space unit direction using camera rotation ONLY.
+
+    Completely ignores camera world translation so the moon and stars stay locked to the sky.
+    """
+    d_cam = cam_rot @ np.asarray(world_dir, dtype=np.float32)
+    if float(d_cam[2]) <= 0.08:
+        return None
+    focal = float(width) * 0.90
+    sx = (float(d_cam[0]) / float(d_cam[2])) * focal + width * 0.5
+    sy = -(float(d_cam[1]) / float(d_cam[2])) * focal + height * 0.5
+    return sx, sy
+
+
 def build_sky_array(  # pylint: disable=too-many-locals
-    width: int, height: int, phase: float, scene: str
+    width: int,
+    height: int,
+    phase: float,
+    moon_xy: tuple[float, float] | None,
+    horizon_shift: float = 0.0,
 ) -> np.ndarray:
-    """Return a (W, H, 3) uint8 sky: gradient + moon glow, ordered-dithered with a 4x4 Bayer."""
+    """Return a (W, H, 3) uint8 sky: gradient + sky-locked moon glow, 4x4 Bayer-dithered."""
     top, mid, hor = sky_palette(phase)
-    ys = np.linspace(0.0, 1.0, height)[:, None]
+    ys = np.linspace(0.0, 1.0, height)[:, None] + float(horizon_shift)
     u = np.clip(ys / 0.62, 0.0, 1.0)
     low = np.clip(u / 0.55, 0.0, 1.0)
     high = np.clip((u - 0.55) / 0.45, 0.0, 1.0)
     col = np.where(u < 0.55, top[None, :] * (1 - low) + mid[None, :] * low,
                    mid[None, :] * (1 - high) + hor[None, :] * high)
     img = np.repeat(col[:, None, :], width, axis=1)  # (H, W, 3)
-    mx = width * (0.60 if scene == "forest" else 0.74)
-    my = height * 0.16
-    yy, xx = np.mgrid[0:height, 0:width]
-    glow = np.exp(-(((xx - mx) ** 2 + (yy - my) ** 2) / (2.0 * (width * 0.11) ** 2)))
-    moon_scale = 0.45 + 0.35 * min(1.0, phase)
-    img = img + glow[:, :, None] * np.array([46.0, 52.0, 62.0]) * moon_scale
+    if moon_xy is not None:
+        mx, my = moon_xy
+        yy, xx = np.mgrid[0:height, 0:width]
+        glow = np.exp(-(((xx - mx) ** 2 + (yy - my) ** 2) / (2.0 * (width * 0.11) ** 2)))
+        moon_scale = 0.45 + 0.35 * min(1.0, phase)
+        img = img + glow[:, :, None] * np.array([46.0, 52.0, 62.0]) * moon_scale
     step = 11.0
     th = np.tile(BAYER4, (height // 4 + 1, width // 4 + 1))[:height, :width]
     q = np.floor(img / step + th[:, :, None]) * step
     arr = np.clip(q, 0, 235).astype(np.uint8)
     return np.ascontiguousarray(arr.transpose(1, 0, 2))
+
+
+def _build_celestial_stars(count: int = 240, seed: int = 7505) -> tuple[np.ndarray, np.ndarray]:
+    """Generate unit 3D direction vectors on the upper celestial dome + per-star brightness."""
+    rng = np.random.default_rng(seed)
+    az = rng.uniform(0.0, 2.0 * math.pi, count)
+    el = rng.uniform(0.06, 1.15, count)
+    dirs = np.stack(
+        (np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)), axis=1
+    ).astype(np.float32)
+    br = rng.random(count).astype(np.float32)
+    return dirs, br
 
 
 class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
@@ -1393,29 +1671,44 @@ class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-pu
         self.forest = build_forest_static()
         self.meadow = build_meadow_static()
         self.grass = build_grass_field()
-        self.sky_cache: dict[tuple[str, int], np.ndarray] = {}
-        rng = np.random.default_rng(7505)
-        self.stars = np.stack((
-            rng.uniform(0, self.width, 70),
-            rng.uniform(0, self.height * 0.5, 70),
-            rng.random(70),
-        ), axis=1)
+        self.sky_cache: dict[tuple[int, int, int, int], np.ndarray] = {}
+        self.star_dirs, self.star_br = _build_celestial_stars(240, seed=7505)
         self.last_pose: str = "roost"
         self.last_scene: str = "forest"
+        self.last_moon_xy: tuple[float, float] | None = None
         self.last_tri_count: int = 0
 
-    # -- sky ---------------------------------------------------------------
-    def _sky(self, scene: str, phase: float):
-        key = (scene, int(round(phase * 12)))
+    # -- sky (rotation-only, translation-invariant) -------------------------
+    def _sky(
+        self, phase: float, moon_xy: tuple[float, float] | None, horizon_shift: float
+    ) -> np.ndarray:
+        pb = int(round(phase * 12))
+        hb = int(round(horizon_shift * 24))
+        if moon_xy is None:
+            mx_q, my_q = -9999, -9999
+        else:
+            mx_q = int(round(moon_xy[0] / 3.0))
+            my_q = int(round(moon_xy[1] / 3.0))
+        key = (pb, mx_q, my_q, hb)
         if key not in self.sky_cache:
-            if len(self.sky_cache) > 64:
+            if len(self.sky_cache) > 96:
                 self.sky_cache.clear()
-            self.sky_cache[key] = build_sky_array(self.width, self.height, key[1] / 12.0, scene)
+            m_arg = None if moon_xy is None else (mx_q * 3.0, my_q * 3.0)
+            self.sky_cache[key] = build_sky_array(
+                self.width, self.height, pb / 12.0, m_arg, hb / 24.0
+            )
         return self.sky_cache[key]
 
-    def _draw_sky(self, scene: str, phase: float, f: int) -> None:  # pylint: disable=too-many-locals
-        self.pg.surfarray.blit_array(self.canvas, self._sky(scene, phase))
-        draw = self.pg.draw
+    def _draw_sky(  # pylint: disable=too-many-locals
+        self, phase: float, cam_rot: np.ndarray, f: int
+    ) -> None:
+        """Draw sky gradient, stars, and moon using camera rotation ONLY (zero translation)."""
+        moon_xy = project_sky_direction(MOON_WORLD_DIR, cam_rot, self.width, self.height)
+        self.last_moon_xy = moon_xy
+        # Shift gradient horizon slightly with camera pitch (cam_rot[2, 1] = forward.y)
+        horizon_shift = -0.35 * float(cam_rot[2, 1])
+        self.pg.surfarray.blit_array(self.canvas, self._sky(phase, moon_xy, horizon_shift))
+
         hi = float(self.audio.high_flux[f])
         night_k = (
             min(1.0, max(0.25, phase))
@@ -1423,17 +1716,30 @@ class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-pu
             else max(0.25, 1.0 - (phase - 1.0) * 0.9)
         )
         t = f / float(self.audio.fps)
-        for sx, sy, br in self.stars:
-            tw = 0.55 + 0.45 * math.sin(t * (0.8 + br * 1.5) + br * 9.0)
-            v = int((90 + 120 * br) * night_k * tw * (0.85 + 0.15 * hi))
-            if v > 44:
-                self.canvas.set_at((int(sx), int(sy)), (v, v, min(255, v + 18)))
-        mx = int(self.width * (0.60 if scene == "forest" else 0.74))
-        my = int(self.height * 0.16)
-        r = 15 if scene == "forest" else 19
-        draw.circle(self.canvas, (206, 208, 196), (mx, my), r)
-        draw.circle(self.canvas, (176, 180, 176), (mx - 4, my - 3), max(3, r // 4))
-        draw.circle(self.canvas, (184, 188, 182), (mx + 5, my + 4), max(2, r // 5))
+        # Project celestial-sphere stars with rotation only (no cam_pos)
+        s_cam = self.star_dirs @ cam_rot.T
+        vis = s_cam[:, 2] > 0.08
+        if np.any(vis):
+            focal = float(self.width) * 0.90
+            sc = s_cam[vis]
+            brs = self.star_br[vis]
+            sxs = (sc[:, 0] / sc[:, 2]) * focal + self.width * 0.5
+            sys_ = -(sc[:, 1] / sc[:, 2]) * focal + self.height * 0.5
+            on_scr = (sxs >= 0) & (sxs < self.width) & (sys_ >= 0) & (sys_ < self.height * 0.72)
+            for sx, sy, br in zip(sxs[on_scr], sys_[on_scr], brs[on_scr]):
+                tw = 0.55 + 0.45 * math.sin(t * (0.8 + float(br) * 1.5) + float(br) * 9.0)
+                v = int((90 + 120 * float(br)) * night_k * tw * (0.85 + 0.15 * hi))
+                if v > 44:
+                    self.canvas.set_at((int(sx), int(sy)), (v, v, min(255, v + 18)))
+
+        if moon_xy is not None:
+            mx, my = int(round(moon_xy[0])), int(round(moon_xy[1]))
+            if -24 <= mx <= self.width + 24 and -24 <= my <= self.height + 24:
+                draw = self.pg.draw
+                r = 16
+                draw.circle(self.canvas, (206, 208, 196), (mx, my), r)
+                draw.circle(self.canvas, (176, 180, 176), (mx - 4, my - 3), max(3, r // 4))
+                draw.circle(self.canvas, (184, 188, 182), (mx + 5, my + 4), max(2, r // 5))
 
     # -- camera ------------------------------------------------------------
     def _camera(self, st: OwlState, f: int) -> tuple[np.ndarray, np.ndarray]:
@@ -1445,11 +1751,35 @@ class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-pu
                 dtype=np.float32,
             )
             tgt = np.array([0.0 + 0.1 * st.preen_side * st.preen, 1.85, 0.0], dtype=np.float32)
-        else:
-            ox = float(st.pos[0])
-            cam = np.array([0.45 * ox, 0.78 + 0.05 * math.sin(t * 0.2), -0.6], dtype=np.float32)
+        elif st.meadow_shot == "perch_watch":
+            # Shot 1: low-angle view up at owl silhouetted on weathered meadow-edge snag
+            cam = np.array(
+                [1.65 + 0.08 * math.sin(t * 0.25), 1.38, 1.55], dtype=np.float32
+            )
             tgt = np.array(
-                [cam[0] + (ox - cam[0]) * 0.75, 0.80 + (float(st.pos[1]) - 0.8) * 0.45, 3.6],
+                [float(MEADOW_PERCH_POS[0]) - 0.08, float(MEADOW_PERCH_POS[1]) + 0.34,
+                 float(MEADOW_PERCH_POS[2])],
+                dtype=np.float32,
+            )
+        elif st.meadow_shot == "grass_voles":
+            # Shot 2: intimate ground-level view through tall swaying meadow grass & voles
+            cam = np.array(
+                [-1.62 + 0.06 * math.sin(t * 0.3), 0.34, 0.85], dtype=np.float32
+            )
+            tgt = np.array([-1.38, 0.20, 2.85], dtype=np.float32)
+        elif st.meadow_shot == "head_lock_launch":
+            # Shot 3: tight close-up of facial disc snapping onto stray vole & launching
+            cam = np.array([2.05, 2.38, 2.65], dtype=np.float32)
+            tgt = np.array(
+                [float(st.pos[0]) - 0.10, float(st.pos[1]) + 0.36, float(st.pos[2])],
+                dtype=np.float32,
+            )
+        else:
+            # Shot 4 (low_swoop): tracking shot skimming low over grass tips toward stray vole
+            u = float(np.clip((st.meadow_b - 12.0) / 4.0, 0.0, 1.0))
+            cam = np.array([_lerp(0.60, -2.45, u), 0.68, 0.35], dtype=np.float32)
+            tgt = np.array(
+                [float(st.pos[0]) - 0.25, float(st.pos[1]) + 0.12, float(st.pos[2])],
                 dtype=np.float32,
             )
         fwd = _unit(tgt - cam)
@@ -1484,8 +1814,8 @@ class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-pu
         bar_pos = float(a.bar_float[f])
         phase = night_phase(bar_pos)
         self.last_pose, self.last_scene = st.pose, st.scene
-        self._draw_sky(st.scene, phase, f)
         cam, rot = self._camera(st, f)
+        self._draw_sky(phase, rot, f)
 
         parts_v: list[np.ndarray] = []
         parts_f: list[np.ndarray] = []
@@ -1562,7 +1892,7 @@ class BorealRenderer:  # pylint: disable=too-many-instance-attributes,too-few-pu
         self.last_tri_count = int(tri_v.shape[0])
 
         key_rgb, amb, warm, fog_col = self._lighting(phase)
-        moon_dir = _unit(np.array([-0.42, 0.74, -0.52], dtype=np.float32))
+        moon_dir = MOON_WORLD_DIR
         n_key = np.abs(normals @ moon_dir)
         light = amb[None, :] + n_key[:, None] * key_rgb[None, :]
         light += warm[None, :] * np.clip(-normals[:, 1:2] * 0.5 + 0.5, 0.0, 1.0)

@@ -5500,18 +5500,46 @@ def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):
         return int((bar - 1.0) * 4 * 60.0 / 82.0 * 30)
 
     assert sim.states[frame(10)].scene == "forest" and sim.states[frame(10)].pose in ("roost", "head_turn")
-    assert sim.states[frame(50)].scene == "meadow" and sim.states[frame(50)].pose == "glide"
-    assert sim.states[frame(59)].pose == "hover" and sim.states[frame(62.6)].pose == "dive"
-    assert sim.states[frame(64.6)].pose == "pounce" or sim.states[frame(63.8)].pose == "pounce"
-    assert sim.states[frame(65.2)].pose == "land" and sim.states[frame(65.2)].scene == "forest"
+    # 4-shot perch-and-pounce hunting sequence (no mid-air hovering)
+    assert sim.states[frame(50.5)].scene == "meadow" and sim.states[frame(50.5)].pose == "perch_watch"
+    assert sim.states[frame(56.0)].pose == "grass_voles" and sim.states[frame(56.0)].meadow_shot == "grass_voles"
+    assert sim.states[frame(58.5)].pose == "head_lock" and sim.states[frame(60.4)].pose == "launch"
+    st_swoop = sim.states[frame(62.4)]
+    assert st_swoop.pose == "swoop" and st_swoop.flight_blend == 1.0 and 0.52 <= st_swoop.body_pitch <= 0.80
+    assert st_swoop.head_pitch <= -0.45
+    st_strike = sim.states[frame(64.75)]
+    assert st_strike.pose == "strike_flare" and st_strike.landing_flare > 0.5 and st_strike.body_pitch < -0.2
+    # Forest return: forward approach followed by explicit braking landing flare
+    f_ret = frame(65.0)
+    assert sim.states[f_ret + 15].scene == "forest" and sim.states[f_ret + 15].pose == "approach"
+    st_flare = sim.states[f_ret + 56]
+    assert st_flare.pose == "landing_flare" and st_flare.landing_flare > 0.8
+    assert st_flare.body_pitch < -0.40 and st_flare.tail_spread > 1.3
     assert sim.states[frame(21.3)].scene == "meadow"  # brief drop-in cut
     assert any(st_.pose == "preen" for st_ in sim.states)
+    assert not any(st_.pose == "hover" for st_ in sim.states)
     # Head yaw stays within +/-110 degrees snap range (preen turns up to ~112 degrees)
     yaws = [abs(st_.head_yaw) for st_ in sim.states if st_.scene == "forest" and st_.pose != "preen"]
     assert max(yaws) <= 1.93 + 1e-3
-    # Mostly roosting: majority of forest frames are roost/head_turn/land/preen on the branch
+    # Mostly roosting: majority of forest frames are roost/head_turn/preen on the branch
     forest = [st_ for st_ in sim.states if st_.scene == "forest"]
     assert len(forest) > 0.6 * len(sim.states)
+
+    # Complete low-poly vole mesh: all vertices parented near (x, ground_y, z), not orphaned at origin
+    v_mesh = boreal_vis.build_vole(-1.55, 2.45, 0.8, 0.3).compile()
+    assert v_mesh["faces"].shape[0] > 80
+    assert float(np.max(np.abs(v_mesh["verts"][:, 0] - (-1.55)))) < 0.45
+    assert float(np.max(np.abs(v_mesh["verts"][:, 2] - 2.45))) < 0.45
+
+    # Sky-locked moon projection depends ONLY on camera rotation (zero translation parallax)
+    rot_id = np.eye(3, dtype=np.float32)
+    m_xy_a = boreal_vis.project_sky_direction(boreal_vis.MOON_WORLD_DIR, rot_id, 480, 360)
+    m_xy_b = boreal_vis.project_sky_direction(boreal_vis.MOON_WORLD_DIR, rot_id, 480, 360)
+    assert m_xy_a is not None and m_xy_a == m_xy_b
+    m_xy_rot = boreal_vis.project_sky_direction(
+        boreal_vis.MOON_WORLD_DIR, boreal_vis.rot_y(0.25), 480, 360
+    )
+    assert m_xy_rot is not None and abs(m_xy_rot[0] - m_xy_a[0]) > 20.0
 
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
@@ -5523,10 +5551,10 @@ def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):
         shots: dict[str, np.ndarray] = {}
         for label, f_idx in (
             ("roost", frame(10)),
-            ("glide", frame(50)),
-            ("hover", frame(59)),
-            ("dive", frame(62.6)),
-            ("land", frame(65.2)),
+            ("perch_watch", frame(50.5)),
+            ("grass_voles", frame(56.0)),
+            ("swoop", frame(62.4)),
+            ("landing_flare", f_ret + 56),
         ):
             surf = renderer.render_frame(f_idx)
             assert surf.get_size() == (boreal_vis.NATIVE_W, boreal_vis.NATIVE_H)
@@ -5534,7 +5562,8 @@ def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):
             arr = pygame.surfarray.array3d(surf).copy()
             assert float(np.std(arr)) > 10.0
             shots[label] = arr
-        assert not np.array_equal(shots["roost"], shots["glide"])
-        assert not np.array_equal(shots["hover"], shots["dive"])
+        assert not np.array_equal(shots["roost"], shots["perch_watch"])
+        assert not np.array_equal(shots["grass_voles"], shots["swoop"])
+        assert not np.array_equal(shots["swoop"], shots["landing_flare"])
     finally:
         pygame.quit()
