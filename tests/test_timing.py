@@ -33,6 +33,9 @@ from tracks.baile_phonk import song_slow as baile_slow_song  # noqa: E402
 from tracks.bird_bath import config as bath_cfg  # noqa: E402
 from tracks.bird_bath import patterns as bath_patterns  # noqa: E402
 from tracks.bird_bath import song as bath_song  # noqa: E402
+from tracks.boreal_night_watch import config as boreal_cfg  # noqa: E402
+from tracks.boreal_night_watch import patterns as boreal_patterns  # noqa: E402
+from tracks.boreal_night_watch import song as boreal_song  # noqa: E402
 from tracks.cold_dominion import config as cold_cfg  # noqa: E402
 from tracks.cold_dominion import patterns as cold_patterns  # noqa: E402
 from tracks.cold_dominion import song as cold_song  # noqa: E402
@@ -103,6 +106,7 @@ from tracks.when_the_ssh_drops_vocal import config as ssh_vox_cfg  # noqa: E402
 from tracks.when_the_ssh_drops_vocal import patterns as ssh_vox_patterns  # noqa: E402
 from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
+import visualizer_boreal_night_watch as boreal_vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -145,6 +149,7 @@ def test_registry_and_cli_defaults():
         "forest_sprint",
         "keygen_horizon",
         "obsidian_dune",
+        "boreal_night_watch",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1284,6 +1289,7 @@ def test_split_licensing_and_spdx_headers():
         "player.py",
         "synth.py",
         "visualizer_bird_bath.py",
+        "visualizer_boreal_night_watch.py",
         "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
@@ -5400,3 +5406,135 @@ def test_obsidian_dune_visualizer_headless_scorpion_journey(monkeypatch):
 
 
 
+
+
+def test_boreal_night_watch_timing_arrangement_and_patterns():
+    """Verify boreal_night_watch: 82 BPM, 92 bars (269.27s), 6 sections, harmony and layers."""
+    sr = config.SAMPLE_RATE
+    spb = boreal_cfg.SAMPLES_PER_BAR
+    assert boreal_cfg.TRACK_ID == "boreal_night_watch"
+    assert boreal_cfg.BPM == 82
+    assert boreal_cfg.SAMPLES_PER_BEAT == 32268
+    assert boreal_cfg.SAMPLES_PER_BAR == 129072
+    assert boreal_cfg.TOTAL_BARS == 92
+    assert boreal_cfg.TOTAL_SAMPLES == 11_874_624 == 129072 * 92
+    assert math.isclose(boreal_cfg.TOTAL_DURATION_SECONDS, 269.2659, abs_tol=0.01)
+    assert 240.0 <= boreal_cfg.TOTAL_DURATION_SECONDS <= 300.0
+    assert boreal_cfg.step_to_sample(8) == spb // 2
+    assert boreal_cfg.bar_to_sample(92) == boreal_cfg.TOTAL_SAMPLES
+    assert boreal_cfg.TRACK_NAMES == (
+        "drums_lofi", "sub_bass", "mid_bass", "rhodes_chords", "wistful_lead", "forest_night_air",
+    )
+    assert [boreal_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 9)] == [
+        "Fm9", "Bb13", "Dbmaj7", "C7alt", "Abmaj7", "Gm7", "Fm9", "Eb6/9",
+    ]
+    assert get_track("boreal_night_watch").module_path == "tracks.boreal_night_watch.song"
+    for name in ("drums_lofi", "rhodes_chords", "wistful_lead", "forest_night_air"):
+        assert name in player.TRACK_COLORS
+    assert cli_main.VISUALIZER_MODULES["boreal_night_watch"] == "visualizer_boreal_night_watch"
+
+    # Bass roots are sub-115 Hz anchors
+    for root in boreal_cfg.BASS_ROOTS_8BAR:
+        assert boreal_cfg.freq_of(root) < 115.0
+
+    # Arrangement map: 6 sections / 92 bars / required keys
+    amap = boreal_song.build_arrangement_map()
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 82 and amap["total_bars"] == 92 and len(amap["bars"]) == 92
+    assert amap["master_peak_dbfs"] == -1.4
+    assert [s_["name"] for s_ in amap["sections"]] == [
+        "Dusk Perch", "Quiet Canopy", "Moonlit Vigil", "Meadow Watch — Breakdown",
+        "Deep Focus Groove", "Pre-Dawn Roost",
+    ]
+    assert tuple((s_["start_bar"], s_["end_bar"]) for s_ in amap["sections"]) == (
+        (1, 12), (13, 28), (29, 48), (49, 64), (65, 80), (81, 92),
+    )
+    assert set(boreal_song.ARRANGEMENT_GRID) == set(boreal_cfg.TRACK_NAMES)
+    assert amap["bars"][48]["scene"] == "meadow" and amap["bars"][47]["scene"] == "forest"
+    assert amap["bars"][64]["scene"] == "forest"
+    assert amap["bars"][0]["tracks"]["wistful_lead"]["active"] is False
+    assert amap["bars"][29]["tracks"]["wistful_lead"]["active"] is True
+    assert amap["bars"][82]["tracks"]["rhodes_chords"]["lp_cutoff_hz"] < 1600.0
+    assert amap["bars"][-1]["tracks"]["rhodes_chords"]["lp_cutoff_hz"] > 420.0
+    assert [m_["start_bar"] for m_ in amap["meadow_cuts"]] == [21, 45, 49, 77]
+
+    # Lead/bell negative space ~45-55% and 8-bar lead loop sanity
+    assert 0.42 <= boreal_patterns.lead_negative_space_ratio() <= 0.58
+
+    drums, sc = boreal_patterns.drums_lofi_loop(2, mode="pocket")
+    assert drums.shape == sc.shape == (2 * spb, 2) and np.isfinite(drums).all()
+    assert float(np.max(np.abs(drums))) > 0.2 and float(np.max(np.abs(sc))) > 0.05
+    sub = boreal_patterns.sub_bass_loop(4)
+    assert sub.shape == (4 * spb, 2) and np.array_equal(sub[:, 0], sub[:, 1])
+    mid = boreal_patterns.mid_bass_loop(4)
+    assert mid.shape == (4 * spb, 2) and float(np.max(np.abs(mid))) > 0.05
+    lead = boreal_patterns.wistful_lead_loop(4, variant="theme")
+    bells = boreal_patterns.wistful_lead_loop(4, variant="counter")
+    assert lead.shape == bells.shape == (4 * spb, 2) and not np.allclose(lead, bells)
+    # Rest windows (beats 3-4 of each call/response half) stay quiet apart from delay tails
+    assert float(np.max(np.abs(lead))) > 0.02
+
+
+def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):
+    """Headless smoke test: roost, head snap, preen, meadow hunt cut and landing frames."""
+    assert cli_main.resolve_visualizer_module("boreal_night_watch") == "visualizer_boreal_night_watch"
+    assert cli_main._load_visualizer("boreal_night_watch") is boreal_vis
+    assert boreal_vis.PREVIEW_FPS == 60 and boreal_vis.FPS == 30
+    assert (boreal_vis.PREVIEW_W, boreal_vis.PREVIEW_H) == (960, 720)
+    assert (boreal_vis.EXPORT_W, boreal_vis.EXPORT_H) == (1280, 960)
+
+    sr = config.SAMPLE_RATE
+    amap = boreal_song.build_arrangement_map()
+    n = int(sr * 270.0)
+    rng = np.random.default_rng(5)
+    t_axis = np.arange(n, dtype=np.float32) / sr
+    master = (0.2 * np.sin(2 * np.pi * 110.0 * t_axis) * (0.6 + 0.4 * np.sin(2 * np.pi * t_axis * 1.36))
+              + 0.03 * rng.standard_normal(n)).astype(np.float32)
+    adata = boreal_vis.extract_boreal_audio_data(master, sr, amap, fps=30, lead_mono=np.abs(master))
+    assert adata.total_frames == int(round(n / sr * 30))
+    assert adata.cuts[2] == (49, 64, "breakdown_hunt")
+    assert np.all(np.diff(adata.beat_1x) > 0) and np.allclose(adata.beat_2x, adata.beat_1x * 2.0)
+    sim = boreal_vis.simulate_owl(adata)
+
+    def frame(bar: float) -> int:
+        return int((bar - 1.0) * 4 * 60.0 / 82.0 * 30)
+
+    assert sim.states[frame(10)].scene == "forest" and sim.states[frame(10)].pose in ("roost", "head_turn")
+    assert sim.states[frame(50)].scene == "meadow" and sim.states[frame(50)].pose == "glide"
+    assert sim.states[frame(59)].pose == "hover" and sim.states[frame(62.6)].pose == "dive"
+    assert sim.states[frame(64.6)].pose == "pounce" or sim.states[frame(63.8)].pose == "pounce"
+    assert sim.states[frame(65.2)].pose == "land" and sim.states[frame(65.2)].scene == "forest"
+    assert sim.states[frame(21.3)].scene == "meadow"  # brief drop-in cut
+    assert any(st_.pose == "preen" for st_ in sim.states)
+    # Head yaw stays within +/-110 degrees snap range (preen turns up to ~112 degrees)
+    yaws = [abs(st_.head_yaw) for st_ in sim.states if st_.scene == "forest" and st_.pose != "preen"]
+    assert max(yaws) <= 1.93 + 1e-3
+    # Mostly roosting: majority of forest frames are roost/head_turn/land/preen on the branch
+    forest = [st_ for st_ in sim.states if st_.scene == "forest"]
+    assert len(forest) > 0.6 * len(sim.states)
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        renderer = boreal_vis.BorealRenderer(pygame, adata, sim)
+        shots: dict[str, np.ndarray] = {}
+        for label, f_idx in (
+            ("roost", frame(10)),
+            ("glide", frame(50)),
+            ("hover", frame(59)),
+            ("dive", frame(62.6)),
+            ("land", frame(65.2)),
+        ):
+            surf = renderer.render_frame(f_idx)
+            assert surf.get_size() == (boreal_vis.NATIVE_W, boreal_vis.NATIVE_H)
+            assert renderer.last_pose == sim.states[f_idx].pose
+            arr = pygame.surfarray.array3d(surf).copy()
+            assert float(np.std(arr)) > 10.0
+            shots[label] = arr
+        assert not np.array_equal(shots["roost"], shots["glide"])
+        assert not np.array_equal(shots["hover"], shots["dive"])
+    finally:
+        pygame.quit()

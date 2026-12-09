@@ -319,6 +319,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "obsidian_dune" / "song.py",
         ),
     ),
+    "boreal_night_watch": TrackSpec(
+        name="boreal_night_watch",
+        title="Boreal Night Watch (82 BPM Late-Night Lo-Fi)",
+        module_path="tracks.boreal_night_watch.song",
+        source_files=(
+            _TRACKS_DIR / "boreal_night_watch" / "config.py",
+            _TRACKS_DIR / "boreal_night_watch" / "patterns.py",
+            _TRACKS_DIR / "boreal_night_watch" / "song.py",
+        ),
+    ),
 }
 
 

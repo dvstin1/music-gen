@@ -178,6 +178,11 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "kalimba_motif": (108, 218, 188),
     "granular_clouds": (126, 172, 224),
     "industrial_air": (148, 142, 168),
+    # Boreal Night Watch (82 BPM F Dorian lo-fi; sub_bass/mid_bass reuse shared colors)
+    "drums_lofi": (176, 138, 104),
+    "rhodes_chords": (212, 170, 120),
+    "wistful_lead": (132, 190, 186),
+    "forest_night_air": (96, 130, 150),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
