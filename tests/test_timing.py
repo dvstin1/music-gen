@@ -96,6 +96,11 @@ from tracks.sunset import song as sunset_song  # noqa: E402
 from tracks.sunset_remastered import config as sunset_rem_cfg  # noqa: E402
 from tracks.sunset_remastered import patterns as sunset_rem_patterns  # noqa: E402
 from tracks.sunset_remastered import song as sunset_rem_song  # noqa: E402
+from tracks.thunder_surge import config as thunder_cfg  # noqa: E402
+from tracks.thunder_surge import patterns as thunder_patterns  # noqa: E402
+from tracks.thunder_surge import song as thunder_song  # noqa: E402
+from tracks.thunder_surge import song_slowed as thunder_slow_song  # noqa: E402
+from tracks.thunder_surge import song_ultra_slowed as thunder_ultra_song  # noqa: E402
 from tracks.trackside_farewell import config as trackside_cfg  # noqa: E402
 from tracks.trackside_farewell import patterns as trackside_patterns  # noqa: E402
 from tracks.trackside_farewell import song as trackside_song  # noqa: E402
@@ -116,6 +121,7 @@ import visualizer_obsidian_dune as dune_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
 import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
+import visualizer_thunder_surge as thunder_vis  # noqa: E402
 import visualizer_trackside_farewell as trackside_vis  # noqa: E402
 import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
@@ -150,6 +156,9 @@ def test_registry_and_cli_defaults():
         "keygen_horizon",
         "obsidian_dune",
         "boreal_night_watch",
+        "thunder_surge",
+        "thunder_surge_slowed",
+        "thunder_surge_ultra_slowed",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1296,6 +1305,7 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_keygen_horizon.py",
         "visualizer_obsidian_dune.py",
         "visualizer_skeleton.py",
+        "visualizer_thunder_surge.py",
         "tests/test_timing.py",
         "tracks/__init__.py",
     }
@@ -5571,5 +5581,269 @@ def test_boreal_night_watch_visualizer_headless_owl_choreography(monkeypatch):
         assert not np.array_equal(shots["roost"], shots["perch_watch"])
         assert not np.array_equal(shots["grass_voles"], shots["swoop"])
         assert not np.array_equal(shots["swoop"], shots["landing_flare"])
+    finally:
+        pygame.quit()
+
+
+def test_thunder_surge_groovebox_primitives():
+    """Verify PatternChainSequencer, SidechainPumpMatrix, AccentFlangerDriveMacro & ProbabilityFillGrid."""
+    import json
+
+    sr = config.SAMPLE_RATE
+    spb = thunder_cfg.SAMPLES_PER_BAR  # 73500 @ 144 BPM
+
+    # 1) PatternChainSequencer: auto 4th-bar turnaround fill, repeat mutation & CUTOUT silence
+    click_a = synth.synth_agro_kick(duration=0.12, drive=3.0)
+    click_fill = synth.synth_agro_snare(duration=0.14, drive=3.0)
+    patterns = {
+        "A": [
+            groovebox.StepEvent(0, "k", velocity=1.0),
+            groovebox.StepEvent(6, "k", velocity=0.9),
+            groovebox.StepEvent(10, "k", velocity=0.95),
+        ],
+        "FILL": [
+            groovebox.StepEvent(4, "s", velocity=1.0),
+            groovebox.StepEvent(12, "s", velocity=1.0, ratchet=2),
+            groovebox.StepEvent(14, "s", velocity=0.95, ratchet=2),
+        ],
+    }
+    chain = (
+        groovebox.ChainSlot("A", repeats=4, mutate_on_repeat=True, mutation_mode="syncopate"),
+        groovebox.ChainSlot("CUTOUT", repeats=1),
+    )
+    seq = groovebox.PatternChainSequencer(spb, fill_every=4, fill_pattern_id="FILL", seed=7601)
+    plan = seq.plan_chain(chain, patterns)
+    assert len(plan) == 5
+    assert plan[0]["resolved_id"] == "A" and plan[0]["is_mutated"] is False
+    assert plan[1]["resolved_id"] == "A" and plan[1]["is_mutated"] is True
+    assert plan[3]["resolved_id"] == "FILL" and plan[3]["is_fill"] is True
+    assert plan[4]["is_cutout"] is True
+    rendered_chain = seq.render_chain(
+        chain,
+        patterns,
+        voice_fn=lambda tag, _d, _v: click_fill if tag == "s" else click_a,
+    )
+    assert rendered_chain.shape == (5 * spb, 2)
+    assert rendered_chain.dtype == np.float32 and np.isfinite(rendered_chain).all()
+    assert float(np.max(np.abs(rendered_chain[: 4 * spb]))) > 0.2
+    assert float(np.max(np.abs(rendered_chain[4 * spb :]))) == 0.0  # Exact CUTOUT silence
+
+    # 2) SidechainPumpMatrix: per-stem depth, slope & sub_only/mid_high/full routing
+    n_sc = spb
+    kick_trig = synth.make_stereo_buffer(n_sc)
+    snare_trig = synth.make_stereo_buffer(n_sc)
+    synth.mix_into(kick_trig, click_a, 0, gain=1.0)
+    synth.mix_into(snare_trig, click_fill, spb // 4, gain=0.9)
+    t_ax = np.arange(n_sc, dtype=np.float64) / float(sr)
+    tone_sub = np.column_stack((np.sin(2 * np.pi * 60.0 * t_ax), np.sin(2 * np.pi * 60.0 * t_ax))).astype(np.float32)
+    tone_reese = np.column_stack((np.sin(2 * np.pi * 320.0 * t_ax), np.sin(2 * np.pi * 320.0 * t_ax))).astype(np.float32)
+    tone_lead = np.column_stack((np.sin(2 * np.pi * 880.0 * t_ax), np.sin(2 * np.pi * 880.0 * t_ax))).astype(np.float32)
+    matrix = groovebox.SidechainPumpMatrix(
+        targets=(
+            groovebox.PumpTarget("reese_mid", depth=0.78, release_ms=95.0, slope=1.15, band_mode="mid_high"),
+            groovebox.PumpTarget("sub_bass", depth=0.55, release_ms=70.0, slope=0.85, band_mode="sub_only"),
+            groovebox.PumpTarget("cowbell_lead", depth=0.38, release_ms=85.0, slope=1.0, band_mode="full"),
+        ),
+        kick_weight=1.0,
+        snare_weight=0.65,
+    )
+    ducked, envs = matrix.process_stems(
+        {"reese_mid": tone_reese, "sub_bass": tone_sub, "cowbell_lead": tone_lead},
+        kick_trig,
+        snare_trig,
+    )
+    # Reese ducks deeper than lead (min env ~0.22 vs ~0.62)
+    assert float(np.min(envs["reese_mid"])) < float(np.min(envs["sub_bass"])) < float(np.min(envs["cowbell_lead"]))
+    for k, arr in ducked.items():
+        assert arr.shape == (n_sc, 2) and np.isfinite(arr).all()
+        assert float(np.sqrt(np.mean(arr ** 2))) < float(np.sqrt(np.mean(tone_reese ** 2)))
+
+    # 3) AccentFlangerDriveMacro: comb-flanger sweep + drive ramp + stutter + JSON telemetry
+    macro = groovebox.AccentFlangerDriveMacro(
+        spb,
+        rate_schedule=((1.0, "1/8"), (1.0, "1/16")),
+        drive_start=1.6,
+        drive_end=5.2,
+        stutter_division="1/16",
+        stutter_bars=(1,),
+        stutter_reverse=True,
+        seed=7701,
+    )
+    two_bars = np.tile(tone_reese * 0.5 + tone_lead * 0.35, (2, 1))
+    fx_out = macro.apply(two_bars, wet=0.85)
+    assert fx_out.shape == two_bars.shape and fx_out.dtype == np.float32 and np.isfinite(fx_out).all()
+    assert not np.allclose(fx_out, two_bars)
+    telemetry = macro.render_automation(two_bars.shape[0], start_bar=9, label="Test Macro", track="cowbell_lead")
+    encoded = json.dumps(telemetry)
+    assert "Test Macro" in encoded and telemetry["start_bar"] == 9 and telemetry["end_bar"] == 10
+    assert telemetry["drive_range"] == [1.6, 5.2]
+
+    # 4) ProbabilityFillGrid: conditional Euclidean grid + accelerating 16th/32nd pressure ramps
+    pfg = groovebox.ProbabilityFillGrid(spb, seed=7801)
+    grid_ev = pfg.build_bar_grid(hat_pulses=11, snare_pulses=5, ramp_beats=1.5)
+    conds = {ev.condition for ev in grid_ev}
+    assert {"1:2", "2:2", "4:4", "fill"}.issubset(conds)
+    assert any(ev.condition == "fill" and ev.ratchet >= 2 for ev in grid_ev)
+    hat_hit = synth.synth_trap_hihat(duration=0.04, seed=7802)
+    fill_audio = pfg.render_pressure_fill(
+        4, hat_voice=hat_hit, snare_voice=click_fill, fill_bars=(3,), ramp_beats=1.5
+    )
+    assert fill_audio.shape == (4 * spb, 2) and np.isfinite(fill_audio).all()
+    # Final fill bar carries higher transient energy than bar 1
+    bar1_rms = float(np.sqrt(np.mean(fill_audio[:spb] ** 2)))
+    bar4_rms = float(np.sqrt(np.mean(fill_audio[3 * spb :] ** 2)))
+    assert bar4_rms > bar1_rms
+
+
+def test_thunder_surge_suite_timing_patterns_and_maps():
+    """Verify thunder_surge (144 BPM, 52 bars), slowed (0.85x) & ultra_slowed (0.72x) suite."""
+    assert thunder_cfg.TRACK_ID == "thunder_surge"
+    assert thunder_cfg.BPM == 144
+    assert thunder_cfg.SAMPLES_PER_BEAT == 18375
+    assert thunder_cfg.SAMPLES_PER_BAR == 73500
+    assert thunder_cfg.TOTAL_BARS == 52
+    assert thunder_cfg.TOTAL_SAMPLES == 73500 * 52 == 3_822_000
+    assert math.isclose(thunder_cfg.TOTAL_DURATION_SECONDS, 86.6667, abs_tol=0.01)
+    assert 85.0 <= thunder_cfg.TOTAL_DURATION_SECONDS <= 95.0
+
+    # Slowed (0.85x + 1.6s tail) & Ultra Slowed (0.72x + 3.8s tail) exact sample counts & durations
+    slow_cfg = thunder_cfg.SLOWED_CONFIG
+    ultra_cfg = thunder_cfg.ULTRA_SLOWED_CONFIG
+    assert slow_cfg.speed_ratio == 0.85
+    assert slow_cfg.total_samples == int(round(3_822_000 / 0.85)) + int(round(1.6 * config.SAMPLE_RATE))
+    assert math.isclose(slow_cfg.total_duration_seconds, 103.56, abs_tol=0.05)
+    assert ultra_cfg.speed_ratio == 0.72
+    assert ultra_cfg.total_samples == int(round(3_822_000 / 0.72)) + int(round(3.8 * config.SAMPLE_RATE))
+    assert math.isclose(ultra_cfg.total_duration_seconds, 124.17, abs_tol=0.05)
+
+    # Registration, TRACK_COLORS, and visualizer wiring for all 3 variants
+    for tid in ("thunder_surge", "thunder_surge_slowed", "thunder_surge_ultra_slowed"):
+        assert get_track(tid).name == tid
+        assert cli_main.resolve_visualizer_module(tid) == "visualizer_thunder_surge"
+    assert len(thunder_cfg.TRACK_NAMES) == 6
+    colors = [player.TRACK_COLORS[t] for t in thunder_cfg.TRACK_NAMES]
+    assert len(set(colors)) == 6
+
+    # Arrangement maps & varispeed_ratio metadata
+    for mod, expected_ratio, expected_id in (
+        (thunder_song, 1.0, "thunder_surge"),
+        (thunder_slow_song, 0.85, "thunder_surge_slowed"),
+        (thunder_ultra_song, 0.72, "thunder_surge_ultra_slowed"),
+    ):
+        amap = mod.build_arrangement_map()
+        assert amap["track_name"] == expected_id
+        assert amap["audio_file"] == "master.ogg"
+        assert amap["total_bars"] == 52 and len(amap["bars"]) == 52
+        assert math.isclose(amap["varispeed_ratio"], expected_ratio, abs_tol=1e-6)
+        assert [s_["name"] for s_ in amap["sections"]] == [
+            "Storm Front Surge",
+            "High-Voltage Drop I",
+            "Eye of the Squall — Half-Time Tension",
+            "Overload Drop II",
+            "Dissipating Surge Outro",
+        ]
+        # Eye of the Squall (Bars 25-32): bass dropout active -> sub_bass & reese_mid inactive
+        for b_num in range(25, 33):
+            tr = amap["bars"][b_num - 1]["tracks"]
+            assert tr["sub_bass"]["active"] is False
+            assert tr["reese_mid"]["active"] is False
+        assert amap["bars"][20]["tracks"]["dark_choir_synth"]["clip"] == "choir_chorus"
+        assert amap["bars"][44]["tracks"]["dark_choir_synth"]["clip"] == "choir_chorus"
+        assert any(k["param"] == "flanger_drive_macro" for k in amap["knob_automations"])
+
+    # Pattern sanity: mono <115 Hz sub_bass, saturated reese_mid, drums/perc/cowbell/choir
+    spb = thunder_cfg.SAMPLES_PER_BAR
+    drums, k_trig, s_trig = thunder_patterns.drums_agro_block(4, mode="drop1")
+    assert drums.shape == k_trig.shape == s_trig.shape == (4 * spb, 2)
+    assert np.isfinite(drums).all() and float(np.max(np.abs(drums))) > 0.25
+    sub, reese, cuts = thunder_patterns.render_sub_and_reese_block(4, drive=5.5, climax=True, section_start_bar=33)
+    assert sub.shape == reese.shape == (4 * spb, 2) and len(cuts) >= 1
+    assert np.array_equal(sub[:, 0], sub[:, 1])  # Strictly mono sub_bass
+    # Verify surgical cutout produces exact silence inside cutout window
+    c0, c1 = cuts[0]
+    assert float(np.max(np.abs(sub[c0 + 200 : c1 - 200]))) < 1e-6
+    for clip in (
+        thunder_patterns.perc_industrial_loop(2, intense=True),
+        thunder_patterns.cowbell_lead_loop(2, drive=5.6, octave_double=True, phaser_warp=True),
+        thunder_patterns.dark_choir_synth_loop(2, include_chorus_hook=True, formant_sweep=True),
+    ):
+        assert clip.shape == (2 * spb, 2) and clip.dtype == np.float32 and np.isfinite(clip).all()
+        assert float(np.max(np.abs(clip))) > 0.05
+
+
+def test_thunder_surge_visualizer_puddle_cuts_and_varispeed(monkeypatch):
+    """Verify puddle cutaways (>= 2.6s holds), varispeed rain/lightning scaling & headless render."""
+    for tid in ("thunder_surge", "thunder_surge_slowed", "thunder_surge_ultra_slowed"):
+        assert cli_main.resolve_visualizer_module(tid) == "visualizer_thunder_surge"
+        assert cli_main._load_visualizer(tid) is thunder_vis
+    assert (thunder_vis.PREVIEW_W, thunder_vis.PREVIEW_H, thunder_vis.PREVIEW_FPS) == (960, 720, 60)
+    assert (thunder_vis.EXPORT_W, thunder_vis.EXPORT_H, thunder_vis.FPS) == (1280, 960, 30)
+
+    # Varispeed ratio resolution & rain/puddle/lightning physics scaling
+    r_norm = thunder_vis.resolve_varispeed_ratio("thunder_surge", thunder_song.build_arrangement_map())
+    r_slow = thunder_vis.resolve_varispeed_ratio("thunder_surge_slowed", thunder_slow_song.build_arrangement_map())
+    r_ultra = thunder_vis.resolve_varispeed_ratio("thunder_surge_ultra_slowed", thunder_ultra_song.build_arrangement_map())
+    assert (r_norm, r_slow, r_ultra) == (1.0, 0.85, 0.72)
+
+    rain_n, pud_n, light_n = thunder_vis.compute_storm_physics_scales(r_norm)
+    rain_s, pud_s, light_s = thunder_vis.compute_storm_physics_scales(r_slow)
+    rain_u, pud_u, light_u = thunder_vis.compute_storm_physics_scales(r_ultra)
+    assert (rain_n, pud_n, light_n) == (1.0, 1.0, 1.0)
+    assert math.isclose(rain_s, 0.85, abs_tol=1e-4) and math.isclose(pud_s, 0.85, abs_tol=1e-4)
+    assert math.isclose(rain_u, 0.72, abs_tol=1e-4) and math.isclose(pud_u, 0.72, abs_tol=1e-4)
+    assert 0.85 <= light_s <= 0.91 and 0.75 <= light_u <= 0.81
+    assert light_n > light_s > light_u
+
+    # Camera puddle cutaways strictly hold >= 2.6s
+    sched_norm = thunder_vis.build_camera_schedule(86.67, varispeed_ratio=1.0)
+    puddle_wins = [w for w in sched_norm if w.mode == "puddle"]
+    assert len(puddle_wins) >= 3
+    for w in puddle_wins:
+        assert (w.end_sec - w.start_sec) >= thunder_vis.MIN_PUDDLE_HOLD_SEC
+
+    # Synthetic audio extraction + lightning duration scaling comparison (Normal vs Ultra Slowed)
+    sr = config.SAMPLE_RATE
+    t_ax = np.arange(int(sr * 20.0), dtype=np.float32) / float(sr)
+    # Periodic snare/drop pulses every 2.0 s to trigger lightning reliably
+    pulses = np.exp(-(((t_ax % 2.0) / 0.04) ** 2))
+    synth_mono = (0.35 * pulses * np.sin(2 * np.pi * 120.0 * t_ax)).astype(np.float32)
+
+    ad_norm = thunder_vis.extract_thunder_audio_data(
+        synth_mono, sr, thunder_song.build_arrangement_map(), track_name="thunder_surge", fps=30
+    )
+    ad_ultra = thunder_vis.extract_thunder_audio_data(
+        synth_mono, sr, thunder_ultra_song.build_arrangement_map(), track_name="thunder_surge_ultra_slowed", fps=30
+    )
+    assert ad_norm.rain_rate_scale == 1.0 and math.isclose(ad_ultra.rain_rate_scale, 0.72, abs_tol=1e-4)
+    st_norm = thunder_vis.simulate_lightning_strikes(ad_norm, seed=9101)
+    st_ultra = thunder_vis.simulate_lightning_strikes(ad_ultra, seed=9101)
+    assert len(st_norm) >= 2 and len(st_ultra) >= 2
+    mean_dur_norm = float(np.mean([s.duration_sec for s in st_norm]))
+    mean_dur_ultra = float(np.mean([s.duration_sec for s in st_ultra]))
+    assert mean_dur_ultra > mean_dur_norm * 1.15  # Ultra slowed bolts linger visibly slower
+
+    # Headless Pygame render smoke test for both vista and puddle shots
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    pygame.init()
+    try:
+        renderer = thunder_vis.ThunderSurgeRenderer(pygame, ad_norm, seed=9301)
+        f_vista = int(2.0 * 30)
+        puddle_w = next(w for w in ad_norm.shots if w.mode == "puddle")
+        f_puddle = int((puddle_w.start_sec + 0.5) * 30)
+
+        surf_vista = renderer.render_frame(f_vista)
+        assert surf_vista.get_size() == (thunder_vis.NATIVE_W, thunder_vis.NATIVE_H)
+        assert renderer.last_shot_mode == "vista"
+        arr_vista = pygame.surfarray.array3d(surf_vista).copy()
+        assert float(np.std(arr_vista)) > 8.0
+
+        surf_puddle = renderer.render_frame(f_puddle)
+        assert renderer.last_shot_mode == "puddle"
+        arr_puddle = pygame.surfarray.array3d(surf_puddle).copy()
+        assert float(np.std(arr_puddle)) > 6.0
+        assert not np.array_equal(arr_vista, arr_puddle)
     finally:
         pygame.quit()

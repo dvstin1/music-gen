@@ -31,6 +31,9 @@ VISUALIZER_MODULES: dict[str, str] = {
     "keygen_horizon": "visualizer_keygen_horizon",
     "obsidian_dune": "visualizer_obsidian_dune",
     "boreal_night_watch": "visualizer_boreal_night_watch",
+    "thunder_surge": "visualizer_thunder_surge",
+    "thunder_surge_slowed": "visualizer_thunder_surge",
+    "thunder_surge_ultra_slowed": "visualizer_thunder_surge",
 }
 
 
@@ -137,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
                     "keygen_horizon",
                     "obsidian_dune",
                     "boreal_night_watch",
+                    "thunder_surge",
+                    "thunder_surge_slowed",
+                    "thunder_surge_ultra_slowed",
                 )
                 and do_visual
             )

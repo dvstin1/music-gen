@@ -18,7 +18,9 @@ from synth import (
     adsr_envelope,
     amp_cab_sim,
     bandpass_filter,
+    biquad_bandpass,
     bitcrush,
+    compute_sidechain_envelope,
     dj_varispeed_render,
     drive_ramp,
     effect_beat_repeat,
@@ -39,6 +41,7 @@ from synth import (
     resonant_lowpass,
     slice_and_reverse,
     soft_clip,
+    stereo_chorus_phaser,
     stereo_reverb_swell,
     stereo_width_sculpt,
     synth_atabaque_tom,
@@ -5409,11 +5412,879 @@ class IDMPolyrhythmEngine:  # pylint: disable=too-many-instance-attributes
         return buf.astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# 23. Pattern-Chain Arranger (`ChainSlot`, `PatternChainSequencer`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChainSlot:
+    """Single reusable pattern-chain block for Elektron/SP-404 style arrangement."""
+
+    pattern_id: str
+    repeats: int = 1
+    mutate_on_repeat: bool = False
+    mutation_mode: str = "evolve"
+    fill_every: Optional[int] = None
+    fill_pattern_id: Optional[str] = None
+    gain: float = 1.0
+
+
+class PatternChainSequencer:  # pylint: disable=too-many-instance-attributes
+    """Hardware-style pattern-chain arranger with auto turnaround fills & mutations.
+
+    Chains reusable 1-bar pattern templates (``A``, ``B``, ``A'``, ``FILL``, ``CUTOUT``),
+    automatically swaps in turnaround fills every ``N``th bar, and applies deterministic
+    :class:`PatternMutator` variations on repeat passes without hand-unrolling long bar
+    arrays.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        fill_every: int = 4,
+        fill_pattern_id: str = "FILL",
+        harmony: Optional[HarmonyTrack] = None,
+        swing: float = 0.50,
+        jitter_ms: float = 0.0,
+        seed: int = 7601,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.steps_per_bar = max(1, int(steps_per_bar))
+        self.fill_every = max(0, int(fill_every))
+        self.fill_pattern_id = str(fill_pattern_id)
+        self.harmony = harmony
+        self.swing = float(np.clip(swing, 0.50, 0.62))
+        self.jitter_ms = max(0.0, float(jitter_ms))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _mutate_events(
+        self,
+        events: Sequence[StepEvent],
+        mode: str,
+        pass_index: int,
+        bar_number: int,
+    ) -> list[StepEvent]:
+        """Apply a deterministic PatternMutator transformation for a repeat pass."""
+        mutator = PatternMutator(
+            steps_per_bar=self.steps_per_bar,
+            harmony=self.harmony,
+            seed=self.seed + pass_index * 97 + bar_number * 13,
+        )
+        m_key = str(mode).strip().lower()
+        if m_key == "invert_tail":
+            return mutator.invert_tail(
+                events,
+                tail_steps=max(2, self.steps_per_bar // 4),
+                pattern_steps=self.steps_per_bar,
+                bar_number=bar_number,
+            )
+        if m_key == "octave_scatter":
+            return mutator.octave_scatter(
+                events,
+                prob=min(0.55, 0.22 + 0.10 * pass_index),
+                bar_number=bar_number,
+            )
+        if m_key in ("syncopate", "syncopate_shift"):
+            return mutator.syncopate_shift(
+                events,
+                shift_steps=-1 if (pass_index % 2 == 1) else 1,
+                pattern_steps=self.steps_per_bar,
+            )
+        # Default "evolve": apply deterministic PatternMutator progression on repeat passes
+        if pass_index % 2 == 1:
+            return mutator.syncopate_shift(
+                events,
+                shift_steps=-1,
+                pattern_steps=self.steps_per_bar,
+            )
+        return mutator.evolve_pattern(
+            events,
+            total_bars=1,
+            fill_every=1,
+            mutations=("invert_tail", "octave_scatter"),
+            start_bar_global=bar_number,
+        )
+
+    def plan_chain(  # pylint: disable=too-many-locals
+        self,
+        chain: Sequence[ChainSlot | str],
+        patterns: dict[str, Sequence[StepEvent] | np.ndarray | None],
+        *,
+        start_bar: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Expand a chain of pattern IDs / ChainSlots into a bar-by-bar schedule."""
+        schedule: list[dict[str, Any]] = []
+        seen_passes: dict[str, int] = {}
+        bar_cursor = int(start_bar)
+
+        for item in chain:
+            slot = (
+                item
+                if isinstance(item, ChainSlot)
+                else ChainSlot(pattern_id=str(item), repeats=1)
+            )
+            reps = max(1, int(slot.repeats))
+            fill_n = self.fill_every if slot.fill_every is None else max(0, int(slot.fill_every))
+            fill_id = (
+                self.fill_pattern_id
+                if slot.fill_pattern_id is None
+                else str(slot.fill_pattern_id)
+            )
+
+            for _ in range(reps):
+                pass_idx = seen_passes.get(slot.pattern_id, 0)
+                seen_passes[slot.pattern_id] = pass_idx + 1
+
+                is_cutout = slot.pattern_id.upper() == "CUTOUT"
+                is_fill_bar = (
+                    (not is_cutout)
+                    and fill_n > 0
+                    and ((bar_cursor + 1) % fill_n == 0)
+                    and (fill_id in patterns)
+                )
+                resolved_id = fill_id if is_fill_bar else slot.pattern_id
+                raw_pat = None if is_cutout else patterns.get(resolved_id)
+
+                is_mutated = False
+                resolved_payload: Any = raw_pat
+                is_step_list = (
+                    isinstance(raw_pat, (list, tuple))
+                    and bool(raw_pat)
+                    and isinstance(raw_pat[0], StepEvent)
+                )
+                if (not is_fill_bar) and slot.mutate_on_repeat and pass_idx > 0 and is_step_list:
+                    resolved_payload = self._mutate_events(
+                        raw_pat,
+                        mode=slot.mutation_mode,
+                        pass_index=pass_idx,
+                        bar_number=bar_cursor + 1,
+                    )
+                    is_mutated = True
+
+                schedule.append(
+                    {
+                        "bar_index": bar_cursor,
+                        "slot_id": slot.pattern_id,
+                        "resolved_id": resolved_id,
+                        "is_fill": is_fill_bar,
+                        "is_cutout": is_cutout,
+                        "is_mutated": is_mutated,
+                        "pass_index": pass_idx,
+                        "gain": float(slot.gain),
+                        "payload": resolved_payload,
+                    }
+                )
+                bar_cursor += 1
+
+        return schedule
+
+    def render_chain(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        chain: Sequence[ChainSlot | str],
+        patterns: dict[str, Sequence[StepEvent] | np.ndarray | None],
+        *,
+        voice_fn: Optional[Callable[[Any, float, float], np.ndarray]] = None,
+        start_bar: int = 0,
+        bar_offset: int = 0,
+    ) -> np.ndarray:
+        """Render a full pattern chain into an exact ``(bars * samples_per_bar, 2)`` buffer."""
+        schedule = self.plan_chain(chain, patterns, start_bar=start_bar)
+        n_bars = len(schedule)
+        out = make_stereo_buffer(n_bars * self.samples_per_bar)
+        if n_bars == 0:
+            return out
+
+        for idx, entry in enumerate(schedule):
+            s0 = idx * self.samples_per_bar
+            s1 = s0 + self.samples_per_bar
+            payload = entry["payload"]
+            gain = np.float32(entry["gain"])
+            if payload is None or entry["is_cutout"] or gain <= 0.0:
+                continue
+
+            if isinstance(payload, np.ndarray):
+                clip = to_stereo(payload)
+                copy_len = min(self.samples_per_bar, clip.shape[0])
+                out[s0 : s0 + copy_len] += clip[:copy_len] * gain
+            else:
+                ev_list = list(payload)
+                if not ev_list:
+                    continue
+                abs_bar = int(entry["bar_index"]) + int(bar_offset)
+                fill_bars = (abs_bar,) if entry["is_fill"] else ()
+                bar_audio = render_step_sequence(
+                    ev_list,
+                    self.samples_per_bar,
+                    bars=1,
+                    steps_per_bar=self.steps_per_bar,
+                    swing=self.swing,
+                    jitter_ms=self.jitter_ms,
+                    voice_fn=voice_fn,
+                    fill_bars=fill_bars,
+                    bar_offset=abs_bar,
+                    seed=self.seed + idx * 31 + 17,
+                    sample_rate=self.sample_rate,
+                )
+                out[s0:s1] += bar_audio * gain
+
+        return out.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 24. Multi-Band / Multi-Stem Sidechain Router (`PumpTarget`, `SidechainPumpMatrix`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PumpTarget:  # pylint: disable=too-many-instance-attributes
+    """Per-stem ducking specification for :class:`SidechainPumpMatrix`."""
+
+    stem_name: str
+    depth: float = 0.55
+    release_ms: float = 110.0
+    slope: float = 1.0
+    band_mode: str = "full"  # "full", "sub_only", "mid_high", "split"
+    crossover_hz: float = 120.0
+    low_depth: Optional[float] = None
+    high_depth: Optional[float] = None
+    trigger_lowpass_hz: Optional[float] = None
+
+
+class SidechainPumpMatrix:
+    """Multi-band / multi-stem groovebox pumping router driven by kick + snare transients."""
+
+    def __init__(
+        self,
+        targets: Sequence[PumpTarget] = (),
+        *,
+        kick_weight: float = 1.0,
+        snare_weight: float = 0.65,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.targets: dict[str, PumpTarget] = {t.stem_name: t for t in targets}
+        self.kick_weight = max(0.0, float(kick_weight))
+        self.snare_weight = max(0.0, float(snare_weight))
+        self.sample_rate = int(sample_rate)
+
+    def build_trigger(
+        self,
+        kick_trigger: np.ndarray,
+        snare_trigger: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """Combine kick and optional snare trigger stems into a unified sidechain key."""
+        k_st = to_stereo(kick_trigger)
+        n = k_st.shape[0]
+        combined = k_st * np.float32(self.kick_weight)
+        if snare_trigger is not None and self.snare_weight > 0.0:
+            s_st = to_stereo(snare_trigger)
+            copy_n = min(n, s_st.shape[0])
+            combined[:copy_n] += s_st[:copy_n] * np.float32(self.snare_weight)
+        return combined.astype(np.float32)
+
+    def compute_envelope(
+        self,
+        trigger: np.ndarray,
+        target: PumpTarget,
+        *,
+        depth_override: Optional[float] = None,
+    ) -> np.ndarray:
+        """Compute shaped ducking gain curve in ``[1 - depth, 1.0]`` for a target."""
+        depth = float(
+            np.clip(
+                target.depth if depth_override is None else depth_override,
+                0.0,
+                0.96,
+            )
+        )
+        if depth <= 1e-6 or trigger.shape[0] == 0:
+            return np.ones(trigger.shape[0], dtype=np.float32)
+
+        rel_ms = float(np.clip(target.release_ms, 12.0, 600.0))
+        base_env = compute_sidechain_envelope(
+            trigger,
+            duck_depth=depth,
+            release_ms=rel_ms,
+            lowpass_hz=target.trigger_lowpass_hz,
+            sample_rate=self.sample_rate,
+        )
+        slope = float(np.clip(target.slope, 0.35, 3.0))
+        if abs(slope - 1.0) > 1e-4:
+            norm_duck = np.clip((1.0 - base_env) / max(1e-6, depth), 0.0, 1.0)
+            shaped = 1.0 - depth * (norm_duck ** slope)
+            return np.clip(shaped, 1.0 - depth, 1.0).astype(np.float32)
+        return base_env.astype(np.float32)
+
+    def apply_target(  # pylint: disable=too-many-locals
+        self,
+        stem_audio: np.ndarray,
+        trigger: np.ndarray,
+        target: PumpTarget,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Apply single- or split-band sidechain pumping to one stereo stem."""
+        st = to_stereo(stem_audio)
+        n = st.shape[0]
+        if n == 0:
+            return st.copy(), np.zeros(0, dtype=np.float32)
+
+        trig = trigger[:n] if trigger.shape[0] >= n else np.pad(
+            to_stereo(trigger), ((0, n - trigger.shape[0]), (0, 0))
+        )
+        mode = str(target.band_mode).strip().lower()
+        xover = float(np.clip(target.crossover_hz, 60.0, 2000.0))
+
+        if mode == "full":
+            env = self.compute_envelope(trig, target)
+            return (st * env[:, np.newaxis]).astype(np.float32), env
+
+        low_b, mid_b, high_b = multiband_split(
+            st, low_hz=xover, high_hz=max(xover * 2.5, 2400.0), sample_rate=self.sample_rate
+        )
+        upper = mid_b + high_b
+
+        if mode == "sub_only":
+            env = self.compute_envelope(trig, target)
+            out = (low_b * env[:, np.newaxis]) + upper
+            return out.astype(np.float32), env
+        if mode == "mid_high":
+            env = self.compute_envelope(trig, target)
+            out = low_b + (upper * env[:, np.newaxis])
+            return out.astype(np.float32), env
+        if mode == "split":
+            lo_d = target.depth if target.low_depth is None else target.low_depth
+            hi_d = target.depth if target.high_depth is None else target.high_depth
+            env_lo = self.compute_envelope(trig, target, depth_override=lo_d)
+            env_hi = self.compute_envelope(trig, target, depth_override=hi_d)
+            out = (low_b * env_lo[:, np.newaxis]) + (upper * env_hi[:, np.newaxis])
+            return out.astype(np.float32), env_lo
+
+        raise ValueError(
+            f"Unsupported PumpTarget.band_mode {target.band_mode!r}; "
+            "expected 'full', 'sub_only', 'mid_high', or 'split'"
+        )
+
+    def process_stems(
+        self,
+        stems: dict[str, np.ndarray],
+        kick_trigger: np.ndarray,
+        snare_trigger: Optional[np.ndarray] = None,
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+        """Process a dictionary of stems using configured PumpTargets."""
+        trigger = self.build_trigger(kick_trigger, snare_trigger)
+        processed: dict[str, np.ndarray] = {}
+        envelopes: dict[str, np.ndarray] = {}
+
+        for name, audio in stems.items():
+            target = self.targets.get(name)
+            if target is None:
+                processed[name] = to_stereo(audio)
+                envelopes[name] = np.ones(processed[name].shape[0], dtype=np.float32)
+            else:
+                out_audio, env = self.apply_target(audio, trigger, target)
+                processed[name] = out_audio
+                envelopes[name] = env
+
+        return processed, envelopes
+
+
+# ---------------------------------------------------------------------------
+# 25. Exaggerated Performance FX Macro (`AccentFlangerDriveMacro`)
+# ---------------------------------------------------------------------------
+
+
+class AccentFlangerDriveMacro:  # pylint: disable=too-many-instance-attributes
+    """Tempo-synced phonk FX macro: comb-flanger sweep + drive ramp + stutter bursts."""
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        rate_schedule: str | Sequence[tuple[float, str]] = "1/8",
+        lfo_shape: str = "triangle",
+        flanger_base_ms: float = 2.2,
+        flanger_depth_ms: float = 4.4,
+        flanger_feedback: float = 0.42,
+        flanger_mix: float = 0.52,
+        bp_low_hz: float = 340.0,
+        bp_high_hz: float = 3800.0,
+        bp_mix: float = 0.34,
+        drive_start: float = 1.6,
+        drive_end: float = 4.8,
+        drive_curve: str = "exp",
+        stutter_division: Optional[str] = None,
+        stutter_bars: Sequence[int] = (),
+        stutter_reverse: bool = False,
+        seed: int = 7701,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.rate_schedule = rate_schedule
+        self.lfo_shape = str(lfo_shape)
+        self.flanger_base_ms = float(np.clip(flanger_base_ms, 0.3, 18.0))
+        self.flanger_depth_ms = float(np.clip(flanger_depth_ms, 0.0, 16.0))
+        self.flanger_feedback = float(np.clip(flanger_feedback, 0.0, 0.78))
+        self.flanger_mix = float(np.clip(flanger_mix, 0.0, 1.0))
+        self.bp_low_hz = float(np.clip(bp_low_hz, 80.0, 8000.0))
+        self.bp_high_hz = float(np.clip(bp_high_hz, self.bp_low_hz + 40.0, 14000.0))
+        self.bp_mix = float(np.clip(bp_mix, 0.0, 1.0))
+        self.drive_start = float(np.clip(drive_start, 1.0, 10.0))
+        self.drive_end = float(np.clip(drive_end, 1.0, 10.0))
+        self.drive_curve = str(drive_curve)
+        self.stutter_division = stutter_division
+        self.stutter_bars = tuple(int(b) for b in stutter_bars)
+        self.stutter_reverse = bool(stutter_reverse)
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def compute_curves(self, total_samples: int) -> dict[str, np.ndarray]:
+        """Compute exact per-sample LFO, comb-delay, bandpass center, and drive curves."""
+        n = max(0, int(total_samples))
+        if n == 0:
+            empty = np.zeros(0, dtype=np.float32)
+            return {"lfo": empty, "delay_ms": empty, "center_hz": empty, "drive": empty}
+
+        lfo = sync_lfo(
+            n,
+            self.samples_per_bar,
+            rate_schedule=self.rate_schedule,
+            shape=self.lfo_shape,
+            bipolar=False,
+            seed=self.seed,
+        )
+        delay_ms = (self.flanger_base_ms + self.flanger_depth_ms * lfo).astype(np.float32)
+        center_hz = (
+            self.bp_low_hz * ((self.bp_high_hz / self.bp_low_hz) ** lfo)
+        ).astype(np.float32)
+
+        u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+        c_key = self.drive_curve.strip().lower()
+        if c_key == "cosine":
+            w = 0.5 - 0.5 * np.cos(np.pi * u)
+        elif c_key == "arch":
+            w = np.sin(np.pi * u)
+        elif c_key == "linear":
+            w = u
+        else:  # "exp"
+            w = u ** 1.65
+        drive = (self.drive_start + (self.drive_end - self.drive_start) * w).astype(np.float32)
+        return {
+            "lfo": lfo.astype(np.float32),
+            "delay_ms": delay_ms,
+            "center_hz": center_hz,
+            "drive": drive,
+        }
+
+    def render_automation(  # pylint: disable=too-many-arguments
+        self,
+        total_samples: int,
+        *,
+        start_bar: int = 1,
+        start_sec: Optional[float] = None,
+        label: str = "AccentFlangerDriveMacro",
+        track: str = "master",
+    ) -> dict[str, Any]:
+        """Return JSON-serializable telemetry for ``arrangement_map.json``."""
+        n = max(1, int(total_samples))
+        curves = self.compute_curves(n)
+        bars_span = max(1, int(round(n / float(self.samples_per_bar))))
+        end_bar = int(start_bar) + bars_span - 1
+        t0 = (
+            float(start_sec)
+            if start_sec is not None
+            else ((int(start_bar) - 1) * self.samples_per_bar) / float(self.sample_rate)
+        )
+        t1 = t0 + (n / float(self.sample_rate))
+        rate_desc = (
+            self.rate_schedule
+            if isinstance(self.rate_schedule, str)
+            else " -> ".join(str(r) for _, r in self.rate_schedule)
+        )
+        return {
+            "start_bar": int(start_bar),
+            "end_bar": int(end_bar),
+            "start_sec": round(t0, 4),
+            "end_sec": round(t1, 4),
+            "track": str(track),
+            "param": "flanger_drive_macro",
+            "label": str(label),
+            "from_val": f"{self.drive_start:.2f}x",
+            "to_val": f"{self.drive_end:.2f}x",
+            "drive_range": [round(self.drive_start, 3), round(self.drive_end, 3)],
+            "peak_drive": round(float(np.max(curves["drive"])), 3),
+            "mean_drive": round(float(np.mean(curves["drive"])), 3),
+            "flanger_range_ms": [
+                round(self.flanger_base_ms, 2),
+                round(self.flanger_base_ms + self.flanger_depth_ms, 2),
+            ],
+            "bp_range_hz": [round(self.bp_low_hz, 1), round(self.bp_high_hz, 1)],
+            "rate_schedule": rate_desc,
+            "stutter_division": self.stutter_division,
+            "stutter_bars": list(self.stutter_bars),
+        }
+
+    def apply(  # pylint: disable=too-many-locals,too-many-statements
+        self,
+        audio: np.ndarray,
+        *,
+        wet: float = 1.0,
+    ) -> np.ndarray:
+        """Apply comb-flanger sweep, resonant bandpass, drive ramp, and optional stutter."""
+        dry = to_stereo(audio)
+        n = dry.shape[0]
+        if n == 0:
+            return dry.copy()
+
+        curves = self.compute_curves(n)
+        idx = np.arange(n, dtype=np.float64)
+
+        # 1) Stereo quadrature comb-flanger modulated by sync_lfo
+        lfo_l = curves["lfo"].astype(np.float64)
+        lfo_r = sync_lfo(
+            n,
+            self.samples_per_bar,
+            rate_schedule=self.rate_schedule,
+            shape=self.lfo_shape,
+            bipolar=False,
+            phase_offset=0.25,
+            seed=self.seed + 11,
+        ).astype(np.float64)
+        d_samp_l = (self.flanger_base_ms + self.flanger_depth_ms * lfo_l) * (
+            self.sample_rate / 1000.0
+        )
+        d_samp_r = (self.flanger_base_ms + self.flanger_depth_ms * lfo_r) * (
+            self.sample_rate / 1000.0
+        )
+        read_l = np.clip(idx - d_samp_l, 0.0, float(n - 1))
+        read_r = np.clip(idx - d_samp_r, 0.0, float(n - 1))
+        tap1_l = np.interp(read_l, idx, dry[:, 0].astype(np.float64))
+        tap1_r = np.interp(read_r, idx, dry[:, 1].astype(np.float64))
+        # Second harmonic comb feedback tap for metallic jet-flanger resonance
+        read2_l = np.clip(idx - 2.0 * d_samp_l, 0.0, float(n - 1))
+        read2_r = np.clip(idx - 2.0 * d_samp_r, 0.0, float(n - 1))
+        tap2_l = np.interp(read2_l, idx, dry[:, 0].astype(np.float64))
+        tap2_r = np.interp(read2_r, idx, dry[:, 1].astype(np.float64))
+
+        flanged = np.empty_like(dry)
+        fb = self.flanger_feedback
+        flanged[:, 0] = (
+            dry[:, 0] * (1.0 - self.flanger_mix)
+            + (tap1_l + fb * tap2_l) * (self.flanger_mix / (1.0 + fb))
+        ).astype(np.float32)
+        flanged[:, 1] = (
+            dry[:, 1] * (1.0 - self.flanger_mix)
+            + (tap1_r + fb * tap2_r) * (self.flanger_mix / (1.0 + fb))
+        ).astype(np.float32)
+
+        # 2) Sweeping resonant bandpass morph (low/mid/high 3-point crossfade for speed & zero clicks)
+        if self.bp_mix > 1e-4:
+            mid_hz = math.sqrt(self.bp_low_hz * self.bp_high_hz)
+            bp_lo = biquad_bandpass(
+                flanged, self.bp_low_hz, q_factor=3.2, sample_rate=self.sample_rate
+            )
+            bp_md = biquad_bandpass(
+                flanged, mid_hz, q_factor=3.4, sample_rate=self.sample_rate
+            )
+            bp_hi = biquad_bandpass(
+                flanged, self.bp_high_hz, q_factor=3.2, sample_rate=self.sample_rate
+            )
+            lfo_f = curves["lfo"]
+            w_lo = np.clip(1.0 - 2.0 * lfo_f, 0.0, 1.0)[:, np.newaxis]
+            w_md = np.clip(1.0 - np.abs(2.0 * lfo_f - 1.0), 0.0, 1.0)[:, np.newaxis]
+            w_hi = np.clip(2.0 * lfo_f - 1.0, 0.0, 1.0)[:, np.newaxis]
+            bp_swept = (bp_lo * w_lo + bp_md * w_md + bp_hi * w_hi).astype(np.float32)
+            shaped = (
+                flanged * (1.0 - self.bp_mix) + bp_swept * self.bp_mix
+            ).astype(np.float32)
+        else:
+            shaped = flanged
+
+        # 3) Progressive drive_ramp saturation
+        driven = drive_ramp(shaped, curves["drive"], sample_rate=self.sample_rate)
+
+        # 4) Optional gated stutter / beat-repeat / reverse slice bursts on specified 0-based bars
+        if self.stutter_division and self.stutter_bars:
+            div_map = {"1/4": 4, "1/8": 8, "1/16": 16, "1/32": 32}
+            div_n = div_map.get(str(self.stutter_division).strip(), 16)
+            rep_len = max(64, self.samples_per_bar // div_n)
+            for b_idx in self.stutter_bars:
+                s0 = int(b_idx) * self.samples_per_bar
+                s1 = min(n, s0 + self.samples_per_bar)
+                if s0 < 0 or s0 >= n or (s1 - s0) < rep_len * 2:
+                    continue
+                seg = driven[s0:s1]
+                # Apply beat-repeat stutter across the final half of the bar
+                half_off = (s1 - s0) // 2
+                tail_len = (s1 - s0) - half_off
+                n_reps = max(2, tail_len // rep_len)
+                stut = effect_beat_repeat(
+                    seg[half_off : half_off + rep_len],
+                    repeat_samples=rep_len,
+                    num_repeats=n_reps,
+                    filter_rise=True,
+                    sample_rate=self.sample_rate,
+                )
+                if self.stutter_reverse:
+                    stut = slice_and_reverse(
+                        stut,
+                        slices=max(4, n_reps),
+                        reverse_indices=tuple(range(1, max(4, n_reps), 2)),
+                        sample_rate=self.sample_rate,
+                    )
+                copy_n = min(tail_len, stut.shape[0])
+                seg = seg.copy()
+                seg[half_off : half_off + copy_n] = stut[:copy_n]
+                driven[s0:s1] = seg
+
+        wet_c = float(np.clip(wet, 0.0, 1.0))
+        out = dry * np.float32(1.0 - wet_c) + driven * np.float32(wet_c)
+        return out.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 26. Conditional Euclidean & Pre-Drop Pressure Fill Grid (`ProbabilityFillGrid`)
+# ---------------------------------------------------------------------------
+
+
+class ProbabilityFillGrid:
+    """Bridges ``euclidean_pattern`` and ``StepEvent`` bar conditions for pressure fills.
+
+    Auto-generates conditional Euclidean hi-hat/snare grooves (``"1:2"``, ``"2:2"``,
+    ``"4:4"``, ``"fill"``) and accelerating 16th/32nd hi-hat & snare-roll pressure ramps
+    across the final 1-2 beats before drops.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        swing: float = 0.50,
+        jitter_ms: float = 1.0,
+        seed: int = 7801,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(1, int(samples_per_bar))
+        self.steps_per_bar = max(4, int(steps_per_bar))
+        self.swing = float(np.clip(swing, 0.50, 0.62))
+        self.jitter_ms = max(0.0, float(jitter_ms))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def build_base_events(  # pylint: disable=too-many-arguments
+        self,
+        *,
+        pulses: int = 11,
+        steps: Optional[int] = None,
+        rotation: int = 0,
+        note_or_fn: Any = "hat",
+        velocity: float = 0.78,
+        accent_first: float = 1.12,
+        prob: float = 0.92,
+        condition: Optional[str] = "1:2",
+        pan: float = 0.0,
+    ) -> list[StepEvent]:
+        """Create a conditional Euclidean StepEvent layer."""
+        n_steps = self.steps_per_bar if steps is None else max(2, int(steps))
+        events = euclidean_pattern(
+            pulses,
+            n_steps,
+            rotation=rotation,
+            note_or_fn=note_or_fn,
+            velocity=velocity,
+            accent_first=accent_first,
+            prob=prob,
+            pan=pan,
+            condition=condition,
+        )
+        return list(events) if isinstance(events, list) else []
+
+    def build_pressure_ramp_events(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        *,
+        ramp_beats: float = 1.5,
+        note_or_fn: Any = "hat",
+        condition: str = "fill",
+        vel_start: float = 0.45,
+        vel_end: float = 1.0,
+        prob_start: float = 0.78,
+        prob_end: float = 1.0,
+        pan_start: float = -0.24,
+        pan_end: float = 0.24,
+        max_ratchet: int = 2,
+    ) -> list[StepEvent]:
+        """Generate accelerating 16th -> 32nd pressure-ramp StepEvents over final 1-2 beats."""
+        clamped_beats = float(np.clip(ramp_beats, 0.5, 2.5))
+        steps_per_beat = self.steps_per_bar / 4.0
+        n_ramp_steps = max(2, min(self.steps_per_bar, int(round(clamped_beats * steps_per_beat))))
+        start_step = self.steps_per_bar - n_ramp_steps
+        top_ratchet = max(2, min(4, int(max_ratchet)))
+
+        events: list[StepEvent] = []
+        for idx in range(n_ramp_steps):
+            step = start_step + idx
+            frac = idx / float(max(1, n_ramp_steps - 1))
+            # Accelerate subdivision from straight 16ths -> 32nds (ratchet=2) -> final burst
+            if frac < 0.35:
+                ratch = 1
+            elif frac < 0.80:
+                ratch = 2
+            else:
+                ratch = top_ratchet
+            vel = float(vel_start + (vel_end - vel_start) * (frac ** 1.35))
+            prob = float(np.clip(prob_start + (prob_end - prob_start) * frac, 0.05, 1.0))
+            pan = float(np.clip(pan_start + (pan_end - pan_start) * frac, -0.95, 0.95))
+            events.append(
+                StepEvent(
+                    step=step,
+                    note_or_fn=note_or_fn,
+                    velocity=vel,
+                    prob=prob,
+                    ratchet=ratch,
+                    pan=pan,
+                    duration_steps=1.0,
+                    condition=condition,
+                )
+            )
+        return events
+
+    def build_bar_grid(  # pylint: disable=too-many-arguments
+        self,
+        *,
+        hat_pulses: int = 11,
+        snare_pulses: int = 5,
+        hat_note: Any = "hat",
+        snare_note: Any = "snare",
+        ramp_beats: float = 1.5,
+        fill_condition: str = "fill",
+    ) -> list[StepEvent]:
+        """Build a combined conditional Euclidean + pre-drop pressure-fill StepEvent grid."""
+        events: list[StepEvent] = []
+        # Odd bars ("1:2"): tight Euclidean hat pocket
+        events.extend(
+            self.build_base_events(
+                pulses=hat_pulses,
+                rotation=0,
+                note_or_fn=hat_note,
+                velocity=0.72,
+                prob=0.94,
+                condition="1:2",
+                pan=-0.12,
+            )
+        )
+        # Even bars ("2:2"): rotated slightly denser hat pocket with extra bounce
+        events.extend(
+            self.build_base_events(
+                pulses=min(self.steps_per_bar, hat_pulses + 2),
+                rotation=1,
+                note_or_fn=hat_note,
+                velocity=0.78,
+                prob=0.90,
+                condition="2:2",
+                pan=0.14,
+            )
+        )
+        # 4th bars ("4:4"): Euclidean ghost snare syncopation
+        events.extend(
+            self.build_base_events(
+                pulses=snare_pulses,
+                rotation=2,
+                note_or_fn=snare_note,
+                velocity=0.58,
+                prob=0.82,
+                condition="4:4",
+                pan=-0.06,
+            )
+        )
+        # Fill bars ("fill"): accelerating 16th/32nd hat + snare pressure ramps across final beats
+        events.extend(
+            self.build_pressure_ramp_events(
+                ramp_beats=ramp_beats,
+                note_or_fn=hat_note,
+                condition=fill_condition,
+                vel_start=0.48,
+                vel_end=0.98,
+                prob_start=0.85,
+                prob_end=1.0,
+                pan_start=-0.28,
+                pan_end=0.28,
+                max_ratchet=2,
+            )
+        )
+        events.extend(
+            self.build_pressure_ramp_events(
+                ramp_beats=max(1.0, ramp_beats - 0.5),
+                note_or_fn=snare_note,
+                condition=fill_condition,
+                vel_start=0.42,
+                vel_end=1.0,
+                prob_start=0.88,
+                prob_end=1.0,
+                pan_start=0.06,
+                pan_end=-0.06,
+                max_ratchet=2,
+            )
+        )
+        return events
+
+    def render_pressure_fill(  # pylint: disable=too-many-arguments
+        self,
+        bars: int,
+        *,
+        hat_voice: np.ndarray | Callable[..., np.ndarray],
+        snare_voice: Optional[np.ndarray | Callable[..., np.ndarray]] = None,
+        fill_bars: Optional[Sequence[int]] = None,
+        hat_pulses: int = 11,
+        snare_pulses: int = 5,
+        ramp_beats: float = 1.5,
+        bar_offset: int = 0,
+    ) -> np.ndarray:
+        """Render the conditional Euclidean + pressure-ramp fill grid into stereo audio."""
+        n_bars = max(1, int(bars))
+        resolved_fills = (
+            tuple(fill_bars)
+            if fill_bars is not None
+            else (int(bar_offset) + n_bars - 1,)
+        )
+        grid = self.build_bar_grid(
+            hat_pulses=hat_pulses,
+            snare_pulses=snare_pulses,
+            hat_note="hat",
+            snare_note="snare",
+            ramp_beats=ramp_beats,
+            fill_condition="fill",
+        )
+        s_voice = snare_voice if snare_voice is not None else hat_voice
+
+        def _dispatch(tag: Any, dur_s: float, vel: float) -> np.ndarray:
+            src = s_voice if tag == "snare" else hat_voice
+            return _resolve_event_audio(src, dur_s, vel)
+
+        return render_step_sequence(
+            grid,
+            self.samples_per_bar,
+            bars=n_bars,
+            steps_per_bar=self.steps_per_bar,
+            swing=self.swing,
+            jitter_ms=self.jitter_ms,
+            voice_fn=_dispatch,
+            fill_bars=resolved_fills,
+            bar_offset=bar_offset,
+            seed=self.seed,
+            sample_rate=self.sample_rate,
+        )
+
+
 __all__ = [
+    "AccentFlangerDriveMacro",
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
     "CARIOCA_VELOCITY_ACCENTS",
     "CallResponseSequencer",
+    "ChainSlot",
     "ChipArpSequencer",
     "ChipNoteEvent",
     "ChiptuneCounterpointEngine",
@@ -5434,10 +6305,14 @@ __all__ = [
     "LockState",
     "MeterBar",
     "OddMeterSequencer",
+    "PatternChainSequencer",
     "PatternMutator",
     "PercussionBreakBuilder",
     "PercussionBreakSpec",
     "PhraseSlot",
+    "ProbabilityFillGrid",
+    "PumpTarget",
+    "SidechainPumpMatrix",
     "StepEvent",
     "TrackerEffectSequencer",
     "TrackerStepEvent",
@@ -5464,6 +6339,7 @@ __all__ = [
     "render_note_repeat",
     "render_step_sequence",
     "slice_and_reverse",
+    "stereo_chorus_phaser",
     "stereo_width_sculpt",
     "sync_lfo",
     "synth_baile_vocal_chop",

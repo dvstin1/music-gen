@@ -183,6 +183,10 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "rhodes_chords": (212, 170, 120),
     "wistful_lead": (132, 190, 186),
     "hand_drum": (194, 146, 114),
+    # Thunder Surge suite (144 BPM D Phrygian Agro Phonk; shares perc_industrial, sub_bass, cowbell_lead)
+    "drums_agro": (255, 68, 78),
+    "reese_mid": (172, 74, 255),
+    "dark_choir_synth": (96, 182, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

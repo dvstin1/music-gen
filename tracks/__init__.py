@@ -329,6 +329,38 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "boreal_night_watch" / "song.py",
         ),
     ),
+    "thunder_surge": TrackSpec(
+        name="thunder_surge",
+        title="Thunder Surge (144 BPM High-Energy Agro Phonk)",
+        module_path="tracks.thunder_surge.song",
+        source_files=(
+            _TRACKS_DIR / "thunder_surge" / "config.py",
+            _TRACKS_DIR / "thunder_surge" / "patterns.py",
+            _TRACKS_DIR / "thunder_surge" / "song.py",
+        ),
+    ),
+    "thunder_surge_slowed": TrackSpec(
+        name="thunder_surge_slowed",
+        title="Thunder Surge Slowed (0.85x Varispeed & Reverb)",
+        module_path="tracks.thunder_surge.song_slowed",
+        source_files=(
+            _TRACKS_DIR / "thunder_surge" / "config.py",
+            _TRACKS_DIR / "thunder_surge" / "patterns.py",
+            _TRACKS_DIR / "thunder_surge" / "song.py",
+            _TRACKS_DIR / "thunder_surge" / "song_slowed.py",
+        ),
+    ),
+    "thunder_surge_ultra_slowed": TrackSpec(
+        name="thunder_surge_ultra_slowed",
+        title="Thunder Surge Ultra Slowed (0.72x Varispeed, Reverb & Wobble)",
+        module_path="tracks.thunder_surge.song_ultra_slowed",
+        source_files=(
+            _TRACKS_DIR / "thunder_surge" / "config.py",
+            _TRACKS_DIR / "thunder_surge" / "patterns.py",
+            _TRACKS_DIR / "thunder_surge" / "song.py",
+            _TRACKS_DIR / "thunder_surge" / "song_ultra_slowed.py",
+        ),
+    ),
 }
 
 
