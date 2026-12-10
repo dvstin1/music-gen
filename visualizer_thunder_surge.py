@@ -634,6 +634,113 @@ def _build_cloud_deck(seed: int = 9201) -> tuple[CloudPuff, ...]:
 
 
 # ---------------------------------------------------------------------------
+# Organic Irregular Multi-Lobed Low-Poly Puddle Geometry & Containment
+# ---------------------------------------------------------------------------
+
+
+def point_in_polygon(
+    px: float,
+    py: float,
+    poly: list[tuple[int, int]] | list[tuple[float, float]],
+) -> bool:
+    """Ray-casting point-in-polygon containment test for an arbitrary shoreline polygon."""
+    n = len(poly)
+    if n < 3:
+        return False
+    inside = False
+    x1, y1 = float(poly[-1][0]), float(poly[-1][1])
+    for x2_raw, y2_raw in poly:
+        x2, y2 = float(x2_raw), float(y2_raw)
+        if (y1 > py) != (y2 > py):
+            x_int = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
+            if px < x_int:
+                inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
+def build_irregular_puddle_polygons(  # pylint: disable=too-many-arguments,too-many-locals
+    center_x: float,
+    center_y: float,
+    rx: float,
+    ry: float,
+    *,
+    num_verts: int = 32,
+    seed: int = 9401,
+) -> dict[str, list[tuple[int, int]]]:
+    """Generate deterministic multi-lobed low-poly puddle shoreline & layered bank polygons.
+
+    Uses multi-harmonic radial modulation:
+      r(theta) = r0 * [1 + a1*sin(2*theta+phi1) + a2*cos(3*theta+phi2)
+                         + a3*sin(5*theta+phi3) + a4*cos(7*theta+phi4)]
+    with asymmetric kidney/peninsula skew so the shoreline forms organic coves and jutting
+    mud/grass tongues rather than a uniform ellipse.
+
+    Returns dict with keys ``"mud_bank"`` (1.08x-1.14x perturbed), ``"water"`` (1.00x),
+    ``"meniscus"`` (0.93x shallow edge), and ``"deep_core"`` (0.83x interior basin).
+    """
+    n = max(24, min(36, int(num_verts)))
+    rng = np.random.default_rng(seed)
+
+    # Multi-harmonic amplitudes & deterministic phase offsets for a natural irregular outline
+    a1, a2, a3, a4 = 0.19, 0.14, 0.085, 0.052
+    phi1 = float(rng.uniform(0.3, 1.4))
+    phi2 = float(rng.uniform(1.1, 2.7))
+    phi3 = float(rng.uniform(0.4, 2.9))
+    phi4 = float(rng.uniform(0.2, 2.4))
+
+    mud_bank: list[tuple[int, int]] = []
+    water: list[tuple[int, int]] = []
+    meniscus: list[tuple[int, int]] = []
+    deep_core: list[tuple[int, int]] = []
+
+    for i in range(n):
+        theta = (i / float(n)) * math.tau
+        mod = (
+            1.0
+            + a1 * math.sin(2.0 * theta + phi1)
+            + a2 * math.cos(3.0 * theta + phi2)
+            + a3 * math.sin(5.0 * theta + phi3)
+            + a4 * math.cos(7.0 * theta + phi4)
+        )
+        # Asymmetric kidney pinch (cove indentation near upper-right / lower-left)
+        pinch = 1.0 - 0.18 * math.exp(-(((theta - 1.15) / 0.42) ** 2))
+        peninsula = 1.0 - 0.16 * math.exp(-(((theta - 4.45) / 0.36) ** 2))
+        r_mult = float(np.clip(mod * pinch * peninsula, 0.52, 1.32))
+
+        ct = math.cos(theta)
+        st = math.sin(theta)
+        # Asymmetric aspect skew: wider left lobe, slightly tapered right tail
+        skew_x = 1.08 if ct < 0.0 else 0.94
+        skew_y = 0.94 if st < 0.0 else 1.06
+        dx = ct * rx * r_mult * skew_x
+        dy = st * ry * r_mult * skew_y
+
+        # Outer wet-mud bank at 1.08x..1.14x with slight organic vertex perturbation
+        mud_scale = float(rng.uniform(1.08, 1.14))
+        mud_jit_x = float(rng.uniform(-3.0, 3.0))
+        mud_jit_y = float(rng.uniform(-2.0, 2.0))
+        mud_bank.append(
+            (int(round(center_x + dx * mud_scale + mud_jit_x)),
+             int(round(center_y + dy * mud_scale + mud_jit_y)))
+        )
+        water.append((int(round(center_x + dx)), int(round(center_y + dy))))
+        meniscus.append(
+            (int(round(center_x + dx * 0.93)), int(round(center_y + dy * 0.93)))
+        )
+        deep_core.append(
+            (int(round(center_x + dx * 0.83)), int(round(center_y + dy * 0.83)))
+        )
+
+    return {
+        "mud_bank": mud_bank,
+        "water": water,
+        "meniscus": meniscus,
+        "deep_core": deep_core,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Main Renderer: High-Altitude Vista & Rain-Lashed Puddle Cutaway
 # ---------------------------------------------------------------------------
 
@@ -641,7 +748,7 @@ def _build_cloud_deck(seed: int = 9201) -> tuple[CloudPuff, ...]:
 class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
     """Flat-shaded 3D/2.5D evening thunderstorm renderer for live preview and MP4 export."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-locals
         self,
         pygame_mod,
         audio: ThunderAudioData,
@@ -654,12 +761,22 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.h = NATIVE_H
         self.canvas = pygame_mod.Surface((self.w, self.h))
         self.alpha_layer = pygame_mod.Surface((self.w, self.h), pygame_mod.SRCALPHA)
+        self.puddle_fx_layer = pygame_mod.Surface((self.w, self.h), pygame_mod.SRCALPHA)
+        self.puddle_mask = pygame_mod.Surface((self.w, self.h), pygame_mod.SRCALPHA)
 
         self.strikes = simulate_lightning_strikes(audio, seed=seed)
         self.sky_rgb = _build_bayer_evening_sky(self.w, self.h)
         self.clouds = _build_cloud_deck(seed=seed + 10)
         self.last_shot_mode: str = "vista"
         self.last_flash_intensity: float = 0.0
+        self.puddle_base_polys = build_irregular_puddle_polygons(
+            center_x=self.w * 0.50,
+            center_y=self.h * 0.59,
+            rx=self.w * 0.37,
+            ry=self.h * 0.29,
+            num_verts=32,
+            seed=seed + 99,
+        )
 
         rng = np.random.default_rng(seed + 20)
 
@@ -715,16 +832,22 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.rip_rate = rng.uniform(0.65, 1.35, size=n_ripples).astype(np.float32)
         self.rip_max_r = rng.uniform(22.0, 56.0, size=n_ripples).astype(np.float32)
 
-        # Mud/grass bank tufts framing the puddle cutaway
-        self.puddle_tufts = [
-            (
-                float(rng.uniform(0.0, 1.0)),
-                float(rng.uniform(0.04, 0.24)),
-                float(rng.uniform(16.0, 38.0)),
-                float(rng.uniform(-0.35, 0.35)),
+        # Mud/grass bank tufts framing the outer shoreline (strictly outside water polygon)
+        self.puddle_tufts = []
+        water_poly_ref = self.puddle_base_polys["water"]
+        for _ in range(96):
+            gx = float(rng.uniform(0.02, 0.98))
+            gy = float(rng.uniform(0.04, 0.96))
+            if point_in_polygon(gx * self.w, gy * self.h, water_poly_ref):
+                continue
+            self.puddle_tufts.append(
+                (
+                    gx,
+                    gy,
+                    float(rng.uniform(14.0, 32.0)),
+                    float(rng.uniform(-0.35, 0.35)),
+                )
             )
-            for _ in range(54)
-        ]
 
     def _active_lightning(
         self, t_sec: float
@@ -1052,12 +1175,12 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
         gust_2x: float,
         flash: float,
     ) -> None:
-        """Render moody close-up cutaway looking down at a rain-lashed mud/grass puddle."""
+        """Render moody close-up cutaway looking down at an irregular low-poly rain puddle."""
         pg = self.pg
         # 1) Dark rain-soaked mud & wet earth backdrop
-        mud_r = int(17 + flash * 24)
-        mud_g = int(19 + flash * 28)
-        mud_b = int(20 + flash * 38)
+        mud_r = int(17 + flash * 22)
+        mud_g = int(19 + flash * 26)
+        mud_b = int(20 + flash * 34)
         self.canvas.fill((mud_r, mud_g, mud_b))
 
         # Subtle slow downward camera drift during the puddle cutaway
@@ -1065,20 +1188,67 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
         drift_x = int(math.sin(local_t * 0.45 + shot.seed) * 10.0)
         drift_y = int(math.cos(local_t * 0.35 + shot.seed) * 6.0)
 
-        # 2) Organic dark puddle basin reflecting bruised evening storm clouds & lightning glints
-        puddle_rect = pg.Rect(42 + drift_x, 82 + drift_y, self.w - 84, self.h - 118)
-        rim_mud = (28 + int(flash * 26), 31 + int(flash * 32), 34 + int(flash * 44))
-        pg.draw.ellipse(self.canvas, rim_mud, puddle_rect.inflate(18, 14))
+        def _shift(poly: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            return [(px + drift_x, py + drift_y) for px, py in poly]
 
-        water_col = (
-            min(255, int(20 + flash * 58)),
-            min(255, int(26 + flash * 74)),
-            min(255, int(38 + flash * 108)),
+        mud_poly = _shift(self.puddle_base_polys["mud_bank"])
+        water_poly = _shift(self.puddle_base_polys["water"])
+        meniscus_poly = _shift(self.puddle_base_polys["meniscus"])
+        core_poly = _shift(self.puddle_base_polys["deep_core"])
+
+        # 2) Layered organic low-poly shoreline:
+        #    (a) Outer wet-mud/grass bank polygon with triangulated directional facet bevels
+        rim_mud = (28 + int(flash * 26), 30 + int(flash * 30), 31 + int(flash * 40))
+        pg.draw.polygon(self.canvas, rim_mud, mud_poly)
+        n_v = len(water_poly)
+        for idx in range(n_v):
+            nxt = (idx + 1) % n_v
+            quad = [mud_poly[idx], mud_poly[nxt], water_poly[nxt], water_poly[idx]]
+            # Subtle low-poly directional facet shading along rim slope
+            shade = 0.82 + 0.34 * math.sin((idx / float(n_v)) * math.tau + 0.8)
+            f_col = (
+                min(255, int((25 + flash * 28) * shade)),
+                min(255, int((28 + flash * 32) * shade)),
+                min(255, int((30 + flash * 42) * shade)),
+            )
+            pg.draw.polygon(self.canvas, f_col, quad)
+
+        #    (b) Shallow shoreline water edge (wet soil visible slightly beneath water)
+        shallow_col = (
+            min(255, int(23 + flash * 40)),
+            min(255, int(27 + flash * 50)),
+            min(255, int(33 + flash * 74)),
         )
-        pg.draw.ellipse(self.canvas, water_col, puddle_rect)
+        pg.draw.polygon(self.canvas, shallow_col, water_poly)
 
-        # Mirrored storm-cloud reflection bands shimmering inside the dark puddle
-        self.alpha_layer.fill((0, 0, 0, 0))
+        #    (c) Inner meniscus band (0.93x scale) transitioning into dark cloud-reflecting core
+        meniscus_col = (
+            min(255, int(20 + flash * 52)),
+            min(255, int(25 + flash * 66)),
+            min(255, int(36 + flash * 96)),
+        )
+        pg.draw.polygon(self.canvas, meniscus_col, meniscus_poly)
+
+        core_col = (
+            min(255, int(17 + flash * 62)),
+            min(255, int(23 + flash * 78)),
+            min(255, int(36 + flash * 114)),
+        )
+        pg.draw.polygon(self.canvas, core_col, core_poly)
+        # Subtle bright wet shoreline lip highlight
+        lip_col = (
+            min(255, int(56 + flash * 96)),
+            min(255, int(68 + flash * 112)),
+            min(255, int(86 + flash * 138)),
+        )
+        pg.draw.polygon(self.canvas, lip_col, water_poly, 1)
+
+        # 3) Clipped reflections & concentric ripples (masked strictly to water_poly!)
+        self.puddle_fx_layer.fill((0, 0, 0, 0))
+        self.puddle_mask.fill((0, 0, 0, 0))
+        pg.draw.polygon(self.puddle_mask, (255, 255, 255, 255), water_poly)
+
+        # Mirrored storm-cloud reflection bands shimmering inside the irregular puddle
         cloud_refl_shift = t_sec * 16.0 * self.audio.puddle_rate_scale
         for k in range(7):
             rx = int(110 + ((k * 73 + cloud_refl_shift) % 270) + drift_x * 0.5)
@@ -1091,22 +1261,26 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 min(255, int(72 + flash * 168)),
                 int(min(185, 68 + 85 * flash)),
             )
-            pg.draw.ellipse(self.alpha_layer, refl_col, pg.Rect(rx - rw // 2, ry - rh // 2, rw, rh))
+            pg.draw.ellipse(
+                self.puddle_fx_layer, refl_col, pg.Rect(rx - rw // 2, ry - rh // 2, rw, rh)
+            )
 
-        # 3) Expanding concentric ripple rings & splash crowns (varispeed-scaled expansion!)
+        # Expanding concentric ripple rings strictly clipped to water_poly
         p_scale = self.audio.puddle_rate_scale
         rip_frac = float(np.clip(0.55 + 0.45 * rain_wave + 0.15 * gust_2x, 0.5, 1.0))
         n_active_rip = int(self.rip_x.size * rip_frac)
+        splash_impacts: list[tuple[int, int, float]] = []
+
         for i in range(n_active_rip):
             age = (float(self.rip_phase[i]) + t_sec * float(self.rip_rate[i]) * p_scale) % 1.0
             cx = int(self.rip_x[i] * self.w + drift_x * 0.7)
             cy = int(self.rip_y[i] * self.h + drift_y * 0.7)
-            if not puddle_rect.collidepoint(cx, cy):
+            if not point_in_polygon(cx, cy, water_poly):
                 continue
 
             max_r = float(self.rip_max_r[i]) * (0.80 + 0.35 * rain_wave)
             rad_x = max(3, int(age * max_r))
-            rad_y = max(2, int(rad_x * 0.42))  # Perspective foreshortened ellipse
+            rad_y = max(2, int(rad_x * 0.42))
             fade = (1.0 - age) ** 1.45
             a_ring = int(min(240, (175 + 65 * flash) * fade))
             if a_ring > 8:
@@ -1117,46 +1291,52 @@ class ThunderSurgeRenderer:  # pylint: disable=too-many-instance-attributes,too-
                     a_ring,
                 )
                 pg.draw.ellipse(
-                    self.alpha_layer,
+                    self.puddle_fx_layer,
                     ring_col,
                     pg.Rect(cx - rad_x, cy - rad_y, rad_x * 2, rad_y * 2),
                     1,
                 )
-                # Inner concentric echo ring
                 if rad_x > 10:
                     r2x = int(rad_x * 0.62)
                     r2y = max(2, int(r2x * 0.42))
                     pg.draw.ellipse(
-                        self.alpha_layer,
+                        self.puddle_fx_layer,
                         (212, 228, 248, int(a_ring * 0.65)),
                         pg.Rect(cx - r2x, cy - r2y, r2x * 2, r2y * 2),
                         1,
                     )
-
-            # Splash crown droplet jump right at fresh impact (age < 0.18)
             if age < 0.18:
-                crown_u = age / 0.18
-                crown_h = int(math.sin(math.pi * crown_u) * (10.0 + 7.0 * rain_wave))
-                crown_a = int(225 * (1.0 - crown_u))
-                c_col = (RAIN_RIM_RGB[0], RAIN_RIM_RGB[1], RAIN_RIM_RGB[2], crown_a)
-                for ang_s in (-1.0, -0.4, 0.4, 1.0):
-                    sx = cx + int(ang_s * (3.0 + 8.0 * crown_u))
-                    sy = cy - int(crown_h * (1.0 - 0.25 * abs(ang_s)))
-                    pg.draw.line(self.alpha_layer, c_col, (cx, cy), (sx, sy), 1)
+                splash_impacts.append((cx, cy, age / 0.18))
 
+        # Apply pixel-exact irregular shoreline mask to all reflections & ripple rings
+        self.puddle_fx_layer.blit(self.puddle_mask, (0, 0), special_flags=pg.BLEND_RGBA_MULT)
+        self.canvas.blit(self.puddle_fx_layer, (0, 0))
+
+        # Draw crisp vertical splash crowns leaping upward from water impacts
+        self.alpha_layer.fill((0, 0, 0, 0))
+        for cx, cy, crown_u in splash_impacts:
+            crown_h = int(math.sin(math.pi * crown_u) * (10.0 + 7.0 * rain_wave))
+            crown_a = int(225 * (1.0 - crown_u))
+            c_col = (RAIN_RIM_RGB[0], RAIN_RIM_RGB[1], RAIN_RIM_RGB[2], crown_a)
+            for ang_s in (-1.0, -0.4, 0.4, 1.0):
+                sx = cx + int(ang_s * (3.0 + 8.0 * crown_u))
+                sy = cy - int(crown_h * (1.0 - 0.25 * abs(ang_s)))
+                pg.draw.line(self.alpha_layer, c_col, (cx, cy), (sx, sy), 1)
         self.canvas.blit(self.alpha_layer, (0, 0))
 
-        # 4) Wet bent grass verge tufts along upper edge framing the close-up
+        # 4) Wet bent grass tufts around the outer mud perimeter (never inside water)
         sway_base = math.sin(t_sec * 2.6 * p_scale) * (6.0 + 8.0 * wind_1x)
         for gx, gy, gh, g_ang in self.puddle_tufts:
-            bx = int(gx * self.w + drift_x * 0.4)
-            by = int(gy * self.h + drift_y * 0.3)
-            tx = int(bx + g_ang * gh + sway_base * 0.6)
-            ty = int(by + gh * 0.65)
+            bx = int(gx * self.w + drift_x * 0.85)
+            by = int(gy * self.h + drift_y * 0.85)
+            if point_in_polygon(bx, by, water_poly):
+                continue
+            tx = int(bx + g_ang * gh + sway_base * 0.55)
+            ty = int(by + gh * 0.55)
             g_col = (
-                min(255, int(16 + flash * 36)),
-                min(255, int(34 + flash * 54)),
-                min(255, int(22 + flash * 66)),
+                min(255, int(16 + flash * 34)),
+                min(255, int(34 + flash * 50)),
+                min(255, int(22 + flash * 62)),
             )
             pg.draw.line(self.canvas, g_col, (bx, by), (tx, ty), 2)
 
@@ -1233,6 +1413,14 @@ def _load_pipeline(pygame_mod, track_name: str, fps: int):
     map_path = track_map_path(track_name)
     arr_map = json.loads(map_path.read_text(encoding="utf-8")) if map_path.exists() else None
 
+    lead_m = _load_optional_stem_mono(track_name, "lead_melody")
+    cb_m = _load_optional_stem_mono(track_name, "cowbell_lead")
+    if lead_m is not None and cb_m is not None:
+        n_min = min(lead_m.shape[0], cb_m.shape[0])
+        merged_lead = (lead_m[:n_min] + cb_m[:n_min]).astype(np.float32)
+    else:
+        merged_lead = lead_m if lead_m is not None else cb_m
+
     audio = extract_thunder_audio_data(
         mono,
         sr,
@@ -1241,7 +1429,7 @@ def _load_pipeline(pygame_mod, track_name: str, fps: int):
         fps=fps,
         bass_mono=_load_optional_stem_mono(track_name, "bass"),
         drums_mono=_load_optional_stem_mono(track_name, "drums_agro"),
-        cowbell_mono=_load_optional_stem_mono(track_name, "cowbell_lead"),
+        cowbell_mono=merged_lead,
         choir_mono=_load_optional_stem_mono(track_name, "dark_choir_synth"),
     )
     return ThunderSurgeRenderer(pygame_mod, audio), stereo, sr, audio_path

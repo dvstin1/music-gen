@@ -28,12 +28,13 @@ BASE_TOTAL_BARS: int = 52
 ROOT_NOTE: str = "D"
 SCALE: str = "phrygian"
 
-# 6 distinct Agro Phonk layers (+ combined bus_soft_clip stem_bass.ogg)
+# 7 distinct Agro Phonk layers (+ combined bus_soft_clip stem_bass.ogg)
 TRACK_NAMES: tuple[str, ...] = (
     "drums_agro",
     "perc_industrial",
     "sub_bass",
     "reese_mid",
+    "lead_melody",
     "cowbell_lead",
     "dark_choir_synth",
 )

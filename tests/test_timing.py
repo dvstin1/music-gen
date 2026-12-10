@@ -77,6 +77,7 @@ from tracks.motifs import (  # noqa: E402
     keygen_horizon_v1_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
+    thunder_surge_v1_patterns,
     trackside_farewell_v1_melody,
     upbeat_chiptune_lead,
 )
@@ -5720,11 +5721,20 @@ def test_thunder_surge_suite_timing_patterns_and_maps():
     for tid in ("thunder_surge", "thunder_surge_slowed", "thunder_surge_ultra_slowed"):
         assert get_track(tid).name == tid
         assert cli_main.resolve_visualizer_module(tid) == "visualizer_thunder_surge"
-    assert len(thunder_cfg.TRACK_NAMES) == 6
+    assert len(thunder_cfg.TRACK_NAMES) == 7
+    assert "lead_melody" in thunder_cfg.TRACK_NAMES
     colors = [player.TRACK_COLORS[t] for t in thunder_cfg.TRACK_NAMES]
-    assert len(set(colors)) == 6
+    assert len(set(colors)) == 7
 
-    # Arrangement maps & varispeed_ratio metadata
+    # Archived v1 motif integrity & sparser v2 percussion comparison
+    assert thunder_surge_v1_patterns.TEMPO_BPM == 144
+    assert len(thunder_surge_v1_patterns.COWBELL_STEPS_V1) == 10
+    v1_perc = thunder_surge_v1_patterns.perc_industrial_v1_loop(2, intense=False)
+    v2_perc = thunder_patterns.perc_industrial_loop(2, intense=False)
+    assert v1_perc.shape == v2_perc.shape == (2 * thunder_cfg.SAMPLES_PER_BAR, 2)
+    assert float(np.sqrt(np.mean(v2_perc ** 2))) < float(np.sqrt(np.mean(v1_perc ** 2))) * 0.80
+
+    # Arrangement maps, dialed-back 1.38-1.45 drive & varispeed_ratio metadata
     for mod, expected_ratio, expected_id in (
         (thunder_song, 1.0, "thunder_surge"),
         (thunder_slow_song, 0.85, "thunder_surge_slowed"),
@@ -5742,29 +5752,50 @@ def test_thunder_surge_suite_timing_patterns_and_maps():
             "Overload Drop II",
             "Dissipating Surge Outro",
         ]
+        for sec_m in amap["sections"]:
+            assert 1.37 <= sec_m["drive_range"][0] <= 1.46
+            assert 1.37 <= sec_m["drive_range"][1] <= 1.46
         # Eye of the Squall (Bars 25-32): bass dropout active -> sub_bass & reese_mid inactive
         for b_num in range(25, 33):
             tr = amap["bars"][b_num - 1]["tracks"]
             assert tr["sub_bass"]["active"] is False
             assert tr["reese_mid"]["active"] is False
+            assert tr["lead_melody"]["active"] is True
         assert amap["bars"][20]["tracks"]["dark_choir_synth"]["clip"] == "choir_chorus"
         assert amap["bars"][44]["tracks"]["dark_choir_synth"]["clip"] == "choir_chorus"
         assert any(k["param"] == "flanger_drive_macro" for k in amap["knob_automations"])
 
-    # Pattern sanity: mono <115 Hz sub_bass, saturated reese_mid, drums/perc/cowbell/choir
+    # Verify exact D Phrygian carrying lead melody notes & non-overlapping CallResponse separation
+    assert [row[2] for row in thunder_patterns.CARRYING_MELODY_CALL] == [
+        "D4", "Eb4", "G4", "Ab4", "G4", "Eb4", "D4", "C4",
+    ]
+    assert [row[2] for row in thunder_patterns.CARRYING_MELODY_ANSWER] == [
+        "D4", "F4", "G4", "Bb4", "A4", "G4", "Eb4", "D4",
+    ]
     spb = thunder_cfg.SAMPLES_PER_BAR
+    lead_4, cb_4 = thunder_patterns.melody_and_cowbell_pair_loop(4, octave_lift=False, phaser_warp=True)
+    assert lead_4.shape == cb_4.shape == (4 * spb, 2)
+    assert np.isfinite(lead_4).all() and np.isfinite(cb_4).all()
+    assert float(np.max(np.abs(lead_4))) > 0.10 and float(np.max(np.abs(cb_4))) > 0.08
+    # CallResponseSequencer keeps melody & cowbell in non-overlapping pockets
+    lead_env = np.sqrt(np.mean(lead_4 ** 2, axis=1))
+    cb_env = np.sqrt(np.mean(cb_4 ** 2, axis=1))
+    overlap = float(np.mean((lead_env > 0.05) & (cb_env > 0.05)))
+    assert overlap < 0.02
+
+    # Pattern sanity: steady drums, mono <115 Hz sub_bass, saturated reese_mid, perc & choir
     drums, k_trig, s_trig = thunder_patterns.drums_agro_block(4, mode="drop1")
     assert drums.shape == k_trig.shape == s_trig.shape == (4 * spb, 2)
     assert np.isfinite(drums).all() and float(np.max(np.abs(drums))) > 0.25
-    sub, reese, cuts = thunder_patterns.render_sub_and_reese_block(4, drive=5.5, climax=True, section_start_bar=33)
+    sub, reese, cuts = thunder_patterns.render_sub_and_reese_block(4, drive=5.2, climax=True, section_start_bar=33)
     assert sub.shape == reese.shape == (4 * spb, 2) and len(cuts) >= 1
     assert np.array_equal(sub[:, 0], sub[:, 1])  # Strictly mono sub_bass
-    # Verify surgical cutout produces exact silence inside cutout window
     c0, c1 = cuts[0]
     assert float(np.max(np.abs(sub[c0 + 200 : c1 - 200]))) < 1e-6
     for clip in (
         thunder_patterns.perc_industrial_loop(2, intense=True),
-        thunder_patterns.cowbell_lead_loop(2, drive=5.6, octave_double=True, phaser_warp=True),
+        thunder_patterns.lead_melody_loop(2, octave_lift=True),
+        thunder_patterns.cowbell_lead_loop(2, drive=5.0, phaser_warp=True),
         thunder_patterns.dark_choir_synth_loop(2, include_chorus_hook=True, formant_sweep=True),
     ):
         assert clip.shape == (2 * spb, 2) and clip.dtype == np.float32 and np.isfinite(clip).all()
@@ -5821,6 +5852,32 @@ def test_thunder_surge_visualizer_puddle_cuts_and_varispeed(monkeypatch):
     mean_dur_norm = float(np.mean([s.duration_sec for s in st_norm]))
     mean_dur_ultra = float(np.mean([s.duration_sec for s in st_ultra]))
     assert mean_dur_ultra > mean_dur_norm * 1.15  # Ultra slowed bolts linger visibly slower
+
+    # Organic irregular multi-lobed low-poly puddle geometry & containment checks
+    polys = thunder_vis.build_irregular_puddle_polygons(240.0, 210.0, 175.0, 105.0, num_verts=32, seed=9401)
+    assert set(polys) == {"mud_bank", "water", "meniscus", "deep_core"}
+    assert 24 <= len(polys["water"]) <= 36
+    # Verify clearly non-elliptical radial variation (multi-harmonic lobes/coves)
+    r_water = np.array(
+        [math.hypot((px - 240.0) / 175.0, (py - 210.0) / 105.0) for px, py in polys["water"]],
+        dtype=np.float32,
+    )
+    r_mud = np.array(
+        [math.hypot((px - 240.0) / 175.0, (py - 210.0) / 105.0) for px, py in polys["mud_bank"]],
+        dtype=np.float32,
+    )
+    r_men = np.array(
+        [math.hypot((px - 240.0) / 175.0, (py - 210.0) / 105.0) for px, py in polys["meniscus"]],
+        dtype=np.float32,
+    )
+    r_core = np.array(
+        [math.hypot((px - 240.0) / 175.0, (py - 210.0) / 105.0) for px, py in polys["deep_core"]],
+        dtype=np.float32,
+    )
+    assert float(np.std(r_water)) > 0.08
+    assert float(np.mean(r_mud)) > float(np.mean(r_water)) > float(np.mean(r_men)) > float(np.mean(r_core))
+    assert thunder_vis.point_in_polygon(240.0, 210.0, polys["water"]) is True
+    assert thunder_vis.point_in_polygon(5.0, 5.0, polys["water"]) is False
 
     # Headless Pygame render smoke test for both vista and puddle shots
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")

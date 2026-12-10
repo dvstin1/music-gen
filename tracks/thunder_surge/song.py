@@ -48,9 +48,9 @@ from tracks.thunder_surge.config import (
 )
 from tracks.thunder_surge.patterns import (
     build_bass_cutouts_for_section,
-    cowbell_lead_loop,
     dark_choir_synth_loop,
     drums_agro_block,
+    melody_and_cowbell_pair_loop,
     perc_industrial_loop,
     render_sub_and_reese_block,
 )
@@ -90,64 +90,64 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Storm Front Surge",
         1,
         8,
-        (1.45, 1.52),
-        "Radio LockState -> Bar 5 Slam",
+        (1.38, 1.40),
+        "Radio LockState -> Bar 5 Anchor",
         "radio_launch -> surge_lock",
-        "Immediate radio-filtered cowbell & trap hats morphing into Bar 5 sub/kick slam",
+        "Radio-filtered carrying melody & steady 8th hats morphing into Bar 5 kick/sub anchor",
     ),
     SectionSpec(
         "High-Voltage Drop I",
         9,
         24,
-        (1.52, 1.58),
-        "PumpMatrix + Comb-Flange + Chorus I",
+        (1.40, 1.43),
+        "Carrying Lead + Cowbell Pockets + Chorus I",
         "drop_one -> chorus_one",
-        "Full Agro Phonk assault with SidechainPumpMatrix, cutouts, Bar 16 stutter & Chorus I",
+        "Steady Beat 1/3 kick & 2/4 snare groove, D Phrygian lead, sparse cowbell & Chorus I",
     ),
     SectionSpec(
         "Eye of the Squall — Half-Time Tension",
         25,
         32,
-        (1.45, 1.55),
-        "Bass Dropout + 32nd Rolls + HPF Riser",
+        (1.38, 1.41),
+        "Bass Dropout + Singing Lead + Turnaround Roll",
         "halftime_eye -> riser_surge",
-        "Stripped bass dropout, half-time snare, ProbabilityFillGrid 32nd rolls & Bar 32 riser",
+        "Stripped bass dropout spotlighting the carrying melody, half-time snare & Bar 32 riser",
     ),
     SectionSpec(
         "Overload Drop II",
         33,
         48,
-        (1.58, 1.65),
-        "Max 1.65x Drive + Octave Hook + Chorus II",
+        (1.42, 1.45),
+        "1.45x Punch Drive + Octave Lead + Chorus II",
         "overload_peak -> chorus_two",
-        "Maximum saturation (drive 1.65 / 5.8), octave hook, Bar 44 stutter & Chorus II",
+        "Clean punchy 1.45x bus clip, octave-lifted carrying lead, turnaround rolls & Chorus II",
     ),
     SectionSpec(
         "Dissipating Surge Outro",
         49,
         52,
-        (1.56, 1.48),
+        (1.41, 1.38),
         "High-Impact Cadence -> Vinyl Halt",
         "outro_cadence -> tape_stop",
         "Final 4-bar high-impact cadence closing with Bar 52 effect_tape_stop vinyl halt",
     ),
 )
 
-# Declarative arrangement grid across all 6 tracks (1-based inclusive bar spans)
+# Declarative arrangement grid across all 7 tracks (1-based inclusive bar spans)
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_agro": (
         TrackBlock(1, 8, "drums_intro", 0.90, 1.00),
         TrackBlock(9, 24, "drums_drop1", 1.00, 1.02),
         TrackBlock(25, 32, "drums_halftime", 0.94, 1.02),
-        TrackBlock(33, 48, "drums_drop2", 1.02, 1.06),
+        TrackBlock(33, 48, "drums_drop2", 1.02, 1.05),
         TrackBlock(49, 52, "drums_outro", 1.00, 0.92),
     ),
     "perc_industrial": (
-        TrackBlock(5, 8, "perc_main", 0.78, 0.95),
-        TrackBlock(9, 24, "perc_main", 0.96, 1.00),
-        TrackBlock(25, 32, "perc_main", 0.72, 0.92),
-        TrackBlock(33, 48, "perc_intense", 1.00, 1.06),
-        TrackBlock(49, 52, "perc_main", 0.96, 0.85),
+        TrackBlock(5, 8, "perc_main", 0.72, 0.88),
+        TrackBlock(9, 24, "perc_main", 0.88, 0.92),
+        TrackBlock(25, 32, "perc_main", 0.64, 0.84),
+        TrackBlock(33, 48, "perc_intense", 0.92, 0.98),
+        TrackBlock(49, 52, "perc_main", 0.88, 0.78),
     ),
     "sub_bass": (
         TrackBlock(5, 8, "sub_intro", 0.96, 1.02),
@@ -157,37 +157,45 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(49, 52, "sub_outro", 1.02, 0.92),
     ),
     "reese_mid": (
-        TrackBlock(5, 8, "reese_intro", 0.88, 0.98),
-        TrackBlock(9, 24, "reese_drop1", 1.00, 1.04),
+        TrackBlock(5, 8, "reese_intro", 0.86, 0.96),
+        TrackBlock(9, 24, "reese_drop1", 0.96, 1.00),
         # Bars 25-32: Complete stripped Reese dropout in Eye of the Squall!
-        TrackBlock(33, 48, "reese_drop2", 1.06, 1.12),
-        TrackBlock(49, 52, "reese_outro", 1.00, 0.88),
+        TrackBlock(33, 48, "reese_drop2", 1.02, 1.08),
+        TrackBlock(49, 52, "reese_outro", 0.96, 0.86),
+    ),
+    "lead_melody": (
+        TrackBlock(1, 8, "lead_intro", 0.84, 0.98),
+        TrackBlock(9, 24, "lead_drop1", 1.00, 1.04),
+        TrackBlock(25, 32, "lead_eye", 0.92, 1.02, lp_sweep=(1800.0, 3500.0)),
+        TrackBlock(33, 48, "lead_drop2", 1.04, 1.08),
+        TrackBlock(49, 52, "lead_outro", 0.98, 0.88),
     ),
     "cowbell_lead": (
-        TrackBlock(1, 8, "cowbell_intro", 0.88, 1.00),
-        TrackBlock(9, 24, "cowbell_drop1", 1.00, 1.04),
-        TrackBlock(25, 32, "cowbell_eye", 0.82, 0.98, lp_sweep=(1800.0, 9600.0)),
-        TrackBlock(33, 48, "cowbell_drop2", 1.04, 1.08),
-        TrackBlock(49, 52, "cowbell_outro", 0.98, 0.88),
+        TrackBlock(1, 8, "cowbell_intro", 0.74, 0.86),
+        TrackBlock(9, 24, "cowbell_drop1", 0.86, 0.92),
+        TrackBlock(25, 32, "cowbell_eye", 0.72, 0.88, lp_sweep=(1600.0, 7200.0)),
+        TrackBlock(33, 48, "cowbell_drop2", 0.92, 0.98),
+        TrackBlock(49, 52, "cowbell_outro", 0.88, 0.78),
     ),
     "dark_choir_synth": (
-        TrackBlock(1, 8, "choir_bed", 0.65, 0.88),
-        TrackBlock(9, 20, "choir_drop", 0.86, 0.94),
-        TrackBlock(21, 24, "choir_chorus", 1.02, 1.06),
-        TrackBlock(25, 32, "choir_bed", 0.88, 1.00),
-        TrackBlock(33, 44, "choir_drop", 0.94, 1.02),
-        TrackBlock(45, 48, "choir_chorus", 1.06, 1.10),
-        TrackBlock(49, 52, "choir_bed", 0.92, 0.78),
+        TrackBlock(1, 8, "choir_bed", 0.60, 0.82),
+        TrackBlock(9, 20, "choir_drop", 0.80, 0.88),
+        TrackBlock(21, 24, "choir_chorus", 0.96, 1.02),
+        TrackBlock(25, 32, "choir_bed", 0.82, 0.94),
+        TrackBlock(33, 44, "choir_drop", 0.88, 0.96),
+        TrackBlock(45, 48, "choir_chorus", 1.00, 1.06),
+        TrackBlock(49, 52, "choir_bed", 0.86, 0.72),
     ),
 }
 
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_agro": 0.98,
-    "perc_industrial": 0.56,
-    "sub_bass": 1.08,
-    "reese_mid": 0.82,
-    "cowbell_lead": 0.74,
-    "dark_choir_synth": 0.64,
+    "drums_agro": 1.02,
+    "perc_industrial": 0.44,
+    "sub_bass": 1.06,
+    "reese_mid": 0.76,
+    "lead_melody": 0.86,
+    "cowbell_lead": 0.64,
+    "dark_choir_synth": 0.58,
 }
 
 
@@ -303,24 +311,38 @@ def _render_base_stems(  # pylint: disable=too-many-locals
         tracks["sub_bass"][s0:s1] = sub_b
         tracks["reese_mid"][s0:s1] = reese_b
 
-    # 5) Cowbell + portamento + glitch call-and-response lead
-    cb_clips: dict[str, np.ndarray] = {
-        "cowbell_intro": cowbell_lead_loop(
-            4, drive=5.0, octave_double=False, phaser_warp=False, seed=8401
-        ),
-        "cowbell_drop1": cowbell_lead_loop(
-            4, drive=5.4, octave_double=False, phaser_warp=True, seed=8411
-        ),
-        "cowbell_eye": cowbell_lead_loop(
-            4, drive=4.6, octave_double=False, phaser_warp=True, seed=8421
-        ),
-        "cowbell_drop2": cowbell_lead_loop(
-            4, drive=5.8, octave_double=True, phaser_warp=True, seed=8431
-        ),
-        "cowbell_outro": cowbell_lead_loop(
-            4, drive=5.2, octave_double=True, phaser_warp=False, seed=8441
-        ),
+    # 5 & 6) Carrying D Phrygian lead_melody + non-overlapping sparse cowbell_lead counter-stabs
+    pair_intro = melody_and_cowbell_pair_loop(
+        4, octave_lift=False, cowbell_drive=4.6, phaser_warp=False, seed=8401
+    )
+    pair_drop1 = melody_and_cowbell_pair_loop(
+        4, octave_lift=False, cowbell_drive=5.0, phaser_warp=True, seed=8411
+    )
+    pair_eye = melody_and_cowbell_pair_loop(
+        4, octave_lift=False, cowbell_drive=4.4, phaser_warp=True, seed=8421
+    )
+    pair_drop2 = melody_and_cowbell_pair_loop(
+        4, octave_lift=True, cowbell_drive=5.3, phaser_warp=True, seed=8431
+    )
+    pair_outro = melody_and_cowbell_pair_loop(
+        4, octave_lift=False, cowbell_drive=4.8, phaser_warp=False, seed=8441
+    )
+    lead_clips: dict[str, np.ndarray] = {
+        "lead_intro": pair_intro[0],
+        "lead_drop1": pair_drop1[0],
+        "lead_eye": pair_eye[0],
+        "lead_drop2": pair_drop2[0],
+        "lead_outro": pair_outro[0],
     }
+    cb_clips: dict[str, np.ndarray] = {
+        "cowbell_intro": pair_intro[1],
+        "cowbell_drop1": pair_drop1[1],
+        "cowbell_eye": pair_eye[1],
+        "cowbell_drop2": pair_drop2[1],
+        "cowbell_outro": pair_outro[1],
+    }
+    for blk in ARRANGEMENT_GRID["lead_melody"]:
+        _place_tiled(tracks["lead_melody"], lead_clips[blk.clip], blk, cfg)
     for blk in ARRANGEMENT_GRID["cowbell_lead"]:
         _place_tiled(tracks["cowbell_lead"], cb_clips[blk.clip], blk, cfg)
 
@@ -376,28 +398,30 @@ def _apply_structural_fx(  # pylint: disable=too-many-locals
         name="radio_launch",
         track_gains={
             "drums_agro": 0.90,
-            "cowbell_lead": 1.05,
-            "dark_choir_synth": 0.80,
+            "lead_melody": 1.02,
+            "cowbell_lead": 0.96,
+            "dark_choir_synth": 0.78,
         },
         lpf_hz=4200.0,
         hpf_hz=320.0,
-        drive=1.65,
+        drive=1.45,
         speaker_mode="radio",
     )
     open_state = LockState(
         name="surge_open",
         track_gains={
             "drums_agro": 1.00,
+            "lead_melody": 1.00,
             "cowbell_lead": 1.00,
-            "dark_choir_synth": 0.92,
+            "dark_choir_synth": 0.90,
         },
         lpf_hz=17500.0,
         hpf_hz=32.0,
-        drive=1.25,
+        drive=1.18,
         speaker_mode=None,
     )
     s_intro_end = cfg.base_bar_to_sample(4)
-    for t_name in ("drums_agro", "cowbell_lead", "dark_choir_synth"):
+    for t_name in ("drums_agro", "lead_melody", "cowbell_lead", "dark_choir_synth"):
         morphed = apply_state_morph(
             {t_name: tracks[t_name]},
             radio_state,
@@ -410,16 +434,21 @@ def _apply_structural_fx(  # pylint: disable=too-many-locals
         tracks[t_name][:s_intro_end] = morphed
 
     # 2) Exaggerated AccentFlangerDriveMacro sweeps on cowbell_lead & dark_choir_synth
+    #    (keep carrying lead_melody clean & singing above the swirl!)
     for sb, eb, _label, macro in _build_macro_specs(cfg):
         m0 = cfg.base_bar_to_sample(sb - 1)
         m1 = cfg.base_bar_to_sample(eb)
-        tracks["cowbell_lead"][m0:m1] = macro.apply(tracks["cowbell_lead"][m0:m1], wet=0.68)
-        tracks["dark_choir_synth"][m0:m1] = macro.apply(tracks["dark_choir_synth"][m0:m1], wet=0.52)
+        tracks["cowbell_lead"][m0:m1] = macro.apply(tracks["cowbell_lead"][m0:m1], wet=0.60)
+        tracks["dark_choir_synth"][m0:m1] = macro.apply(tracks["dark_choir_synth"][m0:m1], wet=0.48)
 
     # 3) Bar 16, Bar 32, Bar 44 exaggerated 1/16th & 1/32nd effect_beat_repeat turnarounds
     for bar_num, div_n, target_tracks in (
         (16, 16, ("drums_agro", "cowbell_lead", "dark_choir_synth")),
-        (32, 32, ("drums_agro", "perc_industrial", "cowbell_lead", "dark_choir_synth")),
+        (
+            32,
+            32,
+            ("drums_agro", "perc_industrial", "lead_melody", "cowbell_lead", "dark_choir_synth"),
+        ),
         (44, 32, ("drums_agro", "cowbell_lead", "dark_choir_synth")),
     ):
         b0 = cfg.base_bar_to_sample(bar_num - 1)
@@ -446,7 +475,13 @@ def _apply_structural_fx(  # pylint: disable=too-many-locals
     hp_curve = (65.0 * ((1900.0 / 65.0) ** np.linspace(0.0, 1.0, r_len, dtype=np.float64))).astype(
         np.float32
     )
-    for t_name in ("drums_agro", "perc_industrial", "cowbell_lead", "dark_choir_synth"):
+    for t_name in (
+        "drums_agro",
+        "perc_industrial",
+        "lead_melody",
+        "cowbell_lead",
+        "dark_choir_synth",
+    ):
         tracks[t_name][r0:r1] = highpass_sweep(
             tracks[t_name][r0:r1], hp_curve, order=3, sample_rate=SAMPLE_RATE
         )
@@ -494,6 +529,13 @@ def _mix_base_master(  # pylint: disable=too-many-locals
                 trigger_lowpass_hz=160.0,
             ),
             PumpTarget(
+                "lead_melody",
+                depth=0.34,
+                release_ms=82.0,
+                slope=0.95,
+                band_mode="full",
+            ),
+            PumpTarget(
                 "cowbell_lead",
                 depth=0.38,
                 release_ms=88.0,
@@ -520,8 +562,8 @@ def _mix_base_master(  # pylint: disable=too-many-locals
     pumped["sub_bass"][drop_s0:drop_s1] = 0.0
     pumped["reese_mid"][drop_s0:drop_s1] = 0.0
 
-    # 2) Build per-sample master drive curve (1.45 -> 1.65 across sections)
-    drive_curve = np.full(total, 1.50, dtype=np.float32)
+    # 2) Build per-sample master drive curve (dialed back to 1.38 -> 1.45 for punchy negative space)
+    drive_curve = np.full(total, 1.40, dtype=np.float32)
     for sec in SECTIONS:
         s0 = cfg.base_bar_to_sample(sec.start_bar - 1)
         s1 = cfg.base_bar_to_sample(sec.end_bar)
@@ -535,32 +577,33 @@ def _mix_base_master(  # pylint: disable=too-many-locals
     bass_bus = bus_soft_clip(
         sub_scaled,
         reese_scaled,
-        sub_gain=1.50,
-        mid_gain=0.55,
+        sub_gain=1.42,
+        mid_gain=0.52,
         drive=drive_curve,
     )
     bass_bus = stereo_width_sculpt(
         bass_bus,
         sub_mono_hz=115.0,
-        mid_width=1.22,
-        high_width=1.35,
+        mid_width=1.20,
+        high_width=1.32,
         high_hz=2600.0,
         sample_rate=SAMPLE_RATE,
     )
 
-    # 4) Mids + highs bus driven against mono sub via exaggerated bus_soft_clip saturation
+    # 4) Mids + highs bus driven against mono sub via disciplined bus_soft_clip (drive 1.38..1.45)
     mids_and_highs = (
         pumped["drums_agro"] * np.float32(TRACK_MIX_GAINS["drums_agro"])
         + pumped["perc_industrial"] * np.float32(TRACK_MIX_GAINS["perc_industrial"])
         + reese_scaled
+        + pumped["lead_melody"] * np.float32(TRACK_MIX_GAINS["lead_melody"])
         + pumped["cowbell_lead"] * np.float32(TRACK_MIX_GAINS["cowbell_lead"])
         + pumped["dark_choir_synth"] * np.float32(TRACK_MIX_GAINS["dark_choir_synth"])
     )
     master_raw = bus_soft_clip(
         sub_scaled,
         mids_and_highs,
-        sub_gain=1.50,
-        mid_gain=0.55,
+        sub_gain=1.42,
+        mid_gain=0.54,
         drive=drive_curve,
     )
     master_sculpted = stereo_width_sculpt(
