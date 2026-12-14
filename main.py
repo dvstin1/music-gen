@@ -34,6 +34,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "thunder_surge": "visualizer_thunder_surge",
     "thunder_surge_slowed": "visualizer_thunder_surge",
     "thunder_surge_ultra_slowed": "visualizer_thunder_surge",
+    "pacific_meadow": "visualizer_pacific_meadow",
 }
 
 
@@ -143,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
                     "thunder_surge",
                     "thunder_surge_slowed",
                     "thunder_surge_ultra_slowed",
+                    "pacific_meadow",
                 )
                 and do_visual
             )
