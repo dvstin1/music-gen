@@ -62,7 +62,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `thunder_surge` (144 BPM): `SAMPLES_PER_BEAT = 18375`, `SAMPLES_PER_BAR = 73500`, 52 bars (`86.67s` / `01:27`).
   - `thunder_surge_slowed` (`0.85x` varispeed + `1.6s` tail, `~122.4 BPM`, `-2.81 st`): 52 bars (`103.56s` / `01:43`).
   - `thunder_surge_ultra_slowed` (`0.72x` varispeed + `3.8s` reverb tail, `~103.7 BPM`, `-5.69 st`): 52 bars (`124.17s` / `02:04`).
-  - `pacific_meadow` (102 BPM, 55% swing): `SAMPLES_PER_BEAT = 25941`, `SAMPLES_PER_BAR = 103764`, 96 bars (`225.88s` / `~03:46`).
+  - `pacific_meadow` (112 BPM, 56% swing): `SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`, 96 bars (`205.71s` / `03:25`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic

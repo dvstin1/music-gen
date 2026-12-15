@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Pacific Meadow: 96-bar (~03:46) 102 BPM F Dorian / Mixolydian ambient electronica renderer."""
+"""Pacific Meadow: 96-bar (~03:25) 112 BPM F Lydian / Dorian synth-driven electronica renderer."""
 
 from __future__ import annotations
 
@@ -46,12 +46,12 @@ from tracks.pacific_meadow.config import (
 from tracks.pacific_meadow.patterns import (
     CYCLE_BARS,
     bass_bus_process,
-    drums_ambient_loop,
-    kalimba_and_bell_pair_loop,
+    drums_groove_loop,
+    groove_bass_loop,
     meadow_pads_loop,
-    perc_foliage_loop,
+    perc_air_loop,
     sub_bass_loop,
-    warm_mid_bass_loop,
+    synth_lead_and_arp_pair_loop,
 )
 
 MASTER_PEAK_DBFS: float = -1.0
@@ -82,182 +82,182 @@ class TrackBlock:
     lp_sweep: Optional[tuple[float, float]] = None
 
 
-# 6 Sections spanning exact 96 bars (~225.88s / ~03:46 at 102 BPM)
+# 6 Sections spanning exact 96 bars (~205.71s / 03:25 at 112 BPM)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Dew & Mist Intro",
         1,
         12,
-        "LockState Mist Open + Granular Droplets",
+        "LockState Filter Open + Vowel Formant Pads",
         "dew_mist -> wet_meadow",
         "wet_meadow",
-        "Lush chorus pads, E(5,16) wood-xylophone droplets & soft brushed shaker mist",
+        "Warm formant pads, airy off-beat shakers & preview of the F Lydian synth motif",
     ),
     SectionSpec(
         "Wet Meadow Bound",
         13,
         28,
-        "0.55-Swing Pocket + Kalimba Hook Entry",
+        "112 BPM Groovy Bass + Root-5th-7th-9th Lead",
         "wet_meadow -> stream_foraging",
         "wet_meadow",
-        "Warm sub/mid bass and dusty groove lock under the singable F Dorian kalimba hook",
+        "Bouncy Root-5th-octave FM/sub bass & crisp 0.56-swing groove launch the synth hook",
     ),
     SectionSpec(
         "Stream Bank & Foraging",
         29,
         48,
-        "PatternMutator Variations + Call-Response Bells",
+        "PatternMutator Variations + Off-Beat Arp Calls",
         "stream_foraging -> moss_burrow",
         "foraging_stream",
-        "Evolving kalimba phrases trade open rests with crystalline bells & E(7,16) foliage perc",
+        "Morphing synth lead trades open beats 3-4 space with playful chord-tone synth arps",
     ),
     SectionSpec(
         "Moss Burrow Sleep (Breakdown)",
         49,
         64,
-        "Deep Stereo Reverb Swell + Hushed Heartbeat",
-        "moss_burrow -> woodland_bloom",
+        "Deep Stereo Reverb Swell + Sub Heartbeat",
+        "moss_burrow -> owl_escape",
         "moss_burrow",
-        "Stripped subterranean hush: deep reverb pad bloom, soft sub heartbeat & sparse bells",
+        "Cozy underground hush: deep reverb formant pad swell, soft sub pulse & gentle echoes",
     ),
     SectionSpec(
-        "Bog & Woodland Bloom (Climax)",
+        "Owl Shadow Escape (Climax)",
         65,
         84,
-        "1/2 + 1/4T LFO Pad Bloom + Full Polyrhythm",
-        "woodland_bloom -> twilight_nest",
-        "bog_woodland",
-        "All 7 layers blossom with octave-shimmering bells, lively IDM droplets & full warm bass",
+        "AccentFlangerDrive Bass + Full Synth Drive",
+        "owl_escape -> twilight_nest",
+        "owl_escape",
+        "High-energy chase climax: driving drums, flanger-swept groovy bass & soaring synth lead",
     ),
     SectionSpec(
         "Twilight Nest Outro",
         85,
         96,
-        "Progressive Layer Taper + LPF 4.2k -> 480 Hz",
+        "Progressive Layer Taper + LPF 4.6k -> 520 Hz",
         "twilight_nest -> quiet_dew",
-        "bog_woodland",
-        "Layers gently fold back into dewdrop echoes, soft sub warmth & twilight pads",
+        "twilight_woodland",
+        "Layers fold gently back into twilight woodland pads, soft sub & delayed synth echoes",
     ),
 )
 
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
-    "drums_ambient": (
-        TrackBlock(1, 12, "intro", 0.35, 0.85),
-        TrackBlock(13, 28, "bound", 0.90, 0.98),
+    "drums_groove": (
+        TrackBlock(1, 12, "intro", 0.40, 0.86),
+        TrackBlock(13, 28, "bound", 0.92, 0.98),
         TrackBlock(29, 48, "foraging", 0.96, 1.00),
-        TrackBlock(49, 64, "sleep", 0.68, 0.76),
-        TrackBlock(65, 84, "bloom", 0.98, 1.02),
-        TrackBlock(85, 92, "outro", 0.84, 0.25, lp_sweep=(4200.0, 620.0)),
+        TrackBlock(49, 64, "sleep", 0.60, 0.70),
+        TrackBlock(65, 84, "escape", 1.00, 1.04),
+        TrackBlock(85, 92, "outro", 0.82, 0.24, lp_sweep=(4600.0, 620.0)),
     ),
-    "perc_foliage": (
-        TrackBlock(1, 12, "mist", 0.55, 0.86),
-        TrackBlock(13, 28, "meadow", 0.86, 0.94),
-        TrackBlock(29, 48, "foraging", 0.94, 1.00),
-        TrackBlock(49, 64, "sleep", 0.64, 0.72),
-        TrackBlock(65, 84, "bloom", 0.98, 1.02),
-        TrackBlock(85, 96, "outro", 0.80, 0.18, lp_sweep=(4800.0, 900.0)),
+    "perc_air": (
+        TrackBlock(1, 12, "intro", 0.50, 0.84),
+        TrackBlock(13, 28, "bound", 0.88, 0.96),
+        TrackBlock(29, 48, "bound", 0.94, 1.00),
+        TrackBlock(49, 64, "sleep", 0.54, 0.64),
+        TrackBlock(65, 84, "escape", 0.98, 1.04),
+        TrackBlock(85, 95, "outro", 0.78, 0.18, lp_sweep=(5400.0, 1200.0)),
     ),
     "sub_bass": (
-        TrackBlock(13, 28, "main", 0.86, 0.96),
+        TrackBlock(13, 28, "main", 0.88, 0.96),
         TrackBlock(29, 48, "main", 0.96, 1.00),
-        TrackBlock(49, 64, "sleep", 0.68, 0.74),
-        TrackBlock(65, 84, "bloom", 0.98, 1.02),
-        TrackBlock(85, 94, "sleep", 0.82, 0.16),
+        TrackBlock(49, 64, "sleep", 0.66, 0.74),
+        TrackBlock(65, 84, "escape", 1.00, 1.04),
+        TrackBlock(85, 94, "sleep", 0.80, 0.16),
     ),
-    "warm_mid_bass": (
-        TrackBlock(13, 28, "main", 0.78, 0.92),
-        TrackBlock(29, 48, "main", 0.92, 0.98),
-        TrackBlock(49, 60, "sparse", 0.45, 0.30),
-        TrackBlock(65, 84, "bloom", 0.96, 1.00),
-        TrackBlock(85, 90, "sparse", 0.72, 0.12),
+    "groove_bass": (
+        TrackBlock(13, 28, "main", 0.84, 0.96),
+        TrackBlock(29, 48, "main", 0.94, 1.00),
+        TrackBlock(49, 60, "sparse", 0.42, 0.26),
+        TrackBlock(65, 84, "escape", 0.98, 1.04),
+        TrackBlock(85, 90, "sparse", 0.72, 0.14),
     ),
-    "kalimba_lead": (
-        TrackBlock(5, 12, "intro", 0.55, 0.84),
-        TrackBlock(13, 28, "theme", 0.90, 0.96),
+    "synth_lead": (
+        TrackBlock(5, 12, "intro", 0.58, 0.86),
+        TrackBlock(13, 28, "theme", 0.92, 0.98),
         TrackBlock(29, 48, "foraging", 0.96, 1.00),
-        TrackBlock(49, 64, "sleep", 0.64, 0.76),
-        TrackBlock(65, 84, "bloom", 0.98, 1.02),
-        TrackBlock(85, 94, "outro", 0.82, 0.16, lp_sweep=(4200.0, 680.0)),
+        TrackBlock(49, 64, "sleep", 0.62, 0.74),
+        TrackBlock(65, 84, "escape", 1.00, 1.04),
+        TrackBlock(85, 94, "outro", 0.82, 0.16, lp_sweep=(4600.0, 720.0)),
     ),
-    "bell_response": (
-        TrackBlock(5, 12, "intro", 0.50, 0.82),
-        TrackBlock(13, 28, "theme", 0.86, 0.94),
+    "arp_synth": (
+        TrackBlock(5, 12, "intro", 0.52, 0.82),
+        TrackBlock(13, 28, "theme", 0.88, 0.96),
         TrackBlock(29, 48, "foraging", 0.94, 1.00),
-        TrackBlock(49, 64, "sleep", 0.78, 0.88),
-        TrackBlock(65, 84, "bloom", 0.96, 1.02),
-        TrackBlock(85, 96, "outro", 0.80, 0.22),
+        TrackBlock(49, 64, "sleep", 0.70, 0.82),
+        TrackBlock(65, 84, "escape", 0.98, 1.04),
+        TrackBlock(85, 96, "outro", 0.78, 0.20),
     ),
     "meadow_pads": (
-        TrackBlock(1, 12, "mist", 0.62, 0.92),
+        TrackBlock(1, 12, "mist", 0.64, 0.92),
         TrackBlock(13, 28, "lush", 0.90, 0.96),
         TrackBlock(29, 48, "lush", 0.94, 0.98),
         TrackBlock(49, 64, "sleep", 0.96, 1.06),
-        TrackBlock(65, 84, "bloom", 0.98, 1.04),
-        TrackBlock(85, 96, "outro", 0.92, 0.18, lp_sweep=(4200.0, 480.0)),
+        TrackBlock(65, 84, "escape", 0.98, 1.04),
+        TrackBlock(85, 96, "outro", 0.90, 0.18, lp_sweep=(4600.0, 520.0)),
     ),
 }
 
-# Cohesive ambient balance: generous warmth, open space, and crisp melodic clarity
+# Energetic, cohesive synth-forward balance with warm headroom & open air
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_ambient": 0.86,
-    "perc_foliage": 0.68,
-    "sub_bass": 0.72,
-    "warm_mid_bass": 0.68,
-    "kalimba_lead": 0.92,
-    "bell_response": 0.76,
-    "meadow_pads": 0.78,
+    "drums_groove": 0.90,
+    "perc_air": 0.66,
+    "sub_bass": 0.74,
+    "groove_bass": 0.72,
+    "synth_lead": 0.96,
+    "arp_synth": 0.76,
+    "meadow_pads": 0.74,
 }
-BASS_BUS_GAIN: float = 0.64
+BASS_BUS_GAIN: float = 0.68
 
 KNOB_AUTOMATIONS: tuple[dict, ...] = (
     {
-        "name": "Dew & Mist LockState Filter Opening",
+        "name": "Dew & Mist LockState Opening",
         "start_bar": 1,
         "end_bar": 12,
-        "target": "meadow_pads + perc_foliage",
-        "range": "LockState lpf 1.4k -> 7.8k, reverb 30% -> 14%",
+        "target": "meadow_pads + synth_lead",
+        "range": "LockState lpf 1.5k -> 8.8k, formant oo -> ah",
     },
     {
-        "name": "Stream Bank Sync-LFO Shimmer & Mutator",
+        "name": "Stream Bank PatternMutator & Arp Dance",
         "start_bar": 29,
         "end_bar": 48,
-        "target": "meadow_pads + kalimba_lead + bell_response",
-        "range": "sync_lfo 1/2 -> 1/4T + 4th/8th-bar PatternMutator",
+        "target": "synth_lead + arp_synth + groove_bass",
+        "range": "4-bar PatternMutator + off-beat chord-tone arps",
     },
     {
         "name": "Moss Burrow Sleep Deep Reverb Swell",
         "start_bar": 49,
         "end_bar": 64,
-        "target": "meadow_pads + kalimba_lead + bell_response",
-        "range": "stereo_reverb_swell wet 24% -> 56% + LockState hush",
+        "target": "meadow_pads + synth_lead + arp_synth",
+        "range": "stereo_reverb_swell wet 24% -> 58% + LockState hush",
     },
     {
-        "name": "Bog & Woodland Bloom Opening Morph",
+        "name": "Owl Shadow Escape Flanger-Drive Surge",
         "start_bar": 65,
-        "end_bar": 72,
-        "target": "meadow_pads + perc_foliage",
-        "range": "LockState lpf 2.4k -> 12.0k, bloom chorus & droplets",
+        "end_bar": 84,
+        "target": "groove_bass + drums_groove + synth_lead",
+        "range": "AccentFlangerDriveMacro 1/8 + octave scatter climax",
     },
     {
         "name": "Twilight Nest Progressive Taper",
         "start_bar": 85,
         "end_bar": 96,
-        "target": "drums_ambient -> warm_mid_bass -> kalimba -> pads",
-        "range": "LPF 4200 Hz -> 480 Hz + 2.8s cosine fade",
+        "target": "drums_groove -> groove_bass -> synth_lead -> pads",
+        "range": "LPF 4600 Hz -> 520 Hz + 2.6s cosine fade",
     },
 )
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
-    (12, "meadow_pocket_drop_in"),
-    (28, "stream_foraging_lift"),
+    (12, "groove_bass_drop_in"),
+    (28, "foraging_arp_lift"),
     (48, "moss_burrow_descent"),
-    (64, "burrow_wake_bloom"),
-    (84, "twilight_nest_taper"),
+    (64, "owl_shadow_startle_launch"),
+    (84, "woodland_safe_dive"),
 )
 
 CUTOUTS: tuple[dict, ...] = (
-    {"start_bar": 61, "end_bar": 64, "kind": "warm_mid_bass_burrow_hush"},
-    {"start_bar": 93, "end_bar": 96, "kind": "drums_ambient_twilight_rest"},
+    {"start_bar": 61, "end_bar": 64, "kind": "groove_bass_burrow_hush"},
+    {"start_bar": 93, "end_bar": 96, "kind": "drums_groove_twilight_rest"},
 )
 
 # Visual foraging close-up cutaway cues (1-based inclusive bars, >= 2.6s each)
@@ -267,7 +267,6 @@ FORAGING_CUTS: tuple[tuple[int, int, str], ...] = (
     (35, 40, "wild_berries"),
     (41, 44, "woodland_fungi"),
     (45, 48, "shoots_insects"),
-    (73, 75, "bog_berries"),
 )
 
 
@@ -398,11 +397,11 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
             "to_state": "moss_burrow",
         },
         {
-            "name": "woodland_bloom_open",
+            "name": "owl_escape_surge",
             "start_bar": 65,
             "end_bar": 72,
             "from_state": "moss_burrow",
-            "to_state": "woodland_bloom",
+            "to_state": "owl_escape",
         },
     ]
 
@@ -411,7 +410,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "BAR",
-        "bpm_display": f"{BPM} BPM (Ambient Electronica)",
+        "bpm_display": f"{BPM} BPM (Synth-Driven Electronica)",
         "sample_rate": SAMPLE_RATE,
         "bpm": BPM,
         "swing": SWING,
@@ -443,7 +442,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 104)
     print(
-        f"  PACIFIC MEADOW — {BPM} BPM | {ROOT_NOTE} Dorian / Mixolydian | "
+        f"  PACIFIC MEADOW — {BPM} BPM | {ROOT_NOTE} Lydian / Dorian | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
@@ -466,22 +465,22 @@ def _build_clip_library() -> tuple[
     kick_trigs: dict[str, np.ndarray] = {}
     snare_trigs: dict[str, np.ndarray] = {}
 
-    for idx, d_mode in enumerate(("intro", "bound", "foraging", "sleep", "bloom", "outro")):
-        d_buf, k_tr, s_tr = drums_ambient_loop(4, mode=d_mode, seed=10210 + idx)
-        clips[f"drums_ambient:{d_mode}"] = d_buf
+    for idx, d_mode in enumerate(("intro", "bound", "foraging", "sleep", "escape", "outro")):
+        d_buf, k_tr, s_tr = drums_groove_loop(4, mode=d_mode, seed=11210 + idx)
+        clips[f"drums_groove:{d_mode}"] = d_buf
         kick_trigs[d_mode] = k_tr
         snare_trigs[d_mode] = s_tr
 
-    for idx, p_mode in enumerate(("mist", "meadow", "foraging", "sleep", "bloom", "outro")):
-        clips[f"perc_foliage:{p_mode}"] = perc_foliage_loop(8, mode=p_mode, seed=10310 + idx)
+    for idx, p_mode in enumerate(("intro", "bound", "sleep", "escape", "outro")):
+        clips[f"perc_air:{p_mode}"] = perc_air_loop(4, mode=p_mode, seed=11310 + idx)
 
-    clips["sub_bass:main"] = sub_bass_loop(8, mode="main", seed=10410)
-    clips["sub_bass:sleep"] = sub_bass_loop(8, mode="sleep", seed=10411)
-    clips["sub_bass:bloom"] = sub_bass_loop(8, mode="bloom", seed=10412)
+    clips["sub_bass:main"] = sub_bass_loop(8, mode="main", seed=11410)
+    clips["sub_bass:sleep"] = sub_bass_loop(8, mode="sleep", seed=11411)
+    clips["sub_bass:escape"] = sub_bass_loop(8, mode="escape", seed=11412)
 
-    clips["warm_mid_bass:main"] = warm_mid_bass_loop(8, mode="main", seed=10420)
-    clips["warm_mid_bass:sparse"] = warm_mid_bass_loop(8, mode="sparse", seed=10421)
-    clips["warm_mid_bass:bloom"] = warm_mid_bass_loop(8, mode="bloom", seed=10422)
+    clips["groove_bass:main"] = groove_bass_loop(8, mode="main", seed=11420)
+    clips["groove_bass:sparse"] = groove_bass_loop(8, mode="sparse", seed=11421)
+    clips["groove_bass:escape"] = groove_bass_loop(8, mode="escape", seed=11422)
 
     for idx, (variant, start_bar) in enumerate(
         (
@@ -489,18 +488,18 @@ def _build_clip_library() -> tuple[
             ("theme", 13),
             ("foraging", 29),
             ("sleep", 49),
-            ("bloom", 65),
+            ("escape", 65),
             ("outro", 85),
         )
     ):
-        kal_clip, bell_clip = kalimba_and_bell_pair_loop(
-            8, variant=variant, start_bar_global=start_bar, seed=10510 + idx * 17
+        lead_clip, arp_clip = synth_lead_and_arp_pair_loop(
+            8, variant=variant, start_bar_global=start_bar, seed=11510 + idx * 17
         )
-        clips[f"kalimba_lead:{variant}"] = kal_clip
-        clips[f"bell_response:{variant}"] = bell_clip
+        clips[f"synth_lead:{variant}"] = lead_clip
+        clips[f"arp_synth:{variant}"] = arp_clip
 
-    for idx, pad_mode in enumerate(("mist", "lush", "sleep", "bloom", "outro")):
-        clips[f"meadow_pads:{pad_mode}"] = meadow_pads_loop(8, mode=pad_mode, seed=10610 + idx)
+    for idx, pad_mode in enumerate(("mist", "lush", "sleep", "escape", "outro")):
+        clips[f"meadow_pads:{pad_mode}"] = meadow_pads_loop(8, mode=pad_mode, seed=11610 + idx)
 
     return clips, kick_trigs, snare_trigs
 
@@ -510,7 +509,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 96-bar Pacific Meadow ambient electronica track to OGG."""
+    """Render the full 96-bar 112 BPM Pacific Meadow synth-driven electronica track to OGG."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     say = (lambda *_a, **_k: None) if quiet else print
@@ -520,7 +519,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM)..."
     )
 
-    say("  [1/6] Synthesizing ambient drums, granular foliage, bass, kalimba/bells & pads...")
+    say("  [1/6] Synthesizing groove drums, perc air, FM/sub bass, synth lead, arp & pads...")
     clips, kick_trigs, snare_trigs = _build_clip_library()
 
     say("  [2/6] Assembling 96-bar timeline aligned to exact integer bar boundaries...")
@@ -531,87 +530,85 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     snare_trigger_full = make_stereo_buffer(TOTAL_SAMPLES)
 
     for t_name in TRACK_NAMES:
-        clip_bars = 4 if t_name == "drums_ambient" else CYCLE_BARS
+        clip_bars = 4 if t_name in ("drums_groove", "perc_air") else CYCLE_BARS
         for blk in ARRANGEMENT_GRID[t_name]:
             _place_block(tracks[t_name], clips[f"{t_name}:{blk.clip}"], blk, clip_bars)
-            if t_name == "drums_ambient":
+            if t_name == "drums_groove":
                 _place_block(kick_trigger_full, kick_trigs[blk.clip], blk, clip_bars)
                 _place_block(snare_trigger_full, snare_trigs[blk.clip], blk, clip_bars)
 
     say("  [3/6] Applying LockState scene morphs & Moss Burrow Sleep reverb swell...")
-    # Intro mist opening (Bars 1-12)
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(12)
-    st_mist = LockState("dew_mist", {"meadow_pads": 0.90}, lpf_hz=1450.0, reverb_wet=0.28)
-    st_meadow = LockState("wet_meadow", {"meadow_pads": 1.00}, lpf_hz=8200.0, reverb_wet=0.14)
+    st_mist = LockState("dew_mist", {"meadow_pads": 0.90}, lpf_hz=1550.0, reverb_wet=0.26)
+    st_meadow = LockState("wet_meadow", {"meadow_pads": 1.00}, lpf_hz=8800.0, reverb_wet=0.14)
     tracks["meadow_pads"][s_i0:s_i1] = apply_state_morph(
         tracks, st_mist, st_meadow, s_i0, s_i1, curve="cosine", bus_tracks=("meadow_pads",)
     )
 
-    # Moss Burrow Sleep Breakdown (Bars 49-64): deep subterranean reverb swell & warm hush
+    # Moss Burrow Sleep Breakdown (Bars 49-64)
     s_b0, s_b1 = bar_to_sample(48), bar_to_sample(64)
-    st_stream = LockState("stream_foraging", {"meadow_pads": 0.98}, lpf_hz=6800.0, reverb_wet=0.16)
-    st_burrow = LockState("moss_burrow", {"meadow_pads": 0.95}, lpf_hz=1950.0, reverb_wet=0.38)
+    st_stream = LockState("stream_foraging", {"meadow_pads": 0.98}, lpf_hz=7200.0, reverb_wet=0.16)
+    st_burrow = LockState("moss_burrow", {"meadow_pads": 0.95}, lpf_hz=2050.0, reverb_wet=0.40)
     tracks["meadow_pads"][s_b0:s_b1] = apply_state_morph(
         tracks, st_stream, st_burrow, s_b0, s_b1, curve="cosine", bus_tracks=("meadow_pads",)
     )
-    burrow_wet = np.linspace(0.24, 0.56, s_b1 - s_b0, dtype=np.float32)
+    burrow_wet = np.linspace(0.24, 0.58, s_b1 - s_b0, dtype=np.float32)
     tracks["meadow_pads"][s_b0:s_b1] = stereo_reverb_swell(
         tracks["meadow_pads"][s_b0:s_b1], wet_curve=burrow_wet, feedback=0.82, damp=0.44
     )
-    tracks["kalimba_lead"][s_b0:s_b1] = stereo_reverb_swell(
-        tracks["kalimba_lead"][s_b0:s_b1],
+    tracks["synth_lead"][s_b0:s_b1] = stereo_reverb_swell(
+        tracks["synth_lead"][s_b0:s_b1],
         wet_curve=burrow_wet * np.float32(0.75),
         feedback=0.78,
         damp=0.46,
     )
-    tracks["bell_response"][s_b0:s_b1] = stereo_reverb_swell(
-        tracks["bell_response"][s_b0:s_b1],
-        wet_curve=burrow_wet * np.float32(0.85),
+    tracks["arp_synth"][s_b0:s_b1] = stereo_reverb_swell(
+        tracks["arp_synth"][s_b0:s_b1],
+        wet_curve=burrow_wet * np.float32(0.80),
         feedback=0.80,
         damp=0.42,
     )
 
-    # Woodland Bloom wake-up morph (Bars 65-72)
-    s_w0, s_w1 = bar_to_sample(64), bar_to_sample(72)
-    st_wake = LockState("burrow_wake", {"meadow_pads": 0.92}, lpf_hz=2400.0, reverb_wet=0.28)
-    st_bloom = LockState("woodland_bloom", {"meadow_pads": 1.02}, lpf_hz=12000.0, reverb_wet=0.12)
-    tracks["meadow_pads"][s_w0:s_w1] = apply_state_morph(
-        tracks, st_wake, st_bloom, s_w0, s_w1, curve="cosine", bus_tracks=("meadow_pads",)
+    # Owl Shadow Escape launch morph (Bars 65-72)
+    s_e0, s_e1 = bar_to_sample(64), bar_to_sample(72)
+    st_wake = LockState("burrow_wake", {"meadow_pads": 0.92}, lpf_hz=2600.0, reverb_wet=0.24)
+    st_escape = LockState("owl_escape", {"meadow_pads": 1.04}, lpf_hz=12500.0, reverb_wet=0.10)
+    tracks["meadow_pads"][s_e0:s_e1] = apply_state_morph(
+        tracks, st_wake, st_escape, s_e0, s_e1, curve="cosine", bus_tracks=("meadow_pads",)
     )
 
-    say("  [4/6] Running SidechainPumpMatrix & mono <115 Hz bass bus saturation...")
+    say("  [4/6] Running SidechainPumpMatrix & mono <115 Hz groovy bass bus...")
     pump_matrix = SidechainPumpMatrix(
         targets=(
-            PumpTarget("sub_bass", depth=0.36, release_ms=125.0, slope=1.15),
-            PumpTarget("warm_mid_bass", depth=0.36, release_ms=115.0, slope=1.10),
-            PumpTarget("meadow_pads", depth=0.24, release_ms=140.0, slope=1.0),
+            PumpTarget("sub_bass", depth=0.38, release_ms=115.0, slope=1.15),
+            PumpTarget("groove_bass", depth=0.36, release_ms=108.0, slope=1.10),
+            PumpTarget("meadow_pads", depth=0.28, release_ms=130.0, slope=1.0),
         ),
         kick_weight=1.0,
-        snare_weight=0.28,
+        snare_weight=0.30,
         sample_rate=SAMPLE_RATE,
     )
     pumped, _ = pump_matrix.process_stems(tracks, kick_trigger_full, snare_trigger_full)
     tracks["sub_bass"] = pumped["sub_bass"]
-    tracks["warm_mid_bass"] = pumped["warm_mid_bass"]
+    tracks["groove_bass"] = pumped["groove_bass"]
     tracks["meadow_pads"] = pumped["meadow_pads"]
 
-    bass_bus = bass_bus_process(tracks["sub_bass"], tracks["warm_mid_bass"])
+    bass_bus = bass_bus_process(tracks["sub_bass"], tracks["groove_bass"])
 
     say("  [5/6] Cohesive bus mixing, stereo width sculpting & -1.0 dBFS mastering...")
     master_raw = make_stereo_buffer(TOTAL_SAMPLES)
     for t_name in TRACK_NAMES:
-        if t_name in ("sub_bass", "warm_mid_bass"):
+        if t_name in ("sub_bass", "groove_bass"):
             continue
         master_raw += tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name])
     master_raw += bass_bus * np.float32(BASS_BUS_GAIN)
 
-    master = soft_clip(master_raw * np.float32(0.66), drive=1.16)
+    master = soft_clip(master_raw * np.float32(0.66), drive=1.18)
     master = stereo_width_sculpt(
         master, sub_mono_hz=115.0, mid_width=1.08, high_width=1.18, sample_rate=SAMPLE_RATE
     )
 
-    # Smooth 2.8s cosine fade into twilight stillness
-    end_fade = min(TOTAL_SAMPLES // 12, int(2.8 * SAMPLE_RATE))
+    end_fade = min(TOTAL_SAMPLES // 12, int(2.6 * SAMPLE_RATE))
     if end_fade > 2:
         fade_curve = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, end_fade, dtype=np.float32)))
         master[-end_fade:] *= fade_curve[:, None]
@@ -658,7 +655,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 96-bar 102 BPM Pacific Meadow ambient electronica track."
+        description="Render the 96-bar 112 BPM Pacific Meadow synth-driven track."
     )
     parser.add_argument(
         "--stems",

@@ -363,7 +363,7 @@ TRACKS: dict[str, TrackSpec] = {
     ),
     "pacific_meadow": TrackSpec(
         name="pacific_meadow",
-        title="Pacific Meadow (102 BPM Ambient Electronica)",
+        title="Pacific Meadow (112 BPM Synth-Driven Electronica)",
         module_path="tracks.pacific_meadow.song",
         source_files=(
             _TRACKS_DIR / "pacific_meadow" / "config.py",

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""3D low-poly Pacific Jumping Mouse visualizer & MP4 exporter for Pacific Meadow.
+"""3D low-poly Pacific Jumping Mouse visualizer & MP4 exporter for Pacific Meadow (112 BPM).
 
 Pure Pygame + NumPy flat-shaded 3D software renderer (zero external assets) with 4x4 Bayer
-sky/backdrop dithering, articulated Pacific Jumping Mouse (Zapus trinotatus), multi-rate
-(1x/2x) beat-driven wetland flora & water ripples, foraging macro close-up cutaways,
-underground moss-burrow sleeping cutaway (Bars 49-64), and marsh/bog/woodland bloom scenes.
+sky/backdrop dithering, articulated Pacific Jumping Mouse (Zapus trinotatus), realistic
+3-state locomotion (trot/scurry, alert freeze/sniff, single deliberate obstacle hops),
+foraging close-up cutaways, underground moss-burrow sleep cutaway (Bars 49-64), and a
+high-speed camera-tracked Owl Shadow Escape sprint sequence (Bars 65-84).
 """
 # pylint: disable=too-many-lines,no-member
 
@@ -48,6 +49,13 @@ FPS: int = 30
 
 TRACK_ID: str = "pacific_meadow"
 MIN_CUTAWAY_HOLD_SEC: float = 2.6
+
+# Realistic locomotion speeds & obstacle hop timing
+NORMAL_TRAVEL_SPEED: float = 1.05       # units/sec during foraging trot
+ESCAPE_TRAVEL_SPEED: float = 4.00       # ~3.81x normal speed during Owl Shadow Escape
+OBSTACLE_HOP_DURATION_SEC: float = 0.62  # single ballistic arc in [0.55, 0.75]s
+MIN_LANDING_PAUSE_SEC: float = 0.95      # >= 0.8s settled landing pause after obstacle hop
+ESCAPE_TILE_LEN: float = 16.0           # seamless repeating marsh/woodland sprint corridor
 
 # Articulated Pacific Jumping Mouse (Zapus trinotatus) anatomical dimensions
 HEAD_BODY_LEN: float = 0.72
@@ -159,10 +167,10 @@ class PacificMeadowAudioData:  # pylint: disable=too-many-instance-attributes
     beat_2x: np.ndarray          # (F,) continuous 2x double-time phase
     bar_float: np.ndarray        # (F,) continuous 1-based bar position [1..97]
     bass_rms: np.ndarray         # (F,) [0..1] stem_bass RMS (1x heavy sway/ripples/breath)
-    drums_rms: np.ndarray        # (F,) [0..1] drums_ambient activity
-    perc_flux: np.ndarray        # (F,) [0..1] perc_foliage 2x transient spikes
-    kalimba_rms: np.ndarray      # (F,) [0..1] kalimba_lead melodic envelope
-    kalimba_flux: np.ndarray     # (F,) [0..1] kalimba_lead pluck onsets
+    drums_rms: np.ndarray        # (F,) [0..1] drums_groove activity
+    perc_flux: np.ndarray        # (F,) [0..1] perc_air 2x transient spikes
+    lead_rms: np.ndarray         # (F,) [0..1] synth_lead melodic envelope
+    lead_flux: np.ndarray        # (F,) [0..1] synth_lead / arp_synth onsets
     pads_rms: np.ndarray         # (F,) [0..1] meadow_pads shimmer envelope
     high_flux: np.ndarray        # (F,) [0..1] combined 2x high-transient flux
     loaded_stems: tuple[str, ...] = ()
@@ -199,7 +207,7 @@ def _compute_stem_envelopes(
 
 
 def _smooth_env(arr: np.ndarray, alpha: float = 0.24) -> np.ndarray:
-    """Simple one-pole causal smoother for organic natural motion."""
+    """One-pole causal smoother for natural organic motion."""
     out = np.empty_like(arr, dtype=np.float32)
     cur = 0.0
     a = float(alpha)
@@ -218,7 +226,8 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
     bass_mono: np.ndarray | None = None,
     drums_mono: np.ndarray | None = None,
     perc_mono: np.ndarray | None = None,
-    kalimba_mono: np.ndarray | None = None,
+    lead_mono: np.ndarray | None = None,
+    arp_mono: np.ndarray | None = None,
     pads_mono: np.ndarray | None = None,
 ) -> PacificMeadowAudioData:
     """Compute deterministic 1x/2x envelopes from master.ogg and available stems."""
@@ -226,7 +235,7 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
     duration_sec = master_mono.shape[0] / float(max(1, sr))
     total_frames = max(1, int(round(duration_sec * float(v_fps))))
     hop = max(1, int(round(sr / float(v_fps))))
-    bpm = float(amap.get("bpm", 102.0))
+    bpm = float(amap.get("bpm", 112.0))
     total_bars = int(amap.get("total_bars", len(amap.get("bars", [])) or 96))
 
     t_arr = np.arange(total_frames, dtype=np.float32) / float(v_fps)
@@ -248,8 +257,8 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
         spec = np.abs(np.fft.rfft(seg))
         freqs = np.fft.rfftfreq(seg.size, d=1.0 / float(sr))
         lo_m = freqs < 140.0
-        mid_m = (freqs >= 240.0) & (freqs < 2200.0)
-        hi_m = freqs >= 2200.0
+        mid_m = (freqs >= 240.0) & (freqs < 2400.0)
+        hi_m = freqs >= 2400.0
         raw_lo[f] = float(np.mean(spec[lo_m])) if np.any(lo_m) else 0.0
         raw_mid[f] = float(np.mean(spec[mid_m])) if np.any(mid_m) else 0.0
         hi_v = float(np.mean(spec[hi_m])) if np.any(hi_m) else 0.0
@@ -272,25 +281,29 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
 
     drm_env = _compute_stem_envelopes(drums_mono, total_frames, hop)
     if drm_env is not None:
-        loaded.append("drums_ambient")
+        loaded.append("drums_groove")
         drums_rms = _smooth_env(drm_env[0], 0.28)
     else:
         drums_rms = _smooth_env(_norm(raw_lo * 0.5 + raw_hi * 0.5, 97.0), 0.28)
 
     prc_env = _compute_stem_envelopes(perc_mono, total_frames, hop)
     if prc_env is not None:
-        loaded.append("perc_foliage")
+        loaded.append("perc_air")
         perc_flux = prc_env[1]
     else:
         perc_flux = _norm(raw_hflux, 98.0)
 
-    kal_env = _compute_stem_envelopes(kalimba_mono, total_frames, hop)
-    if kal_env is not None:
-        loaded.append("kalimba_lead")
-        kalimba_rms, kalimba_flux = kal_env
+    lead_env = _compute_stem_envelopes(lead_mono, total_frames, hop)
+    arp_env = _compute_stem_envelopes(arp_mono, total_frames, hop)
+    if lead_env is not None:
+        loaded.append("synth_lead")
+        lead_rms, lead_flux = lead_env
     else:
-        kalimba_rms = _norm(raw_mid, 97.0)
-        kalimba_flux = _norm(np.maximum(0.0, np.diff(kalimba_rms, prepend=kalimba_rms[0])), 98.0)
+        lead_rms = _norm(raw_mid, 97.0)
+        lead_flux = _norm(np.maximum(0.0, np.diff(lead_rms, prepend=lead_rms[0])), 98.0)
+    if arp_env is not None:
+        loaded.append("arp_synth")
+        lead_flux = np.clip(lead_flux * 0.65 + arp_env[1] * 0.55, 0.0, 1.0).astype(np.float32)
 
     pad_env = _compute_stem_envelopes(pads_mono, total_frames, hop)
     if pad_env is not None:
@@ -299,7 +312,7 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
     else:
         pads_rms = _smooth_env(_norm(raw_mid * 0.6 + raw_lo * 0.4, 96.0), 0.14)
 
-    high_flux = np.clip(perc_flux * 0.55 + kalimba_flux * 0.55, 0.0, 1.0).astype(np.float32)
+    high_flux = np.clip(perc_flux * 0.55 + lead_flux * 0.55, 0.0, 1.0).astype(np.float32)
 
     cuts_raw = amap.get("foraging_cuts")
     if cuts_raw:
@@ -322,8 +335,8 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
         bass_rms=bass_rms,
         drums_rms=drums_rms,
         perc_flux=perc_flux,
-        kalimba_rms=kalimba_rms,
-        kalimba_flux=kalimba_flux,
+        lead_rms=lead_rms,
+        lead_flux=lead_flux,
         pads_rms=pads_rms,
         high_flux=high_flux,
         loaded_stems=tuple(loaded),
@@ -352,24 +365,25 @@ class ShotWindow:
     end_sec: float
     start_bar: int
     end_bar: int
-    environment: str   # "wet_meadow", "foraging_macro", "moss_burrow", "bog_woodland"
+    environment: str   # wet_meadow, foraging_macro, moss_burrow, owl_escape, twilight_woodland
     food_kind: str     # "none", "seed_stalks", "grass_seeds", "wild_berries", ...
     label: str
 
 
 def build_shot_schedule(  # pylint: disable=too-many-locals
-    bpm: float = 102.0,
+    bpm: float = 112.0,
     total_bars: int = 96,
     foraging_cuts: tuple[tuple[int, int, str], ...] = DEFAULT_FORAGING_CUTS,
 ) -> tuple[ShotWindow, ...]:
     """Build deterministic scene/cutaway timeline guaranteeing >= 2.6s hold per cutaway."""
     bar_sec = 4.0 * 60.0 / max(1.0, float(bpm))
-    # Collect cutaway intervals by bar
     cut_map: dict[int, tuple[int, int, str]] = {}
     for b0, b1, food in foraging_cuts:
-        # Enforce minimum hold duration >= MIN_CUTAWAY_HOLD_SEC
+        # Keep foraging cuts outside Moss Burrow Sleep (49-64) and Owl Shadow Escape (65-84)
+        if 49 <= b0 <= 84:
+            continue
         min_bars = max(2, int(math.ceil(MIN_CUTAWAY_HOLD_SEC / bar_sec)))
-        adj_b1 = min(total_bars, max(b1, b0 + min_bars - 1))
+        adj_b1 = min(48 if b0 <= 48 else total_bars, max(b1, b0 + min_bars - 1))
         for b in range(b0, adj_b1 + 1):
             cut_map[b] = (b0, adj_b1, food)
 
@@ -386,28 +400,23 @@ def build_shot_schedule(  # pylint: disable=too-many-locals
             food = "none"
             label = "moss_burrow_sleep"
             end_b = min(total_bars, 64)
-        elif bar_num <= 28:
+        elif 65 <= bar_num <= 84:
+            env = "owl_escape"
+            food = "none"
+            label = "owl_shadow_escape"
+            end_b = min(total_bars, 84)
+        elif bar_num <= 48:
             env = "wet_meadow"
             food = "none"
             label = "wet_meadow_stream"
             end_b = bar_num
-            while end_b < min(total_bars, 28) and (end_b + 1) not in cut_map:
-                end_b += 1
-        elif bar_num <= 48:
-            env = "wet_meadow"
-            food = "none"
-            label = "stream_bank"
-            end_b = bar_num
             while end_b < min(total_bars, 48) and (end_b + 1) not in cut_map:
                 end_b += 1
         else:
-            env = "bog_woodland"
+            env = "twilight_woodland"
             food = "none"
-            label = "bog_woodland_bloom" if bar_num <= 84 else "twilight_woodland"
-            end_b = bar_num
-            limit = 84 if bar_num <= 84 else total_bars
-            while end_b < min(total_bars, limit) and (end_b + 1) not in cut_map:
-                end_b += 1
+            label = "twilight_woodland"
+            end_b = total_bars
 
         windows.append(
             ShotWindow(
@@ -571,32 +580,321 @@ def add_leaf_blade(  # pylint: disable=too-many-arguments,too-many-positional-ar
 
 
 # ---------------------------------------------------------------------------
-# Articulated Pacific Jumping Mouse (Zapus trinotatus) Rig & Pose State
+# Realistic 3-State Locomotion + Owl Shadow Escape Simulation
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class MousePose:  # pylint: disable=too-many-instance-attributes
-    """Complete articulated pose for Zapus trinotatus on a single video frame."""
+    """Complete articulated pose & locomotion state for Zapus trinotatus on a single frame."""
 
     pos: np.ndarray          # (3,) world position of pelvis/ground anchor
     yaw: float               # Heading angle (radians, 0 -> +Z)
-    body_pitch: float        # Forward/upward pitch (+pitch = upright sitting / leap climb)
-    hop_height: float        # Vertical leap height above ground
-    hop_phase: float         # [0..1] phase within bounding hop cycle
-    upright: float           # [0..1] 0=quadruped/hop, 1=sitting upright on hind feet foraging
+    body_pitch: float        # Forward/upward pitch
+    hop_height: float        # Vertical height above ground (strictly 0.0 during trot/freeze!)
+    hop_phase: float         # [0..1] phase inside obstacle hop or escape bound stride
+    crouch: float            # [0..1] hind-leg crouch anticipation right before obstacle hop
+    trot_phase: float        # Continuous alternating scurry limb cycle (radians)
+    body_sway: float         # Horizontal serpentine scurry body undulation
+    upright: float           # [0..1] 0=low scurry/escape, 1=sitting upright foraging/alert
     sleep_curl: float        # [0..1] 1=curled asleep in underground moss burrow
-    breath: float            # [-1..1] 1x bass-synced breathing chest/flank expansion
+    breath: float            # [-1..1] 1x bass-synced breathing expansion
     ear_twitch: float        # [-1..1] 2x transient-driven ear flick
     whisker_quiver: float    # [-1..1] 2x high-flux nose/whisker quiver
     nibble_phase: float      # Rapid forepaw/jaw nibbling cycle when foraging
-    tail_sway: float         # [-1..1] 1x/2x tail balance curve
+    tail_sway: float         # [-1..1] trailing wave or aerial counterbalance
+    gait_state: str          # trot, freeze, obstacle_hop, foraging, sleep, escape_sprint
+    speed: float             # Instantaneous horizontal travel speed (units/sec)
     food_kind: str           # Held food type in macro foraging shots
     environment: str         # Active biome
+    owl_pos: np.ndarray      # (3,) gliding owl position during owl_escape (else off-stage)
+    owl_wing_phase: float    # Wingbeat angle for gliding owl silhouette
     beat_1x: float
     beat_2x: float
     bass_rms: float
     high_flux: float
+
+
+# Exploration gait cycle (9.65s total):
+#   ~67% trot (horizontal scurry, zero bounce)
+#   ~24% alert freeze / settled landing pause (>= 0.8s after hop)
+#   ~9%  single deliberate obstacle hop (0.18s crouch + 0.62s ballistic arc)
+_EXPLORE_CYCLE_SEC: float = 9.65
+
+
+def _eval_explore_gait(  # pylint: disable=too-many-return-statements
+    t_local: float,
+) -> tuple[str, float, float, float, float]:
+    """Evaluate 3-state exploration gait at ``t_local`` seconds.
+
+    Returns ``(gait_state, speed, hop_height, hop_phase, crouch)``.
+    """
+    u = t_local % _EXPLORE_CYCLE_SEC
+    if u < 3.20:
+        return "trot", NORMAL_TRAVEL_SPEED, 0.0, 0.0, 0.0
+    if u < 4.55:
+        return "freeze", 0.0, 0.0, 0.0, 0.0
+    if u < 6.65:
+        return "trot", NORMAL_TRAVEL_SPEED, 0.0, 0.0, 0.0
+    if u < 6.83:
+        # Brief hind-leg crouch anticipation before leaping over branch/stepping stone
+        c_u = (u - 6.65) / 0.18
+        return "obstacle_hop", 0.15, 0.0, 0.0, _smoothstep(0.0, 1.0, c_u)
+    if u < 6.83 + OBSTACLE_HOP_DURATION_SEC:
+        # Single ballistic parabolic arc (0.62s) over obstacle
+        h_u = (u - 6.83) / OBSTACLE_HOP_DURATION_SEC
+        arc = math.sin(math.pi * h_u)
+        return "obstacle_hop", NORMAL_TRAVEL_SPEED * 1.45, 0.50 * arc, h_u, 0.0
+    if u < 6.83 + OBSTACLE_HOP_DURATION_SEC + MIN_LANDING_PAUSE_SEC:
+        # Clear >= 0.8s settled landing pause before moving again
+        return "freeze", 0.0, 0.0, 0.0, 0.0
+    return "trot", NORMAL_TRAVEL_SPEED, 0.0, 0.0, 0.0
+
+
+def simulate_mouse_locomotion(  # pylint: disable=too-many-locals,too-many-statements,too-many-branches
+    audio: PacificMeadowAudioData,
+    shots: tuple[ShotWindow, ...],
+) -> tuple[list[MousePose], list[tuple[float, float]]]:
+    """Deterministically integrate mouse trajectory, 3-state gait, obstacles & owl escape.
+
+    Returns ``(poses, obstacle_xz_list)`` where ``obstacle_xz_list`` holds the exact ground
+    coordinates of fallen branches / stepping stones placed beneath each single obstacle hop.
+    """
+    n_frames = audio.total_frames
+    dt = 1.0 / float(max(1, audio.fps))
+    poses: list[MousePose] = []
+    obstacles: list[tuple[float, float]] = []
+
+    # Integrated world-space position for normal meadow exploration & escape sprint
+    exp_x, exp_z = -0.35, 1.25
+    exp_trot_phase = 0.0
+    exp_time_acc = 0.0
+    prev_was_hop = False
+
+    esc_x, esc_z = 0.0, 2.0
+    esc_stride_phase = 0.0
+    esc_t_acc = 0.0
+
+    for f in range(n_frames):
+        bar_f = float(audio.bar_float[f])
+        b1 = float(audio.beat_1x[f])
+        b2 = float(audio.beat_2x[f])
+        bass = float(audio.bass_rms[f])
+        hi = float(audio.high_flux[f])
+        shot = shot_for_bar(shots, bar_f)
+
+        ear_tw = math.sin(2.0 * math.pi * b2) * (0.25 + 0.75 * hi)
+        wh_q = math.sin(2.0 * math.pi * b2 * 1.5 + 0.7) * (0.30 + 0.70 * hi)
+        breath = math.sin(2.0 * math.pi * b1 * 0.5) * (0.55 + 0.45 * bass)
+        owl_off = np.array([0.0, 20.0, -40.0], dtype=np.float32)
+
+        if shot.environment == "moss_burrow":
+            wake = _smoothstep(62.8, 64.9, bar_f)
+            curl = 1.0 - 0.65 * wake
+            poses.append(
+                MousePose(
+                    pos=np.array([0.0, 0.08, 1.05], dtype=np.float32),
+                    yaw=0.45 + 0.25 * wake,
+                    body_pitch=0.0,
+                    hop_height=0.0,
+                    hop_phase=0.0,
+                    crouch=0.0,
+                    trot_phase=0.0,
+                    body_sway=0.0,
+                    upright=0.18 * wake,
+                    sleep_curl=curl,
+                    breath=breath,
+                    ear_twitch=ear_tw * (0.15 + 0.85 * wake),
+                    whisker_quiver=wh_q * (0.20 + 0.80 * wake),
+                    nibble_phase=0.0,
+                    tail_sway=0.15 * math.sin(b1 * math.pi),
+                    gait_state="sleep",
+                    speed=0.0,
+                    food_kind="none",
+                    environment="moss_burrow",
+                    owl_pos=owl_off,
+                    owl_wing_phase=0.0,
+                    beat_1x=b1,
+                    beat_2x=b2,
+                    bass_rms=bass,
+                    high_flux=hi,
+                )
+            )
+            continue
+
+        if shot.environment == "foraging_macro":
+            poses.append(
+                MousePose(
+                    pos=np.array([0.0, 0.04, 2.25], dtype=np.float32),
+                    yaw=2.72 + 0.14 * math.sin(b1 * 0.35),
+                    body_pitch=0.0,
+                    hop_height=0.0,
+                    hop_phase=0.0,
+                    crouch=0.0,
+                    trot_phase=0.0,
+                    body_sway=0.0,
+                    upright=1.0,
+                    sleep_curl=0.0,
+                    breath=breath,
+                    ear_twitch=ear_tw,
+                    whisker_quiver=wh_q,
+                    nibble_phase=2.0 * math.pi * b2,
+                    tail_sway=math.sin(b1 * math.pi * 0.5) * (0.4 + 0.6 * bass),
+                    gait_state="foraging",
+                    speed=0.0,
+                    food_kind=shot.food_kind,
+                    environment="foraging_macro",
+                    owl_pos=owl_off,
+                    owl_wing_phase=0.0,
+                    beat_1x=b1,
+                    beat_2x=b2,
+                    bass_rms=bass,
+                    high_flux=hi,
+                )
+            )
+            continue
+
+        if shot.environment == "owl_escape":
+            # High-speed low-arc bounding sprint (~3.8x normal travel speed)
+            esc_t_acc += dt
+            u_esc = _smoothstep(65.0, 66.2, bar_f)
+            u_dive = _smoothstep(83.2, 85.0, bar_f)
+            speed = ESCAPE_TRAVEL_SPEED * (0.55 + 0.45 * u_esc) * (1.0 - 0.55 * u_dive)
+
+            # Evasive serpentine weave across wet meadow corridor
+            vx = 0.85 * math.cos(esc_t_acc * 1.15)
+            vz = max(0.8, math.sqrt(max(0.2, speed * speed - vx * vx)))
+            esc_x = float(np.clip(esc_x + vx * dt, -1.35, 1.35))
+            esc_z += vz * dt
+            yaw = math.atan2(vx, vz)
+
+            # Fast athletic low-arc bounding strides (low height <= 0.25, rapid cycle)
+            esc_stride_phase += dt * 3.85
+            stride_u = esc_stride_phase % 1.0
+            low_arc = math.sin(math.pi * stride_u)
+            hop_h = 0.24 * low_arc * (1.0 - 0.85 * u_dive)
+            pitch = 0.22 * math.cos(math.pi * stride_u) - 0.14
+
+            # Gliding dark owl silhouette sweeping overhead & banking behind the mouse
+            owl_sweep_x = esc_x + 1.55 * math.sin(esc_t_acc * 0.68)
+            owl_y = 2.65 + 0.55 * math.cos(esc_t_acc * 0.52) + 1.8 * u_dive
+            owl_z = esc_z - 1.45 + 1.15 * math.sin(esc_t_acc * 0.45)
+            owl_pos = np.array([owl_sweep_x, owl_y, owl_z], dtype=np.float32)
+
+            poses.append(
+                MousePose(
+                    pos=np.array([esc_x, 0.04, esc_z], dtype=np.float32),
+                    yaw=yaw,
+                    body_pitch=pitch,
+                    hop_height=hop_h,
+                    hop_phase=stride_u,
+                    crouch=0.0,
+                    trot_phase=esc_stride_phase * 2.0 * math.pi,
+                    body_sway=0.06 * math.sin(esc_stride_phase * 2.0 * math.pi),
+                    upright=0.0,
+                    sleep_curl=0.0,
+                    breath=breath,
+                    ear_twitch=ear_tw,
+                    whisker_quiver=wh_q,
+                    nibble_phase=0.0,
+                    tail_sway=0.45 * math.sin(esc_stride_phase * math.pi * 2.0),
+                    gait_state="escape_sprint",
+                    speed=speed,
+                    food_kind="none",
+                    environment="owl_escape",
+                    owl_pos=owl_pos,
+                    owl_wing_phase=esc_t_acc * 3.2,
+                    beat_1x=b1,
+                    beat_2x=b2,
+                    bass_rms=bass,
+                    high_flux=hi,
+                )
+            )
+            continue
+
+        # Normal exploration in wet_meadow (Bars 1-48) & twilight_woodland (Bars 85-96)
+        exp_time_acc += dt
+        is_outro = shot.environment == "twilight_woodland"
+        if is_outro and bar_f >= 91.0:
+            gait, spd, hop_h, hop_p, crouch = "freeze", 0.0, 0.0, 0.0, 0.0
+        else:
+            gait, spd, hop_h, hop_p, crouch = _eval_explore_gait(exp_time_acc)
+            if is_outro:
+                # Gentler pace at twilight after diving into underbrush
+                spd *= 0.72
+
+        # Smooth natural looping meadow path (stays framed cleanly in view)
+        path_ang = exp_time_acc * 0.24
+        tx = 0.85 * math.sin(path_ang)
+        tz = 2.65 + 0.75 * math.sin(path_ang * 0.7 + 0.5)
+        dx, dz = tx - exp_x, tz - exp_z
+        dist = math.hypot(dx, dz)
+        if spd > 1e-4 and dist > 1e-4:
+            step_d = min(dist, spd * dt)
+            exp_x += (dx / dist) * step_d
+            exp_z += (dz / dist) * step_d
+        yaw = math.atan2(dx, dz) if dist > 1e-3 else 0.0
+
+        # Record obstacle coordinate at the midpoint of each single obstacle hop
+        if gait == "obstacle_hop" and hop_p > 0.05 and not prev_was_hop:
+            obs_x = exp_x + math.sin(yaw) * 0.28
+            obs_z = exp_z + math.cos(yaw) * 0.28
+            far_enough = (
+                not obstacles
+                or math.hypot(obs_x - obstacles[-1][0], obs_z - obstacles[-1][1]) > 0.5
+            )
+            if far_enough:
+                obstacles.append((obs_x, obs_z))
+            prev_was_hop = True
+        elif gait != "obstacle_hop":
+            prev_was_hop = False
+
+        if gait == "trot":
+            exp_trot_phase += dt * 15.5 * (spd / max(0.2, NORMAL_TRAVEL_SPEED))
+        body_sway = 0.14 * math.sin(exp_trot_phase) if gait == "trot" else 0.0
+        upright_v = 0.62 if gait == "freeze" else 0.0
+        pitch = 0.34 * math.cos(math.pi * hop_p) if hop_h > 0.01 else (-0.18 * crouch)
+
+        poses.append(
+            MousePose(
+                pos=np.array([exp_x, 0.04, exp_z], dtype=np.float32),
+                yaw=yaw,
+                body_pitch=pitch,
+                hop_height=hop_h,
+                hop_phase=hop_p,
+                crouch=crouch,
+                trot_phase=exp_trot_phase,
+                body_sway=body_sway,
+                upright=upright_v,
+                sleep_curl=0.0,
+                breath=breath,
+                ear_twitch=ear_tw,
+                whisker_quiver=wh_q,
+                nibble_phase=0.0,
+                tail_sway=(
+                    0.55 * math.sin(exp_trot_phase * 0.5)
+                    if gait == "trot"
+                    else 0.22 * math.sin(b1 * math.pi)
+                ),
+                gait_state=gait,
+                speed=spd,
+                food_kind="none",
+                environment=shot.environment,
+                owl_pos=owl_off,
+                owl_wing_phase=0.0,
+                beat_1x=b1,
+                beat_2x=b2,
+                bass_rms=bass,
+                high_flux=hi,
+            )
+        )
+
+    return poses, obstacles
+
+
+# ---------------------------------------------------------------------------
+# Articulated Pacific Jumping Mouse (Zapus trinotatus) Mesh Builder
+# ---------------------------------------------------------------------------
 
 
 def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statements,too-many-branches
@@ -604,118 +902,79 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
 ) -> LowPolyMesh:
     """Build articulated low-poly Pacific Jumping Mouse (Zapus trinotatus).
 
-    Features olive-brown dorsal stripe, warm yellowish-orange lateral flank stripes,
-    white belly, rounded ears, twitching nose & whiskers, small forepaws, elongated
-    kangaroo-like hind feet/ankles, and a 10-segment bi-colored tail (~1.5x body length).
+    Supports low horizontal trot/scurry, alert freeze, crouched obstacle-hop arcs,
+    upright foraging with held food, curled burrow sleep, and stretched escape sprints.
     """
     mesh = LowPolyMesh()
     root_pos = pose.pos + np.array([0.0, pose.hop_height, 0.0], dtype=np.float32)
-    root_rot = rot_y(pose.yaw)
+    root_rot = rot_y(pose.yaw + pose.body_sway * 0.35)
 
     curl = float(np.clip(pose.sleep_curl, 0.0, 1.0))
     up_amt = float(np.clip(pose.upright, 0.0, 1.0)) * (1.0 - curl)
+    is_escape = pose.gait_state == "escape_sprint"
+    is_trot = pose.gait_state == "trot"
     breath_scale = 1.0 + 0.065 * pose.breath * (0.4 + 0.6 * curl)
 
-    # Torso local frame: sits slightly higher when upright, tucks low when sleeping
-    torso_pitch = pose.body_pitch - 0.78 * up_amt + 0.25 * curl
+    # Torso posture: low & sleek in trot/escape, crouched before hop, upright in freeze/foraging
+    torso_pitch = pose.body_pitch - 0.72 * up_amt + 0.25 * curl + (0.08 if is_escape else 0.0)
     torso_rot = root_rot @ rot_x(torso_pitch)
-    torso_y = _lerp(0.22, 0.30, up_amt) * (1.0 - 0.35 * curl)
-    torso_c = root_pos + np.array([0.0, torso_y, 0.0], dtype=np.float32)
+    base_y = _lerp(0.165, 0.29, up_amt) * (1.0 - 0.32 * curl) - 0.045 * pose.crouch
+    torso_c = root_pos + np.array([0.0, max(0.11, base_y), 0.0], dtype=np.float32)
 
     def _to_world(local_p: np.ndarray, rot_m: np.ndarray = torso_rot) -> np.ndarray:
         return torso_c + (rot_m @ local_p.astype(np.float32))
 
-    # 1) Tri-toned body: white belly + warm yellowish-orange lateral flanks + olive-brown dorsal
-    body_len = 0.27 * (1.0 - 0.16 * curl)
-    body_w = 0.145 * breath_scale
-    body_h = 0.135 * breath_scale
+    # 1) Tri-toned body: white belly + yellowish-orange lateral flanks + olive-brown dorsal
+    stretch = 1.14 if is_escape else 1.0
+    body_len = 0.27 * (1.0 - 0.16 * curl) * stretch
+    body_w = 0.142 * breath_scale * (0.92 if is_escape else 1.0)
+    body_h = 0.130 * breath_scale * (0.90 if is_escape else 1.0)
 
-    # White underbelly core
     add_ellipsoid(
         mesh,
         tuple(_to_world(np.array([0.0, -0.025, 0.02]))),
         (body_w * 0.92, body_h * 0.84, body_len * 0.95),
         COL_BELLY,
-        rot=torso_rot,
-        rings=3,
-        sides=8,
-        shade=0.14,
-        rim=0.20,
+        rot=torso_rot, rings=3, sides=8, shade=0.14, rim=0.20,
     )
-    # Warm yellowish-orange lateral flank stripes (left & right signature Zapus bands)
     for side_s in (-1.0, 1.0):
         flank_c = _to_world(np.array([side_s * body_w * 0.42, 0.012, 0.01]))
         add_ellipsoid(
-            mesh,
-            tuple(flank_c),
+            mesh, tuple(flank_c),
             (body_w * 0.66, body_h * 0.72, body_len * 0.96),
-            COL_FLANK,
-            rot=torso_rot,
-            rings=3,
-            sides=8,
-            shade=0.18,
-            rim=0.28,
-            bias=0.01,
+            COL_FLANK, rot=torso_rot, rings=3, sides=8, shade=0.18, rim=0.28, bias=0.01,
         )
-    # Olive-brown dorsal saddle & rump cap
     add_ellipsoid(
         mesh,
         tuple(_to_world(np.array([0.0, body_h * 0.42, -0.01]))),
         (body_w * 0.78, body_h * 0.68, body_len * 1.02),
-        COL_DORSAL,
-        rot=torso_rot,
-        rings=3,
-        sides=8,
-        shade=0.22,
-        rim=0.30,
-        bias=0.02,
+        COL_DORSAL, rot=torso_rot, rings=3, sides=8, shade=0.22, rim=0.30, bias=0.02,
     )
-    # Rounded haunch / rump behind pelvis
     add_ellipsoid(
         mesh,
         tuple(_to_world(np.array([0.0, 0.01, -body_len * 0.62]))),
         (body_w * 0.88, body_h * 0.86, 0.16),
-        COL_DORSAL_DARK,
-        rot=torso_rot,
-        rings=2,
-        sides=8,
-        shade=0.20,
-        rim=0.26,
+        COL_DORSAL_DARK, rot=torso_rot, rings=2, sides=8, shade=0.20, rim=0.26,
     )
 
     # 2) Head, tapered snout, rounded ears, eyes, twitching nose & whiskers
-    head_yaw_curl = 0.82 * curl + 0.12 * math.sin(pose.nibble_phase * 0.5) * up_amt
-    head_pitch = 0.58 * up_amt + 0.32 * curl - 0.18 * pose.body_pitch
-    head_rot = torso_rot @ rot_y(head_yaw_curl) @ rot_x(head_pitch)
-    head_local = np.array([0.09 * curl, 0.055 + 0.02 * up_amt, body_len * 0.92], dtype=np.float32)
+    scan_yaw = 0.24 * math.sin(pose.beat_1x * 0.8) if pose.gait_state == "freeze" else 0.0
+    head_yaw = 0.82 * curl + 0.12 * math.sin(pose.nibble_phase * 0.5) * up_amt + scan_yaw
+    head_pitch = 0.54 * up_amt + 0.32 * curl - 0.18 * pose.body_pitch
+    head_rot = torso_rot @ rot_y(head_yaw) @ rot_x(head_pitch)
+    head_local = np.array([0.09 * curl, 0.052 + 0.02 * up_amt, body_len * 0.92], dtype=np.float32)
     head_c = _to_world(head_local)
 
-    # Cranium (olive-brown)
     add_ellipsoid(
-        mesh,
-        tuple(head_c),
-        (0.095, 0.088, 0.115),
-        COL_DORSAL,
-        rot=head_rot,
-        rings=3,
-        sides=8,
-        shade=0.18,
-        rim=0.30,
-        bias=0.03,
+        mesh, tuple(head_c), (0.095, 0.088, 0.115), COL_DORSAL,
+        rot=head_rot, rings=3, sides=8, shade=0.18, rim=0.30, bias=0.03,
     )
-    # Cheek flank patches (ochre-orange)
     for side_s in (-1.0, 1.0):
+        cheek_p = head_c + head_rot @ np.array([side_s * 0.052, -0.018, 0.038], dtype=np.float32)
         add_ellipsoid(
-            mesh,
-            tuple(head_c + head_rot @ np.array([side_s * 0.052, -0.018, 0.038], dtype=np.float32)),
-            (0.056, 0.052, 0.072),
-            COL_FLANK_SOFT,
-            rot=head_rot,
-            rings=2,
-            sides=6,
-            bias=0.03,
+            mesh, tuple(cheek_p), (0.056, 0.052, 0.072), COL_FLANK_SOFT,
+            rot=head_rot, rings=2, sides=6, bias=0.03,
         )
-    # Tapered muzzle / snout
     snout_base = head_c + head_rot @ np.array([0.0, -0.012, 0.085], dtype=np.float32)
     snout_tip = head_c + head_rot @ np.array(
         [0.008 * pose.whisker_quiver, -0.024 + 0.010 * pose.whisker_quiver, 0.215],
@@ -725,19 +984,11 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
         mesh, snout_base, snout_tip, 0.068, 0.024, COL_FLANK_SOFT,
         sides=6, color_bottom=COL_BELLY, rim=0.25, bias=0.04,
     )
-    # Pink-tan twitching nose tip
     add_ellipsoid(
-        mesh,
-        tuple(snout_tip),
-        (0.024, 0.020, 0.024),
-        COL_NOSE,
-        rot=head_rot,
-        rings=2,
-        sides=6,
-        bias=0.05,
+        mesh, tuple(snout_tip), (0.024, 0.020, 0.024), COL_NOSE,
+        rot=head_rot, rings=2, sides=6, bias=0.05,
     )
 
-    # Dark shiny eyes (narrowed into calm dark lids when sleeping)
     eye_h = 0.024 * (1.0 - 0.72 * curl) + 0.005
     for side_s in (-1.0, 1.0):
         eye_p = head_c + head_rot @ np.array([side_s * 0.076, 0.026, 0.058], dtype=np.float32)
@@ -746,18 +997,18 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
             rot=head_rot, rings=2, sides=6, rim=0.05, bias=0.06,
         )
         if curl < 0.65:
-            glint_p = eye_p + head_rot @ np.array([side_s * 0.009, 0.009, 0.015], dtype=np.float32)
+            glint_p = eye_p + head_rot @ np.array(
+                [side_s * 0.009, 0.009, 0.015], dtype=np.float32
+            )
             add_ellipsoid(
                 mesh, tuple(glint_p), (0.006, 0.006, 0.006), (225, 228, 224),
                 rot=head_rot, rings=1, sides=4, emissive=True, bias=0.08,
             )
 
-    # Rounded ears with 2x transient-driven flicks
     for side_s in (-1.0, 1.0):
         flick = (0.24 * pose.ear_twitch * side_s) * (1.0 - 0.85 * curl)
-        ear_rot = (
-            head_rot @ rot_z(-side_s * (0.36 + 0.25 * curl) + flick) @ rot_x(-0.22 - 0.4 * curl)
-        )
+        ear_back = -0.35 if is_escape else (-0.22 - 0.4 * curl)
+        ear_rot = head_rot @ rot_z(-side_s * (0.36 + 0.25 * curl) + flick) @ rot_x(ear_back)
         ear_p = head_c + head_rot @ np.array([side_s * 0.076, 0.078, -0.025], dtype=np.float32)
         add_ellipsoid(
             mesh, tuple(ear_p), (0.052, 0.064, 0.018), COL_EAR_OUT,
@@ -769,7 +1020,6 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
             rot=ear_rot, rings=2, sides=6, rim=0.20, bias=0.05,
         )
 
-    # Articulated slender whiskers (3 per side quivering with 2x high-flux)
     whisker_col = (212, 206, 194)
     for side_s in (-1.0, 1.0):
         for w_idx in range(3):
@@ -788,12 +1038,11 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
             w_tip = w_base + head_rot @ w_dir
             add_tapered_prism(mesh, w_base, w_tip, 0.0045, 0.0020, whisker_col, sides=3, bias=0.06)
 
-    # 3) Small articulated forepaws (tucked during hops, holding food when foraging)
+    # 3) Forepaws: alternating scurry in trot, forward reach in escape, holding food in foraging
     nibble_bob = 0.022 * math.sin(pose.nibble_phase) * up_amt
     for side_s in (-1.0, 1.0):
-        sh_p = _to_world(np.array([side_s * 0.088, -0.045, body_len * 0.52]))
-        if up_amt > 0.35:
-            # Reach forward toward mouth to hold seeds/berries/fungi
+        sh_p = _to_world(np.array([side_s * 0.088, -0.042, body_len * 0.52]))
+        if pose.gait_state == "foraging":
             elbow_p = _to_world(np.array([side_s * 0.095, -0.055, body_len * 0.82]))
             paw_p = head_c + head_rot @ np.array(
                 [side_s * 0.034, -0.072 + nibble_bob, 0.185], dtype=np.float32
@@ -801,18 +1050,36 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
         elif curl > 0.45:
             elbow_p = _to_world(np.array([side_s * 0.085, -0.09, body_len * 0.62]))
             paw_p = _to_world(np.array([side_s * 0.045, -0.10, body_len * 0.85]))
+        elif is_trot:
+            # Rapid alternating scurry strides touching mossy ground
+            ph = pose.trot_phase + (0.0 if side_s > 0 else math.pi)
+            stride_z = 0.095 * math.sin(ph)
+            lift_y = max(0.0, math.cos(ph)) * 0.032
+            elbow_p = _to_world(
+                np.array([side_s * 0.088, -0.095 + lift_y * 0.5, body_len * 0.55])
+            )
+            paw_p = root_pos + root_rot @ np.array(
+                [side_s * 0.080, 0.025 + lift_y, 0.21 + stride_z], dtype=np.float32
+            )
+        elif up_amt > 0.35:
+            # Alert freeze paws tucked softly against white chest
+            elbow_p = _to_world(np.array([side_s * 0.090, -0.062, body_len * 0.66]))
+            paw_p = _to_world(np.array([side_s * 0.056, -0.085, body_len * 0.84]))
         else:
-            tuck = 0.05 * math.sin(math.pi * pose.hop_phase)
-            elbow_p = _to_world(np.array([side_s * 0.085, -0.115 + tuck, body_len * 0.56]))
-            paw_p = _to_world(np.array([side_s * 0.072, -0.175 + tuck * 1.4, body_len * 0.72]))
-        add_tapered_prism(mesh, sh_p, elbow_p, 0.032, 0.022, COL_FLANK_SOFT, sides=5, bias=0.02)
-        add_tapered_prism(mesh, elbow_p, paw_p, 0.022, 0.016, COL_PAW, sides=5, bias=0.03)
+            # Obstacle hop or fast low-arc escape reach
+            reach = 0.10 * math.sin(math.pi * pose.hop_phase)
+            elbow_p = _to_world(np.array([side_s * 0.085, -0.10 + reach * 0.3, body_len * 0.60]))
+            paw_p = _to_world(
+                np.array([side_s * 0.072, -0.145 + reach * 0.4, body_len * 0.82 + reach])
+            )
+        add_tapered_prism(mesh, sh_p, elbow_p, 0.030, 0.021, COL_FLANK_SOFT, sides=5, bias=0.02)
+        add_tapered_prism(mesh, elbow_p, paw_p, 0.021, 0.015, COL_PAW, sides=5, bias=0.03)
         add_ellipsoid(
             mesh, tuple(paw_p), (0.022, 0.015, 0.028), COL_PAW,
             rot=torso_rot, rings=1, sides=5, bias=0.04,
         )
 
-    # 4) Elongated kangaroo-like hind legs, ankles & long hind feet
+    # 4) Elongated hind legs, ankles & long hind feet
     hop_ext = (
         math.sin(math.pi * float(np.clip(pose.hop_phase, 0.0, 1.0)))
         * (1.0 - up_amt)
@@ -820,34 +1087,49 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
     )
     for side_s in (-1.0, 1.0):
         hip_p = _to_world(np.array([side_s * 0.115, -0.02, -body_len * 0.46]))
-        # Muscular thigh
-        knee_p = _to_world(
-            np.array(
-                [
-                    side_s * (0.145 + 0.02 * up_amt),
-                    -0.085 - 0.04 * hop_ext,
-                    -body_len * 0.14 - 0.10 * hop_ext,
-                ]
-            )
-        )
-        # Elongated jumping-mouse ankle (tibia)
         if curl > 0.5:
+            knee_p = _to_world(np.array([side_s * 0.14, -0.07, -body_len * 0.15]))
             ankle_p = root_pos + root_rot @ np.array([side_s * 0.12, 0.04, -0.12], dtype=np.float32)
             toe_p = root_pos + root_rot @ np.array([side_s * 0.10, 0.03, 0.08], dtype=np.float32)
+        elif is_trot:
+            # Alternating scurry hind legs (anti-phase to forepaws)
+            ph = pose.trot_phase + (math.pi if side_s > 0 else 0.0)
+            sz = 0.105 * math.sin(ph)
+            ly = max(0.0, math.cos(ph)) * 0.038
+            knee_p = _to_world(
+                np.array([side_s * 0.138, -0.070 + ly * 0.4, -body_len * 0.12 + sz * 0.4])
+            )
+            ankle_p = root_pos + root_rot @ np.array(
+                [side_s * 0.128, 0.042 + ly, -0.22 + sz * 0.85], dtype=np.float32
+            )
+            toe_p = root_pos + root_rot @ np.array(
+                [side_s * 0.122, 0.022 + ly * 0.7, 0.01 + sz], dtype=np.float32
+            )
         else:
-            ankle_y = 0.04 + 0.02 * hop_ext
-            ankle_z = -0.24 - 0.14 * hop_ext + 0.08 * up_amt
+            # Coiled crouch, obstacle-hop thrust, escape full extension, or upright tripod base
+            ext = hop_ext * (1.35 if is_escape else 1.0)
+            knee_p = _to_world(
+                np.array(
+                    [
+                        side_s * (0.145 + 0.02 * up_amt),
+                        -0.080 - 0.035 * ext + 0.035 * pose.crouch,
+                        -body_len * 0.14 - 0.12 * ext + 0.06 * pose.crouch,
+                    ]
+                )
+            )
+            ankle_y = 0.04 + 0.02 * ext
+            ankle_z = -0.24 - 0.18 * ext + 0.08 * up_amt
             ankle_p = root_pos + root_rot @ np.array(
                 [side_s * 0.135, ankle_y, ankle_z], dtype=np.float32
             )
-            toe_y = 0.02 + 0.05 * hop_ext
-            toe_z = ankle_z + 0.25 * (1.0 - 0.25 * hop_ext)
+            toe_y = 0.02 + 0.05 * ext
+            toe_z = ankle_z + 0.25 * (1.0 - 0.22 * ext)
             toe_p = root_pos + root_rot @ np.array(
                 [side_s * (0.125 + 0.02 * up_amt), toe_y, toe_z], dtype=np.float32
             )
 
-        add_tapered_prism(mesh, hip_p, knee_p, 0.068, 0.042, COL_FLANK, sides=6, bias=0.02)
-        add_tapered_prism(mesh, knee_p, ankle_p, 0.036, 0.020, COL_FLANK_SOFT, sides=5, bias=0.02)
+        add_tapered_prism(mesh, hip_p, knee_p, 0.066, 0.040, COL_FLANK, sides=6, bias=0.02)
+        add_tapered_prism(mesh, knee_p, ankle_p, 0.035, 0.020, COL_FLANK_SOFT, sides=5, bias=0.02)
         add_tapered_prism(mesh, ankle_p, toe_p, 0.022, 0.016, COL_PAW, sides=5, bias=0.03)
         add_ellipsoid(
             mesh, tuple(toe_p), (0.026, 0.014, 0.042), COL_PAW,
@@ -862,7 +1144,6 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
     for s_idx in range(1, TAIL_SEGMENTS + 1):
         u = s_idx / float(TAIL_SEGMENTS)
         if curl > 0.35:
-            # Spiral tail snugly around sleeping mouse body
             ang = -math.pi * 0.65 + u * (math.pi * 1.72)
             rad_c = _lerp(0.24, 0.31, math.sin(math.pi * u)) * (0.92 + 0.08 * breath_scale)
             local_t = np.array(
@@ -874,15 +1155,28 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
                 dtype=np.float32,
             )
             curl_pt = root_pos + root_rot @ local_t
-            # Blend smoothly with open tail
             open_pt = tail_base + root_rot @ np.array(
                 [0.14 * math.sin(u * 2.6) * pose.tail_sway, -0.08 * u, -u * TAIL_LEN],
                 dtype=np.float32,
             )
             pt = open_pt * (1.0 - curl) + curl_pt * curl
+        elif is_escape:
+            # Aerodynamic extended tail streaming behind during high-speed sprint
+            wave_x = 0.14 * math.sin(u * 3.8 - pose.trot_phase * 0.45) * u
+            arc_y = 0.12 * math.sin(u * math.pi) - 0.03 * u
+            pt = tail_base + root_rot @ np.array(
+                [wave_x, arc_y, -u * TAIL_LEN], dtype=np.float32
+            )
+            pt[1] = max(float(pose.pos[1]) + 0.04, float(pt[1]))
+        elif is_trot:
+            # Ground-skimming trailing tail wave with horizontal undulation
+            wave_x = 0.22 * math.sin(u * 3.2 - pose.trot_phase * 0.35) * u
+            pt = root_pos + root_rot @ np.array(
+                [wave_x, 0.04 + 0.07 * (1.0 - u) ** 2, -0.26 - u * TAIL_LEN * 0.94],
+                dtype=np.float32,
+            )
         elif up_amt > 0.35:
-            # Ground-resting stabilizer curve behind upright foraging mouse
-            sway = (0.16 * pose.tail_sway + 0.08 * math.sin(pose.beat_2x * math.pi)) * (u * u)
+            sway = (0.16 * pose.tail_sway + 0.06 * math.sin(pose.beat_2x * math.pi)) * (u * u)
             pt = root_pos + root_rot @ np.array(
                 [
                     sway + 0.22 * math.sin(u * 1.9),
@@ -892,20 +1186,15 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
                 dtype=np.float32,
             )
         else:
-            # Dynamic leaping counterbalance S-curve
-            arc_y = (
-                0.22 * math.sin(u * math.pi * 0.95) * (0.4 + 0.9 * hop_ext)
-                - 0.08 * u * (1.0 - hop_ext)
-            )
-            sway_x = (0.24 * pose.tail_sway + 0.12 * math.sin(u * 3.0 + pose.beat_1x * math.pi)) * u
+            # Single deliberate obstacle-hop aerial counterbalance curve
+            arc_y = 0.24 * math.sin(u * math.pi * 0.95) * (0.4 + 0.9 * hop_ext) - 0.06 * u
+            sway_x = 0.20 * pose.tail_sway * u
             pt = tail_base + root_rot @ np.array(
                 [sway_x, arc_y, -u * TAIL_LEN * 0.96], dtype=np.float32
             )
-            # Keep tail above ground
             pt[1] = max(float(pose.pos[1]) + 0.025, float(pt[1]))
         pts.append(pt)
 
-    # Re-normalize segment distances to keep total tail length faithful to TAIL_LEN (~1.5x body)
     norm_pts: list[np.ndarray] = [pts[0]]
     for s_idx in range(1, len(pts)):
         step_v = pts[s_idx] - norm_pts[-1]
@@ -923,20 +1212,12 @@ def build_jumping_mouse_mesh(  # pylint: disable=too-many-locals,too-many-statem
         r0 = _lerp(0.028, 0.007, u0)
         r1 = _lerp(0.028, 0.007, u1)
         add_tapered_prism(
-            mesh,
-            norm_pts[s_idx],
-            norm_pts[s_idx + 1],
-            r0,
-            r1,
-            COL_TAIL_TOP,
-            sides=5,
-            color_bottom=COL_TAIL_BOT,
-            rim=0.22,
-            bias=0.01,
+            mesh, norm_pts[s_idx], norm_pts[s_idx + 1], r0, r1, COL_TAIL_TOP,
+            sides=5, color_bottom=COL_TAIL_BOT, rim=0.22, bias=0.01,
         )
 
     # 6) Held food item during foraging close-up cutaways
-    if up_amt > 0.45 and pose.food_kind != "none":
+    if pose.gait_state == "foraging" and pose.food_kind != "none":
         food_anchor = head_c + head_rot @ np.array(
             [0.0, -0.068 + nibble_bob, 0.215], dtype=np.float32
         )
@@ -955,7 +1236,6 @@ def _add_held_food(  # pylint: disable=too-many-locals
     """Append the food item held & nibbled by the upright jumping mouse."""
     wiggle = 0.08 * math.sin(beat_2x * math.pi)
     if food_kind in ("grass_seeds", "seed_stalks"):
-        # Bending golden grass seed stalk held diagonally across forepaws
         p_bot = anchor + head_rot @ np.array([-0.14, -0.26, 0.04], dtype=np.float32)
         p_mid = anchor + head_rot @ np.array([0.0, 0.0, 0.0], dtype=np.float32)
         p_top = anchor + head_rot @ np.array([0.16, 0.14 + wiggle, 0.03], dtype=np.float32)
@@ -969,7 +1249,6 @@ def _add_held_food(  # pylint: disable=too-many-locals
                 rot=head_rot, rings=1, sides=5, bias=0.07,
             )
     elif food_kind in ("wild_berries", "bog_berries"):
-        # Salmonberry (warm orange-gold) & huckleberry (deep indigo) cluster
         berry_col = (224, 118, 48) if food_kind == "wild_berries" else (78, 62, 142)
         berry_offsets = (
             (0.0, 0.0, 0.0),
@@ -983,12 +1262,10 @@ def _add_held_food(  # pylint: disable=too-many-locals
                 mesh, tuple(bp), (0.026, 0.024, 0.026), berry_col,
                 rot=head_rot, rings=2, sides=6, rim=0.35, bias=0.07,
             )
-        # Small leafy twig
         tw = anchor + head_rot @ np.array([0.05, 0.04, 0.0], dtype=np.float32)
         tw_dir = head_rot @ np.array([0.6, 0.5, 0.2], dtype=np.float32)
         add_leaf_blade(mesh, tw, tw_dir, 0.11, 0.04, 0.02, (74, 138, 64))
     elif food_kind == "woodland_fungi":
-        # Golden-ochre chanterelle / woodland mushroom cap held upright
         stem_bot = anchor + head_rot @ np.array([0.0, -0.08, 0.0], dtype=np.float32)
         add_tapered_prism(mesh, stem_bot, anchor, 0.018, 0.024, (220, 206, 178), sides=5, bias=0.05)
         cap_c = anchor + head_rot @ np.array([0.0, 0.026, 0.0], dtype=np.float32)
@@ -997,7 +1274,6 @@ def _add_held_food(  # pylint: disable=too-many-locals
             rot=head_rot, rings=2, sides=8, rim=0.30, bias=0.07,
         )
     else:  # "shoots_insects"
-        # Tender bright green meadow shoot curled into a fiddlehead
         p0 = anchor + head_rot @ np.array([-0.06, -0.14, 0.0], dtype=np.float32)
         p1 = anchor + head_rot @ np.array([0.05, 0.09 + wiggle * 0.5, 0.02], dtype=np.float32)
         add_tapered_prism(mesh, p0, p1, 0.016, 0.012, (112, 186, 78), sides=5, bias=0.05)
@@ -1007,8 +1283,61 @@ def _add_held_food(  # pylint: disable=too-many-locals
         )
 
 
+def build_gliding_owl_and_shadow(  # pylint: disable=too-many-locals
+    owl_pos: np.ndarray,
+    wing_phase: float,
+    ground_y: float = 0.06,
+) -> LowPolyMesh:
+    """Build dark gliding owl silhouette overhead + racing shadow on meadow ground."""
+    mesh = LowPolyMesh()
+    owl_col = (26, 28, 34)
+    wing_col = (34, 36, 44)
+    shad_col = (18, 34, 24)
+
+    # Streamlined gliding owl torso & rounded head
+    add_ellipsoid(mesh, tuple(owl_pos), (0.20, 0.15, 0.44), owl_col, rings=2, sides=6, rim=0.10)
+    head_p = owl_pos + np.array([0.0, 0.04, 0.42], dtype=np.float32)
+    add_ellipsoid(mesh, tuple(head_p), (0.16, 0.14, 0.16), owl_col, rings=2, sides=6, rim=0.12)
+
+    # Broad outstretched wings with slow silent glide flap
+    flap = 0.24 * math.sin(wing_phase)
+    for side_s in (-1.0, 1.0):
+        w_root = owl_pos + np.array([side_s * 0.14, 0.03, 0.16], dtype=np.float32)
+        w_mid = owl_pos + np.array([side_s * 0.88, 0.10 + flap * 0.5, 0.04], dtype=np.float32)
+        w_tip = owl_pos + np.array([side_s * 1.62, 0.02 + flap, -0.18], dtype=np.float32)
+        w_trail = owl_pos + np.array([side_s * 0.72, 0.02 + flap * 0.4, -0.34], dtype=np.float32)
+        w_back = owl_pos + np.array([side_s * 0.12, 0.0, -0.26], dtype=np.float32)
+        v_r = mesh.add_v(*w_root)
+        v_m = mesh.add_v(*w_mid)
+        v_t = mesh.add_v(*w_tip)
+        v_tr = mesh.add_v(*w_trail)
+        v_b = mesh.add_v(*w_back)
+        mesh.add_quad(v_r, v_m, v_tr, v_b, wing_col, rim=0.10)
+        mesh.add_tri(v_m, v_t, v_tr, owl_col, rim=0.08)
+
+    # Fanned tail
+    t0 = mesh.add_v(*(owl_pos + np.array([0.0, 0.0, -0.34], dtype=np.float32)))
+    t1 = mesh.add_v(*(owl_pos + np.array([-0.26, -0.02, -0.78], dtype=np.float32)))
+    t2 = mesh.add_v(*(owl_pos + np.array([0.26, -0.02, -0.78], dtype=np.float32)))
+    mesh.add_tri(t0, t1, t2, owl_col, rim=0.08)
+
+    # Sweeping dark wing shadow racing along wet meadow ground directly beneath the owl
+    sh_c = np.array([float(owl_pos[0]), ground_y, float(owl_pos[2]) + 0.35], dtype=np.float32)
+    sc = mesh.add_v(*sh_c)
+    s_l = mesh.add_v(*(sh_c + np.array([-1.45, 0.0, -0.18], dtype=np.float32)))
+    s_f = mesh.add_v(*(sh_c + np.array([0.0, 0.0, 0.55], dtype=np.float32)))
+    s_r = mesh.add_v(*(sh_c + np.array([1.45, 0.0, -0.18], dtype=np.float32)))
+    s_b = mesh.add_v(*(sh_c + np.array([0.0, 0.0, -0.68], dtype=np.float32)))
+    mesh.add_tri(sc, s_l, s_f, shad_col, emissive=True, bias=0.03)
+    mesh.add_tri(sc, s_f, s_r, shad_col, emissive=True, bias=0.03)
+    mesh.add_tri(sc, s_r, s_b, shad_col, emissive=True, bias=0.03)
+    mesh.add_tri(sc, s_b, s_l, shad_col, emissive=True, bias=0.03)
+
+    return mesh
+
+
 # ---------------------------------------------------------------------------
-# Beat-Reactive Living Environments (Wet Meadow, Foraging, Burrow, Bog/Woodland)
+# Living Environments (Meadow, Burrow, Seamless Scrolling Escape, Twilight)
 # ---------------------------------------------------------------------------
 
 
@@ -1022,7 +1351,7 @@ class StaticSceneData:
     emissive: np.ndarray    # (F,) bool
     rim: np.ndarray         # (F,) float32
     bias: np.ndarray        # (F,) float32
-    sway_w: np.ndarray      # (V,) float32 [0..1] 1x bass/beat structural sway weight
+    sway_w: np.ndarray      # (V,) float32 [0..1]
 
 
 def _compile_static(
@@ -1039,11 +1368,15 @@ def _compile_static(
     return StaticSceneData(verts, d["faces"], d["colors"], d["emissive"], d["rim"], d["bias"], sw)
 
 
-def sway_scene_verts(stat: StaticSceneData, beat_1x: float, bass_rms: float) -> np.ndarray:
+def sway_scene_verts(
+    stat: StaticSceneData, beat_1x: float, bass_rms: float, *, z_offset: float = 0.0
+) -> np.ndarray:
     """Apply cohesive 1x beat + bass RMS wind sway to elevated foliage & branches."""
     if stat.verts.shape[0] == 0:
         return stat.verts
     v = stat.verts.copy()
+    if abs(z_offset) > 1e-6:
+        v[:, 2] += np.float32(z_offset)
     amp = 0.055 + 0.095 * float(bass_rms)
     phase = 2.0 * math.pi * (beat_1x * 0.25)
     wave_x = np.sin(phase + v[:, 2] * 0.38 + v[:, 0] * 0.25) * amp * stat.sway_w
@@ -1065,9 +1398,9 @@ def _add_terrain_patch(  # pylint: disable=too-many-arguments,too-many-positiona
     xs = np.linspace(x_range[0], x_range[1], nx)
     zs = np.linspace(z_range[0], z_range[1], nz)
     grid: list[list[int]] = []
-    for iz, z_v in enumerate(zs):
+    for z_v in zs:
         row = []
-        for ix, x_v in enumerate(xs):
+        for x_v in xs:
             y_v = float(height_fn(float(x_v), float(z_v)))
             row.append(mesh.add_v(float(x_v), y_v, float(z_v)))
         grid.append(row)
@@ -1090,9 +1423,8 @@ def _add_fern_rosette(
     seed: int,
 ) -> None:
     rng = np.random.default_rng(seed)
-    fronds = 7
-    for k in range(fronds):
-        ang = 2.0 * math.pi * k / fronds + float(rng.uniform(-0.2, 0.2))
+    for k in range(7):
+        ang = 2.0 * math.pi * k / 7.0 + float(rng.uniform(-0.2, 0.2))
         elev = float(rng.uniform(0.32, 0.62))
         d = np.array([math.cos(ang), elev, math.sin(ang)], dtype=np.float32)
         add_leaf_blade(
@@ -1117,14 +1449,12 @@ def _add_sedge_clump(
         ang = float(rng.uniform(0.0, 2.0 * math.pi))
         lean = float(rng.uniform(0.18, 0.46))
         d = np.array([math.cos(ang) * lean, 1.0, math.sin(ang) * lean], dtype=np.float32)
-        jitter_p = np.array(
+        jit = np.array(
             [float(rng.uniform(-0.08, 0.08)), 0.0, float(rng.uniform(-0.08, 0.08))],
             dtype=np.float32,
         )
         add_leaf_blade(
-            mesh,
-            origin + jitter_p,
-            d,
+            mesh, origin + jit, d,
             length=height * float(rng.uniform(0.75, 1.18)),
             width=0.055,
             droop=height * 0.30,
@@ -1140,14 +1470,9 @@ def _add_skunk_cabbage(mesh: LowPolyMesh, origin: np.ndarray, scale: float, seed
         ang = 2.0 * math.pi * k / 5 + float(rng.uniform(-0.25, 0.25))
         d = np.array([math.cos(ang) * 0.68, 0.72, math.sin(ang) * 0.68], dtype=np.float32)
         add_leaf_blade(
-            mesh, origin, d,
-            length=scale * 0.85,
-            width=scale * 0.34,
-            droop=scale * 0.28,
-            color=(52, 118, 52),
-            segments=3,
+            mesh, origin, d, length=scale * 0.85, width=scale * 0.34,
+            droop=scale * 0.28, color=(52, 118, 52), segments=3,
         )
-    # Bright yellow spathe hood + spadix
     hood_c = origin + np.array([0.0, scale * 0.36, 0.0], dtype=np.float32)
     add_ellipsoid(
         mesh, tuple(hood_c), (scale * 0.16, scale * 0.30, scale * 0.15), (218, 198, 58),
@@ -1156,11 +1481,7 @@ def _add_skunk_cabbage(mesh: LowPolyMesh, origin: np.ndarray, scale: float, seed
 
 
 def _add_woodland_tree(
-    mesh: LowPolyMesh,
-    base: np.ndarray,
-    height: float,
-    radius: float,
-    seed: int,
+    mesh: LowPolyMesh, base: np.ndarray, height: float, radius: float, seed: int
 ) -> None:
     rng = np.random.default_rng(seed)
     top_off = np.array(
@@ -1169,7 +1490,6 @@ def _add_woodland_tree(
     )
     top = base + top_off
     add_tapered_prism(mesh, base, top, radius, radius * 0.52, (74, 58, 44), sides=6)
-    # Overhanging mossy branches
     for b_i in range(3):
         u = 0.55 + 0.16 * b_i
         b_start = base * (1.0 - u) + top * u
@@ -1182,47 +1502,57 @@ def _add_woodland_tree(
         )
 
 
-def build_wet_meadow_static() -> StaticSceneData:  # pylint: disable=too-many-locals
-    """Build Scene 1: Damp wet meadow, mossy stream bank, river stones, sedges & ferns."""
+def build_wet_meadow_static(  # pylint: disable=too-many-locals
+    obstacles: list[tuple[float, float]] | None = None,
+) -> StaticSceneData:
+    """Build Scene 1: Damp wet meadow, mossy stream bank, obstacle stones/branches & ferns."""
     mesh = LowPolyMesh()
 
     def _h(x: float, z: float) -> float:
-        # Stream channel carved smoothly around x = +2.3
         stream = -0.52 * math.exp(-(((x - 2.3) / 1.45) ** 2))
-        undul = 0.10 * math.sin(x * 0.55 + z * 0.35) + 0.06 * math.cos(z * 0.45)
+        undul = 0.08 * math.sin(x * 0.55 + z * 0.35) + 0.05 * math.cos(z * 0.45)
         return stream + undul
 
     def _c(x: float, _z: float, ix: int, iz: int) -> tuple[int, int, int]:
         if abs(x - 2.3) < 1.35:
-            return (46, 62, 54)  # Damp stream bed
+            return (46, 62, 54)
         if abs(x - 2.3) < 2.2:
-            return (64, 102, 56) if (ix + iz) % 2 == 0 else (56, 94, 48)  # Mossy bank
+            return (64, 102, 56) if (ix + iz) % 2 == 0 else (56, 94, 48)
         return (74, 118, 58) if (ix + iz) % 2 == 0 else (66, 108, 52)
 
     _add_terrain_patch(mesh, (-7.5, 7.5), (-3.0, 14.0), 18, 18, _h, _c)
 
-    # Mossy river rocks along stream edge
+    # Real mossy branches & stepping stones positioned right under single obstacle hops
+    for idx, (ox, oz) in enumerate((obstacles or ())[:8]):
+        oy = _h(ox, oz)
+        if idx % 2 == 0:
+            p_a = np.array([ox - 0.36, oy + 0.09, oz - 0.08], dtype=np.float32)
+            p_b = np.array([ox + 0.36, oy + 0.08, oz + 0.10], dtype=np.float32)
+            add_tapered_prism(mesh, p_a, p_b, 0.085, 0.062, (84, 62, 42), sides=5)
+        else:
+            add_ellipsoid(
+                mesh, (ox, oy + 0.09, oz), (0.24, 0.11, 0.20), (96, 104, 90), rings=2, sides=6
+            )
+
     rng = np.random.default_rng(10201)
     for _ in range(14):
-        rx = float(rng.uniform(0.75, 3.85))
+        rx = float(rng.uniform(0.85, 3.85))
         rz = float(rng.uniform(-0.5, 11.5))
         ry = _h(rx, rz)
         rad_r = (
-            float(rng.uniform(0.18, 0.42)),
-            float(rng.uniform(0.10, 0.22)),
-            float(rng.uniform(0.18, 0.38)),
+            float(rng.uniform(0.18, 0.40)),
+            float(rng.uniform(0.10, 0.20)),
+            float(rng.uniform(0.18, 0.36)),
         )
         add_ellipsoid(
             mesh, (rx, ry + 0.08, rz), rad_r,
-            (88, 96, 82) if rng.random() > 0.4 else (64, 98, 58),
-            rings=2, sides=6,
+            (88, 96, 82) if rng.random() > 0.4 else (64, 98, 58), rings=2, sides=6,
         )
 
-    # Tall wetland sedges & sword ferns framing the meadow
     for idx in range(18):
         sx = float(rng.uniform(-4.8, 5.2))
         sz = float(rng.uniform(0.5, 12.2))
-        if -1.0 < sx < 1.0 and 0.0 < sz < 4.5:
+        if -1.1 < sx < 1.1 and 0.0 < sz < 4.5:
             sx -= 1.8
         sy = _h(sx, sz)
         s_pos = np.array([sx, sy, sz], dtype=np.float32)
@@ -1235,7 +1565,6 @@ def build_wet_meadow_static() -> StaticSceneData:  # pylint: disable=too-many-lo
                 mesh, s_pos, float(rng.uniform(0.65, 1.05)), (56, 116, 52), 2200 + idx
             )
 
-    # Distant Pacific Northwest conifers & mossy trees along horizon
     for idx, tx in enumerate((-5.8, -3.4, -1.2, 1.5, 4.4, 6.2)):
         tz = 12.0 + (idx % 2) * 1.4
         t_pos = np.array([tx, _h(tx, tz), tz], dtype=np.float32)
@@ -1247,36 +1576,27 @@ def build_wet_meadow_static() -> StaticSceneData:  # pylint: disable=too-many-lo
 def build_burrow_static() -> StaticSceneData:  # pylint: disable=too-many-locals
     """Build Scene 3: Cozy underground dry-grass nest chamber cutaway beneath mossy roots."""
     mesh = LowPolyMesh()
-
-    # Outer earthen cutaway surround (warm dark loam framing the chamber)
     _add_terrain_patch(
         mesh, (-4.5, 4.5), (-1.5, 4.5), 10, 8,
-        lambda x, z: -0.02 + 0.06 * math.sin(x * 1.1) * (1.0 - _smoothstep(0.0, 1.6, abs(x))),
+        lambda x, _z: -0.02 + 0.06 * math.sin(x * 1.1) * (1.0 - _smoothstep(0.0, 1.6, abs(x))),
         lambda _x, _z, ix, iz: (62, 46, 34) if (ix + iz) % 2 == 0 else (54, 40, 30),
     )
 
-    # Earthen dome ceiling arch & mossy surface roof above the cutaway
     arch_segs = 14
     for i in range(arch_segs):
         a0 = math.pi * (i / float(arch_segs))
         a1 = math.pi * ((i + 1) / float(arch_segs))
-        for z_front, z_back in ((0.15, 2.2),):
-            r_in = 1.55
-            r_out = 2.65
-            p00 = (math.cos(a0) * r_in, math.sin(a0) * 1.28, z_front)
-            p01 = (math.cos(a1) * r_in, math.sin(a1) * 1.28, z_front)
-            p10 = (math.cos(a0) * r_in, math.sin(a0) * 1.28, z_back)
-            p11 = (math.cos(a1) * r_in, math.sin(a1) * 1.28, z_back)
-            v00, v01 = mesh.add_v(*p00), mesh.add_v(*p01)
-            v10, v11 = mesh.add_v(*p10), mesh.add_v(*p11)
-            arch_col = (74, 54, 38) if i % 2 == 0 else (66, 48, 34)
-            mesh.add_quad(v00, v01, v11, v10, arch_col, rim=0.16)
-            # Thick cutaway soil face facing the camera
-            o0 = mesh.add_v(math.cos(a0) * r_out, math.sin(a0) * 1.85, z_front)
-            o1 = mesh.add_v(math.cos(a1) * r_out, math.sin(a1) * 1.85, z_front)
-            mesh.add_quad(v00, o0, o1, v01, (48, 36, 26), rim=0.06)
+        r_in, r_out = 1.55, 2.65
+        v00 = mesh.add_v(math.cos(a0) * r_in, math.sin(a0) * 1.28, 0.15)
+        v01 = mesh.add_v(math.cos(a1) * r_in, math.sin(a1) * 1.28, 0.15)
+        v10 = mesh.add_v(math.cos(a0) * r_in, math.sin(a0) * 1.28, 2.20)
+        v11 = mesh.add_v(math.cos(a1) * r_in, math.sin(a1) * 1.28, 2.20)
+        arch_col = (74, 54, 38) if i % 2 == 0 else (66, 48, 34)
+        mesh.add_quad(v00, v01, v11, v10, arch_col, rim=0.16)
+        o0 = mesh.add_v(math.cos(a0) * r_out, math.sin(a0) * 1.85, 0.15)
+        o1 = mesh.add_v(math.cos(a1) * r_out, math.sin(a1) * 1.85, 0.15)
+        mesh.add_quad(v00, o0, o1, v01, (48, 36, 26), rim=0.06)
 
-    # Back burrow wall
     b_c = mesh.add_v(0.0, 0.58, 2.15)
     ring_b = [
         mesh.add_v(
@@ -1290,13 +1610,11 @@ def build_burrow_static() -> StaticSceneData:  # pylint: disable=too-many-locals
         wall_col = (62, 46, 32) if k % 2 == 0 else (56, 42, 28)
         mesh.add_tri(b_c, ring_b[k], ring_b[k + 1], wall_col, rim=0.12)
 
-    # Lush mossy cap & root tangle above chamber ceiling
     for k in range(-4, 5):
         mx = k * 0.48
         my = 1.48 - 0.05 * (k * k)
         add_ellipsoid(mesh, (mx, my, 0.75), (0.45, 0.22, 0.62), (56, 102, 48), rings=2, sides=6)
 
-    # Twisted mossy roots arching across ceiling & walls
     root_paths = (
         ((-1.4, 1.22, 0.4), (-0.7, 1.05, 0.8), (-0.1, 1.12, 1.25)),
         ((1.35, 1.18, 0.45), (0.65, 0.98, 0.88), (0.05, 1.06, 1.4)),
@@ -1310,7 +1628,6 @@ def build_burrow_static() -> StaticSceneData:  # pylint: disable=too-many-locals
         add_tapered_prism(mesh, a0, a1, 0.10, 0.075, (86, 66, 44), sides=5)
         add_tapered_prism(mesh, a1, a2, 0.075, 0.042, (74, 62, 42), sides=5)
 
-    # Woven golden dry-grass nest bowl at chamber center (0, 0.04, 1.05)
     nest_c = np.array([0.0, 0.04, 1.05], dtype=np.float32)
     add_ellipsoid(
         mesh, tuple(nest_c), (0.72, 0.14, 0.66), (178, 148, 86), rings=2, sides=10, rim=0.24
@@ -1332,65 +1649,105 @@ def build_burrow_static() -> StaticSceneData:  # pylint: disable=too-many-locals
     return _compile_static(mesh, sway_y_floor=0.90, sway_scale=0.14)
 
 
-def build_bog_woodland_static() -> StaticSceneData:  # pylint: disable=too-many-locals
-    """Build Scene 4: Marshes, bog pools, yellow skunk-cabbage, nurse logs & moist woodland."""
+def build_escape_corridor_tile() -> StaticSceneData:  # pylint: disable=too-many-locals
+    """Build a seamless tile (length ESCAPE_TILE_LEN along +Z) of rushing marsh/woodland props."""
     mesh = LowPolyMesh()
 
     def _h(x: float, z: float) -> float:
-        # Bog pool depression centered around (x = -1.8, z = 4.6) and (x = +2.4, z = 6.2)
-        pool1 = -0.46 * math.exp(-(((x + 1.8) / 1.85) ** 2 + ((z - 4.6) / 2.2) ** 2))
-        pool2 = -0.44 * math.exp(-(((x - 2.4) / 1.75) ** 2 + ((z - 6.2) / 2.3) ** 2))
-        moss_mound = 0.16 * math.sin(x * 0.42) * math.cos(z * 0.36)
-        return pool1 + pool2 + moss_mound
+        stream = -0.34 * math.exp(-(((x - 2.6) / 1.45) ** 2))
+        undul = 0.07 * math.sin(x * 0.55) * math.cos(2.0 * math.pi * z / ESCAPE_TILE_LEN)
+        return stream + undul
+
+    def _c(x: float, _z: float, ix: int, iz: int) -> tuple[int, int, int]:
+        if abs(x - 2.6) < 1.30:
+            return (40, 62, 58)
+        return (58, 104, 50) if (ix + iz) % 2 == 0 else (50, 92, 46)
+
+    _add_terrain_patch(mesh, (-7.2, 7.2), (0.0, ESCAPE_TILE_LEN), 14, 10, _h, _c)
+
+    # Mossy nurse logs, skunk cabbage, foreground ferns & marsh reeds whipping past frame
+    log_a = np.array([-3.4, 0.24, 3.8], dtype=np.float32)
+    log_b = np.array([-1.5, 0.20, 6.2], dtype=np.float32)
+    add_tapered_prism(mesh, log_a, log_b, 0.34, 0.24, (76, 56, 38), sides=6)
+
+    log_c = np.array([1.7, 0.22, 10.6], dtype=np.float32)
+    log_d = np.array([3.6, 0.20, 12.8], dtype=np.float32)
+    add_tapered_prism(mesh, log_c, log_d, 0.30, 0.22, (74, 54, 38), sides=6)
+
+    _add_skunk_cabbage(mesh, np.array([-2.2, 0.0, 9.2], dtype=np.float32), 0.78, 4101)
+    _add_skunk_cabbage(mesh, np.array([2.2, -0.05, 4.4], dtype=np.float32), 0.72, 4102)
+
+    rng = np.random.default_rng(11651)
+    for idx in range(16):
+        side = -1.0 if idx % 2 == 0 else 1.0
+        fx = side * float(rng.uniform(1.65, 4.9))
+        fz = float(rng.uniform(0.6, ESCAPE_TILE_LEN - 0.6))
+        f_pos = np.array([fx, _h(fx, fz), fz], dtype=np.float32)
+        if idx % 2 == 0:
+            _add_fern_rosette(
+                mesh, f_pos, float(rng.uniform(0.72, 1.15)), (52, 114, 48), 4200 + idx
+            )
+        else:
+            _add_sedge_clump(
+                mesh, f_pos, float(rng.uniform(0.95, 1.55)), (60, 122, 54), 4300 + idx
+            )
+
+    for idx, (tx, tz) in enumerate(((-5.2, 3.2), (5.0, 7.6), (-4.6, 12.4), (5.4, 14.2))):
+        t_pos = np.array([tx, _h(tx, tz), tz], dtype=np.float32)
+        _add_woodland_tree(mesh, t_pos, 5.2 + (idx % 2) * 0.9, 0.28, 4400 + idx)
+
+    return _compile_static(mesh, sway_y_floor=0.22, sway_scale=0.38)
+
+
+def build_twilight_woodland_static() -> StaticSceneData:  # pylint: disable=too-many-locals
+    """Build Scene 5: Sheltered mossy woodland underbrush & bog pools for Twilight Nest Outro."""
+    mesh = LowPolyMesh()
+
+    def _h(x: float, z: float) -> float:
+        pool = -0.44 * math.exp(-(((x - 2.3) / 1.75) ** 2 + ((z - 5.4) / 2.2) ** 2))
+        return pool + 0.14 * math.sin(x * 0.45) * math.cos(z * 0.35)
 
     def _c(x: float, z: float, ix: int, iz: int) -> tuple[int, int, int]:
         if _h(x, z) < -0.18:
-            return (38, 52, 46)  # Bog pool peat floor
-        return (56, 98, 48) if (ix + iz) % 2 == 0 else (48, 86, 44)
+            return (38, 52, 46)
+        return (52, 92, 46) if (ix + iz) % 2 == 0 else (46, 82, 42)
 
-    _add_terrain_patch(mesh, (-7.5, 7.5), (-2.5, 14.5), 18, 18, _h, _c)
+    _add_terrain_patch(mesh, (-7.5, 7.5), (-2.5, 14.5), 16, 16, _h, _c)
 
-    # Mossy decaying nurse log running diagonally across mid-ground
-    log_a = np.array([-3.2, 0.24, 3.2], dtype=np.float32)
-    log_b = np.array([2.2, 0.22, 4.9], dtype=np.float32)
-    add_tapered_prism(mesh, log_a, log_b, 0.36, 0.28, (76, 58, 40), sides=7)
-    # Thick green moss cushions & tiny mushrooms along the nurse log
-    for k in range(6):
-        u = 0.12 + 0.15 * k
+    log_a = np.array([-3.0, 0.24, 3.4], dtype=np.float32)
+    log_b = np.array([2.0, 0.22, 5.0], dtype=np.float32)
+    add_tapered_prism(mesh, log_a, log_b, 0.36, 0.28, (74, 56, 40), sides=7)
+    for k in range(5):
+        u = 0.15 + 0.17 * k
         lp = log_a * (1.0 - u) + log_b * u + np.array([0.0, 0.26, 0.0], dtype=np.float32)
-        add_ellipsoid(mesh, tuple(lp), (0.36, 0.12, 0.28), (62, 118, 52), rings=2, sides=6)
+        add_ellipsoid(mesh, tuple(lp), (0.34, 0.12, 0.26), (58, 110, 48), rings=2, sides=6)
 
-    # Bright Pacific skunk-cabbage clusters around bog pool margins
-    skunk_spots = ((-2.8, 3.6), (-1.1, 5.4), (1.7, 5.6), (3.1, 4.8), (-0.4, 7.2))
-    for idx, (sx, sz) in enumerate(skunk_spots):
+    for idx, (sx, sz) in enumerate(((-2.4, 3.8), (1.8, 5.4), (3.1, 4.6))):
         sc_pos = np.array([sx, _h(sx, sz), sz], dtype=np.float32)
-        _add_skunk_cabbage(mesh, sc_pos, 0.72 + 0.12 * (idx % 2), 3100 + idx)
+        _add_skunk_cabbage(mesh, sc_pos, 0.75, 5100 + idx)
 
-    # Lush ferns & bog reeds
-    rng = np.random.default_rng(10651)
-    for idx in range(18):
-        fx = float(rng.uniform(-5.4, 5.4))
-        fz = float(rng.uniform(0.8, 12.6))
+    rng = np.random.default_rng(11851)
+    for idx in range(16):
+        fx = float(rng.uniform(-5.2, 5.2))
+        fz = float(rng.uniform(0.8, 12.2))
         if -1.0 < fx < 1.1 and 0.4 < fz < 3.4:
             fx += 2.2
-        fy = _h(fx, fz)
-        f_pos = np.array([fx, fy, fz], dtype=np.float32)
+        f_pos = np.array([fx, _h(fx, fz), fz], dtype=np.float32)
         if idx % 2 == 0:
-            _add_fern_rosette(mesh, f_pos, float(rng.uniform(0.7, 1.15)), (50, 112, 48), 3200 + idx)
+            _add_fern_rosette(mesh, f_pos, float(rng.uniform(0.7, 1.1)), (48, 104, 46), 5200 + idx)
         else:
-            _add_sedge_clump(mesh, f_pos, float(rng.uniform(0.95, 1.55)), (58, 118, 54), 3300 + idx)
+            _add_sedge_clump(mesh, f_pos, float(rng.uniform(0.9, 1.4)), (56, 112, 50), 5300 + idx)
 
-    # Moist woodland trunks & mossy boughs framing the bog
-    tree_spots = ((-5.2, 6.2), (-3.8, 10.5), (-0.8, 11.8), (2.4, 11.4), (4.8, 7.6), (5.8, 11.0))
-    for idx, (tx, tz) in enumerate(tree_spots):
+    tw_trees = ((-5.0, 6.2), (-3.4, 10.6), (0.2, 11.8), (3.6, 10.8), (5.2, 7.4))
+    for idx, (tx, tz) in enumerate(tw_trees):
         t_pos = np.array([tx, _h(tx, tz), tz], dtype=np.float32)
-        _add_woodland_tree(mesh, t_pos, 5.2 + (idx % 3) * 0.8, 0.30, 3400 + idx)
+        _add_woodland_tree(mesh, t_pos, 5.4 + (idx % 2) * 0.8, 0.30, 5400 + idx)
 
     return _compile_static(mesh, sway_y_floor=0.24, sway_scale=0.38)
 
 
 # ---------------------------------------------------------------------------
-# Dynamic 1x Water Ripples & 2x Grass / Seed Heads / Dew / Spore Particles
+# Dynamic 1x Water Ripples, 2x Grass/Seeds, Escape Spray & Spores
 # ---------------------------------------------------------------------------
 
 
@@ -1401,16 +1758,19 @@ def build_dynamic_grass_and_seeds(  # pylint: disable=too-many-arguments,too-man
     high_flux: float,
     environment: str,
     food_kind: str,
+    *,
+    anchor_z: float = 0.0,
 ) -> LowPolyMesh:
-    """Build 2x-reactive fine grass blades, nodding seed heads, berries/fungi props & dew."""
+    """Build 2x-reactive grass blades, nodding seed heads & foraging macro food props."""
     mesh = LowPolyMesh()
     if environment == "moss_burrow":
         return mesh
 
-    rng = np.random.default_rng(10901 if environment != "bog_woodland" else 10902)
-    count = 36 if environment == "foraging_macro" else 28
+    rng = np.random.default_rng(10901 if environment != "twilight_woodland" else 10902)
+    count = 34 if environment == "foraging_macro" else 24
     sway_1x = 0.08 + 0.12 * bass_rms
     nod_2x = 0.05 + 0.14 * high_flux
+    z_base = math.floor(anchor_z / 6.0) * 6.0 if environment == "owl_escape" else 0.0
 
     for idx in range(count):
         if environment == "foraging_macro":
@@ -1418,11 +1778,15 @@ def build_dynamic_grass_and_seeds(  # pylint: disable=too-many-arguments,too-man
             gz = float(rng.uniform(1.6, 4.4))
             if abs(gx) < 0.42 and 1.8 < gz < 2.8:
                 gx = -0.65 if gx < 0 else 0.65
+        elif environment == "owl_escape":
+            side = -1.0 if idx % 2 == 0 else 1.0
+            gx = side * float(rng.uniform(1.15, 3.6))
+            gz = z_base + float(rng.uniform(-4.0, 12.0))
         else:
             gx = float(rng.uniform(-4.2, 4.2))
             gz = float(rng.uniform(0.5, 8.8))
-            if abs(gx) < 0.75 and 1.5 < gz < 4.0:
-                gx += 1.4
+            if abs(gx) < 0.85 and 1.2 < gz < 4.0:
+                gx += 1.5
         h = float(rng.uniform(0.38, 0.82))
         ph = idx * 0.73
         dx = (
@@ -1436,16 +1800,13 @@ def build_dynamic_grass_and_seeds(  # pylint: disable=too-many-arguments,too-man
         add_leaf_blade(
             mesh, base, direction, length=h, width=0.042, droop=h * 0.24, color=col, segments=2
         )
-
-        # Nodding grass seed head swaying on 2x phase + high transient flux
         if idx % 3 == 0:
             tip = base + _unit(direction) * h + np.array([0.0, -h * 0.22, 0.0], dtype=np.float32)
-            seed_col = (212, 188, 92) if environment != "bog_woodland" else (188, 174, 88)
+            seed_col = (212, 188, 92)
             add_ellipsoid(
                 mesh, tuple(tip), (0.028, 0.052, 0.026), seed_col, rings=1, sides=5, rim=0.35
             )
 
-    # Extra macro foraging surroundings (berries, mushrooms, or meadow insect)
     if environment == "foraging_macro":
         if food_kind in ("wild_berries", "bog_berries"):
             b_col = (224, 118, 48) if food_kind == "wild_berries" else (78, 62, 144)
@@ -1467,7 +1828,6 @@ def build_dynamic_grass_and_seeds(  # pylint: disable=too-many-arguments,too-man
                     mesh, (fx, sc * 1.5, fz), (sc, sc * 0.44, sc), (206, 132, 56), rings=2, sides=7
                 )
         elif food_kind == "shoots_insects":
-            # Tiny iridescent meadow beetle resting on a nearby pebble, twitching on 2x beats
             ins_x = 0.46 + 0.04 * math.sin(beat_2x * math.pi * 0.5)
             add_ellipsoid(
                 mesh, (ins_x, 0.08, 2.15), (0.042, 0.024, 0.056), (52, 148, 118),
@@ -1481,15 +1841,26 @@ def build_water_ripples_mesh(  # pylint: disable=too-many-locals
     beat_1x: float,
     bass_rms: float,
     environment: str,
+    *,
+    anchor_z: float = 0.0,
 ) -> LowPolyMesh:
-    """Build translucent-style low-poly stream/bog water sheets with 1x concentric ripples."""
+    """Build low-poly stream/bog water sheets with 1x beat concentric expanding ripples."""
     mesh = LowPolyMesh()
     if environment == "moss_burrow":
         return mesh
 
     water_y = -0.18
-    if environment in ("wet_meadow", "foraging_macro"):
-        # Shallow stream ribbon along right bank (x in 1.1..3.5, z in -1..12)
+    if environment == "owl_escape":
+        z0 = anchor_z - 8.0
+        z1 = anchor_z + 24.0
+        p0 = mesh.add_v(1.45, water_y, z0)
+        p1 = mesh.add_v(3.85, water_y, z0)
+        p2 = mesh.add_v(3.85, water_y, z1)
+        p3 = mesh.add_v(1.45, water_y, z1)
+        mesh.add_quad(p0, p1, p2, p3, (50, 108, 122), rim=0.40, bias=-0.02)
+        base_z = math.floor(anchor_z / 6.0) * 6.0
+        centers = ((2.55, base_z + 2.0), (2.65, base_z + 8.0), (2.45, base_z + 14.0))
+    elif environment in ("wet_meadow", "foraging_macro"):
         p0 = mesh.add_v(1.15, water_y, -1.0)
         p1 = mesh.add_v(3.55, water_y, -1.0)
         p2 = mesh.add_v(3.55, water_y, 12.5)
@@ -1497,24 +1868,20 @@ def build_water_ripples_mesh(  # pylint: disable=too-many-locals
         mesh.add_quad(p0, p1, p2, p3, (56, 114, 126), rim=0.40, bias=-0.02)
         centers = ((2.25, 2.4), (2.45, 5.2), (2.10, 8.1))
     else:
-        # Two marsh/bog pools
-        for cx, cz, rx, rz in ((-1.8, 4.6, 1.85, 2.1), (2.4, 6.2, 1.70, 2.2)):
-            c_idx = mesh.add_v(cx, water_y, cz)
-            ring = [
-                mesh.add_v(
-                    cx + rx * math.cos(2 * math.pi * k / 10),
-                    water_y,
-                    cz + rz * math.sin(2 * math.pi * k / 10),
-                )
-                for k in range(10)
-            ]
-            for k in range(10):
-                mesh.add_tri(
-                    c_idx, ring[k], ring[(k + 1) % 10], (48, 96, 102), rim=0.38, bias=-0.02
-                )
-        centers = ((-1.8, 4.6), (2.4, 6.2))
+        cx, cz, rx, rz = 2.3, 5.4, 1.75, 2.2
+        c_idx = mesh.add_v(cx, water_y, cz)
+        ring = [
+            mesh.add_v(
+                cx + rx * math.cos(2 * math.pi * k / 10),
+                water_y,
+                cz + rz * math.sin(2 * math.pi * k / 10),
+            )
+            for k in range(10)
+        ]
+        for k in range(10):
+            mesh.add_tri(c_idx, ring[k], ring[(k + 1) % 10], (48, 96, 102), rim=0.38, bias=-0.02)
+        centers = ((2.3, 5.4),)
 
-    # Concentric 1x beat-expanding ripple rings
     for idx, (cx, cz) in enumerate(centers):
         for ring_i in range(2):
             u = (beat_1x * 0.5 + idx * 0.31 + ring_i * 0.5) % 1.0
@@ -1546,26 +1913,34 @@ def build_water_ripples_mesh(  # pylint: disable=too-many-locals
     return mesh
 
 
-def build_spores_and_dew_mesh(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+def build_spores_and_spray_mesh(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     t: float,
     high_flux: float,
     pads_rms: float,
     cam_right: np.ndarray,
     cam_up: np.ndarray,
-    environment: str,
+    pose: MousePose,
 ) -> LowPolyMesh:
-    """Build 2x-reactive floating spores/pollen motes and sparkling dew droplets."""
+    """Build 2x-reactive floating spores/dew and rushing stream-spray droplets during escape."""
     mesh = LowPolyMesh()
     rng = np.random.default_rng(10991)
-    n_motes = 18 if environment == "moss_burrow" else 30
+    env = pose.environment
+    n_motes = 16 if env == "moss_burrow" else 26
     scale = (0.018 + 0.018 * high_flux) * (0.75 + 0.35 * pads_rms)
 
     for idx in range(n_motes):
-        if environment == "moss_burrow":
+        if env == "moss_burrow":
             mx = float(rng.uniform(-1.1, 1.1)) + 0.10 * math.sin(t * 0.5 + idx)
             my = float(rng.uniform(0.18, 1.08)) + 0.06 * math.cos(t * 0.7 + idx * 1.3)
             mz = float(rng.uniform(0.45, 1.85))
             col = (212, 186, 118)
+        elif env == "owl_escape":
+            # Kicked-up stream spray & meadow dew racing backward past the sprinting mouse
+            u = (t * 2.2 + idx * 0.17) % 1.0
+            mx = float(pose.pos[0]) + float(rng.uniform(-1.6, 2.2))
+            my = 0.08 + 0.55 * math.sin(u * math.pi) + float(rng.uniform(0.0, 0.45))
+            mz = float(pose.pos[2]) + 4.5 - u * 8.5
+            col = (182, 224, 232) if idx % 2 == 0 else (206, 226, 178)
         else:
             mx = float(rng.uniform(-3.8, 3.8)) + 0.25 * math.sin(t * 0.45 + idx)
             my = float(rng.uniform(0.18, 2.20)) + 0.14 * math.sin(t * 0.9 + idx * 1.1)
@@ -1597,8 +1972,18 @@ def sky_palette_for_bar(
             np.array([42.0, 32.0, 24.0], dtype=np.float32),
             np.array([58.0, 46.0, 32.0], dtype=np.float32),
         )
+    if environment == "owl_escape":
+        # Dramatic golden-slate dusk chase sky as owl shadow swoops overhead
+        u = _smoothstep(65.0, 84.0, bar_f)
+        top = np.array([_lerp(56, 38, u), _lerp(86, 54, u), _lerp(122, 88, u)], dtype=np.float32)
+        mid = np.array(
+            [_lerp(104, 76, u), _lerp(122, 82, u), _lerp(138, 106, u)], dtype=np.float32
+        )
+        hor = np.array(
+            [_lerp(182, 152, u), _lerp(158, 118, u), _lerp(126, 98, u)], dtype=np.float32
+        )
+        return top, mid, hor
     if bar_f < 29.0:
-        # Misty Pacific Northwest dawn -> soft emerald morning
         u = _smoothstep(1.0, 28.0, bar_f)
         top = np.array([_lerp(72, 92, u), _lerp(106, 146, u), _lerp(132, 174, u)], dtype=np.float32)
         mid = np.array(
@@ -1609,16 +1994,16 @@ def sky_palette_for_bar(
         )
         return top, mid, hor
     if bar_f < 65.0:
-        # Soft sunlit stream meadow afternoon
-        top = np.array([86.0, 142.0, 172.0], dtype=np.float32)
-        mid = np.array([138.0, 178.0, 182.0], dtype=np.float32)
-        hor = np.array([196.0, 206.0, 178.0], dtype=np.float32)
-        return top, mid, hor
-    # Bog & Woodland Bloom (65..84) -> Twilight Nest Outro (85..96)
-    u = _smoothstep(82.0, 96.0, bar_f)
-    top = np.array([_lerp(74, 34, u), _lerp(126, 46, u), _lerp(148, 82, u)], dtype=np.float32)
-    mid = np.array([_lerp(124, 62, u), _lerp(162, 68, u), _lerp(154, 102, u)], dtype=np.float32)
-    hor = np.array([_lerp(194, 134, u), _lerp(192, 98, u), _lerp(154, 92, u)], dtype=np.float32)
+        return (
+            np.array([86.0, 142.0, 172.0], dtype=np.float32),
+            np.array([138.0, 178.0, 182.0], dtype=np.float32),
+            np.array([196.0, 206.0, 178.0], dtype=np.float32),
+        )
+    # Twilight Nest Outro (Bars 85..96)
+    u = _smoothstep(85.0, 96.0, bar_f)
+    top = np.array([_lerp(42, 26, u), _lerp(56, 36, u), _lerp(94, 68, u)], dtype=np.float32)
+    mid = np.array([_lerp(74, 46, u), _lerp(82, 54, u), _lerp(110, 82, u)], dtype=np.float32)
+    hor = np.array([_lerp(144, 108, u), _lerp(110, 82, u), _lerp(98, 78, u)], dtype=np.float32)
     return top, mid, hor
 
 
@@ -1639,15 +2024,14 @@ def build_dithered_sky(  # pylint: disable=too-many-locals
         top[None, :] * (1.0 - lo) + mid[None, :] * lo,
         mid[None, :] * (1.0 - hi) + hor[None, :] * hi,
     )
-    img = np.repeat(col[:, None, :], width, axis=1)  # (H, W, 3)
+    img = np.repeat(col[:, None, :], width, axis=1)
 
-    # Soft diffused Pacific sun/mist glow (capped cleanly, never flashes)
     if environment != "moss_burrow":
         yy, xx = np.mgrid[0:height, 0:width]
         sx, sy = width * 0.72, height * 0.24
         glow = np.exp(-(((xx - sx) ** 2 + (yy - sy) ** 2) / (2.0 * (width * 0.18) ** 2)))
         twilight = 1.0 - 0.55 * _smoothstep(84.0, 96.0, bar_f)
-        img = img + glow[:, :, None] * np.array([28.0, 26.0, 16.0]) * twilight
+        img = img + glow[:, :, None] * np.array([28.0, 24.0, 16.0]) * twilight
 
     step = 10.0
     th = np.tile(BAYER4, (height // 4 + 1, width // 4 + 1))[:height, :width]
@@ -1657,122 +2041,8 @@ def build_dithered_sky(  # pylint: disable=too-many-locals
 
 
 # ---------------------------------------------------------------------------
-# Per-Frame Choreography & Renderer
+# Per-Frame Renderer with Velocity-Matched Escape Tracking Camera
 # ---------------------------------------------------------------------------
-
-
-def compute_mouse_pose(  # pylint: disable=too-many-locals
-    audio: PacificMeadowAudioData,
-    shots: tuple[ShotWindow, ...],
-    frame_idx: int,
-) -> tuple[MousePose, ShotWindow]:
-    """Compute deterministic articulated mouse pose & active shot for ``frame_idx``."""
-    f = max(0, min(audio.total_frames - 1, int(frame_idx)))
-    bar_f = float(audio.bar_float[f])
-    b1 = float(audio.beat_1x[f])
-    b2 = float(audio.beat_2x[f])
-    bass = float(audio.bass_rms[f])
-    hi = float(audio.high_flux[f])
-    shot = shot_for_bar(shots, bar_f)
-
-    ear_tw = math.sin(2.0 * math.pi * b2) * (0.25 + 0.75 * hi)
-    wh_q = math.sin(2.0 * math.pi * b2 * 1.5 + 0.7) * (0.30 + 0.70 * hi)
-    breath = math.sin(2.0 * math.pi * b1 * 0.5) * (0.55 + 0.45 * bass)
-
-    if shot.environment == "moss_burrow":
-        # Curled asleep in dry-grass nest chamber (Bars 49-64); gently wakes at Bar 63-64
-        wake = _smoothstep(62.8, 64.9, bar_f)
-        curl = 1.0 - 0.65 * wake
-        pose = MousePose(
-            pos=np.array([0.0, 0.08, 1.05], dtype=np.float32),
-            yaw=0.45 + 0.25 * wake,
-            body_pitch=0.0,
-            hop_height=0.0,
-            hop_phase=0.0,
-            upright=0.18 * wake,
-            sleep_curl=curl,
-            breath=breath,
-            ear_twitch=ear_tw * (0.15 + 0.85 * wake),
-            whisker_quiver=wh_q * (0.20 + 0.80 * wake),
-            nibble_phase=0.0,
-            tail_sway=0.15 * math.sin(b1 * math.pi),
-            food_kind="none",
-            environment="moss_burrow",
-            beat_1x=b1,
-            beat_2x=b2,
-            bass_rms=bass,
-            high_flux=hi,
-        )
-        return pose, shot
-
-    if shot.environment == "foraging_macro":
-        # Ground-level upright foraging macro close-up
-        pose = MousePose(
-            pos=np.array([0.0, 0.04, 2.25], dtype=np.float32),
-            yaw=2.72 + 0.14 * math.sin(b1 * 0.35),
-            body_pitch=0.0,
-            hop_height=0.0,
-            hop_phase=0.0,
-            upright=1.0,
-            sleep_curl=0.0,
-            breath=breath,
-            ear_twitch=ear_tw,
-            whisker_quiver=wh_q,
-            nibble_phase=2.0 * math.pi * b2,
-            tail_sway=math.sin(b1 * math.pi * 0.5) * (0.4 + 0.6 * bass),
-            food_kind=shot.food_kind,
-            environment="foraging_macro",
-            beat_1x=b1,
-            beat_2x=b2,
-            bass_rms=bass,
-            high_flux=hi,
-        )
-        return pose, shot
-
-    # Wet meadow & bog/woodland agile bounding hops synced to 1x beat
-    is_outro = bar_f >= 85.0
-    hop_cycle = (b1 * 0.5) % 1.0
-    # Rest briefly between bounds, then execute agile parabolic leap
-    if is_outro:
-        # Settling gently beside nurse log at twilight
-        u_settle = _smoothstep(85.0, 92.0, bar_f)
-        hop_p = max(0.0, (hop_cycle - 0.45) / 0.55) * (1.0 - u_settle)
-        hop_h = math.sin(math.pi * hop_p) * 0.42 * (1.0 - u_settle)
-        upright_v = 0.65 * u_settle
-    else:
-        hop_p = max(0.0, (hop_cycle - 0.32) / 0.68)
-        hop_h = math.sin(math.pi * hop_p) * (0.46 + 0.24 * bass)
-        upright_v = 0.20 * (1.0 - math.sin(math.pi * hop_p))
-
-    t_sec = f / float(audio.fps)
-    mx = 0.65 * math.sin(t_sec * 0.22)
-    mz = 2.65 + 0.55 * math.cos(t_sec * 0.18)
-    yaw = math.atan2(0.65 * 0.22 * math.cos(t_sec * 0.22), -0.55 * 0.18 * math.sin(t_sec * 0.18))
-    if is_outro:
-        yaw = _lerp(yaw, 2.55, _smoothstep(86.0, 92.0, bar_f))
-
-    body_pitch = 0.36 * math.cos(math.pi * hop_p) * (1.0 if hop_p > 0.02 else 0.0)
-    pose = MousePose(
-        pos=np.array([mx, 0.04, mz], dtype=np.float32),
-        yaw=yaw,
-        body_pitch=body_pitch,
-        hop_height=hop_h,
-        hop_phase=hop_p,
-        upright=upright_v,
-        sleep_curl=0.0,
-        breath=breath,
-        ear_twitch=ear_tw,
-        whisker_quiver=wh_q,
-        nibble_phase=0.0,
-        tail_sway=math.sin(b1 * math.pi) * (0.5 + 0.5 * bass),
-        food_kind="none",
-        environment=shot.environment,
-        beat_1x=b1,
-        beat_2x=b2,
-        bass_rms=bass,
-        high_flux=hi,
-    )
-    return pose, shot
 
 
 class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
@@ -1793,13 +2063,17 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
         self.canvas = pygame_mod.Surface((self.width, self.height))
 
         self.shots = build_shot_schedule(audio.bpm, audio.total_bars, audio.foraging_cuts)
-        self.meadow_static = build_wet_meadow_static()
+        self.poses, self.obstacles = simulate_mouse_locomotion(audio, self.shots)
+        self.meadow_static = build_wet_meadow_static(self.obstacles)
         self.burrow_static = build_burrow_static()
-        self.bog_static = build_bog_woodland_static()
+        self.escape_tile = build_escape_corridor_tile()
+        self.twilight_static = build_twilight_woodland_static()
         self.sky_cache: dict[tuple[str, int], np.ndarray] = {}
 
         self.last_environment: str = "wet_meadow"
+        self.last_gait_state: str = "trot"
         self.last_food_kind: str = "none"
+        self.last_camera_pos: np.ndarray = np.zeros(3, dtype=np.float32)
         self.last_tri_count: int = 0
 
     def _sky(self, bar_f: float, environment: str) -> np.ndarray:
@@ -1811,22 +2085,46 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
         return self.sky_cache[key]
 
     @staticmethod
-    def _camera(pose: MousePose, t: float) -> tuple[np.ndarray, np.ndarray]:
+    def compute_camera(
+        pose: MousePose, t: float, drums_rms: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Compute camera basis; uses active velocity-matched chase tracking in owl_escape."""
         if pose.environment == "moss_burrow":
             cam = np.array([0.16 * math.sin(t * 0.14), 0.72, -1.08], dtype=np.float32)
             tgt = np.array([0.0, 0.34, 1.05], dtype=np.float32)
         elif pose.environment == "foraging_macro":
             cam = np.array([0.42 + 0.16 * math.sin(t * 0.22), 0.48, 1.02], dtype=np.float32)
             tgt = np.array([0.0, 0.36, 2.25], dtype=np.float32)
-        elif pose.environment == "bog_woodland":
-            cam = np.array([-0.55 + 0.45 * math.sin(t * 0.10), 1.38, -0.45], dtype=np.float32)
+        elif pose.environment == "owl_escape":
+            # Active velocity-matched tracking camera locked alongside & slightly ahead of sprint
+            shake_amp = 0.025 + 0.045 * drums_rms
+            shake_y = shake_amp * math.sin(t * 23.0)
+            shake_x = shake_amp * 0.65 * math.cos(t * 19.0)
+            cam = np.array(
+                [
+                    float(pose.pos[0]) - 1.55 + shake_x,
+                    0.74 + shake_y,
+                    float(pose.pos[2]) - 1.85,
+                ],
+                dtype=np.float32,
+            )
             tgt = np.array(
-                [float(pose.pos[0]) * 0.45, 0.48, float(pose.pos[2]) + 0.6], dtype=np.float32
+                [
+                    float(pose.pos[0]) * 0.85,
+                    0.36 + 0.10 * pose.hop_height,
+                    float(pose.pos[2]) + 1.35,
+                ],
+                dtype=np.float32,
+            )
+        elif pose.environment == "twilight_woodland":
+            cam = np.array([-0.55 + 0.35 * math.sin(t * 0.10), 1.34, -0.42], dtype=np.float32)
+            tgt = np.array(
+                [float(pose.pos[0]) * 0.45, 0.44, float(pose.pos[2]) + 0.45], dtype=np.float32
             )
         else:
-            cam = np.array([-0.72 + 0.42 * math.sin(t * 0.12), 1.24, -0.35], dtype=np.float32)
+            cam = np.array([-0.72 + 0.36 * math.sin(t * 0.12), 1.24, -0.35], dtype=np.float32)
             tgt = np.array(
-                [float(pose.pos[0]) * 0.55 + 0.35, 0.42, float(pose.pos[2]) + 0.4],
+                [float(pose.pos[0]) * 0.55 + 0.30, 0.40, float(pose.pos[2]) + 0.35],
                 dtype=np.float32,
             )
 
@@ -1848,9 +2146,14 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
             return light_dir, key, amb, fog
 
         twilight = _smoothstep(84.0, 96.0, bar_f)
+        chase_dim = 0.20 if environment == "owl_escape" else 0.0
         light_dir = _unit(np.array([0.45, 0.78 - 0.22 * twilight, 0.42], dtype=np.float32))
         key = np.array(
-            [_lerp(0.68, 0.56, twilight), _lerp(0.68, 0.46, twilight), _lerp(0.58, 0.52, twilight)],
+            [
+                _lerp(0.68, 0.52, twilight) - chase_dim * 0.2,
+                _lerp(0.68, 0.44, twilight) - chase_dim * 0.3,
+                _lerp(0.58, 0.52, twilight),
+            ],
             dtype=np.float32,
         )
         amb = np.array(
@@ -1869,15 +2172,18 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
         b1 = float(a.beat_1x[f])
         b2 = float(a.beat_2x[f])
         bass = float(a.bass_rms[f])
+        drums = float(a.drums_rms[f])
         hi = float(a.high_flux[f])
         pads = float(a.pads_rms[f])
 
-        pose, shot = compute_mouse_pose(a, self.shots, f)
-        self.last_environment = shot.environment
-        self.last_food_kind = shot.food_kind
+        pose = self.poses[f]
+        self.last_environment = pose.environment
+        self.last_gait_state = pose.gait_state
+        self.last_food_kind = pose.food_kind
 
-        cam, rot = self._camera(pose, t)
-        self.pg.surfarray.blit_array(self.canvas, self._sky(bar_f, shot.environment))
+        cam, rot = self.compute_camera(pose, t, drums)
+        self.last_camera_pos = cam.copy()
+        self.pg.surfarray.blit_array(self.canvas, self._sky(bar_f, pose.environment))
 
         parts_v: list[np.ndarray] = []
         parts_f: list[np.ndarray] = []
@@ -1907,25 +2213,57 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
             if d["faces"].shape[0] > 0:
                 push(d["verts"], d["faces"], d["colors"], d["emissive"], d["rim"], d["bias"])
 
-        if shot.environment == "moss_burrow":
-            stat = self.burrow_static
-        elif shot.environment == "bog_woodland":
-            stat = self.bog_static
+        if pose.environment == "owl_escape":
+            # Render 3 seamless scrolling corridor tiles straddling the sprinting mouse
+            base_tile = int(math.floor(float(pose.pos[2]) / ESCAPE_TILE_LEN))
+            for t_i in (base_tile - 1, base_tile, base_tile + 1):
+                z_off = float(t_i) * ESCAPE_TILE_LEN
+                push(
+                    sway_scene_verts(self.escape_tile, b1, bass, z_offset=z_off),
+                    self.escape_tile.faces,
+                    self.escape_tile.colors,
+                    self.escape_tile.emissive,
+                    self.escape_tile.rim,
+                    self.escape_tile.bias,
+                )
+            push_mesh(build_gliding_owl_and_shadow(pose.owl_pos, pose.owl_wing_phase))
+        elif pose.environment == "moss_burrow":
+            push(
+                sway_scene_verts(self.burrow_static, b1, bass),
+                self.burrow_static.faces,
+                self.burrow_static.colors,
+                self.burrow_static.emissive,
+                self.burrow_static.rim,
+                self.burrow_static.bias,
+            )
+        elif pose.environment == "twilight_woodland":
+            push(
+                sway_scene_verts(self.twilight_static, b1, bass),
+                self.twilight_static.faces,
+                self.twilight_static.colors,
+                self.twilight_static.emissive,
+                self.twilight_static.rim,
+                self.twilight_static.bias,
+            )
         else:
-            stat = self.meadow_static
+            push(
+                sway_scene_verts(self.meadow_static, b1, bass),
+                self.meadow_static.faces,
+                self.meadow_static.colors,
+                self.meadow_static.emissive,
+                self.meadow_static.rim,
+                self.meadow_static.bias,
+            )
 
-        push(
-            sway_scene_verts(stat, b1, bass),
-            stat.faces,
-            stat.colors,
-            stat.emissive,
-            stat.rim,
-            stat.bias,
+        az = float(pose.pos[2])
+        push_mesh(build_water_ripples_mesh(b1, bass, pose.environment, anchor_z=az))
+        push_mesh(
+            build_dynamic_grass_and_seeds(
+                b1, b2, bass, hi, pose.environment, pose.food_kind, anchor_z=az
+            )
         )
-        push_mesh(build_water_ripples_mesh(b1, bass, shot.environment))
-        push_mesh(build_dynamic_grass_and_seeds(b1, b2, bass, hi, shot.environment, shot.food_kind))
         push_mesh(build_jumping_mouse_mesh(pose))
-        push_mesh(build_spores_and_dew_mesh(t, hi, pads, rot[0], rot[1], shot.environment))
+        push_mesh(build_spores_and_spray_mesh(t, hi, pads, rot[0], rot[1], pose))
 
         if not parts_v:
             self.last_tri_count = 0
@@ -1961,7 +2299,7 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
         sx, sy = sx[valid].astype(np.int32), sy[valid].astype(np.int32)
         self.last_tri_count = int(tri_v.shape[0])
 
-        light_dir, key_rgb, amb_rgb, fog_col = self._lighting(bar_f, shot.environment)
+        light_dir, key_rgb, amb_rgb, fog_col = self._lighting(bar_f, pose.environment)
         n_dot = np.abs(normals @ light_dir)
         light = amb_rgb[None, :] + n_dot[:, None] * key_rgb[None, :]
         centers = w_tri.mean(axis=1)
@@ -1972,7 +2310,7 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
 
         shaded = np.where(emissive[:, None], colors, colors * light)
         depths = tri_v[:, :, 2].mean(axis=1)
-        fog_dist = 16.5 if shot.environment != "moss_burrow" else 9.0
+        fog_dist = 16.5 if pose.environment != "moss_burrow" else 9.0
         fog_f = np.clip((depths - 3.2) / fog_dist, 0.0, 0.72)
         final_rgb = shaded * (1.0 - fog_f[:, None]) + fog_col[None, :] * fog_f[:, None]
         final_u8 = np.clip(final_rgb, 0, 232).astype(np.uint8)
@@ -2016,9 +2354,10 @@ def _load_track_audio_and_map(
         amap,
         fps=fps,
         bass_mono=_load_optional_stem(track_name, "bass"),
-        drums_mono=_load_optional_stem(track_name, "drums_ambient"),
-        perc_mono=_load_optional_stem(track_name, "perc_foliage"),
-        kalimba_mono=_load_optional_stem(track_name, "kalimba_lead"),
+        drums_mono=_load_optional_stem(track_name, "drums_groove"),
+        perc_mono=_load_optional_stem(track_name, "perc_air"),
+        lead_mono=_load_optional_stem(track_name, "synth_lead"),
+        arp_mono=_load_optional_stem(track_name, "arp_synth"),
         pads_mono=_load_optional_stem(track_name, "meadow_pads"),
     )
     return stereo_i16, audio, amap
@@ -2141,7 +2480,10 @@ def export_video(  # pylint: disable=too-many-locals
             pygame.transform.smoothscale(native_s, (EXPORT_W, EXPORT_H), scaled_surf)
             proc.stdin.write(pygame.image.tobytes(scaled_surf, "RGB"))
             if (f_idx + 1) % (FPS * 10) == 0 or f_idx + 1 == total_frames:
-                print(f"  Frame {f_idx + 1}/{total_frames} ({renderer.last_environment})")
+                print(
+                    f"  Frame {f_idx + 1}/{total_frames} "
+                    f"({renderer.last_environment} / {renderer.last_gait_state})"
+                )
         proc.stdin.close()
         ret = proc.wait()
 

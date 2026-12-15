@@ -187,12 +187,11 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "drums_agro": (255, 68, 78),
     "reese_mid": (172, 74, 255),
     "dark_choir_synth": (96, 182, 255),
-    # Pacific Meadow (102 BPM F Dorian / Mixolydian ambient electronica; shares sub_bass)
-    "drums_ambient": (232, 146, 92),
-    "perc_foliage": (132, 224, 138),
-    "warm_mid_bass": (178, 114, 246),
-    "kalimba_lead": (255, 208, 86),
-    "bell_response": (98, 232, 238),
+    # Pacific Meadow (112 BPM F Lydian / Dorian synth-driven electronica; shares drums_groove, sub_bass)
+    "perc_air": (132, 224, 138),
+    "groove_bass": (178, 114, 246),
+    "synth_lead": (255, 208, 86),
+    "arp_synth": (98, 232, 238),
     "meadow_pads": (96, 178, 224),
 }
 FALLBACK_PALETTE = (
