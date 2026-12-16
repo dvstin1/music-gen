@@ -6,8 +6,8 @@
 Pure Pygame + NumPy flat-shaded 3D software renderer (zero external assets) with 4x4 Bayer
 sky/backdrop dithering, articulated Pacific Jumping Mouse (Zapus trinotatus), realistic
 3-state locomotion (trot/scurry, alert freeze/sniff, single deliberate obstacle hops),
-foraging close-up cutaways, underground moss-burrow sleep cutaway (Bars 49-64), and a
-high-speed camera-tracked Owl Shadow Escape sprint sequence (Bars 65-84).
+alternating walk-to-single-food foraging cutaways, underground moss-burrow sleep cutaway
+(Bars 49-64), and an elevated pulled-back third-person Owl Shadow Escape sprint (Bars 65-84).
 """
 # pylint: disable=too-many-lines,no-member
 
@@ -49,6 +49,7 @@ FPS: int = 30
 
 TRACK_ID: str = "pacific_meadow"
 MIN_CUTAWAY_HOLD_SEC: float = 2.6
+MIN_FORAGING_WALK_SEC: float = 3.0
 
 # Realistic locomotion speeds & obstacle hop timing
 NORMAL_TRAVEL_SPEED: float = 1.05       # units/sec during foraging trot
@@ -175,6 +176,8 @@ class PacificMeadowAudioData:  # pylint: disable=too-many-instance-attributes
     high_flux: np.ndarray        # (F,) [0..1] combined 2x high-transient flux
     loaded_stems: tuple[str, ...] = ()
     foraging_cuts: tuple[tuple[int, int, str], ...] = ()
+    hpf_build_bars: tuple[int, ...] = ()
+    turnaround_bars: tuple[int, ...] = ()
 
 
 def _compute_stem_envelopes(
@@ -323,6 +326,28 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
     else:
         f_cuts = DEFAULT_FORAGING_CUTS
 
+    hpf_bars_set: set[int] = set()
+    for ka in amap.get("knob_automations", ()):
+        param_str = (
+            f"{ka.get('name', '')} {ka.get('range', '')} "
+            f"{ka.get('param', '')} {ka.get('label', '')}"
+        ).lower()
+        if "hpf" in param_str:
+            sb = int(ka.get("start_bar", 0))
+            eb = int(ka.get("end_bar", sb))
+            for b_i in range(sb, eb + 1):
+                if b_i > 0:
+                    hpf_bars_set.add(b_i)
+    turn_bars = tuple(
+        sorted(
+            {
+                int(t_ev["bar"])
+                for t_ev in amap.get("turnarounds", ())
+                if int(t_ev.get("bar", 0)) > 0
+            }
+        )
+    )
+
     return PacificMeadowAudioData(
         duration_sec=duration_sec,
         total_frames=total_frames,
@@ -341,6 +366,8 @@ def extract_pacific_meadow_audio_data(  # pylint: disable=too-many-arguments,too
         high_flux=high_flux,
         loaded_stems=tuple(loaded),
         foraging_cuts=f_cuts,
+        hpf_build_bars=tuple(sorted(hpf_bars_set)),
+        turnaround_bars=turn_bars,
     )
 
 
@@ -375,17 +402,30 @@ def build_shot_schedule(  # pylint: disable=too-many-locals
     total_bars: int = 96,
     foraging_cuts: tuple[tuple[int, int, str], ...] = DEFAULT_FORAGING_CUTS,
 ) -> tuple[ShotWindow, ...]:
-    """Build deterministic scene/cutaway timeline guaranteeing >= 2.6s hold per cutaway."""
+    """Build deterministic scene/cutaway timeline with alternating walk & single-food cuts.
+
+    Guarantees >= 2.6s hold per cutaway (3.5s-5.0s target at 112 BPM) and enforces a
+    >= 3.0s foraging walk/scurry transition between any two single-food close-ups so the
+    camera never cuts directly from one food close-up to another.
+    """
     bar_sec = 4.0 * 60.0 / max(1.0, float(bpm))
+    min_cut_bars = max(2, int(math.ceil(max(MIN_CUTAWAY_HOLD_SEC, 3.5) / bar_sec)))
+    min_walk_bars = max(2, int(math.ceil(MIN_FORAGING_WALK_SEC / bar_sec)))
     cut_map: dict[int, tuple[int, int, str]] = {}
-    for b0, b1, food in foraging_cuts:
+    last_cut_end = -999
+    for b0, b1, food in sorted(foraging_cuts, key=lambda item: item[0]):
         # Keep foraging cuts outside Moss Burrow Sleep (49-64) and Owl Shadow Escape (65-84)
         if 49 <= b0 <= 84:
             continue
-        min_bars = max(2, int(math.ceil(MIN_CUTAWAY_HOLD_SEC / bar_sec)))
-        adj_b1 = min(48 if b0 <= 48 else total_bars, max(b1, b0 + min_bars - 1))
+        # Never allow consecutive food close-ups: enforce >= min_walk_bars walk gap
+        if b0 <= last_cut_end + min_walk_bars:
+            continue
+        adj_b1 = min(48 if b0 <= 48 else total_bars, max(b1, b0 + min_cut_bars - 1))
+        if (adj_b1 - b0 + 1) * bar_sec < MIN_CUTAWAY_HOLD_SEC:
+            continue
         for b in range(b0, adj_b1 + 1):
             cut_map[b] = (b0, adj_b1, food)
+        last_cut_end = adj_b1
 
     windows: list[ShotWindow] = []
     bar_num = 1
@@ -775,10 +815,10 @@ def simulate_mouse_locomotion(  # pylint: disable=too-many-locals,too-many-state
             hop_h = 0.24 * low_arc * (1.0 - 0.85 * u_dive)
             pitch = 0.22 * math.cos(math.pi * stride_u) - 0.14
 
-            # Gliding dark owl silhouette sweeping overhead & banking behind the mouse
-            owl_sweep_x = esc_x + 1.55 * math.sin(esc_t_acc * 0.68)
-            owl_y = 2.65 + 0.55 * math.cos(esc_t_acc * 0.52) + 1.8 * u_dive
-            owl_z = esc_z - 1.45 + 1.15 * math.sin(esc_t_acc * 0.45)
+            # Gliding dark owl high overhead while its sweeping shadow races behind/beside mouse
+            owl_sweep_x = esc_x + 0.95 * math.sin(esc_t_acc * 0.68)
+            owl_y = 3.85 + 0.45 * math.cos(esc_t_acc * 0.52) + 1.8 * u_dive
+            owl_z = esc_z - 1.45 + 0.55 * math.sin(esc_t_acc * 0.50)
             owl_pos = np.array([owl_sweep_x, owl_y, owl_z], dtype=np.float32)
 
             poses.append(
@@ -1233,7 +1273,7 @@ def _add_held_food(  # pylint: disable=too-many-locals
     food_kind: str,
     beat_2x: float,
 ) -> None:
-    """Append the food item held & nibbled by the upright jumping mouse."""
+    """Append the single food item held & nibbled by the upright jumping mouse."""
     wiggle = 0.08 * math.sin(beat_2x * math.pi)
     if food_kind in ("grass_seeds", "seed_stalks"):
         p_bot = anchor + head_rot @ np.array([-0.14, -0.26, 0.04], dtype=np.float32)
@@ -1249,37 +1289,57 @@ def _add_held_food(  # pylint: disable=too-many-locals
                 rot=head_rot, rings=1, sides=5, bias=0.07,
             )
     elif food_kind in ("wild_berries", "bog_berries"):
-        berry_col = (224, 118, 48) if food_kind == "wild_berries" else (78, 62, 142)
-        berry_offsets = (
-            (0.0, 0.0, 0.0),
-            (0.026, 0.014, 0.012),
-            (-0.024, 0.012, 0.01),
-            (0.0, -0.022, 0.015),
+        # One single ripe wild salmonberry (amber-orange drupelet cluster) on a short stem
+        berry_col = (224, 118, 48) if food_kind == "wild_berries" else (88, 66, 152)
+        stem_bot = anchor + head_rot @ np.array([0.02, -0.09, -0.01], dtype=np.float32)
+        add_tapered_prism(mesh, stem_bot, anchor, 0.010, 0.008, (76, 122, 54), sides=4, bias=0.05)
+        berry_drupelets = (
+            (0.0, 0.010, 0.0),
+            (0.024, 0.014, 0.010),
+            (-0.024, 0.012, 0.010),
+            (0.0, -0.016, 0.014),
+            (0.0, 0.032, 0.006),
         )
-        for dx, dy, dz in berry_offsets:
+        for dx, dy, dz in berry_drupelets:
             bp = anchor + head_rot @ np.array([dx, dy, dz], dtype=np.float32)
             add_ellipsoid(
-                mesh, tuple(bp), (0.026, 0.024, 0.026), berry_col,
+                mesh, tuple(bp), (0.024, 0.022, 0.024), berry_col,
                 rot=head_rot, rings=2, sides=6, rim=0.35, bias=0.07,
             )
-        tw = anchor + head_rot @ np.array([0.05, 0.04, 0.0], dtype=np.float32)
-        tw_dir = head_rot @ np.array([0.6, 0.5, 0.2], dtype=np.float32)
-        add_leaf_blade(mesh, tw, tw_dir, 0.11, 0.04, 0.02, (74, 138, 64))
+        tw = anchor + head_rot @ np.array([0.04, 0.042, 0.0], dtype=np.float32)
+        tw_dir = head_rot @ np.array([0.65, 0.45, 0.18], dtype=np.float32)
+        add_leaf_blade(mesh, tw, tw_dir, 0.095, 0.036, 0.018, (74, 138, 64))
     elif food_kind == "woodland_fungi":
-        stem_bot = anchor + head_rot @ np.array([0.0, -0.08, 0.0], dtype=np.float32)
-        add_tapered_prism(mesh, stem_bot, anchor, 0.018, 0.024, (220, 206, 178), sides=5, bias=0.05)
-        cap_c = anchor + head_rot @ np.array([0.0, 0.026, 0.0], dtype=np.float32)
+        # One single golden woodland mushroom cap
+        stem_bot = anchor + head_rot @ np.array([0.0, -0.09, 0.0], dtype=np.float32)
+        add_tapered_prism(mesh, stem_bot, anchor, 0.019, 0.025, (224, 210, 182), sides=5, bias=0.05)
+        cap_c = anchor + head_rot @ np.array([0.0, 0.028, 0.0], dtype=np.float32)
         add_ellipsoid(
-            mesh, tuple(cap_c), (0.068, 0.032, 0.068), (208, 134, 58),
-            rot=head_rot, rings=2, sides=8, rim=0.30, bias=0.07,
+            mesh, tuple(cap_c), (0.074, 0.035, 0.074), (208, 134, 58),
+            rot=head_rot, rings=2, sides=8, rim=0.32, bias=0.07,
         )
-    else:  # "shoots_insects"
-        p0 = anchor + head_rot @ np.array([-0.06, -0.14, 0.0], dtype=np.float32)
-        p1 = anchor + head_rot @ np.array([0.05, 0.09 + wiggle * 0.5, 0.02], dtype=np.float32)
-        add_tapered_prism(mesh, p0, p1, 0.016, 0.012, (112, 186, 78), sides=5, bias=0.05)
+    elif food_kind == "log_beetle":
+        # One single iridescent emerald-teal woodland beetle held in forepaws
+        carapace_c = anchor + head_rot @ np.array(
+            [0.0, 0.008 + wiggle * 0.35, 0.01], dtype=np.float32
+        )
         add_ellipsoid(
-            mesh, tuple(p1), (0.028, 0.026, 0.024), (138, 206, 92),
-            rot=head_rot, rings=2, sides=6, bias=0.07,
+            mesh, tuple(carapace_c), (0.042, 0.028, 0.062), (48, 152, 120),
+            rot=head_rot, rings=2, sides=6, rim=0.48, bias=0.07,
+        )
+        head_b = carapace_c + head_rot @ np.array([0.0, 0.004, 0.058], dtype=np.float32)
+        add_ellipsoid(
+            mesh, tuple(head_b), (0.024, 0.020, 0.024), (36, 108, 92),
+            rot=head_rot, rings=1, sides=5, rim=0.38, bias=0.07,
+        )
+    else:  # "tender_shoots" / fallback
+        # One single crisp green bog shoot with unfurling tip
+        p0 = anchor + head_rot @ np.array([-0.06, -0.15, 0.0], dtype=np.float32)
+        p1 = anchor + head_rot @ np.array([0.05, 0.10 + wiggle * 0.5, 0.02], dtype=np.float32)
+        add_tapered_prism(mesh, p0, p1, 0.017, 0.012, (112, 186, 78), sides=5, bias=0.05)
+        add_ellipsoid(
+            mesh, tuple(p1), (0.028, 0.028, 0.024), (144, 212, 96),
+            rot=head_rot, rings=2, sides=6, rim=0.34, bias=0.07,
         )
 
 
@@ -1808,30 +1868,48 @@ def build_dynamic_grass_and_seeds(  # pylint: disable=too-many-arguments,too-man
             )
 
     if environment == "foraging_macro":
+        # Subtle habitat depth cues framing the single held food item (no extra food clutter)
         if food_kind in ("wild_berries", "bog_berries"):
-            b_col = (224, 118, 48) if food_kind == "wild_berries" else (78, 62, 144)
-            for k, (bx, bz) in enumerate(((-0.62, 2.35), (0.64, 2.48), (-0.48, 2.75))):
-                by = 0.42 + 0.04 * math.sin(beat_2x * math.pi + k)
-                stem_top = np.array([bx, by, bz], dtype=np.float32)
-                stem_bot = np.array([bx, 0.0, bz], dtype=np.float32)
-                add_tapered_prism(mesh, stem_bot, stem_top, 0.016, 0.010, (78, 118, 52), sides=4)
-                add_ellipsoid(mesh, tuple(stem_top), (0.045, 0.042, 0.045), b_col, rings=2, sides=6)
+            # Stream-bank bramble leaves framing the edges while swaying on 2x beat
+            for k, (lx, lz, ang) in enumerate(((-0.78, 2.65, 0.55), (0.76, 2.72, -0.55))):
+                l_dir = np.array(
+                    [ang + 0.14 * math.sin(beat_2x * math.pi + k), 0.72, -0.22], dtype=np.float32
+                )
+                add_leaf_blade(
+                    mesh, np.array([lx, 0.12, lz], dtype=np.float32), l_dir,
+                    length=0.52, width=0.11, droop=0.14, color=(64, 124, 58), segments=2,
+                )
         elif food_kind == "woodland_fungi":
-            for fx, fz, sc in ((-0.58, 2.25, 0.14), (0.56, 2.42, 0.11), (-0.36, 2.68, 0.09)):
-                add_tapered_prism(
-                    mesh,
-                    np.array([fx, 0.0, fz], dtype=np.float32),
-                    np.array([fx, sc * 1.4, fz], dtype=np.float32),
-                    sc * 0.28, sc * 0.34, (224, 212, 186), sides=5,
-                )
-                add_ellipsoid(
-                    mesh, (fx, sc * 1.5, fz), (sc, sc * 0.44, sc), (206, 132, 56), rings=2, sides=7
-                )
-        elif food_kind == "shoots_insects":
-            ins_x = 0.46 + 0.04 * math.sin(beat_2x * math.pi * 0.5)
+            # Moist mossy woodland root arch in background depth
+            add_tapered_prism(
+                mesh,
+                np.array([-1.05, 0.02, 2.85], dtype=np.float32),
+                np.array([0.95, 0.10, 3.10], dtype=np.float32),
+                0.15, 0.12, (92, 68, 44), sides=6,
+            )
             add_ellipsoid(
-                mesh, (ins_x, 0.08, 2.15), (0.042, 0.024, 0.056), (52, 148, 118),
-                rings=2, sides=6, rim=0.45,
+                mesh, (-0.52, 0.12, 2.90), (0.28, 0.08, 0.22), (76, 128, 56), rings=1, sides=6
+            )
+        elif food_kind == "tender_shoots":
+            # Lush bog frond framing leaves behind the mouse
+            for k, (bx, bz) in enumerate(((-0.74, 2.70), (0.72, 2.82))):
+                b_dir = np.array(
+                    [0.18 * math.sin(beat_1x * math.pi + k), 1.0, -0.10], dtype=np.float32
+                )
+                add_leaf_blade(
+                    mesh, np.array([bx, 0.0, bz], dtype=np.float32), b_dir,
+                    length=0.68, width=0.14, droop=0.18, color=(86, 152, 64), segments=2,
+                )
+        elif food_kind == "log_beetle":
+            # Mossy nurse-log perch beneath & behind the foraging mouse
+            add_tapered_prism(
+                mesh,
+                np.array([-1.15, -0.06, 2.38], dtype=np.float32),
+                np.array([1.15, -0.04, 2.48], dtype=np.float32),
+                0.17, 0.16, (98, 72, 46), sides=7,
+            )
+            add_ellipsoid(
+                mesh, (0.48, 0.07, 2.44), (0.24, 0.06, 0.15), (78, 134, 58), rings=1, sides=6
             )
 
     return mesh
@@ -2096,23 +2174,23 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
             cam = np.array([0.42 + 0.16 * math.sin(t * 0.22), 0.48, 1.02], dtype=np.float32)
             tgt = np.array([0.0, 0.36, 2.25], dtype=np.float32)
         elif pose.environment == "owl_escape":
-            # Active velocity-matched tracking camera locked alongside & slightly ahead of sprint
-            shake_amp = 0.025 + 0.045 * drums_rms
+            # Elevated, pulled-back third-person chase camera framing bounding mouse + owl shadow
+            shake_amp = 0.018 + 0.032 * drums_rms
             shake_y = shake_amp * math.sin(t * 23.0)
             shake_x = shake_amp * 0.65 * math.cos(t * 19.0)
             cam = np.array(
                 [
-                    float(pose.pos[0]) - 1.55 + shake_x,
-                    0.74 + shake_y,
-                    float(pose.pos[2]) - 1.85,
+                    float(pose.pos[0]) - 2.45 + shake_x,
+                    2.38 + shake_y,
+                    float(pose.pos[2]) - 4.40,
                 ],
                 dtype=np.float32,
             )
             tgt = np.array(
                 [
-                    float(pose.pos[0]) * 0.85,
-                    0.36 + 0.10 * pose.hop_height,
-                    float(pose.pos[2]) + 1.35,
+                    float(pose.pos[0]) * 0.72 + 0.25,
+                    0.24 + 0.08 * pose.hop_height,
+                    float(pose.pos[2]) + 2.35,
                 ],
                 dtype=np.float32,
             )
@@ -2175,6 +2253,13 @@ class PacificMeadowRenderer:  # pylint: disable=too-many-instance-attributes,too
         drums = float(a.drums_rms[f])
         hi = float(a.high_flux[f])
         pads = float(a.pads_rms[f])
+
+        bar_int = max(1, int(math.floor(bar_f)))
+        if bar_int in a.hpf_build_bars:
+            sweep_u = bar_f - math.floor(bar_f)
+            bass = min(1.0, bass * (1.0 + 0.40 * sweep_u) + 0.16)
+        if bar_int in a.turnaround_bars:
+            hi = min(1.0, hi * 1.25 + 0.16)
 
         pose = self.poses[f]
         self.last_environment = pose.environment
@@ -2498,7 +2583,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--track", default=TRACK_ID, help="Track name (default: pacific_meadow)")
     parser.add_argument("--export-video", action="store_true", help="Export 1280x960 @ 30 FPS MP4")
     parser.add_argument("--output", default=None, help="Optional custom output MP4 path")
-    parser.add_argument("--duration", type=float, default=None, help="Optional max export seconds")
+    parser.add_argument(
+        "--duration",
+        "--max-duration",
+        dest="duration",
+        type=float,
+        default=None,
+        help="Optional max export seconds",
+    )
     return parser.parse_args()
 
 

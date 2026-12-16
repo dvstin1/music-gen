@@ -13,28 +13,36 @@ import numpy as np
 from groovebox import (
     AccentFlangerDriveMacro,
     CallResponseSequencer,
+    EnvelopeMorphMacro,
+    KeygenBreakLoopSlicer,
     PatternMutator,
     StepEvent,
     TrackerEffectSequencer,
     TrackerStepEvent,
     VelocityRoundRobinVoice,
+    chop_gate_pattern,
     humanize_grid,
+    render_note_repeat,
     sync_lfo,
 )
 from synth import (
     GranularMicroDelay,
     bus_soft_clip,
     effect_dotted_delay,
+    effect_reverse_swell,
     effect_stereo_chorus,
     formant_filter_morph,
     highpass_filter,
+    highpass_sweep,
     lowpass_filter,
     make_stereo_buffer,
     mix_into,
     morphing_synth_voice,
     parallel_drum_glue,
     resonant_lowpass,
+    slice_and_reverse,
     soft_clip,
+    stereo_reverb_swell,
     stereo_width_sculpt,
     synth_8bit_click,
     synth_analog_strings,
@@ -48,6 +56,7 @@ from synth import (
     synth_sub_bass,
     synth_warm_minor_pad,
     synth_wood_xylophone,
+    trance_gate_chopper,
     transient_shaper,
 )
 from tracks.pacific_meadow.config import (
@@ -56,12 +65,14 @@ from tracks.pacific_meadow.config import (
     DORIAN_BASS_ROOTS_4BAR,
     DORIAN_HARMONY,
     DORIAN_PROGRESSION_4BAR,
+    HARMONY_TRACK,
     LYDIAN_BASS_FIFTHS_4BAR,
     LYDIAN_BASS_ROOTS_4BAR,
     LYDIAN_HARMONY,
     LYDIAN_PROGRESSION_4BAR,
     SAMPLE_RATE,
     SAMPLES_PER_BAR,
+    SAMPLES_PER_BEAT,
     SWING,
     freq_of,
 )
@@ -102,6 +113,11 @@ def _note_midi(note: str) -> int:
     return int(round(69.0 + 12.0 * math.log2(freq_of(note) / 440.0)))
 
 
+def _midi_freq(midi: int) -> float:
+    """Convert a MIDI pitch number to frequency in Hz."""
+    return 440.0 * (2.0 ** ((int(midi) - 69) / 12.0))
+
+
 def _lift_to_band(freq: float, lo: float = 120.0, hi: float = 520.0) -> float:
     """Octave-shift ``freq`` cleanly into the [lo, hi] Hz band."""
     val = float(freq)
@@ -110,6 +126,17 @@ def _lift_to_band(freq: float, lo: float = 120.0, hi: float = 520.0) -> float:
     while val > hi:
         val *= 0.5
     return val
+
+
+def _crossfade_edges(seg: np.ndarray, fade_ms: float = 8.0) -> np.ndarray:
+    """Apply smooth raised-cosine fade-in/out on a segment to avoid splice clicks."""
+    out = seg.copy()
+    fn = min(out.shape[0] // 4, int(round(fade_ms * 0.001 * SAMPLE_RATE)))
+    if fn > 2:
+        ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fn, dtype=np.float32)))
+        out[:fn] *= ramp[:, None]
+        out[-fn:] *= ramp[::-1, None]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -174,10 +201,7 @@ def drums_groove_loop(  # pylint: disable=too-many-locals,too-many-branches,too-
     mode: str = "bound",
     seed: int = 11201,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Render punchy 0.56-swing drums leaving open air between hits + (kick, snare) triggers.
-
-    Modes: ``intro``, ``bound``, ``foraging``, ``sleep``, ``escape``, ``outro``.
-    """
+    """Render punchy 0.56-swing drums leaving open air between hits + (kick, snare) triggers."""
     n_bars = max(1, int(bars))
     total = n_bars * SAMPLES_PER_BAR
     m_key = str(mode).strip().lower()
@@ -386,7 +410,6 @@ def perc_air_loop(  # pylint: disable=too-many-locals
     _scatter(click_entries, "click", 0.46, 37)
     _scatter(xylo_entries, "xylo", 0.50, 53)
 
-    # Shimmering 3D granular ear candy leaving the stereo center open for bass & lead
     granular = GranularMicroDelay(
         grain_min_ms=24.0,
         grain_max_ms=74.0,
@@ -513,7 +536,7 @@ def groove_bass_loop(  # pylint: disable=too-many-locals
     harmonic_mode: str = "dorian",
     seed: int = 11402,
 ) -> np.ndarray:
-    """Render active 115-650 Hz FM/groovy mid-bass shaped by AccentFlangerDriveMacro."""
+    """Render clean 115-650 Hz FM/groovy mid-bass (flanger punches applied on turnarounds)."""
     n_bars = max(1, int(bars))
     buf = make_stereo_buffer((n_bars + 1) * SAMPLES_PER_BAR)
     m_key = str(mode).strip().lower()
@@ -561,27 +584,6 @@ def groove_bass_loop(  # pylint: disable=too-many-locals
     out = _fold_tail(buf, n_bars)
     out = highpass_filter(out, cutoff_hz=118.0, order=3, sample_rate=SAMPLE_RATE)
     out = lowpass_filter(out, cutoff_hz=650.0, order=3, sample_rate=SAMPLE_RATE)
-
-    macro = AccentFlangerDriveMacro(
-        SAMPLES_PER_BAR,
-        rate_schedule="1/4" if m_key != "escape" else "1/8",
-        lfo_shape="triangle",
-        flanger_base_ms=2.6,
-        flanger_depth_ms=3.2,
-        flanger_feedback=0.30,
-        flanger_mix=0.28,
-        bp_low_hz=180.0,
-        bp_high_hz=640.0,
-        bp_mix=0.22,
-        drive_start=1.18,
-        drive_end=1.42 if m_key != "escape" else 1.65,
-        drive_curve="linear",
-        seed=seed + 99,
-        sample_rate=SAMPLE_RATE,
-    )
-    out = macro.apply(out, wet=0.45 if m_key != "sparse" else 0.25)
-    out = highpass_filter(out, cutoff_hz=115.0, order=2, sample_rate=SAMPLE_RATE)
-    out = lowpass_filter(out, cutoff_hz=660.0, order=2, sample_rate=SAMPLE_RATE)
     return out.astype(np.float32)
 
 
@@ -597,70 +599,59 @@ def bass_bus_process(sub: np.ndarray, groove: np.ndarray) -> np.ndarray:
 # 4. Expressive 4-Bar Call-and-Response `synth_lead` & Glassy `arp_synth`
 # ---------------------------------------------------------------------------
 
-# Format: (bar_in_4, step_in_bar, note, dur_steps, vel, effect, pan)
-# Strong rhythmic contrast: dotted-8th (dur=3) + 16th pickup (step 3) + wide portamento leaps,
-# leaving 1.75 beats (steps 9..15) of clean breathing space at the end of every 2-bar phrase.
-
-# F Dorian (Bars 1-64): signature Root -> 5th -> minor 7th -> octave leap (F4->C5->Eb5->F5)
 DORIAN_LEAD_HOOK_4BAR: tuple[tuple[int, int, str, float, float, Optional[str], float], ...] = (
-    # Phrase A (Call: Fm9 -> Bb13)
     (0, 0, "F4", 2.9, 0.92, None, -0.08),
-    (0, 3, "C5", 1.1, 0.84, "328", 0.08),     # 16th pickup glide up a 5th
-    (0, 4, "Eb5", 2.9, 0.90, "332", -0.06),   # Signature minor 7th
-    (0, 7, "F5", 2.9, 0.96, "324", 0.12),     # Octave leap peak!
-    (0, 10, "D5", 2.0, 0.84, None, -0.06),    # Dorian raised-6th glow
+    (0, 3, "C5", 1.1, 0.84, "328", 0.08),
+    (0, 4, "Eb5", 2.9, 0.90, "332", -0.06),
+    (0, 7, "F5", 2.9, 0.96, "324", 0.12),
+    (0, 10, "D5", 2.0, 0.84, None, -0.06),
     (0, 12, "C5", 2.6, 0.82, "336", 0.06),
     (1, 0, "D5", 2.9, 0.90, "328", -0.08),
     (1, 3, "C5", 1.1, 0.82, None, 0.06),
-    (1, 4, "Bb4", 4.6, 0.88, "334", 0.02),    # Sustained phrase-ending vibrato (rest steps 9..15)
-    # Phrase B (Response: Dbmaj7 -> Eb6/9)
+    (1, 4, "Bb4", 4.6, 0.88, "334", 0.02),
     (2, 0, "F4", 2.9, 0.90, None, -0.10),
     (2, 3, "C5", 1.1, 0.84, "328", 0.08),
     (2, 4, "Eb5", 2.6, 0.90, "332", -0.06),
     (2, 7, "F5", 2.6, 0.94, "324", 0.10),
-    (2, 10, "Ab5", 2.9, 0.96, "322", -0.08),  # Expressive bVI crest
+    (2, 10, "Ab5", 2.9, 0.96, "322", -0.08),
     (2, 13, "G5", 2.0, 0.84, None, 0.08),
     (3, 0, "F5", 2.9, 0.90, "330", -0.06),
     (3, 3, "Eb5", 1.1, 0.82, None, 0.08),
-    (3, 4, "C5", 4.6, 0.88, "334", 0.00),     # Sustained phrase-ending vibrato (rest steps 9..15)
+    (3, 4, "C5", 4.6, 0.88, "334", 0.00),
 )
 
-# F Lydian (Bars 65-96): brightens to Root -> 5th -> major 7th -> #4th (F4->C5->E5->B5)
 LYDIAN_LEAD_HOOK_4BAR: tuple[tuple[int, int, str, float, float, Optional[str], float], ...] = (
-    # Phrase A (Call: Fmaj9 -> G/F)
     (0, 0, "F4", 2.9, 0.94, None, -0.08),
-    (0, 3, "C5", 1.1, 0.86, "328", 0.08),     # 16th pickup glide up a 5th
-    (0, 4, "E5", 2.9, 0.92, "330", -0.06),    # Radiant major 7th
-    (0, 7, "B5", 2.9, 0.98, "320", 0.12),     # Triumphant #4th (B) Lydian soar!
+    (0, 3, "C5", 1.1, 0.86, "328", 0.08),
+    (0, 4, "E5", 2.9, 0.92, "330", -0.06),
+    (0, 7, "B5", 2.9, 0.98, "320", 0.12),
     (0, 10, "A5", 2.0, 0.86, None, -0.06),
     (0, 12, "G5", 2.6, 0.84, "336", 0.06),
-    (1, 0, "B5", 2.9, 0.94, "324", -0.08),    # Floating #4th over G/F pedal
+    (1, 0, "B5", 2.9, 0.94, "324", -0.08),
     (1, 3, "A5", 1.1, 0.84, None, 0.06),
-    (1, 4, "G5", 4.6, 0.90, "334", 0.02),     # Sustained floating vibrato (rest steps 9..15)
-    # Phrase B (Response: Em7 -> Am9)
+    (1, 4, "G5", 4.6, 0.90, "334", 0.02),
     (2, 0, "E4", 2.9, 0.92, None, -0.10),
-    (2, 3, "B4", 1.1, 0.86, "328", 0.08),     # 5th leap
-    (2, 4, "E5", 2.6, 0.92, "330", -0.06),    # Octave lift
-    (2, 7, "B5", 2.8, 0.98, "320", 0.12),     # #4th radiant crest
+    (2, 3, "B4", 1.1, 0.86, "328", 0.08),
+    (2, 4, "E5", 2.6, 0.92, "330", -0.06),
+    (2, 7, "B5", 2.8, 0.98, "320", 0.12),
     (2, 10, "A5", 2.6, 0.90, None, -0.08),
     (2, 13, "G5", 2.0, 0.84, None, 0.08),
     (3, 0, "A5", 2.9, 0.92, "328", -0.06),
     (3, 3, "G5", 1.1, 0.84, None, 0.08),
-    (3, 4, "E5", 4.6, 0.90, "334", 0.00),     # Sustained triumphant vibrato (rest steps 9..15)
+    (3, 4, "E5", 4.6, 0.90, "334", 0.00),
 )
 
-# Glassy FM + formant counter-voice chord tones (3rd, 5th, 7th, 9th) for Bars 2 & 4 rests
 ARP_DORIAN_4BAR: tuple[tuple[str, str, str, str], ...] = (
-    ("Ab4", "C5", "Eb5", "G5"),   # Fm9
-    ("D5", "F5", "Ab5", "C6"),    # Bb13
-    ("F5", "Ab5", "C6", "Eb6"),   # Dbmaj7
-    ("G4", "Bb4", "C5", "F5"),    # Eb6/9
+    ("Ab4", "C5", "Eb5", "G5"),
+    ("D5", "F5", "Ab5", "C6"),
+    ("F5", "Ab5", "C6", "Eb6"),
+    ("G4", "Bb4", "C5", "F5"),
 )
 ARP_LYDIAN_4BAR: tuple[tuple[str, str, str, str], ...] = (
-    ("A4", "C5", "E5", "G5"),     # Fmaj9
-    ("B4", "D5", "G5", "A5"),     # G/F
-    ("G4", "B4", "D5", "A5"),     # Em7
-    ("C5", "E5", "G5", "B5"),     # Am9
+    ("A4", "C5", "E5", "G5"),
+    ("B4", "D5", "G5", "A5"),
+    ("G4", "B4", "D5", "A5"),
+    ("C5", "E5", "G5", "B5"),
 )
 
 
@@ -697,12 +688,10 @@ def _build_tracker_lead_events(  # pylint: disable=too-many-locals
         raw_rows = [row for row in hook if row[0] == hook_bar]
 
         if variant == "sleep":
-            # Hushed burrow breath: only key structural anchors & sustained vibrato notes
             raw_rows = [r for r in raw_rows if r[1] in (0, 4, 7)]
         elif variant == "intro":
             raw_rows = [r for r in raw_rows if r[1] in (0, 3, 4, 7)]
 
-        # Apply PatternMutator (invert_tail, octave_scatter) strictly on every 8th bar turnaround
         if variant not in ("intro", "sleep") and (bar_idx + 1) % 8 == 0:
             step_evs = [
                 StepEvent(
@@ -735,7 +724,7 @@ def _build_tracker_lead_events(  # pylint: disable=too-many-locals
                         velocity=m_ev.velocity,
                         effect=eff,
                         pan=m_ev.pan,
-                        duty=0.25,
+                        duty=0.22,
                     )
                 )
         else:
@@ -749,14 +738,14 @@ def _build_tracker_lead_events(  # pylint: disable=too-many-locals
                         velocity=vel * scale_v,
                         effect=eff,
                         pan=pan,
-                        duty=0.24 if step < 7 else 0.38,
+                        duty=0.20 + 0.22 * (bar_idx / float(max(1, n_bars - 1))),
                     )
                 )
 
     return events
 
 
-def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
+def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals,too-many-statements
     bars: int = 8,
     *,
     variant: str = "theme",
@@ -764,21 +753,13 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
     start_bar_global: int = 1,
     seed: int = 11501,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Render paired ``(synth_lead, arp_synth)`` conversing cleanly via CallResponseSequencer.
-
-    - ``synth_lead`` blends ``morphing_synth_voice`` + dynamic PWM ``synth_pulse_duty_lead``
-      with portamento glides, velocity-linked resonant LPF, and sustained vibrato via
-      ``TrackerEffectSequencer``, finished with dotted delay (3000 Hz) + stereo chorus.
-    - ``arp_synth`` pairs ``synth_opl_fm_bell`` with ``formant_filter_morph`` vowel sweeps
-      strictly inside ``synth_lead``'s 2-bar phrase-ending breathing gaps.
-    """
+    """Render paired ``(synth_lead, arp_synth)`` with live timbre morphing across each phrase."""
     n_bars = max(1, int(bars))
     total = n_bars * SAMPLES_PER_BAR
     v_key = str(variant).strip().lower()
     is_lydian = str(harmonic_mode).strip().lower() == "lydian"
     harmony = LYDIAN_HARMONY if is_lydian else DORIAN_HARMONY
 
-    # 1) Expressive hybrid synth_lead rendered through TrackerEffectSequencer (3xx glides + vibrato)
     lead_events = _build_tracker_lead_events(
         n_bars,
         variant=v_key,
@@ -786,6 +767,9 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
         start_bar_global=start_bar_global,
         seed=seed,
     )
+    note_counter = [0]
+    total_notes = max(1, len(lead_events))
+    is_energized = v_key in ("foraging", "escape")
 
     def _hybrid_lead_voice(  # pylint: disable=too-many-arguments
         freq_hz: float,
@@ -796,14 +780,23 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
         glide_ms: float = 36.0,
         seed: int = 11501,
     ) -> np.ndarray:
+        # Continuously morph timbre across phrase: woody mellow -> glassy harmonic edge -> mellow
+        idx_now = note_counter[0]
+        note_counter[0] += 1
+        u_phrase = math.sin(math.pi * (idx_now / float(total_notes)))
+        edge = (0.35 + 0.65 * u_phrase) if is_energized else (0.15 + 0.45 * u_phrase)
+        if v_key in ("sleep", "outro"):
+            edge *= 0.45
+
         note_dur = max(0.14, duration_s * 1.10)
         vel_c = float(np.clip(velocity, 0.2, 1.0))
-        # Subtle TrackerEffectSequencer vibrato blooms on sustained phrase-ending notes
         vib_depth = 0.0085 if duration_s >= 0.44 else 0.0020
+
+        duty_start = 0.44 - 0.26 * edge  # warm woody ~0.44 -> glassy bright ~0.18
         pwm = synth_pulse_duty_lead(
             freq_hz,
             duration=note_dur,
-            duty=0.22,
+            duty=duty_start,
             duty_end=0.50,
             duty_switch_at=0.45,
             duty_smooth_ms=18.0,
@@ -812,27 +805,28 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
             vibrato_hz=5.4,
             vibrato_depth=vib_depth,
             vibrato_delay_s=0.09,
-            attack_s=0.008,
+            attack_s=0.010 - 0.005 * edge,
             decay_s=0.11,
             sustain=0.78,
             release_s=0.055,
-            brightness_hz=7600.0,
+            brightness_hz=4800.0 + 4600.0 * edge,
             velocity=vel_c,
             seed=seed,
             sample_rate=SAMPLE_RATE,
         )
-        # Velocity-linked resonant lowpass filter on PWM core for warm organic expression
-        vel_cutoff = (1250.0 if v_key == "sleep" else 1650.0) + 2150.0 * vel_c
-        pwm = resonant_lowpass(pwm, cutoff_hz=vel_cutoff, resonance=0.36, sample_rate=SAMPLE_RATE)
+        vel_cutoff = (1150.0 + 1100.0 * edge) + 2150.0 * vel_c
+        pwm = resonant_lowpass(
+            pwm, cutoff_hz=vel_cutoff, resonance=0.28 + 0.20 * edge, sample_rate=SAMPLE_RATE
+        )
 
         morph = morphing_synth_voice(
             freq_hz,
             duration=note_dur,
             pitch_bend_st=0.0,
-            start_cutoff_hz=1750.0 + 1450.0 * vel_c,
-            end_cutoff_hz=920.0 + 520.0 * vel_c,
-            resonance_q=1.85,
-            end_drive=1.22,
+            start_cutoff_hz=(1350.0 + 2100.0 * edge) + 1200.0 * vel_c,
+            end_cutoff_hz=(780.0 + 750.0 * edge) + 420.0 * vel_c,
+            resonance_q=1.45 + 1.25 * edge,
+            end_drive=1.15 + 0.24 * edge,
             bitcrush_mix=0.0,
             morph_curve=1.25,
             attack_s=0.014,
@@ -862,13 +856,13 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
         harmony=harmony,
     )
 
-    # 2) Glassy FM & Formant Counter-Voice (`arp_synth`) inside Bars 2/4/6/8 breathing gaps
+    # Glassy FM & Formant Counter-Voice (`arp_synth`) with phrase-morphing FM brightness
     arp_table = ARP_LYDIAN_4BAR if is_lydian else ARP_DORIAN_4BAR
     dry_arp = make_stereo_buffer(total + SAMPLES_PER_BAR)
     for b_idx in range(n_bars):
-        # Answer strictly inside the 1.75-beat rest at the end of every 2-bar phrase (odd b_idx)
         if b_idx % 2 == 0:
             continue
+        u_arp = math.sin(math.pi * (b_idx / float(max(1, n_bars - 1))))
         tones = arp_table[b_idx % 4]
         off = b_idx * SAMPLES_PER_BAR
         if v_key == "sleep":
@@ -884,10 +878,10 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
                 freq,
                 duration=dur_s,
                 mod_ratio=2.0,
-                mod_index=2.5,
+                mod_index=1.8 + 1.4 * u_arp,
                 mod_decay_s=0.060,
-                feedback=0.12,
-                brightness_hz=5800.0,
+                feedback=0.10 + 0.08 * u_arp,
+                brightness_hz=3800.0 + 3000.0 * u_arp,
                 velocity=vel,
                 seed=seed + b_idx * 23 + step,
                 sample_rate=SAMPLE_RATE,
@@ -896,7 +890,6 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
             pan = 0.30 if tone_i % 2 == 0 else -0.30
             mix_into(dry_arp, bell, pos, gain=0.82 * vel, pan=pan)
 
-    # Formant vowel sweep shapes the glassy FM counter-voice into a vocal-like synth reply
     arp_formant = formant_filter_morph(
         dry_arp[:total],
         start_state="ee" if is_lydian else "oo",
@@ -908,7 +901,6 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
         sample_rate=SAMPLE_RATE,
     )
 
-    # 3) 2-Bar CallResponseSequencer: 6.0 beats Call -> 0.25 breath -> 1.50 Arp Reply -> 0.25 breath
     seq = CallResponseSequencer(
         SAMPLES_PER_BAR,
         call_beats=6.0,
@@ -921,7 +913,6 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
     )
     gated_lead, gated_arp, _ = seq.render_alternation(dry_lead[:total], arp_formant[:total], n_bars)
 
-    # 4) Dotted delay (mix=0.28, cutoff_hz=3000.0) + stereo chorus on lead; airy echo on arp
     lead_fx = effect_dotted_delay(
         gated_lead,
         bpm=float(BPM),
@@ -951,7 +942,7 @@ def synth_lead_and_arp_pair_loop(  # pylint: disable=too-many-locals
 
 
 # ---------------------------------------------------------------------------
-# 5. Lush Evolving Pads (`meadow_pads`): F Dorian -> F Lydian + sync_lfo(1/2)
+# 5. Lush Evolving Pads (`meadow_pads`)
 # ---------------------------------------------------------------------------
 
 
@@ -999,12 +990,7 @@ def meadow_pads_loop(  # pylint: disable=too-many-locals
     folded = _fold_tail(buf, n_bars)
 
     lfo = sync_lfo(
-        total,
-        SAMPLES_PER_BAR,
-        rate_schedule="1/2",
-        shape="sine",
-        bipolar=False,
-        seed=seed,
+        total, SAMPLES_PER_BAR, rate_schedule="1/2", shape="sine", bipolar=False, seed=seed
     )
     depth = 0.24 if m_key != "escape" else 0.32
     mod_env = (1.0 - depth + depth * lfo).astype(np.float32)
@@ -1036,3 +1022,331 @@ def meadow_pads_loop(  # pylint: disable=too-many-locals
         chorused, sub_mono_hz=160.0, mid_width=1.18, high_width=1.34, sample_rate=SAMPLE_RATE
     )
     return chorused.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 6. Live-Looper Automation & Groovebox Punch Processors (used by song.py)
+# ---------------------------------------------------------------------------
+
+
+def apply_dj_hpf_build(  # pylint: disable=too-many-arguments
+    audio: np.ndarray,
+    start_sample: int,
+    end_sample: int,
+    *,
+    start_hz: float = 40.0,
+    end_hz: float = 950.0,
+    seed: int = 12101,
+) -> None:
+    """Apply a resonant DJ-style HPF sweep (40 -> 950 Hz) before snapping to 20 Hz on the drop."""
+    seg_len = max(0, end_sample - start_sample)
+    if seg_len < 64:
+        return
+    base_curve = np.geomspace(start_hz, end_hz, seg_len, dtype=np.float32)
+    lfo = sync_lfo(
+        seg_len, SAMPLES_PER_BAR, rate_schedule="1/8", shape="sine", bipolar=True, seed=seed
+    )
+    cutoff_curve = np.clip(base_curve * (1.0 + 0.08 * lfo), 25.0, end_hz * 1.12).astype(np.float32)
+    swept = highpass_sweep(
+        audio[start_sample:end_sample], cutoff_curve, order=3, sample_rate=SAMPLE_RATE
+    )
+    # Crisp 6 ms entry blend so the sweep engages seamlessly and snaps hard back to 20 Hz at end
+    fn = min(seg_len // 8, int(0.006 * SAMPLE_RATE))
+    if fn > 2:
+        w = np.linspace(0.0, 1.0, fn, dtype=np.float32)[:, None]
+        swept[:fn] = audio[start_sample : start_sample + fn] * (1.0 - w) + swept[:fn] * w
+    audio[start_sample:end_sample] = swept.astype(np.float32)
+
+
+def apply_phrase_lpf_breath(  # pylint: disable=too-many-arguments
+    audio: np.ndarray,
+    start_sample: int,
+    end_sample: int,
+    *,
+    bars: int = 8,
+    low_hz: float = 650.0,
+    high_hz: float = 5400.0,
+    seed: int = 12201,
+) -> None:
+    """Breathe LPF cutoff (650 <-> 5400 Hz) smoothly across phrases via EnvelopeMorphMacro."""
+    seg_len = max(0, end_sample - start_sample)
+    if seg_len < 64:
+        return
+    macro = EnvelopeMorphMacro(
+        SAMPLES_PER_BAR,
+        cutoff_range=(low_hz, high_hz),
+        drive_range=(1.02, 1.16),
+        grit_range=(0.0, 0.0),
+        width_range=(0.98, 1.28),
+        seed=seed,
+        sample_rate=SAMPLE_RATE,
+    )
+    curves = macro.generate(bars=bars, shape="arch", cycles=1.0)
+    # Match exact slice length
+    trimmed_curves = {k: v[:seg_len] for k, v in curves.items()}
+    morphed = macro.apply(
+        audio[start_sample:end_sample], trimmed_curves, sub_mono_hz=150.0, sample_rate=SAMPLE_RATE
+    )
+    audio[start_sample:end_sample] = (
+        audio[start_sample:end_sample] * np.float32(0.32) + morphed * np.float32(0.68)
+    ).astype(np.float32)
+
+
+def render_turnaround_note_repeat_rolls(  # pylint: disable=too-many-locals
+    perc_buf: np.ndarray,
+    arp_buf: np.ndarray,
+    bar_numbers: tuple[int, ...],
+    *,
+    seed: int = 12301,
+) -> None:
+    """Inject accelerating 1/16 -> 1/32 render_note_repeat rolls onto every 8th-bar turnaround."""
+    for idx, bar_num in enumerate(bar_numbers):
+        bar_start = (bar_num - 1) * SAMPLES_PER_BAR
+        roll_start = bar_start + 3 * SAMPLES_PER_BEAT  # Final beat of turnaround bar
+        if roll_start + SAMPLES_PER_BEAT > perc_buf.shape[0]:
+            continue
+
+        # Percussive xylophone/click transient roll on perc_air
+        is_lydian = bar_num >= 65
+        p_note = "E6" if is_lydian else "C6"
+        xylo_src = synth_wood_xylophone(
+            freq_of(p_note),
+            duration=0.075,
+            velocity=0.88,
+            mallet_hardness=0.72,
+            decay_s=0.032,
+            seed=seed + idx * 13,
+            sample_rate=SAMPLE_RATE,
+        )
+        perc_roll = render_note_repeat(
+            xylo_src,
+            SAMPLES_PER_BAR,
+            rate_stages=((0.5, "1/16"), (0.5, "1/32")),
+            velocity_start=0.44,
+            velocity_end=1.00,
+            velocity_curve="exp",
+            pan=0.0,
+            pan_spread=0.48,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(perc_buf, perc_roll, roll_start, gain=0.68)
+
+        # Harmonic glassy FM bell ratchet roll on arp_synth locked to HarmonyTrack
+        ch_pcs = HARMONY_TRACK.chord_at(bar_num).chord_tones
+        top_midi = 72 + max(ch_pcs) if ch_pcs else 81
+        arp_src = synth_opl_fm_bell(
+            _midi_freq(top_midi),
+            duration=0.095,
+            mod_ratio=2.0,
+            mod_index=2.6,
+            brightness_hz=6400.0,
+            velocity=0.86,
+            seed=seed + 100 + idx * 17,
+            sample_rate=SAMPLE_RATE,
+        )
+        arp_roll = render_note_repeat(
+            arp_src,
+            SAMPLES_PER_BAR,
+            rate_stages=((0.5, "1/16"), (0.5, "1/32")),
+            velocity_start=0.40,
+            velocity_end=0.96,
+            velocity_curve="exp",
+            pan=0.0,
+            pan_spread=0.42,
+            sample_rate=SAMPLE_RATE,
+        )
+        mix_into(arp_buf, arp_roll, roll_start, gain=0.58)
+
+
+def apply_bar64_lydian_reverse_leadin(
+    lead_buf: np.ndarray,
+    pads_buf: np.ndarray,
+) -> None:
+    """Build pitched effect_reverse_swell + slice_and_reverse lead-in on Bar 64 into Bar 65."""
+    s0 = 63 * SAMPLES_PER_BAR
+    s1 = 64 * SAMPLES_PER_BAR
+    if s1 > lead_buf.shape[0]:
+        return
+
+    # Reverse-slice second half of Bar 64 on synth_lead for suction pull-in
+    half = s0 + SAMPLES_PER_BAR // 2
+    rev_seg = slice_and_reverse(
+        lead_buf[half:s1], slices=8, reverse_indices=(2, 3, 4, 5, 6, 7), fade_ms=4.0,
+        sample_rate=SAMPLE_RATE,
+    )
+    lead_buf[half:s1] = rev_seg
+
+    # Pitched bright Fmaj9 Lydian reverse swell pulling straight into Bar 65 downbeat
+    chord_src = synth_analog_strings(
+        [freq_of("F4"), freq_of("C5"), freq_of("E5"), freq_of("B5")],
+        duration=0.48,
+        cutoff_hz=4400.0,
+        sample_rate=SAMPLE_RATE,
+    )
+    swell = effect_reverse_swell(
+        chord_src, duration_samples=SAMPLES_PER_BAR, curve=2.4, reverb_tail=True,
+        sample_rate=SAMPLE_RATE,
+    )
+    mix_into(pads_buf, _crossfade_edges(swell, fade_ms=6.0), s0, gain=0.82)
+
+
+def apply_micro_stutter_glitches(
+    drums_buf: np.ndarray,
+    perc_buf: np.ndarray,
+    bar_numbers: tuple[int, ...] = (20, 36, 76),
+    *,
+    seed: int = 12401,
+) -> None:
+    """Apply 2-beat KeygenBreakLoopSlicer + chop_gate_pattern stutters + 1-beat open reverb tail."""
+    slicer = KeygenBreakLoopSlicer(
+        SAMPLES_PER_BAR,
+        pitch_semitones=3.0,
+        sample_hold_hz=22050.0,
+        shaker_hp_hz=5800.0,
+        ghost_density=0.72,
+        seed=seed,
+        sample_rate=SAMPLE_RATE,
+    )
+    for idx, bar_num in enumerate(bar_numbers):
+        s0 = (bar_num - 1) * SAMPLES_PER_BAR
+        s_mid = s0 + 2 * SAMPLES_PER_BEAT  # End of Beat 2
+        s_b3_end = s0 + 3 * SAMPLES_PER_BEAT  # End of Beat 3
+        if s_b3_end > drums_buf.shape[0]:
+            continue
+
+        # Beats 1-2: chop_gate_pattern glitch on drums + crisp sliced break transient overlay
+        chopped = chop_gate_pattern(
+            drums_buf[s0 : s0 + SAMPLES_PER_BAR],
+            SAMPLES_PER_BAR,
+            gate_steps=(1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+            bars=1,
+            duty_cycle=0.58,
+            swing_intensity=0.65,
+            seed=seed + idx * 7,
+            sample_rate=SAMPLE_RATE,
+        )
+        brk = slicer.render_loop(1, mode="fill", include_kick=False, seed_offset=idx * 19)
+        brk_hi = highpass_filter(brk, cutoff_hz=1400.0, order=2, sample_rate=SAMPLE_RATE)
+        drums_buf[s0:s_mid] = (
+            chopped[: 2 * SAMPLES_PER_BEAT] * np.float32(0.86)
+            + brk_hi[: 2 * SAMPLES_PER_BEAT] * np.float32(0.28)
+        ).astype(np.float32)
+
+        # Beat 3: 1 beat of open stereo reverb tail with dry drums ducked cleanly
+        tail_src = drums_buf[s0:s_mid].copy()
+        rev_tail = stereo_reverb_swell(
+            np.vstack((tail_src, make_stereo_buffer(SAMPLES_PER_BEAT))),
+            wet_curve=0.68,
+            feedback=0.80,
+            damp=0.40,
+            sample_rate=SAMPLE_RATE,
+        )[2 * SAMPLES_PER_BEAT : 3 * SAMPLES_PER_BEAT]
+        drums_buf[s_mid:s_b3_end] = (
+            drums_buf[s_mid:s_b3_end] * np.float32(0.22)
+            + _crossfade_edges(rev_tail, 6.0) * np.float32(0.75)
+        ).astype(np.float32)
+        perc_buf[s_mid:s_b3_end] *= np.float32(0.30)
+
+
+def apply_momentary_flanger_punches(
+    groove_bass_buf: np.ndarray,
+    bar_numbers: tuple[int, ...] = (16, 32, 68, 84),
+    *,
+    seed: int = 12501,
+) -> None:
+    """Punch AccentFlangerDriveMacro strictly onto selected groove_bass turnaround bars."""
+    macro = AccentFlangerDriveMacro(
+        SAMPLES_PER_BAR,
+        rate_schedule="1/8",
+        lfo_shape="triangle",
+        flanger_base_ms=2.4,
+        flanger_depth_ms=4.0,
+        flanger_feedback=0.44,
+        flanger_mix=0.52,
+        bp_low_hz=220.0,
+        bp_high_hz=880.0,
+        bp_mix=0.38,
+        drive_start=1.35,
+        drive_end=2.10,
+        drive_curve="exp",
+        seed=seed,
+        sample_rate=SAMPLE_RATE,
+    )
+    for bar_num in bar_numbers:
+        s0 = (bar_num - 1) * SAMPLES_PER_BAR
+        s1 = bar_num * SAMPLES_PER_BAR
+        if s1 > groove_bass_buf.shape[0]:
+            continue
+        punched = macro.apply(groove_bass_buf[s0:s1], wet=0.82)
+        punched = highpass_filter(punched, cutoff_hz=115.0, order=2, sample_rate=SAMPLE_RATE)
+        punched = lowpass_filter(punched, cutoff_hz=920.0, order=2, sample_rate=SAMPLE_RATE)
+        groove_bass_buf[s0:s1] = _crossfade_edges(punched, fade_ms=8.0)
+
+
+def apply_momentary_lead_granular_throws(
+    lead_buf: np.ndarray,
+    bar_numbers: tuple[int, ...] = (12, 20, 28, 44, 60, 72, 80, 88),
+    *,
+    seed: int = 12601,
+) -> None:
+    """Punch GranularMicroDelay (0.5, 1.5, 2.0) wet throws onto synth_lead phrase endings."""
+    grain = GranularMicroDelay(
+        grain_min_ms=28.0,
+        grain_max_ms=84.0,
+        density=18.0,
+        delay_min_ms=45.0,
+        delay_max_ms=300.0,
+        pitch_ratios=(0.5, 1.5, 2.0),
+        pitch_weights=(0.28, 0.40, 0.32),
+        stereo_drift=0.84,
+        drift_rate_hz=0.26,
+        feedback=0.28,
+        mix=1.0,
+        highpass_hz=280.0,
+        lowpass_hz=7200.0,
+        seed=seed,
+        sample_rate=SAMPLE_RATE,
+    )
+    for bar_num in bar_numbers:
+        s0 = (bar_num - 1) * SAMPLES_PER_BAR
+        s_end = min(lead_buf.shape[0], bar_num * SAMPLES_PER_BAR + SAMPLES_PER_BEAT)
+        if s0 >= lead_buf.shape[0]:
+            continue
+        # Feed only the phrase-ending bar so verse bodies stay completely dry & clean
+        src = lead_buf[s0 : min(lead_buf.shape[0], s0 + SAMPLES_PER_BAR)].copy()
+        padded = np.vstack((src, make_stereo_buffer(s_end - s0 - src.shape[0])))
+        wet = grain.process(padded, wet_only=True)
+        # Gate throw strictly into final 2 beats + 1 beat tail overflow
+        mask = np.zeros(wet.shape[0], dtype=np.float32)
+        throw_on = 2 * SAMPLES_PER_BEAT
+        if throw_on < wet.shape[0]:
+            mask[throw_on:] = 1.0
+            fn = min(wet.shape[0] - throw_on, int(0.025 * SAMPLE_RATE))
+            if fn > 2:
+                mask[throw_on : throw_on + fn] = np.linspace(0.0, 1.0, fn, dtype=np.float32)
+                mask[-fn:] *= np.linspace(1.0, 0.0, fn, dtype=np.float32)
+        mix_into(lead_buf, wet * mask[:, None], s0, gain=0.48)
+
+
+def apply_burrow_entry_trance_gate(pads_buf: np.ndarray) -> None:
+    """Apply 2-bar trance_gate_chopper pulse on meadow_pads in Bars 47-48 into Moss Burrow Sleep."""
+    s0 = 46 * SAMPLES_PER_BAR
+    s1 = 48 * SAMPLES_PER_BAR
+    if s1 > pads_buf.shape[0]:
+        return
+    gated = trance_gate_chopper(
+        pads_buf[s0:s1],
+        SAMPLES_PER_BAR,
+        division="1/16",
+        duty_cycle=0.56,
+        fade_ms=3.0,
+        pan_spread=0.45,
+        depth=0.82,
+        sample_rate=SAMPLE_RATE,
+    )
+    # Dissolve into lush reverb wash across the final beat of Bar 48 into Bar 49 breakdown
+    wet_c = np.linspace(0.12, 0.56, s1 - s0, dtype=np.float32)
+    washed = stereo_reverb_swell(
+        gated, wet_curve=wet_c, feedback=0.82, damp=0.42, sample_rate=SAMPLE_RATE
+    )
+    pads_buf[s0:s1] = _crossfade_edges(washed, fade_ms=10.0)

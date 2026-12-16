@@ -46,16 +46,30 @@ from tracks.pacific_meadow.config import (
 )
 from tracks.pacific_meadow.patterns import (
     CYCLE_BARS,
+    apply_bar64_lydian_reverse_leadin,
+    apply_burrow_entry_trance_gate,
+    apply_dj_hpf_build,
+    apply_micro_stutter_glitches,
+    apply_momentary_flanger_punches,
+    apply_momentary_lead_granular_throws,
+    apply_phrase_lpf_breath,
     bass_bus_process,
     drums_groove_loop,
     groove_bass_loop,
     meadow_pads_loop,
     perc_air_loop,
+    render_turnaround_note_repeat_rolls,
     sub_bass_loop,
     synth_lead_and_arp_pair_loop,
 )
 
 MASTER_PEAK_DBFS: float = -1.0
+
+HPF_BUILD_WINDOWS: tuple[tuple[int, int], ...] = ((11, 12), (27, 28), (63, 64))
+NOTE_REPEAT_BARS: tuple[int, ...] = (8, 16, 24, 32, 40, 48, 72, 80)
+STUTTER_GLITCH_BARS: tuple[int, ...] = (20, 36, 76)
+FLANGER_PUNCH_BARS: tuple[int, ...] = (16, 32, 68, 84)
+GRANULAR_THROW_BARS: tuple[int, ...] = (12, 20, 28, 44, 60, 72, 80, 88)
 
 
 @dataclass(frozen=True)
@@ -84,62 +98,60 @@ class TrackBlock:
 
 
 # 6 Sections spanning exact 96 bars (~205.71s / 03:25 at 112 BPM)
-# Sections 1-4: F Dorian (shaded, mysterious, groovy)
-# Sections 5-6: F Lydian (bright, floating, triumphant)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Dew & Mist Intro",
         1,
         12,
-        "F Dorian LockState Open + Granular Ear Candy",
+        "HPF Build (11-12) + LPF Breath + Note-Repeat",
         "dew_mist -> wet_meadow",
         "wet_meadow",
-        "Shaded F Dorian formant pads, granular perc shimmer & preview of the call-response lead",
+        "Shaded F Dorian formant pads, granular shimmer & Bar 11-12 resonant HPF build into drop",
     ),
     SectionSpec(
         "Wet Meadow Bound",
         13,
         28,
-        "F Dorian Groovy Bass + Portamento Lead Hook",
+        "LPF Arch + Bar 20 Stutter + Bar 27-28 HPF",
         "wet_meadow -> stream_foraging",
         "wet_meadow",
-        "Bouncy Root-5th-octave FM/sub bass & 0.56-swing drums anchor the F Dorian synth hook",
+        "Groovy bass & PWM-morph lead with Bar 16 flanger punch, Bar 20 glitch & Bar 27-28 HPF",
     ),
     SectionSpec(
         "Stream Bank & Foraging",
         29,
         48,
-        "PWM+Morph Lead & Glassy FM Formant Counter",
+        "Bar 36 Glitch + Bar 47-48 Trance Gate",
         "stream_foraging -> moss_burrow",
         "foraging_stream",
-        "Portamento synth lead converses with glassy FM/formant arps inside 2-bar breathing rests",
+        "Call-response FM formant dialogue, Bar 32 flanger punch & Bars 47-48 trance gate dissolve",
     ),
     SectionSpec(
         "Moss Burrow Sleep (Breakdown)",
         49,
         64,
-        "F Dorian Deep Reverb Swell + Sub Heartbeat",
+        "Deep Reverb Swell + Bar 63-64 HPF/Reverse",
         "moss_burrow -> owl_escape",
         "moss_burrow",
-        "Cozy underground F Dorian hush: deep reverb formant pad swell & hushed vibrato echoes",
+        "Underground F Dorian hush swelling into Bar 63-64 HPF build & pitched Lydian reverse pull",
     ),
     SectionSpec(
         "Owl Shadow Escape (Climax)",
         65,
         84,
-        "F Lydian Modulation (#4 B) + Flanger Bass",
+        "F Lydian (#4 B) + Bar 68/84 Flanger + 76 Glitch",
         "owl_escape -> twilight_nest",
         "owl_escape",
-        "Bright F Lydian climax (Fmaj9->G/F->Em7->Am9) with soaring #4 leaps & granular shimmer",
+        "Bright F Lydian chase climax with 8th-bar 1/32 ratchets, Bar 76 stutter & flanger punches",
     ),
     SectionSpec(
         "Twilight Nest Outro",
         85,
         96,
-        "F Lydian Twilight Taper + LPF 4.6k -> 520 Hz",
+        "F Lydian LPF Taper + Granular Phrase Throws",
         "twilight_nest -> quiet_dew",
         "twilight_woodland",
-        "Triumphant F Lydian pads, glassy vowel arps & soft sub fold gently into twilight mist",
+        "Radiant F Lydian pads, Bar 88 granular echo throw & gentle LPF fade into twilight",
     ),
 )
 
@@ -200,7 +212,6 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     ),
 }
 
-# Cohesive synth-forward balance with wide granular edges & open center for lead + bass
 TRACK_MIX_GAINS: dict[str, float] = {
     "drums_groove": 0.90,
     "perc_air": 0.64,
@@ -214,18 +225,39 @@ BASS_BUS_GAIN: float = 0.68
 
 KNOB_AUTOMATIONS: tuple[dict, ...] = (
     {
-        "name": "Dew & Mist F Dorian LockState Opening",
-        "start_bar": 1,
+        "name": "Intro Resonant HPF Build",
+        "start_bar": 11,
         "end_bar": 12,
-        "target": "meadow_pads + synth_lead + perc_air",
-        "range": "LockState lpf 1.5k -> 8.8k, formant oo -> eh, granular mix 35%",
+        "target": "drums_groove + groove_bass",
+        "range": "HPF 40 Hz -> 950 Hz (snap to 20 Hz at Bar 13)",
     },
     {
-        "name": "Stream Bank PWM-Morph & Formant Arp Dialogue",
+        "name": "Phrase LPF Cutoff Breathing (Wet Meadow)",
+        "start_bar": 13,
+        "end_bar": 28,
+        "target": "meadow_pads + arp_synth",
+        "range": "EnvelopeMorphMacro LPF 650 Hz <-> 5400 Hz",
+    },
+    {
+        "name": "Pre-Foraging Resonant HPF Build",
+        "start_bar": 27,
+        "end_bar": 28,
+        "target": "drums_groove + groove_bass",
+        "range": "HPF 40 Hz -> 950 Hz (snap to 20 Hz at Bar 29)",
+    },
+    {
+        "name": "Phrase LPF Cutoff Breathing (Foraging)",
         "start_bar": 29,
+        "end_bar": 46,
+        "target": "meadow_pads + arp_synth",
+        "range": "EnvelopeMorphMacro LPF 650 Hz <-> 5400 Hz",
+    },
+    {
+        "name": "Burrow Entry Trance Gate Pulse",
+        "start_bar": 47,
         "end_bar": 48,
-        "target": "synth_lead + arp_synth + groove_bass",
-        "range": "PWM duty sweep + 3xx glides + 8th-bar PatternMutator",
+        "target": "meadow_pads",
+        "range": "1/16 trance_gate_chopper -> stereo_reverb_swell",
     },
     {
         "name": "Moss Burrow Sleep Deep Reverb Swell",
@@ -235,41 +267,66 @@ KNOB_AUTOMATIONS: tuple[dict, ...] = (
         "range": "stereo_reverb_swell wet 24% -> 58% + LockState hush",
     },
     {
-        "name": "Owl Shadow Escape F Lydian Modulation & Surge",
-        "start_bar": 65,
-        "end_bar": 84,
-        "target": "synth_lead + groove_bass + meadow_pads",
-        "range": "F Dorian -> F Lydian (#4 B) + AccentFlangerDrive 1/8",
+        "name": "Pre-Escape HPF Build & Lydian Reverse Swell",
+        "start_bar": 63,
+        "end_bar": 64,
+        "target": "drums_groove + groove_bass + synth_lead + meadow_pads",
+        "range": "HPF 40 -> 950 Hz + Bar 64 reverse_swell & slice_and_reverse",
     },
     {
-        "name": "Twilight Nest F Lydian Taper",
+        "name": "Owl Escape LPF Arch & Momentary Flanger Punches",
+        "start_bar": 65,
+        "end_bar": 84,
+        "target": "meadow_pads + arp_synth + groove_bass",
+        "range": "LPF 650 <-> 5400 Hz + Bar 68/84 AccentFlangerDriveMacro",
+    },
+    {
+        "name": "Twilight Nest LPF Taper & Granular Throws",
         "start_bar": 85,
         "end_bar": 96,
         "target": "drums_groove -> groove_bass -> synth_lead -> pads",
-        "range": "LPF 4600 Hz -> 520 Hz + 2.6s cosine fade",
+        "range": "LPF 4600 Hz -> 520 Hz + Bar 88 GranularMicroDelay throw",
     },
 )
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
-    (12, "dorian_groove_drop_in"),
-    (28, "formant_arp_dialogue_lift"),
-    (48, "moss_burrow_descent"),
-    (64, "lydian_owl_escape_modulation"),
-    (84, "woodland_safe_dive"),
+    (8, "note_repeat_16_to_32"),
+    (12, "hpf_drop_and_granular_throw"),
+    (16, "flanger_punch_and_note_repeat"),
+    (20, "micro_stutter_glitch_and_granular_throw"),
+    (24, "note_repeat_16_to_32"),
+    (28, "hpf_drop_and_granular_throw"),
+    (32, "flanger_punch_and_note_repeat"),
+    (36, "micro_stutter_glitch"),
+    (40, "note_repeat_16_to_32"),
+    (44, "granular_throw"),
+    (48, "trance_gate_dissolve_and_note_repeat"),
+    (60, "granular_throw"),
+    (64, "hpf_drop_and_lydian_reverse_swell"),
+    (68, "flanger_punch"),
+    (72, "note_repeat_and_granular_throw"),
+    (76, "micro_stutter_glitch"),
+    (80, "note_repeat_and_granular_throw"),
+    (84, "flanger_punch_and_woodland_dive"),
+    (88, "granular_throw"),
 )
 
 CUTOUTS: tuple[dict, ...] = (
+    {"start_bar": 20, "end_bar": 20, "kind": "beat3_micro_stutter_reverb_window"},
+    {"start_bar": 36, "end_bar": 36, "kind": "beat3_micro_stutter_reverb_window"},
     {"start_bar": 61, "end_bar": 64, "kind": "groove_bass_burrow_hush"},
+    {"start_bar": 76, "end_bar": 76, "kind": "beat3_micro_stutter_reverb_window"},
     {"start_bar": 93, "end_bar": 96, "kind": "drums_groove_twilight_rest"},
 )
 
-# Visual foraging close-up cutaway cues (1-based inclusive bars, >= 2.6s each)
+# Single-food close-up cutaways strictly separated by >= 2-bar (~4.29s) foraging walk segments:
+#   Walk -> Single-Food (4.29s) -> Walk (4.29s+) -> Next Single-Food (4.29s)
 FORAGING_CUTS: tuple[tuple[int, int, str], ...] = (
-    (21, 22, "seed_stalks"),
-    (29, 34, "grass_seeds"),
-    (35, 40, "wild_berries"),
-    (41, 44, "woodland_fungi"),
-    (45, 48, "shoots_insects"),
+    (19, 20, "grass_seeds"),      # Wet meadow nodding grass seed stalk
+    (31, 32, "wild_berries"),     # Stream-bank wild salmonberry
+    (35, 36, "woodland_fungi"),   # Moist woodland mushroom cap
+    (39, 40, "tender_shoots"),    # Bog tender green shoot
+    (43, 44, "log_beetle"),       # Mossy log iridescent beetle
 )
 
 
@@ -312,7 +369,7 @@ def _place_block(
 
 
 def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
-    """Build the full 96-bar timestamp, modal arc, section, scene_morph & telemetry map."""
+    """Build the full 96-bar timestamp, modal arc, live-looper automation & telemetry map."""
     sections_meta = [
         {
             "name": sec.name,
@@ -407,6 +464,13 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
             "end_bar": 72,
             "from_state": "moss_burrow",
             "to_state": "owl_escape",
+        },
+        {
+            "name": "twilight_woodland_settle",
+            "start_bar": 85,
+            "end_bar": 96,
+            "from_state": "owl_escape",
+            "to_state": "twilight_woodland",
         },
     ]
 
@@ -557,7 +621,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 96-bar 112 BPM Pacific Meadow (F Dorian -> F Lydian) track to OGG."""
+    """Render the full 96-bar 112 BPM Pacific Meadow track with live-looper FX automation."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     say = (lambda *_a, **_k: None) if quiet else print
@@ -568,11 +632,11 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     )
 
     say(
-        "  [1/6] Synthesizing F Dorian & F Lydian drums, granular perc, bass, PWM lead, arp & pads"
+        "  [1/7] Synthesizing F Dorian & F Lydian drums, granular perc, bass, morph lead & pads"
     )
     clips, kick_trigs, snare_trigs = _build_clip_library()
 
-    say("  [2/6] Assembling 96-bar timeline aligned to exact integer bar boundaries...")
+    say("  [2/7] Assembling 96-bar timeline aligned to exact integer bar boundaries...")
     tracks: dict[str, np.ndarray] = {
         name: make_stereo_buffer(TOTAL_SAMPLES) for name in TRACK_NAMES
     }
@@ -587,7 +651,49 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
                 _place_block(kick_trigger_full, kick_trigs[blk.clip], blk, clip_bars)
                 _place_block(snare_trigger_full, snare_trigs[blk.clip], blk, clip_bars)
 
-    say("  [3/6] Applying LockState scene morphs & Moss Burrow Sleep reverb swell...")
+    say("  [3/7] Live-looper HPF/LPF knob sweeps, note-repeat rolls, stutters & reverse swell...")
+    # 3a) DJ-style resonant HPF builds (40 -> 950 Hz) right before drops (Bars 11-12, 27-28, 63-64)
+    for idx, (b0, b1) in enumerate(HPF_BUILD_WINDOWS):
+        s0, s1 = bar_to_sample(b0 - 1), bar_to_sample(b1)
+        apply_dj_hpf_build(tracks["drums_groove"], s0, s1, seed=12101 + idx)
+        apply_dj_hpf_build(tracks["groove_bass"], s0, s1, seed=12111 + idx)
+
+    # 3b) Slow phrase LPF openings/closings (650 <-> 5400 Hz) on meadow_pads & arp_synth
+    for idx, (b0, b1) in enumerate(((13, 28), (29, 46), (65, 84))):
+        s0, s1 = bar_to_sample(b0 - 1), bar_to_sample(b1)
+        n_b = b1 - b0 + 1
+        apply_phrase_lpf_breath(
+            tracks["meadow_pads"], s0, s1, bars=n_b, low_hz=650.0, high_hz=5400.0,
+            seed=12201 + idx,
+        )
+        apply_phrase_lpf_breath(
+            tracks["arp_synth"], s0, s1, bars=n_b, low_hz=720.0, high_hz=5400.0,
+            seed=12221 + idx,
+        )
+
+    # 3c) 8th-bar 1/16 -> 1/32 ratchet note-repeat rolls on perc_air & arp_synth
+    render_turnaround_note_repeat_rolls(
+        tracks["perc_air"], tracks["arp_synth"], NOTE_REPEAT_BARS, seed=12301
+    )
+
+    # 3d) Bar 20, 36, 76 micro-stutter glitches (2-beat slice + 1-beat open reverb tail)
+    apply_micro_stutter_glitches(
+        tracks["drums_groove"], tracks["perc_air"], STUTTER_GLITCH_BARS, seed=12401
+    )
+
+    # 3e) Momentary AccentFlangerDriveMacro punches on groove_bass (Bars 16, 32, 68, 84)
+    apply_momentary_flanger_punches(tracks["groove_bass"], FLANGER_PUNCH_BARS, seed=12501)
+
+    # 3f) Momentary GranularMicroDelay throws on synth_lead phrase endings
+    apply_momentary_lead_granular_throws(tracks["synth_lead"], GRANULAR_THROW_BARS, seed=12601)
+
+    # 3g) Bars 47-48 trance_gate_chopper dissolving into Moss Burrow Sleep
+    apply_burrow_entry_trance_gate(tracks["meadow_pads"])
+
+    # 3h) Bar 64 pitched reverse swell + slice_and_reverse pull-in into Bar 65 F Lydian climax
+    apply_bar64_lydian_reverse_leadin(tracks["synth_lead"], tracks["meadow_pads"])
+
+    say("  [4/7] Applying LockState scene morphs & Moss Burrow Sleep reverb swell...")
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(12)
     st_mist = LockState("dew_mist", {"meadow_pads": 0.90}, lpf_hz=1550.0, reverb_wet=0.26)
     st_meadow = LockState("wet_meadow", {"meadow_pads": 1.00}, lpf_hz=8800.0, reverb_wet=0.14)
@@ -595,7 +701,6 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         tracks, st_mist, st_meadow, s_i0, s_i1, curve="cosine", bus_tracks=("meadow_pads",)
     )
 
-    # Moss Burrow Sleep Breakdown (Bars 49-64)
     s_b0, s_b1 = bar_to_sample(48), bar_to_sample(64)
     st_stream = LockState("stream_foraging", {"meadow_pads": 0.98}, lpf_hz=7200.0, reverb_wet=0.16)
     st_burrow = LockState("moss_burrow", {"meadow_pads": 0.95}, lpf_hz=2050.0, reverb_wet=0.40)
@@ -619,7 +724,6 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         damp=0.42,
     )
 
-    # Owl Shadow Escape F Lydian launch morph (Bars 65-72)
     s_e0, s_e1 = bar_to_sample(64), bar_to_sample(72)
     st_wake = LockState("burrow_wake", {"meadow_pads": 0.92}, lpf_hz=2600.0, reverb_wet=0.24)
     st_escape = LockState("owl_escape", {"meadow_pads": 1.04}, lpf_hz=12500.0, reverb_wet=0.10)
@@ -627,7 +731,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         tracks, st_wake, st_escape, s_e0, s_e1, curve="cosine", bus_tracks=("meadow_pads",)
     )
 
-    say("  [4/6] Running SidechainPumpMatrix & mono <115 Hz groovy bass bus...")
+    say("  [5/7] Running SidechainPumpMatrix & mono <115 Hz groovy bass bus...")
     pump_matrix = SidechainPumpMatrix(
         targets=(
             PumpTarget("sub_bass", depth=0.38, release_ms=115.0, slope=1.15),
@@ -645,7 +749,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
     bass_bus = bass_bus_process(tracks["sub_bass"], tracks["groove_bass"])
 
-    say("  [5/6] Cohesive bus mixing, stereo width sculpting & -1.0 dBFS mastering...")
+    say("  [6/7] Cohesive bus mixing, stereo width sculpting & -1.0 dBFS mastering...")
     master_raw = make_stereo_buffer(TOTAL_SAMPLES)
     for t_name in TRACK_NAMES:
         if t_name in ("sub_bass", "groove_bass"):
@@ -668,7 +772,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     norm_scale = target_peak / peak if peak > 1e-9 else 1.0
     master_audio = (master * np.float32(norm_scale)).astype(np.float32)
 
-    say("  [6/6] Writing master.ogg, optional stems (+ stem_bass.ogg) & arrangement_map.json...")
+    say("  [7/7] Writing master.ogg, optional stems (+ stem_bass.ogg) & arrangement_map.json...")
     master_path = output_dir / MASTER_OGG_PATH.name
     map_path = output_dir / ARRANGEMENT_MAP_PATH.name
     write_ogg(master_path, master_audio, sample_rate=SAMPLE_RATE)
@@ -705,7 +809,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 96-bar 112 BPM Pacific Meadow (F Dorian -> F Lydian) track."
+        description="Render the 96-bar 112 BPM Pacific Meadow track with live-looper automation."
     )
     parser.add_argument(
         "--stems",

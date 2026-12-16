@@ -5980,10 +5980,15 @@ def test_pacific_meadow_timing_harmony_patterns_and_map():
     assert amap["sections"][3]["mode"] == "dorian"
     assert amap["sections"][4]["mode"] == "lydian"
     assert amap["sections"][4]["start_bar"] == 65 and amap["sections"][4]["end_bar"] == 84
-    assert len(amap["knob_automations"]) >= 4
-    assert len(amap["turnarounds"]) >= 4
-    assert len(amap["cutouts"]) >= 1
-    assert len(amap["scene_morph"]) >= 2
+    assert len(amap["knob_automations"]) >= 8
+    assert len(amap["turnarounds"]) >= 8
+    assert len(amap["cutouts"]) >= 4
+    assert len(amap["scene_morph"]) >= 3
+    assert meadow_song.HPF_BUILD_WINDOWS == ((11, 12), (27, 28), (63, 64))
+    assert meadow_song.NOTE_REPEAT_BARS == (8, 16, 24, 32, 40, 48, 72, 80)
+    assert meadow_song.STUTTER_GLITCH_BARS == (20, 36, 76)
+    assert meadow_song.FLANGER_PUNCH_BARS == (16, 32, 68, 84)
+    assert len(meadow_song.GRANULAR_THROW_BARS) >= 6
 
     # Phrase-ending breathing space (1.75 beats at end of every 2-bar phrase)
     for hm in ("dorian", "lydian"):
@@ -6019,6 +6024,42 @@ def test_pacific_meadow_timing_harmony_patterns_and_map():
     assert pads.shape == (4 * spb, 2) and np.isfinite(pads).all()
     assert float(np.max(np.abs(pads))) > 0.05
 
+    # Live-looper automation & groovebox FX unit smoke checks (in-place processors)
+    d_fx = drums.copy()
+    meadow_patterns.apply_dj_hpf_build(d_fx, 0, 2 * spb)
+    assert d_fx.shape == drums.shape and np.isfinite(d_fx).all()
+
+    p_fx = pads.copy()
+    meadow_patterns.apply_phrase_lpf_breath(p_fx, 0, 4 * spb, bars=4)
+    assert p_fx.shape == pads.shape and np.isfinite(p_fx).all()
+
+    perc_r, arp_r = perc.copy(), arp[: 2 * spb].copy()
+    meadow_patterns.render_turnaround_note_repeat_rolls(perc_r, arp_r, (2,))
+    assert np.isfinite(perc_r).all() and np.isfinite(arp_r).all()
+
+    st_d, st_p = drums.copy(), perc.copy()
+    meadow_patterns.apply_micro_stutter_glitches(st_d, st_p, (2,))
+    assert np.isfinite(st_d).all() and np.isfinite(st_p).all()
+
+    fl_out = groove.copy()
+    meadow_patterns.apply_momentary_flanger_punches(fl_out, (2,))
+    assert np.isfinite(fl_out).all()
+
+    gr_out = lead.copy()
+    meadow_patterns.apply_momentary_lead_granular_throws(gr_out, (2, 4))
+    assert np.isfinite(gr_out).all()
+
+    # Verify Bar 64 reverse lead-in & Bars 47-48 trance gate bounds-safe handling
+    big_lead = np.zeros((64 * spb, 2), dtype=np.float32)
+    big_pads = np.zeros((64 * spb, 2), dtype=np.float32)
+    big_lead[63 * spb : 64 * spb] = lead[:spb]
+    big_pads[46 * spb : 48 * spb] = pads[: 2 * spb]
+    meadow_patterns.apply_burrow_entry_trance_gate(big_pads)
+    meadow_patterns.apply_bar64_lydian_reverse_leadin(big_lead, big_pads)
+    assert np.isfinite(big_lead).all() and np.isfinite(big_pads).all()
+    assert float(np.max(np.abs(big_pads[63 * spb : 64 * spb]))) > 0.05
+    assert float(np.max(np.abs(big_pads[46 * spb : 48 * spb]))) > 0.02
+
 
 def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
     """Verify realistic 3-state locomotion, Owl Shadow Escape tracking camera & headless render."""
@@ -6030,17 +6071,40 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
     assert meadow_vis.MIN_LANDING_PAUSE_SEC >= 0.80
     assert meadow_vis.ESCAPE_TRAVEL_SPEED / meadow_vis.NORMAL_TRAVEL_SPEED >= 3.5
 
-    # Shot schedule covers all 5 scenes and holds foraging cutaways >= 2.6s
+    # Shot schedule covers all 5 scenes, holds each single-food close-up 3.5s-5.0s,
+    # and NEVER cuts directly from one food close-up to another (>= 3.0s walk gap)
     shots = meadow_vis.build_shot_schedule(112.0, 96)
     envs_seen = {w.environment for w in shots}
     assert envs_seen == {
         "wet_meadow", "foraging_macro", "moss_burrow", "owl_escape", "twilight_woodland",
     }
-    for w in shots:
+    macro_foods: list[str] = []
+    for idx_w, w in enumerate(shots):
         if w.environment == "foraging_macro":
-            assert (w.end_sec - w.start_sec) >= meadow_vis.MIN_CUTAWAY_HOLD_SEC
+            dur_w = w.end_sec - w.start_sec
+            assert 3.5 <= dur_w <= 5.0
+            macro_foods.append(w.food_kind)
+            # Must be preceded & followed by a wet_meadow foraging walk >= 3.0s
+            assert idx_w > 0 and shots[idx_w - 1].environment == "wet_meadow"
+            assert (shots[idx_w - 1].end_sec - shots[idx_w - 1].start_sec) >= 3.0
+            assert idx_w + 1 < len(shots) and shots[idx_w + 1].environment == "wet_meadow"
+            assert (shots[idx_w + 1].end_sec - shots[idx_w + 1].start_sec) >= 3.0
+    assert macro_foods == [
+        "grass_seeds", "wild_berries", "woodland_fungi", "tender_shoots", "log_beetle",
+    ]
+    # Even if given back-to-back foraging cuts, build_shot_schedule prevents consecutive macros
+    adj_shots = meadow_vis.build_shot_schedule(
+        112.0, 96, foraging_cuts=((15, 16, "grass_seeds"), (17, 18, "wild_berries"))
+    )
+    assert all(
+        not (
+            adj_shots[i].environment == "foraging_macro"
+            and adj_shots[i + 1].environment == "foraging_macro"
+        )
+        for i in range(len(adj_shots) - 1)
+    )
 
-    # Synthetic audio fixture & 112 BPM extraction verification
+    # Synthetic audio fixture & 112 BPM extraction verification (including live-looper metadata)
     amap = meadow_song.build_arrangement_map()
     sr = config.SAMPLE_RATE
     t_ax = np.arange(int(sr * 10.0), dtype=np.float32) / float(sr)
@@ -6049,6 +6113,8 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
     ).astype(np.float32)
     ad_short = meadow_vis.extract_pacific_meadow_audio_data(synth_mono, sr, amap, fps=30)
     assert ad_short.total_frames == 300 and math.isclose(ad_short.bpm, 112.0, abs_tol=1e-4)
+    assert set(ad_short.hpf_build_bars) >= {11, 12, 27, 28, 63, 64}
+    assert set(ad_short.turnaround_bars) >= {8, 16, 24, 32, 48, 64, 72, 80}
 
     # Full-timeline simulation at 10 FPS to test 3-state exploration gait + Owl Escape tracking
     fps_sim = 10
@@ -6088,16 +6154,21 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
     assert 0.04 <= hop_frac <= 0.16
     assert all(p.hop_height == 0.0 for p in meadow_poses if p.gait_state in ("trot", "freeze"))
 
-    # Verify Owl Shadow Escape (Bars 65-84): fast sprint + active velocity-matched tracking camera
+    # Verify Owl Shadow Escape (Bars 65-84): fast sprint + elevated pulled-back 3rd-person camera
     escape_indices = [i for i, p in enumerate(poses) if p.environment == "owl_escape"]
     assert len(escape_indices) > 50
     esc_first = poses[escape_indices[0]]
     esc_last = poses[escape_indices[-1]]
     assert float(esc_last.pos[2] - esc_first.pos[2]) > 80.0
-    cam_start, _ = meadow_vis.PacificMeadowRenderer.compute_camera(esc_first, 0.0, 0.6)
+    cam_start, rot_start = meadow_vis.PacificMeadowRenderer.compute_camera(esc_first, 0.0, 0.6)
     cam_end, _ = meadow_vis.PacificMeadowRenderer.compute_camera(esc_last, 30.0, 0.6)
     # Tracking camera z advances right alongside the sprinting mouse
     assert float(cam_end[2] - cam_start[2]) > 80.0
+    # Elevated & pulled back behind the mouse, pitched forward/downward, owl soaring above camera
+    assert float(cam_start[1]) >= 2.0
+    assert float(esc_first.pos[2] - cam_start[2]) >= 3.5
+    assert float(rot_start[2, 1]) < -0.15
+    assert float(esc_first.owl_pos[1]) > float(cam_start[1]) + 0.8
     assert meadow_vis.build_gliding_owl_and_shadow(esc_first.owl_pos, 0.5).compile()["faces"].shape[0] > 20
 
     # Verify Bayer-dithered sky luminance safely capped (zero bright flashes)
@@ -6105,7 +6176,7 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
         sky = meadow_vis.build_dithered_sky(160, 120, bar_f=70.0, environment=env)
         assert sky.shape == (160, 120, 3) and int(sky.max()) <= 232
 
-    # Headless Pygame render smoke test across all 5 environments
+    # Headless Pygame render smoke test across all 5 environments & distinct single-food cuts
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     import pygame  # noqa: E402
@@ -6114,22 +6185,27 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
     try:
         renderer = meadow_vis.PacificMeadowRenderer(pygame, ad_full, width=240, height=180)
         rendered: dict[str, np.ndarray] = {}
-        for bar_sample, expected_env in (
-            (15.0, "wet_meadow"),
-            (36.0, "foraging_macro"),
-            (56.0, "moss_burrow"),
-            (74.0, "owl_escape"),
-            (90.0, "twilight_woodland"),
+        for bar_sample, expected_env, expected_food in (
+            (15.0, "wet_meadow", "none"),
+            (31.5, "foraging_macro", "wild_berries"),
+            (43.5, "foraging_macro", "log_beetle"),
+            (56.0, "moss_burrow", "none"),
+            (74.0, "owl_escape", "none"),
+            (90.0, "twilight_woodland", "none"),
         ):
             f_i = int(np.argmin(np.abs(ad_full.bar_float - bar_sample)))
             surf = renderer.render_frame(f_i)
             assert surf.get_size() == (240, 180)
             assert renderer.last_environment == expected_env
+            assert renderer.last_food_kind == expected_food
             assert renderer.last_tri_count > 100
             arr = pygame.surfarray.array3d(surf).copy()
             assert float(np.std(arr)) > 8.0
-            rendered[expected_env] = arr
-        assert not np.array_equal(rendered["wet_meadow"], rendered["owl_escape"])
-        assert not np.array_equal(rendered["moss_burrow"], rendered["twilight_woodland"])
+            rendered[f"{expected_env}:{expected_food}"] = arr
+        assert not np.array_equal(rendered["wet_meadow:none"], rendered["owl_escape:none"])
+        assert not np.array_equal(rendered["moss_burrow:none"], rendered["twilight_woodland:none"])
+        assert not np.array_equal(
+            rendered["foraging_macro:wild_berries"], rendered["foraging_macro:log_beetle"]
+        )
     finally:
         pygame.quit()
