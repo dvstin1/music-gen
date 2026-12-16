@@ -79,6 +79,7 @@ from tracks.motifs import (  # noqa: E402
     forest_sprint_v3_melody,
     keygen_horizon_v1_melody,
     pacific_meadow_v1_melody,
+    pacific_meadow_v2_melody,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -5925,10 +5926,12 @@ def test_pacific_meadow_timing_harmony_patterns_and_map():
     assert meadow_cfg.step_to_sample(16) == meadow_cfg.SAMPLES_PER_BAR
     assert meadow_cfg.bar_to_sample(96) == meadow_cfg.TOTAL_SAMPLES
 
-    # Archived v1 motif integrity
+    # Archived v1 & v2 motif integrity
     assert pacific_meadow_v1_melody.TEMPO_BPM == 102
     assert len(pacific_meadow_v1_melody.KALIMBA_V1_HOOK_4BAR) == 14
     assert len(pacific_meadow_v1_melody.BELL_V1_RESPONSE_8BAR) == 8
+    assert pacific_meadow_v2_melody.TEMPO_BPM == 112
+    assert len(pacific_meadow_v2_melody.SYNTH_LEAD_V2_8BAR) == 32
 
     # Registry, CLI, layer list & player deck colors
     assert get_track("pacific_meadow").name == "pacific_meadow"
@@ -5946,11 +5949,20 @@ def test_pacific_meadow_timing_harmony_patterns_and_map():
     for layer in meadow_cfg.TRACK_NAMES:
         assert layer in player.TRACK_COLORS
 
-    # HarmonyTrack progression: Fmaj9->Em7->Dbmaj7#11->Eb6/9 & Bbmaj7->Am7->Gm9->Csus4
-    expected_chords = ["Fmaj9", "Em7", "Dbmaj7#11", "Eb6/9", "Bbmaj7", "Am7", "Gm9", "Csus4"]
-    assert [meadow_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 9)] == expected_chords
+    # Flipped Modal Arc: F Dorian (Bars 1-64) -> F Lydian (Bars 65-96)
+    assert [meadow_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 5)] == [
+        "Fm9", "Bb13", "Dbmaj7", "Eb6/9",
+    ]
+    assert [meadow_cfg.HARMONY_TRACK.chord_at(b).name for b in range(65, 69)] == [
+        "Fmaj9", "G/F", "Em7", "Am9",
+    ]
+    assert meadow_cfg.modal_mode_for_bar(64) == "dorian"
+    assert meadow_cfg.modal_mode_for_bar(65) == "lydian"
+    # Signature leaps: Dorian Root->5th->m7->oct vs Lydian Root->5th->M7->#4 (B)
+    assert [r[2] for r in meadow_patterns.DORIAN_LEAD_HOOK_4BAR[:4]] == ["F4", "C5", "Eb5", "F5"]
+    assert [r[2] for r in meadow_patterns.LYDIAN_LEAD_HOOK_4BAR[:4]] == ["F4", "C5", "E5", "B5"]
 
-    # Arrangement map schema, 6 sections (including Owl Shadow Escape) & telemetry fields
+    # Arrangement map schema, 6 sections (including Owl Shadow Escape) & modal telemetry
     amap = meadow_song.build_arrangement_map()
     assert amap["track_name"] == "pacific_meadow"
     assert amap["audio_file"] == "master.ogg"
@@ -5965,39 +5977,45 @@ def test_pacific_meadow_timing_harmony_patterns_and_map():
         "Owl Shadow Escape (Climax)",
         "Twilight Nest Outro",
     ]
+    assert amap["sections"][3]["mode"] == "dorian"
+    assert amap["sections"][4]["mode"] == "lydian"
     assert amap["sections"][4]["start_bar"] == 65 and amap["sections"][4]["end_bar"] == 84
     assert len(amap["knob_automations"]) >= 4
     assert len(amap["turnarounds"]) >= 4
     assert len(amap["cutouts"]) >= 1
     assert len(amap["scene_morph"]) >= 2
 
-    # Generous lead negative space (~45-55% open air for delay & arp)
-    neg_ratio = meadow_patterns.melodic_negative_space_ratio()
-    assert 0.40 <= neg_ratio <= 0.60
+    # Phrase-ending breathing space (1.75 beats at end of every 2-bar phrase)
+    for hm in ("dorian", "lydian"):
+        neg_ratio = meadow_patterns.melodic_negative_space_ratio(hm)
+        assert 0.20 <= neg_ratio <= 0.45
 
-    # Pattern synthesis checks
+    # Pattern synthesis checks across both F Dorian & F Lydian modes
     spb = meadow_cfg.SAMPLES_PER_BAR
     drums, k_tr, s_tr = meadow_patterns.drums_groove_loop(2, mode="bound", seed=11201)
     assert drums.shape == k_tr.shape == s_tr.shape == (2 * spb, 2)
     assert np.isfinite(drums).all() and float(np.max(np.abs(drums))) > 0.15
 
-    perc = meadow_patterns.perc_air_loop(2, mode="bound", seed=11301)
+    perc = meadow_patterns.perc_air_loop(2, mode="escape", harmonic_mode="lydian", seed=11301)
     assert perc.shape == (2 * spb, 2) and np.isfinite(perc).all()
     assert float(np.max(np.abs(perc))) > 0.05
 
-    sub = meadow_patterns.sub_bass_loop(2, mode="main", seed=11401)
-    groove = meadow_patterns.groove_bass_loop(2, mode="main", seed=11402)
+    sub = meadow_patterns.sub_bass_loop(2, mode="main", harmonic_mode="dorian", seed=11401)
+    groove = meadow_patterns.groove_bass_loop(2, mode="escape", harmonic_mode="lydian", seed=11402)
     assert sub.shape == groove.shape == (2 * spb, 2)
     assert np.array_equal(sub[:, 0], sub[:, 1])  # Strictly mono <115 Hz sub_bass
     bass_bus = meadow_patterns.bass_bus_process(sub, groove)
     assert bass_bus.shape == (2 * spb, 2) and np.isfinite(bass_bus).all()
 
-    lead, arp = meadow_patterns.synth_lead_and_arp_pair_loop(4, variant="escape", start_bar_global=65)
-    assert lead.shape == arp.shape == (4 * spb, 2)
-    assert np.isfinite(lead).all() and np.isfinite(arp).all()
-    assert float(np.max(np.abs(lead))) > 0.08 and float(np.max(np.abs(arp))) > 0.05
+    for v_name, hm, sb in (("theme", "dorian", 13), ("escape", "lydian", 65)):
+        lead, arp = meadow_patterns.synth_lead_and_arp_pair_loop(
+            4, variant=v_name, harmonic_mode=hm, start_bar_global=sb
+        )
+        assert lead.shape == arp.shape == (4 * spb, 2)
+        assert np.isfinite(lead).all() and np.isfinite(arp).all()
+        assert float(np.max(np.abs(lead))) > 0.08 and float(np.max(np.abs(arp))) > 0.05
 
-    pads = meadow_patterns.meadow_pads_loop(4, mode="lush", seed=11601)
+    pads = meadow_patterns.meadow_pads_loop(4, mode="escape", harmonic_mode="lydian", seed=11601)
     assert pads.shape == (4 * spb, 2) and np.isfinite(pads).all()
     assert float(np.max(np.abs(pads))) > 0.05
 

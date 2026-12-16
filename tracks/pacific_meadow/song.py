@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Pacific Meadow: 96-bar (~03:25) 112 BPM F Lydian / Dorian synth-driven electronica renderer."""
+"""Pacific Meadow: 96-bar (03:25) 112 BPM F Dorian (1-64) -> F Lydian (65-96) renderer."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from tracks.pacific_meadow.config import (
     bar_to_sample,
     bar_to_seconds,
     format_timestamp,
+    modal_mode_for_bar,
 )
 from tracks.pacific_meadow.patterns import (
     CYCLE_BARS,
@@ -83,60 +84,62 @@ class TrackBlock:
 
 
 # 6 Sections spanning exact 96 bars (~205.71s / 03:25 at 112 BPM)
+# Sections 1-4: F Dorian (shaded, mysterious, groovy)
+# Sections 5-6: F Lydian (bright, floating, triumphant)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Dew & Mist Intro",
         1,
         12,
-        "LockState Filter Open + Vowel Formant Pads",
+        "F Dorian LockState Open + Granular Ear Candy",
         "dew_mist -> wet_meadow",
         "wet_meadow",
-        "Warm formant pads, airy off-beat shakers & preview of the F Lydian synth motif",
+        "Shaded F Dorian formant pads, granular perc shimmer & preview of the call-response lead",
     ),
     SectionSpec(
         "Wet Meadow Bound",
         13,
         28,
-        "112 BPM Groovy Bass + Root-5th-7th-9th Lead",
+        "F Dorian Groovy Bass + Portamento Lead Hook",
         "wet_meadow -> stream_foraging",
         "wet_meadow",
-        "Bouncy Root-5th-octave FM/sub bass & crisp 0.56-swing groove launch the synth hook",
+        "Bouncy Root-5th-octave FM/sub bass & 0.56-swing drums anchor the F Dorian synth hook",
     ),
     SectionSpec(
         "Stream Bank & Foraging",
         29,
         48,
-        "PatternMutator Variations + Off-Beat Arp Calls",
+        "PWM+Morph Lead & Glassy FM Formant Counter",
         "stream_foraging -> moss_burrow",
         "foraging_stream",
-        "Morphing synth lead trades open beats 3-4 space with playful chord-tone synth arps",
+        "Portamento synth lead converses with glassy FM/formant arps inside 2-bar breathing rests",
     ),
     SectionSpec(
         "Moss Burrow Sleep (Breakdown)",
         49,
         64,
-        "Deep Stereo Reverb Swell + Sub Heartbeat",
+        "F Dorian Deep Reverb Swell + Sub Heartbeat",
         "moss_burrow -> owl_escape",
         "moss_burrow",
-        "Cozy underground hush: deep reverb formant pad swell, soft sub pulse & gentle echoes",
+        "Cozy underground F Dorian hush: deep reverb formant pad swell & hushed vibrato echoes",
     ),
     SectionSpec(
         "Owl Shadow Escape (Climax)",
         65,
         84,
-        "AccentFlangerDrive Bass + Full Synth Drive",
+        "F Lydian Modulation (#4 B) + Flanger Bass",
         "owl_escape -> twilight_nest",
         "owl_escape",
-        "High-energy chase climax: driving drums, flanger-swept groovy bass & soaring synth lead",
+        "Bright F Lydian climax (Fmaj9->G/F->Em7->Am9) with soaring #4 leaps & granular shimmer",
     ),
     SectionSpec(
         "Twilight Nest Outro",
         85,
         96,
-        "Progressive Layer Taper + LPF 4.6k -> 520 Hz",
+        "F Lydian Twilight Taper + LPF 4.6k -> 520 Hz",
         "twilight_nest -> quiet_dew",
         "twilight_woodland",
-        "Layers fold gently back into twilight woodland pads, soft sub & delayed synth echoes",
+        "Triumphant F Lydian pads, glassy vowel arps & soft sub fold gently into twilight mist",
     ),
 )
 
@@ -150,79 +153,79 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(85, 92, "outro", 0.82, 0.24, lp_sweep=(4600.0, 620.0)),
     ),
     "perc_air": (
-        TrackBlock(1, 12, "intro", 0.50, 0.84),
-        TrackBlock(13, 28, "bound", 0.88, 0.96),
-        TrackBlock(29, 48, "bound", 0.94, 1.00),
-        TrackBlock(49, 64, "sleep", 0.54, 0.64),
-        TrackBlock(65, 84, "escape", 0.98, 1.04),
-        TrackBlock(85, 95, "outro", 0.78, 0.18, lp_sweep=(5400.0, 1200.0)),
+        TrackBlock(1, 12, "intro_dorian", 0.50, 0.84),
+        TrackBlock(13, 28, "bound_dorian", 0.88, 0.96),
+        TrackBlock(29, 48, "bound_dorian", 0.94, 1.00),
+        TrackBlock(49, 64, "sleep_dorian", 0.54, 0.64),
+        TrackBlock(65, 84, "escape_lydian", 0.98, 1.04),
+        TrackBlock(85, 95, "outro_lydian", 0.78, 0.18, lp_sweep=(5400.0, 1200.0)),
     ),
     "sub_bass": (
-        TrackBlock(13, 28, "main", 0.88, 0.96),
-        TrackBlock(29, 48, "main", 0.96, 1.00),
-        TrackBlock(49, 64, "sleep", 0.66, 0.74),
-        TrackBlock(65, 84, "escape", 1.00, 1.04),
-        TrackBlock(85, 94, "sleep", 0.80, 0.16),
+        TrackBlock(13, 28, "main_dorian", 0.88, 0.96),
+        TrackBlock(29, 48, "main_dorian", 0.96, 1.00),
+        TrackBlock(49, 64, "sleep_dorian", 0.66, 0.74),
+        TrackBlock(65, 84, "escape_lydian", 1.00, 1.04),
+        TrackBlock(85, 94, "sleep_lydian", 0.80, 0.16),
     ),
     "groove_bass": (
-        TrackBlock(13, 28, "main", 0.84, 0.96),
-        TrackBlock(29, 48, "main", 0.94, 1.00),
-        TrackBlock(49, 60, "sparse", 0.42, 0.26),
-        TrackBlock(65, 84, "escape", 0.98, 1.04),
-        TrackBlock(85, 90, "sparse", 0.72, 0.14),
+        TrackBlock(13, 28, "main_dorian", 0.84, 0.96),
+        TrackBlock(29, 48, "main_dorian", 0.94, 1.00),
+        TrackBlock(49, 60, "sparse_dorian", 0.42, 0.26),
+        TrackBlock(65, 84, "escape_lydian", 0.98, 1.04),
+        TrackBlock(85, 90, "sparse_lydian", 0.72, 0.14),
     ),
     "synth_lead": (
-        TrackBlock(5, 12, "intro", 0.58, 0.86),
-        TrackBlock(13, 28, "theme", 0.92, 0.98),
-        TrackBlock(29, 48, "foraging", 0.96, 1.00),
-        TrackBlock(49, 64, "sleep", 0.62, 0.74),
-        TrackBlock(65, 84, "escape", 1.00, 1.04),
-        TrackBlock(85, 94, "outro", 0.82, 0.16, lp_sweep=(4600.0, 720.0)),
+        TrackBlock(5, 12, "intro_dorian", 0.58, 0.86),
+        TrackBlock(13, 28, "theme_dorian", 0.92, 0.98),
+        TrackBlock(29, 48, "foraging_dorian", 0.96, 1.00),
+        TrackBlock(49, 64, "sleep_dorian", 0.62, 0.74),
+        TrackBlock(65, 84, "escape_lydian", 1.00, 1.04),
+        TrackBlock(85, 94, "outro_lydian", 0.82, 0.16, lp_sweep=(4600.0, 720.0)),
     ),
     "arp_synth": (
-        TrackBlock(5, 12, "intro", 0.52, 0.82),
-        TrackBlock(13, 28, "theme", 0.88, 0.96),
-        TrackBlock(29, 48, "foraging", 0.94, 1.00),
-        TrackBlock(49, 64, "sleep", 0.70, 0.82),
-        TrackBlock(65, 84, "escape", 0.98, 1.04),
-        TrackBlock(85, 96, "outro", 0.78, 0.20),
+        TrackBlock(5, 12, "intro_dorian", 0.52, 0.82),
+        TrackBlock(13, 28, "theme_dorian", 0.88, 0.96),
+        TrackBlock(29, 48, "foraging_dorian", 0.94, 1.00),
+        TrackBlock(49, 64, "sleep_dorian", 0.70, 0.82),
+        TrackBlock(65, 84, "escape_lydian", 0.98, 1.04),
+        TrackBlock(85, 96, "outro_lydian", 0.78, 0.20),
     ),
     "meadow_pads": (
-        TrackBlock(1, 12, "mist", 0.64, 0.92),
-        TrackBlock(13, 28, "lush", 0.90, 0.96),
-        TrackBlock(29, 48, "lush", 0.94, 0.98),
-        TrackBlock(49, 64, "sleep", 0.96, 1.06),
-        TrackBlock(65, 84, "escape", 0.98, 1.04),
-        TrackBlock(85, 96, "outro", 0.90, 0.18, lp_sweep=(4600.0, 520.0)),
+        TrackBlock(1, 12, "mist_dorian", 0.64, 0.92),
+        TrackBlock(13, 28, "lush_dorian", 0.90, 0.96),
+        TrackBlock(29, 48, "lush_dorian", 0.94, 0.98),
+        TrackBlock(49, 64, "sleep_dorian", 0.96, 1.06),
+        TrackBlock(65, 84, "escape_lydian", 0.98, 1.04),
+        TrackBlock(85, 96, "outro_lydian", 0.90, 0.18, lp_sweep=(4600.0, 520.0)),
     ),
 }
 
-# Energetic, cohesive synth-forward balance with warm headroom & open air
+# Cohesive synth-forward balance with wide granular edges & open center for lead + bass
 TRACK_MIX_GAINS: dict[str, float] = {
     "drums_groove": 0.90,
-    "perc_air": 0.66,
+    "perc_air": 0.64,
     "sub_bass": 0.74,
     "groove_bass": 0.72,
     "synth_lead": 0.96,
-    "arp_synth": 0.76,
+    "arp_synth": 0.78,
     "meadow_pads": 0.74,
 }
 BASS_BUS_GAIN: float = 0.68
 
 KNOB_AUTOMATIONS: tuple[dict, ...] = (
     {
-        "name": "Dew & Mist LockState Opening",
+        "name": "Dew & Mist F Dorian LockState Opening",
         "start_bar": 1,
         "end_bar": 12,
-        "target": "meadow_pads + synth_lead",
-        "range": "LockState lpf 1.5k -> 8.8k, formant oo -> ah",
+        "target": "meadow_pads + synth_lead + perc_air",
+        "range": "LockState lpf 1.5k -> 8.8k, formant oo -> eh, granular mix 35%",
     },
     {
-        "name": "Stream Bank PatternMutator & Arp Dance",
+        "name": "Stream Bank PWM-Morph & Formant Arp Dialogue",
         "start_bar": 29,
         "end_bar": 48,
         "target": "synth_lead + arp_synth + groove_bass",
-        "range": "4-bar PatternMutator + off-beat chord-tone arps",
+        "range": "PWM duty sweep + 3xx glides + 8th-bar PatternMutator",
     },
     {
         "name": "Moss Burrow Sleep Deep Reverb Swell",
@@ -232,14 +235,14 @@ KNOB_AUTOMATIONS: tuple[dict, ...] = (
         "range": "stereo_reverb_swell wet 24% -> 58% + LockState hush",
     },
     {
-        "name": "Owl Shadow Escape Flanger-Drive Surge",
+        "name": "Owl Shadow Escape F Lydian Modulation & Surge",
         "start_bar": 65,
         "end_bar": 84,
-        "target": "groove_bass + drums_groove + synth_lead",
-        "range": "AccentFlangerDriveMacro 1/8 + octave scatter climax",
+        "target": "synth_lead + groove_bass + meadow_pads",
+        "range": "F Dorian -> F Lydian (#4 B) + AccentFlangerDrive 1/8",
     },
     {
-        "name": "Twilight Nest Progressive Taper",
+        "name": "Twilight Nest F Lydian Taper",
         "start_bar": 85,
         "end_bar": 96,
         "target": "drums_groove -> groove_bass -> synth_lead -> pads",
@@ -248,10 +251,10 @@ KNOB_AUTOMATIONS: tuple[dict, ...] = (
 )
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
-    (12, "groove_bass_drop_in"),
-    (28, "foraging_arp_lift"),
+    (12, "dorian_groove_drop_in"),
+    (28, "formant_arp_dialogue_lift"),
     (48, "moss_burrow_descent"),
-    (64, "owl_shadow_startle_launch"),
+    (64, "lydian_owl_escape_modulation"),
     (84, "woodland_safe_dive"),
 )
 
@@ -309,7 +312,7 @@ def _place_block(
 
 
 def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
-    """Build the full 96-bar timestamp, section, scene_morph & telemetry map."""
+    """Build the full 96-bar timestamp, modal arc, section, scene_morph & telemetry map."""
     sections_meta = [
         {
             "name": sec.name,
@@ -322,6 +325,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
             "knob_focus": sec.knob_focus,
             "scene_morph": sec.scene_morph,
             "environment": sec.environment,
+            "mode": modal_mode_for_bar(sec.start_bar),
             "description": sec.description,
         }
         for sec in SECTIONS
@@ -372,6 +376,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
                 "bar": bar_num,
                 "section": sec.name,
                 "environment": sec.environment,
+                "mode": modal_mode_for_bar(bar_num),
                 "start_sample": s0,
                 "end_sample": s1,
                 "start_sec": round(s0 / float(SAMPLE_RATE), 4),
@@ -397,7 +402,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
             "to_state": "moss_burrow",
         },
         {
-            "name": "owl_escape_surge",
+            "name": "lydian_owl_escape_surge",
             "start_bar": 65,
             "end_bar": 72,
             "from_state": "moss_burrow",
@@ -410,7 +415,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "BAR",
-        "bpm_display": f"{BPM} BPM (Synth-Driven Electronica)",
+        "bpm_display": f"{BPM} BPM (F Dorian -> F Lydian Electronica)",
         "sample_rate": SAMPLE_RATE,
         "bpm": BPM,
         "swing": SWING,
@@ -423,6 +428,7 @@ def build_arrangement_map() -> dict:  # pylint: disable=too-many-locals
         "duration_formatted": format_timestamp(TOTAL_DURATION_SECONDS),
         "root_note": ROOT_NOTE,
         "scale": SCALE,
+        "modal_arc": "F Dorian (Bars 1-64) -> F Lydian (Bars 65-96)",
         "master_peak_dbfs": MASTER_PEAK_DBFS,
         "tracks": list(TRACK_NAMES),
         "sections": sections_meta,
@@ -442,7 +448,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 104)
     print(
-        f"  PACIFIC MEADOW — {BPM} BPM | {ROOT_NOTE} Lydian / Dorian | "
+        f"  PACIFIC MEADOW — {BPM} BPM | F Dorian (1-64) -> F Lydian (65-96) | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
@@ -460,7 +466,7 @@ def print_summary_table(arrangement_map: dict) -> None:
 def _build_clip_library() -> tuple[
     dict[str, np.ndarray], dict[str, np.ndarray], dict[str, np.ndarray]
 ]:
-    """Synthesize all looping clips; returns ``(clips, kick_triggers, snare_triggers)``."""
+    """Synthesize F Dorian (Bars 1-64) & F Lydian (Bars 65-96) looping clips."""
     clips: dict[str, np.ndarray] = {}
     kick_trigs: dict[str, np.ndarray] = {}
     snare_trigs: dict[str, np.ndarray] = {}
@@ -471,35 +477,77 @@ def _build_clip_library() -> tuple[
         kick_trigs[d_mode] = k_tr
         snare_trigs[d_mode] = s_tr
 
-    for idx, p_mode in enumerate(("intro", "bound", "sleep", "escape", "outro")):
-        clips[f"perc_air:{p_mode}"] = perc_air_loop(4, mode=p_mode, seed=11310 + idx)
-
-    clips["sub_bass:main"] = sub_bass_loop(8, mode="main", seed=11410)
-    clips["sub_bass:sleep"] = sub_bass_loop(8, mode="sleep", seed=11411)
-    clips["sub_bass:escape"] = sub_bass_loop(8, mode="escape", seed=11412)
-
-    clips["groove_bass:main"] = groove_bass_loop(8, mode="main", seed=11420)
-    clips["groove_bass:sparse"] = groove_bass_loop(8, mode="sparse", seed=11421)
-    clips["groove_bass:escape"] = groove_bass_loop(8, mode="escape", seed=11422)
-
-    for idx, (variant, start_bar) in enumerate(
+    for idx, (p_mode, h_mode) in enumerate(
         (
-            ("intro", 5),
-            ("theme", 13),
-            ("foraging", 29),
-            ("sleep", 49),
-            ("escape", 65),
-            ("outro", 85),
+            ("intro", "dorian"),
+            ("bound", "dorian"),
+            ("sleep", "dorian"),
+            ("escape", "lydian"),
+            ("outro", "lydian"),
+        )
+    ):
+        clips[f"perc_air:{p_mode}_{h_mode}"] = perc_air_loop(
+            4, mode=p_mode, harmonic_mode=h_mode, seed=11310 + idx
+        )
+
+    clips["sub_bass:main_dorian"] = sub_bass_loop(
+        8, mode="main", harmonic_mode="dorian", seed=11410
+    )
+    clips["sub_bass:sleep_dorian"] = sub_bass_loop(
+        8, mode="sleep", harmonic_mode="dorian", seed=11411
+    )
+    clips["sub_bass:escape_lydian"] = sub_bass_loop(
+        8, mode="escape", harmonic_mode="lydian", seed=11412
+    )
+    clips["sub_bass:sleep_lydian"] = sub_bass_loop(
+        8, mode="sleep", harmonic_mode="lydian", seed=11413
+    )
+
+    clips["groove_bass:main_dorian"] = groove_bass_loop(
+        8, mode="main", harmonic_mode="dorian", seed=11420
+    )
+    clips["groove_bass:sparse_dorian"] = groove_bass_loop(
+        8, mode="sparse", harmonic_mode="dorian", seed=11421
+    )
+    clips["groove_bass:escape_lydian"] = groove_bass_loop(
+        8, mode="escape", harmonic_mode="lydian", seed=11422
+    )
+    clips["groove_bass:sparse_lydian"] = groove_bass_loop(
+        8, mode="sparse", harmonic_mode="lydian", seed=11423
+    )
+
+    for idx, (variant, h_mode, start_bar) in enumerate(
+        (
+            ("intro", "dorian", 5),
+            ("theme", "dorian", 13),
+            ("foraging", "dorian", 29),
+            ("sleep", "dorian", 49),
+            ("escape", "lydian", 65),
+            ("outro", "lydian", 85),
         )
     ):
         lead_clip, arp_clip = synth_lead_and_arp_pair_loop(
-            8, variant=variant, start_bar_global=start_bar, seed=11510 + idx * 17
+            8,
+            variant=variant,
+            harmonic_mode=h_mode,
+            start_bar_global=start_bar,
+            seed=11510 + idx * 17,
         )
-        clips[f"synth_lead:{variant}"] = lead_clip
-        clips[f"arp_synth:{variant}"] = arp_clip
+        clips[f"synth_lead:{variant}_{h_mode}"] = lead_clip
+        clips[f"arp_synth:{variant}_{h_mode}"] = arp_clip
 
-    for idx, pad_mode in enumerate(("mist", "lush", "sleep", "escape", "outro")):
-        clips[f"meadow_pads:{pad_mode}"] = meadow_pads_loop(8, mode=pad_mode, seed=11610 + idx)
+    for idx, (pad_mode, h_mode) in enumerate(
+        (
+            ("mist", "dorian"),
+            ("lush", "dorian"),
+            ("sleep", "dorian"),
+            ("escape", "lydian"),
+            ("outro", "lydian"),
+        )
+    ):
+        clips[f"meadow_pads:{pad_mode}_{h_mode}"] = meadow_pads_loop(
+            8, mode=pad_mode, harmonic_mode=h_mode, seed=11610 + idx
+        )
 
     return clips, kick_trigs, snare_trigs
 
@@ -509,17 +557,19 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render the full 96-bar 112 BPM Pacific Meadow synth-driven electronica track to OGG."""
+    """Render the full 96-bar 112 BPM Pacific Meadow (F Dorian -> F Lydian) track to OGG."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     say = (lambda *_a, **_k: None) if quiet else print
 
     say(
         f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars / "
-        f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM)..."
+        f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM, F Dorian -> F Lydian)..."
     )
 
-    say("  [1/6] Synthesizing groove drums, perc air, FM/sub bass, synth lead, arp & pads...")
+    say(
+        "  [1/6] Synthesizing F Dorian & F Lydian drums, granular perc, bass, PWM lead, arp & pads"
+    )
     clips, kick_trigs, snare_trigs = _build_clip_library()
 
     say("  [2/6] Assembling 96-bar timeline aligned to exact integer bar boundaries...")
@@ -569,7 +619,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         damp=0.42,
     )
 
-    # Owl Shadow Escape launch morph (Bars 65-72)
+    # Owl Shadow Escape F Lydian launch morph (Bars 65-72)
     s_e0, s_e1 = bar_to_sample(64), bar_to_sample(72)
     st_wake = LockState("burrow_wake", {"meadow_pads": 0.92}, lpf_hz=2600.0, reverb_wet=0.24)
     st_escape = LockState("owl_escape", {"meadow_pads": 1.04}, lpf_hz=12500.0, reverb_wet=0.10)
@@ -655,7 +705,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 96-bar 112 BPM Pacific Meadow synth-driven track."
+        description="Render the 96-bar 112 BPM Pacific Meadow (F Dorian -> F Lydian) track."
     )
     parser.add_argument(
         "--stems",
