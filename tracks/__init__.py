@@ -371,6 +371,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "pacific_meadow" / "song.py",
         ),
     ),
+    "canopy_glitch": TrackSpec(
+        name="canopy_glitch",
+        title="Canopy Glitch (140 BPM Retro Jungle Dubstep)",
+        module_path="tracks.canopy_glitch.song",
+        source_files=(
+            _TRACKS_DIR / "canopy_glitch" / "config.py",
+            _TRACKS_DIR / "canopy_glitch" / "patterns.py",
+            _TRACKS_DIR / "canopy_glitch" / "song.py",
+        ),
+    ),
 }
 
 

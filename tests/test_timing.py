@@ -36,6 +36,9 @@ from tracks.bird_bath import song as bath_song  # noqa: E402
 from tracks.boreal_night_watch import config as boreal_cfg  # noqa: E402
 from tracks.boreal_night_watch import patterns as boreal_patterns  # noqa: E402
 from tracks.boreal_night_watch import song as boreal_song  # noqa: E402
+from tracks.canopy_glitch import config as canopy_cfg  # noqa: E402
+from tracks.canopy_glitch import patterns as canopy_patterns  # noqa: E402
+from tracks.canopy_glitch import song as canopy_song  # noqa: E402
 from tracks.cold_dominion import config as cold_cfg  # noqa: E402
 from tracks.cold_dominion import patterns as cold_patterns  # noqa: E402
 from tracks.cold_dominion import song as cold_song  # noqa: E402
@@ -118,6 +121,7 @@ from tracks.when_the_ssh_drops_vocal import patterns as ssh_vox_patterns  # noqa
 from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_boreal_night_watch as boreal_vis  # noqa: E402
+import visualizer_canopy_glitch as canopy_vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -167,6 +171,7 @@ def test_registry_and_cli_defaults():
         "thunder_surge_slowed",
         "thunder_surge_ultra_slowed",
         "pacific_meadow",
+        "canopy_glitch",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1307,6 +1312,7 @@ def test_split_licensing_and_spdx_headers():
         "synth.py",
         "visualizer_bird_bath.py",
         "visualizer_boreal_night_watch.py",
+        "visualizer_canopy_glitch.py",
         "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
@@ -6207,5 +6213,161 @@ def test_pacific_meadow_visualizer_mouse_reactivity_and_scenes(monkeypatch):
         assert not np.array_equal(
             rendered["foraging_macro:wild_berries"], rendered["foraging_macro:log_beetle"]
         )
+    finally:
+        pygame.quit()
+
+
+def test_canopy_glitch_timing_harmony_patterns_and_map():
+    """Verify canopy_glitch 140 BPM timing, F minor/Phrygian harmony, 6 layers & map."""
+    assert canopy_cfg.TRACK_ID == "canopy_glitch"
+    assert canopy_cfg.BPM == 140
+    assert canopy_cfg.SAMPLE_RATE == 44100
+    assert canopy_cfg.SAMPLES_PER_BEAT == 18900
+    assert canopy_cfg.SAMPLES_PER_BAR == 75600
+    assert canopy_cfg.TOTAL_BARS == 120
+    assert canopy_cfg.TOTAL_SAMPLES == 120 * 75600
+    assert math.isclose(canopy_cfg.TOTAL_DURATION_SECONDS, 205.7143, abs_tol=1e-3)
+    assert canopy_cfg.step_to_sample(16) == canopy_cfg.SAMPLES_PER_BAR
+    assert canopy_cfg.bar_to_sample(120) == canopy_cfg.TOTAL_SAMPLES
+
+    # Registry, CLI wiring, 6 layers & distinct player colors
+    assert get_track("canopy_glitch").name == "canopy_glitch"
+    assert list(canopy_cfg.TRACK_NAMES) == [
+        "drums_dubstep_chip",
+        "sub_bass",
+        "wobble_retro_bass",
+        "retro_lead",
+        "chip_arp_sparkle",
+        "canopy_pad",
+    ]
+    assert cli_main.VISUALIZER_MODULES["canopy_glitch"] == "visualizer_canopy_glitch"
+    assert cli_main.resolve_visualizer_module("canopy_glitch") == "visualizer_canopy_glitch"
+    layer_colors = [player.TRACK_COLORS[layer] for layer in canopy_cfg.TRACK_NAMES]
+    assert len(set(layer_colors)) == len(canopy_cfg.TRACK_NAMES)
+
+    # HarmonyTrack: Fm9 -> Dbmaj7 -> Bbm7 -> C7sus4
+    assert [canopy_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 5)] == [
+        "Fm9",
+        "Dbmaj7",
+        "Bbm7",
+        "C7sus4",
+    ]
+
+    # Arrangement map schema, 6 sections, turnarounds & cutouts
+    amap = canopy_song.build_arrangement_map()
+    assert amap["track_name"] == "canopy_glitch"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["bpm"] == 140
+    assert amap["total_bars"] == 120
+    assert len(amap["bars"]) == 120
+    assert [s["name"] for s in amap["sections"]] == [
+        "Rainforest Boot-Up (Intro)",
+        "Canopy Descent (Build)",
+        "Drop I: Python Wobble",
+        "Mist & Canopy (Breakdown)",
+        "Drop II: Retro Boss Climax",
+        "Signal Fade (Outro)",
+    ]
+    assert [(s["start_bar"], s["end_bar"]) for s in amap["sections"]] == [
+        (1, 16),
+        (17, 24),
+        (25, 56),
+        (57, 72),
+        (73, 104),
+        (105, 120),
+    ]
+    assert len(amap["knob_automations"]) >= 6
+    assert {t["bar"] for t in amap["turnarounds"]} >= {24, 40, 72, 88}
+    assert len(amap["cutouts"]) >= 2
+
+    # Breakdown Bars 57-72 have full bass dropout
+    for b_idx in range(56, 72):
+        assert not amap["bars"][b_idx]["tracks"]["sub_bass"]["active"]
+        assert not amap["bars"][b_idx]["tracks"]["wobble_retro_bass"]["active"]
+
+    # Pattern synthesis smoke tests across all 6 layers
+    spb = canopy_cfg.SAMPLES_PER_BAR
+    d_drop = canopy_patterns.drums_drop_loop(bars=2, heavy=False, seed=12120)
+    assert d_drop.shape == (2 * spb, 2) and np.isfinite(d_drop).all()
+    assert float(np.max(np.abs(d_drop))) > 0.15
+    d_rev = canopy_patterns.apply_drum_slice_turnaround(d_drop[:spb])
+    assert d_rev.shape == (spb, 2) and np.isfinite(d_rev).all()
+
+    d_build = canopy_patterns.drums_canopy_build_8bars(seed=12160)
+    assert d_build.shape == (8 * spb, 2)
+    assert float(np.max(np.abs(d_build[7 * spb :]))) == 0.0  # Bar 24 pre-drop drum cutout
+
+    sub = canopy_patterns.sub_bass_loop(bars=4, style="drop1")
+    assert sub.shape == (4 * spb, 2) and np.isfinite(sub).all()
+    assert np.array_equal(sub[:, 0], sub[:, 1])  # Strictly mono < 115 Hz sub_bass
+
+    wob = canopy_patterns.wobble_retro_bass_loop(bars=4, drop_stage=2, start_bar_global=73)
+    assert wob.shape == (4 * spb, 2) and np.isfinite(wob).all()
+    assert float(np.max(np.abs(wob))) > 0.10
+    bass_bus = canopy_patterns.combine_bass_bus(sub, wob, drive=1.50)
+    assert bass_bus.shape == (4 * spb, 2) and np.isfinite(bass_bus).all()
+
+    lead = canopy_patterns.retro_lead_loop(bars=4, variant="drop2", start_bar_global=73)
+    assert lead.shape == (4 * spb, 2) and np.isfinite(lead).all()
+    assert float(np.max(np.abs(lead))) > 0.10
+
+    arp = canopy_patterns.chip_arp_sparkle_loop(bars=4, mode="breakdown", start_bar_global=57)
+    assert arp.shape == (4 * spb, 2) and np.isfinite(arp).all()
+    assert float(np.max(np.abs(arp))) > 0.08
+
+    pad = canopy_patterns.canopy_pad_loop(bars=4, lush=True)
+    assert pad.shape == (4 * spb, 2) and np.isfinite(pad).all()
+    assert float(np.max(np.abs(pad))) > 0.05
+
+
+def test_canopy_glitch_visualizer_clearances_and_render(monkeypatch):
+    """Verify 3D rainforest clearances (camera, python, birds, vines), tris & headless render."""
+    assert cli_main._load_visualizer("canopy_glitch") is canopy_vis
+    assert (canopy_vis.EXPORT_W, canopy_vis.EXPORT_H, canopy_vis.EXPORT_FPS) == (1280, 960, 30)
+    assert (canopy_vis.PREVIEW_W, canopy_vis.PREVIEW_H) == (960, 720)
+
+    # Mandatory full-timeline 3D collision & sightline verification (zero popping/blocking)
+    report = canopy_vis.verify_scene_clearances(num_samples=160)
+    assert report.all_passed, f"Scene clearance verification failed: {report}"
+    assert report.min_camera_trunk_clearance > 1.2
+    assert report.min_sightline_trunk_clearance > 0.8
+    assert report.min_sightline_canopy_clearance > 0.4
+    assert report.min_sightline_vine_clearance > 0.3
+    assert report.min_python_terrain_clearance > 0.0
+    assert report.min_python_branch_clearance >= 0.0
+    assert report.min_bird_trunk_clearance > 0.6
+    assert report.min_bird_vine_clearance > 0.2
+
+    # Headless Pygame render smoke test across preview & export presets
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    amap = canopy_song.build_arrangement_map()
+    sr = config.SAMPLE_RATE
+    t_ax = np.arange(int(sr * 6.0), dtype=np.float32) / float(sr)
+    synth_mono = (
+        0.38 * np.sin(2.0 * np.pi * 55.0 * t_ax) + 0.16 * np.sin(2.0 * np.pi * 1800.0 * t_ax)
+    ).astype(np.float32)
+    ad_short = canopy_vis.extract_canopy_audio_data(synth_mono, sr, amap, fps=30)
+    assert ad_short.total_frames == 180 and math.isclose(ad_short.bpm, 140.0, abs_tol=1e-4)
+
+    pygame.init()
+    try:
+        r_prev = canopy_vis.CanopyGlitchRenderer(pygame, ad_short, width=320, height=240, quality="preview")
+        s_prev = r_prev.render_frame(10)
+        assert s_prev.get_size() == (320, 240)
+        prev_tris = r_prev.last_triangle_count
+
+        r_exp = canopy_vis.CanopyGlitchRenderer(pygame, ad_short, width=320, height=240, quality="export")
+        s_exp = r_exp.render_frame(10)
+        assert s_exp.get_size() == (320, 240)
+        exp_tris = r_exp.last_triangle_count
+        assert 35000 <= exp_tris <= 70000
+        assert prev_tris < exp_tris
+
+        arr = pygame.surfarray.array3d(s_exp)
+        assert float(np.std(arr)) > 10.0
+        assert int(arr.max()) <= 238
     finally:
         pygame.quit()

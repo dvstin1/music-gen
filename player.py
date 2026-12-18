@@ -193,6 +193,11 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "synth_lead": (255, 208, 86),
     "arp_synth": (98, 232, 238),
     "meadow_pads": (96, 178, 224),
+    # Canopy Glitch (140 BPM F Minor / Phrygian Dubstep; shares sub_bass, chip_arp_sparkle)
+    "drums_dubstep_chip": (255, 86, 102),
+    "wobble_retro_bass": (196, 72, 248),
+    "retro_lead": (64, 242, 168),
+    "canopy_pad": (66, 186, 232),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
