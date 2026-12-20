@@ -86,6 +86,7 @@ from tracks.motifs import (  # noqa: E402
     keygen_horizon_v1_melody,
     pacific_meadow_v1_melody,
     pacific_meadow_v2_melody,
+    meridian_odyssey_v1_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6515,6 +6516,21 @@ def test_meridian_odyssey_timing_harmony_and_map():
     master_out, _ = meridian_patterns.apply_master_bus(bass_out, target_dbfs=-1.0)
     peak_db = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_out)))))
     assert math.isclose(peak_db, -1.0, abs_tol=0.05)
+
+    # Verify v1 archived motif & v2 listening-feedback refinements (Act 3 lead, Act 1/8 pulse, Act 5->6 bridge)
+    assert len(meridian_odyssey_v1_patterns.ACT1_CELLO_V1) == 4
+    assert len(meridian_odyssey_v1_patterns.ACT3_POLYSYNTH_STABS_V1) == 5
+    assert len(meridian_odyssey_v1_patterns.ACT5_DRY_BRIDGE_STEPS_V1) == 7
+    assert len(meridian_patterns.ACT3_LEAD_MELODY_8BAR) >= 24
+    # Confirm Act 1 & Act 8 now carry subtle sub_bass & drums_hybrid pulse while Act 3 carries cello + lead
+    act1_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[0])
+    act3_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[2])
+    act5_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[4])
+    act8_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[7])
+    assert {"sub_bass", "drums_hybrid", "keys_plucks", "strings_cello"} <= act1_tracks
+    assert {"strings_cello", "lead_hooks", "keys_plucks"} <= act3_tracks
+    assert "keys_plucks" in act5_tracks  # Act 6 upright piano preview in 140->172 bridge
+    assert {"sub_bass", "drums_hybrid", "keys_plucks", "strings_cello"} <= act8_tracks
 
 
 def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):

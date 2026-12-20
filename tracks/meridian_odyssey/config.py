@@ -183,7 +183,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         8,
         140,
         172,
-        "Dry atabaque + cuica PercussionBreakBuilder ramping 140->172 BPM",
+        "Layered CrossfadeStemBus 140->172 BPM bridge w/ filtered Reese drone, choir, DnB riser & Act VI piano preview",
     ),
     (
         "Act VI: Liquid Sky DnB",
@@ -216,7 +216,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         0,
         96,
         96,
-        "Piano & nylon guitar reprise over wind/ocean formant drone fading to silence at 9:00.0",
+        "Piano, nylon guitar, subtle sub/brushed pulse & warm stereo_reverb_swell pad fading to silence at 9:00.0",
     ),
 )
 

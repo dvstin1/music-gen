@@ -84,14 +84,14 @@ ACT_BASS_DRIVE: tuple[float, ...] = (
 
 # Active stem declarations per act for arrangement_map.json telemetry
 ACT_ACTIVE_TRACKS: tuple[tuple[str, ...], ...] = (
-    ("drums_hybrid", "keys_plucks", "strings_cello", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "keys_plucks", "strings_cello", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "choir_pads"),
-    ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "keys_plucks", "strings_cello", "choir_pads"),
-    ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "keys_plucks", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "strings_cello", "lead_hooks", "choir_pads"),
-    ("keys_plucks", "strings_cello", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "keys_plucks", "strings_cello", "choir_pads"),
 )
 
 PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
@@ -187,12 +187,12 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "oo->ah->ee formant morph, reverb 0.28->0.58, 104->140 BPM fill",
     },
     {
-        "name": "Act V CallResponse Wobble, 180ms Cutouts & AccentFlangerDriveMacro",
-        "effect": "ChopBassSequencer + CallResponseSequencer + AccentFlangerDriveMacro + PercussionBreakBuilder",
-        "target": "sub_bass, mid_bass, lead_hooks, drums_hybrid",
+        "name": "Act V CallResponse Wobble, 180ms Cutouts & Layered 140->172 Crossfade Bridge",
+        "effect": "ChopBassSequencer + CallResponseSequencer + AccentFlangerDriveMacro + CrossfadeStemBus",
+        "target": "sub_bass, mid_bass, keys_plucks, lead_hooks, drums_hybrid, choir_pads",
         "start_bar": ACTS[4].start_bar,
         "end_bar": ACTS[4].end_bar,
-        "range": "140->172 BPM, drive 1.5->3.4x, 180 ms pre-impact cutouts",
+        "range": "140->172 BPM, drive 1.5->3.4x, LP-swept phonk -> DnB riser + Reese drone + piano preview",
     },
     {
         "name": "Act VI Liquid Sky Lowpass Half-Time Drop",
@@ -211,12 +211,12 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "112->96 BPM, progressive 8-bar LockState mute-out",
     },
     {
-        "name": "Act VIII Wind/Ocean Formant Drone & 9:00.0 Silence Fade",
-        "effect": "formant_filter_morph + stereo_reverb_swell",
-        "target": "keys_plucks, strings_cello, choir_pads",
+        "name": "Act VIII Warm Reverb Pad, Pulse Taper & 9:00.0 Silence Fade",
+        "effect": "lowpass_sweep + stereo_reverb_swell",
+        "target": "drums_hybrid, sub_bass, keys_plucks, strings_cello, choir_pads",
         "start_bar": ACTS[7].start_bar,
         "end_bar": ACTS[7].end_bar,
-        "range": "oo->hollow ocean drone, reverb 0.32->0.58 -> silence at 9:00.0",
+        "range": "LPF 3200->950 Hz, reverb 0.30->0.58, pulse taper -> silence at 9:00.0",
     },
 )
 
@@ -238,7 +238,7 @@ TURNAROUND_EVENTS: tuple[dict[str, object], ...] = (
     {"bar": ACTS[2].end_bar - 1, "kind": "effect_beat_repeat stutter turnaround"},
     {"bar": ACTS[2].end_bar, "kind": "effect_tape_stop halt into silence"},
     {"bar": ACTS[3].end_bar, "kind": "ProbabilityFillGrid 1/16->1/32 ramp into Act V"},
-    {"bar": ACTS[4].end_bar, "kind": "PercussionBreakBuilder atabaque/cuica 140->172 ramp"},
+    {"bar": ACTS[4].end_bar, "kind": "Layered CrossfadeStemBus 140->172 DnB riser, Reese drone & piano preview"},
     {"bar": ACTS[5].end_bar, "kind": "lowpass_sweep half-time drop -> 112 BPM"},
     {"bar": ACTS[6].end_bar, "kind": "Progressive LockState 8-bar mute-out"},
 )
