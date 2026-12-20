@@ -155,12 +155,12 @@ PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
     {
-        "name": "Act I Immediate 116 BPM Groove Launch & Pickup LPF Open",
-        "effect": "lowpass_sweep + parallel_drum_glue + effect_dotted_delay",
-        "target": "drums_hybrid, mid_bass, keys_plucks, lead_hooks",
+        "name": "Act I Immediate 116 BPM Groove, D-Minor 808 & Bell Lead",
+        "effect": "lowpass_sweep + parallel_drum_glue + synth_grungy_808 + effect_dotted_delay",
+        "target": "drums_hybrid, sub_bass, mid_bass, lead_hooks, choir_pads",
         "start_bar": ACTS[0].start_bar,
         "end_bar": ACTS[0].end_bar,
-        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, FM bass + bell hook",
+        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, D-Minor 808 grit 2.6..3.6 + OPL bell lead",
     },
     {
         "name": "Act II Reverse Swell + LockState HPF + CrossfadeStemBus",
@@ -203,20 +203,20 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "172 BPM -> 86 BPM half-time LPF 12500->920 Hz -> 112 BPM",
     },
     {
-        "name": "Act VII Trance Gate Shimmer & LockState Mute-Out",
+        "name": "Act VII Trance Gate Shimmer & 112->116 BPM Twilight Bridge",
         "effect": "trance_gate_chopper + apply_state_morph + TempoBridgeRamp",
-        "target": "choir_pads, strings_cello, drums_hybrid, lead_hooks",
+        "target": "choir_pads, strings_cello, drums_hybrid, sub_bass, lead_hooks",
         "start_bar": ACTS[6].start_bar + 24,
         "end_bar": ACTS[6].end_bar,
-        "range": "112->96 BPM, progressive 8-bar LockState mute-out",
+        "range": "112->116 BPM, subtle twilight pull-back (LPF 4500 Hz) + rising drum pickup fill",
     },
     {
-        "name": "Act VIII Medium-Energy Groove Finale & Decisive Chord Resolution",
-        "effect": "parallel_drum_glue + effect_dotted_delay + stereo_reverb_swell",
-        "target": "drums_hybrid, sub_bass, mid_bass, keys_plucks, lead_hooks, choir_pads",
+        "name": "Act VIII Groovy 808 Finale & Decisive Chord Resolution",
+        "effect": "parallel_drum_glue + synth_grungy_808 + effect_dotted_delay + stereo_reverb_swell",
+        "target": "drums_hybrid, sub_bass, mid_bass, keys_plucks, strings_cello, lead_hooks, choir_pads",
         "start_bar": ACTS[7].start_bar,
         "end_bar": ACTS[7].end_bar,
-        "range": "116 BPM full groove through Bar 27 -> decisive Bar 28 Dm(add9) hit + 1.8s tail",
+        "range": "116 BPM D-Minor 808 (grit 4.0..5.0) + single-voice lead handoffs -> Bar 28 hit + 1.5s tail",
     },
 )
 
@@ -240,7 +240,7 @@ TURNAROUND_EVENTS: tuple[dict[str, object], ...] = (
     {"bar": ACTS[3].end_bar, "kind": "ProbabilityFillGrid 1/16->1/32 ramp into Act V"},
     {"bar": ACTS[4].end_bar, "kind": "Layered CrossfadeStemBus 140->172 DnB riser, Reese drone & piano preview"},
     {"bar": ACTS[5].end_bar, "kind": "lowpass_sweep half-time drop -> 112 BPM"},
-    {"bar": ACTS[6].end_bar, "kind": "Progressive LockState 8-bar mute-out"},
+    {"bar": ACTS[6].end_bar, "kind": "Subtle twilight pull-back + 112->116 BPM filtered drum pickup into Act VIII"},
 )
 
 
@@ -392,7 +392,7 @@ def _blend_act_boundary(buf: np.ndarray, boundary_sample: int, fade_ms: float = 
         buf[boundary_sample:s1] *= np.linspace(0.85, 1.0, right_n, dtype=np.float32)[:, np.newaxis]
 
 
-def render_track(  # pylint: disable=too-many-locals
+def render_track(  # pylint: disable=too-many-locals,too-many-branches
     output_dir: Path | None = None,
     export_stems: bool = False,
     quiet: bool = False,
@@ -450,6 +450,19 @@ def render_track(  # pylint: disable=too-many-locals
     sc_sub = compute_sidechain_envelope(
         tracks["drums_hybrid"], duck_depth=0.34, release_ms=95.0, lowpass_hz=220.0
     )
+    # Act I & Act VIII sunset-style 808 ducking against <115 Hz kick peaks (0.50 depth, 2.5 ms atk, 130 ms rel)
+    mid_ducked = tracks["mid_bass"].copy()
+    for act_808 in (ACTS[0], ACTS[7]):
+        s0, s1 = act_808.start_sample, act_808.end_sample
+        sc_808 = compute_sidechain_envelope(
+            tracks["drums_hybrid"][s0:s1],
+            duck_depth=0.50,
+            release_ms=130.0,
+            lowpass_hz=115.0,
+        )
+        sc_sub[s0:s1] = sc_808
+        mid_ducked[s0:s1] *= sc_808[:, np.newaxis]
+
     sc_pads = compute_sidechain_envelope(
         tracks["drums_hybrid"], duck_depth=0.20, release_ms=130.0, lowpass_hz=220.0
     )
@@ -458,12 +471,12 @@ def render_track(  # pylint: disable=too-many-locals
     pads_ducked = (tracks["choir_pads"] * sc_pads[:, np.newaxis]).astype(np.float32)
 
     drive_curve = build_bass_drive_curve()
-    bass_bus = combine_bass_bus(sub_ducked, tracks["mid_bass"], drive=drive_curve)
+    bass_bus = combine_bass_bus(sub_ducked, mid_ducked, drive=drive_curve)
 
     scaled_stems: dict[str, np.ndarray] = {
         "drums_hybrid": tracks["drums_hybrid"] * np.float32(TRACK_MIX_GAINS["drums_hybrid"]),
         "sub_bass": sub_ducked * np.float32(TRACK_MIX_GAINS["sub_bass"]),
-        "mid_bass": tracks["mid_bass"] * np.float32(TRACK_MIX_GAINS["mid_bass"]),
+        "mid_bass": mid_ducked * np.float32(TRACK_MIX_GAINS["mid_bass"]),
         "keys_plucks": tracks["keys_plucks"] * np.float32(TRACK_MIX_GAINS["keys_plucks"]),
         "strings_cello": tracks["strings_cello"] * np.float32(TRACK_MIX_GAINS["strings_cello"]),
         "lead_hooks": tracks["lead_hooks"] * np.float32(TRACK_MIX_GAINS["lead_hooks"]),

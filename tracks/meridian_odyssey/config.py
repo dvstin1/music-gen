@@ -139,7 +139,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         0,
         116,
         116,
-        "Immediate 116 BPM rhythmic groove & FM bassline locking directly into Act II",
+        "Immediate 116 BPM groove, D-Minor sunset 808 bass & clean OPL bell lead locking into Act II",
     ),
     (
         "Act II: Deep Desert Pulse",
@@ -204,8 +204,8 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         28,
         4,
         112,
-        96,
-        "Progressive LockState mute-out over final 8 bars + TempoBridgeRamp 112->96 BPM",
+        116,
+        "Subtle LockState twilight pull-back + TempoBridgeRamp 112->116 BPM + filtered drum pickup into Act VIII",
     ),
     (
         "Act VIII: Earth Return Finale",
@@ -216,7 +216,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         0,
         116,
         116,
-        "Medium-energy groove finale reprising Act I/VII hooks -> decisive Bar 28 chord hit + 1.8s tail",
+        "116 BPM groovy 808 finale with single-voice lead handoffs -> decisive Bar 28 chord hit + 1.5s tail",
     ),
 )
 

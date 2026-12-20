@@ -88,6 +88,7 @@ from tracks.motifs import (  # noqa: E402
     pacific_meadow_v2_melody,
     meridian_odyssey_v1_patterns,
     meridian_odyssey_v2_patterns,
+    meridian_odyssey_v3_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6518,15 +6519,57 @@ def test_meridian_odyssey_timing_harmony_and_map():
     peak_db = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_out)))))
     assert math.isclose(peak_db, -1.0, abs_tol=0.05)
 
-    # Verify v1/v2 archived motifs & v3 upgrades (116 BPM Act 1/8 groove, strict diatonic Act 3 lead)
+    # Verify v1/v2/v3 archived motifs & v4 upgrades (D-Minor 808, Act 1 phase lock, Act 7->8 112->116 BPM)
     assert len(meridian_odyssey_v1_patterns.ACT1_CELLO_V1) == 4
     assert len(meridian_odyssey_v1_patterns.ACT3_POLYSYNTH_STABS_V1) == 5
     assert len(meridian_odyssey_v1_patterns.ACT5_DRY_BRIDGE_STEPS_V1) == 7
     assert len(meridian_odyssey_v2_patterns.ACT3_LEAD_MELODY_V2_8BAR) == 28
+    assert len(meridian_odyssey_v3_patterns.ACT1_HOOK_V3_4BAR) == 17
+    assert meridian_odyssey_v3_patterns.ACT7_BRIDGE_V3_META["ramp_end_bpm"] == 96
     assert len(meridian_patterns.ACT1_HOOK_4BAR) >= 15
+    # Act 1 Bar 3 lead rests on steps 6..15 so cello/choir turnarounds sit strictly in the gap
+    assert all(st < 6 for b_o, st, _, _, _ in meridian_patterns.ACT1_HOOK_4BAR if b_o == 3)
+
+    # Verify sunset-style D-Minor 808 grooves (Act 1 moderate grit 2.4..3.8, Act 8 rich grit 3.8..5.0)
+    d_minor_pcs = {0, 2, 4, 5, 7, 9, 10}
+    for events, lo_g, hi_g in (
+        (meridian_patterns.ACT1_808_EVENTS_4BAR, 2.4, 3.8),
+        (meridian_patterns.ACT8_808_EVENTS_4BAR, 3.8, 5.0),
+    ):
+        assert len(events) == 16
+        glides_per_bar = {b: 0 for b in range(4)}
+        for b_i, _st, n0, n1, d_st, grit, _gain in events:
+            assert lo_g <= grit <= hi_g
+            assert (config.note_to_midi(n0) % 12) in d_minor_pcs
+            if n1 is not None:
+                assert (config.note_to_midi(n1) % 12) in d_minor_pcs
+                glides_per_bar[b_i] += 1
+            assert d_st >= 1.8
+        assert all(2 <= cnt <= 4 for cnt in glides_per_bar.values())
+
+    # Strictly mono 808 renderer check
+    spb_116 = meridian_cfg.samples_per_bar_for_bpm(116)
+    test_808 = meridian_patterns.render_dminor_grungy_808_4bar(
+        spb_116, meridian_patterns.ACT1_808_EVENTS_4BAR
+    )
+    assert test_808.shape == (4 * spb_116, 2)
+    assert float(np.max(np.abs(test_808[:, 0] - test_808[:, 1]))) < 1e-6
+
+    # Act 7->8 smooth 112->116 BPM handoff (zero whiplash)
+    act7 = meridian_cfg.ACTS[6]
+    act8 = meridian_cfg.ACTS[7]
+    assert (act7.ramp_start_bpm, act7.ramp_end_bpm) == (112, 116)
+    assert act8.bpm == 116
+
+    # Act 8 counter-bell sits strictly in open rests of MERIDIAN_MOTIF_EVENTS and below C5
+    motif_occupied: dict[int, list[tuple[float, float]]] = {b: [] for b in range(4)}
+    for b_o, st, _n, d_st, _v in meridian_patterns.MERIDIAN_MOTIF_EVENTS:
+        motif_occupied[b_o].append((float(st), float(st) + float(d_st)))
+    for b_o, st, n_name, _d_st, _v in meridian_patterns.ACT8_COUNTER_BELL_4BAR:
+        assert config.note_to_midi(n_name) < config.note_to_midi("C5")
+        assert all(not (a <= st < b) for a, b in motif_occupied[b_o])
 
     # Strict D Natural Minor {D=2, E=4, F=5, G=7, A=9, Bb=10, C=0} + negative space on Act 3 lead
-    d_minor_pcs = {0, 2, 4, 5, 7, 9, 10}
     act3_lead = meridian_patterns.ACT3_LEAD_MELODY_8BAR
     assert 16 <= len(act3_lead) <= 22  # ~35-50% sparser than v2's 28-note nonstop lead
     assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in act3_lead)
