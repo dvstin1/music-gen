@@ -128,6 +128,54 @@ def build_bayer_dither_map(height: int, width: int) -> np.ndarray:
     return tiled[:height, :width].astype(np.float32)
 
 
+def _subdivide_icosa_unit(subdivisions: int) -> tuple[np.ndarray, np.ndarray]:
+    """Return outward-wound unit icosphere (verts, faces) subdivided ``subdivisions`` times."""
+    phi = (1.0 + math.sqrt(5.0)) * 0.5
+    verts_l: list[np.ndarray] = [
+        np.array(p, dtype=np.float32)
+        for p in (
+            (-1, phi, 0), (1, phi, 0), (-1, -phi, 0), (1, -phi, 0),
+            (0, -1, phi), (0, 1, phi), (0, -1, -phi), (0, 1, -phi),
+            (phi, 0, -1), (phi, 0, 1), (-phi, 0, -1), (-phi, 0, 1),
+        )
+    ]
+    verts_l = [v / max(1e-7, float(np.linalg.norm(v))) for v in verts_l]
+    faces_l: list[tuple[int, int, int]] = [
+        (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11),
+        (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+        (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9),
+        (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1),
+    ]
+    for _ in range(max(0, subdivisions)):
+        mid_cache: dict[tuple[int, int], int] = {}
+        new_faces: list[tuple[int, int, int]] = []
+        for a_i, b_i, c_i in faces_l:
+            mids: list[int] = []
+            for p_i, q_i in ((a_i, b_i), (b_i, c_i), (c_i, a_i)):
+                key = (p_i, q_i) if p_i < q_i else (q_i, p_i)
+                idx_m = mid_cache.get(key)
+                if idx_m is None:
+                    mv = verts_l[p_i] + verts_l[q_i]
+                    mv = (mv / max(1e-7, float(np.linalg.norm(mv)))).astype(np.float32)
+                    idx_m = len(verts_l)
+                    verts_l.append(mv)
+                    mid_cache[key] = idx_m
+                mids.append(idx_m)
+            ab, bc, ca = mids[0], mids[1], mids[2]
+            new_faces.extend(((a_i, ab, ca), (b_i, bc, ab), (c_i, ca, bc), (ab, bc, ca)))
+        faces_l = new_faces
+
+    unit_v = np.vstack(verts_l).astype(np.float32)
+    faces_arr = np.array(faces_l, dtype=np.int32)
+    v0 = unit_v[faces_arr[:, 0]]
+    v1 = unit_v[faces_arr[:, 1]]
+    v2 = unit_v[faces_arr[:, 2]]
+    flip_mask = np.sum(np.cross(v1 - v0, v2 - v0) * ((v0 + v1 + v2) / 3.0), axis=1) < 0.0
+    if np.any(flip_mask):
+        faces_arr[flip_mask] = faces_arr[flip_mask][:, [0, 2, 1]]
+    return unit_v, faces_arr
+
+
 @dataclass(frozen=True)
 class MeshData:
     """Pre-compiled contiguous 3D triangle mesh for fast NumPy transform & shading."""
@@ -276,6 +324,236 @@ class MeshBuilder:
             top_c = 2 * sides
             tris = np.stack((sides + idx, sides + nxt, np.full(sides, top_c, dtype=np.int32)), axis=1)
             self.add_triangles(verts, tris, rgb, emissive=emissive, double_sided=double_sided, bias=bias)
+
+    def add_tube(
+        self,
+        points: np.ndarray | list[tuple[float, float, float]],
+        radii: np.ndarray | list[float],
+        sides: int,
+        rgb: tuple[float, float, float] | list[tuple[float, float, float]],
+        *,
+        cap_top: bool = True,
+        cap_bottom: bool = False,
+        rng: np.random.Generator | None = None,
+        radial_jitter: float = 0.0,
+        rib_amp: float = 0.0,
+        color_jitter: float = 0.0,
+        emissive: bool = False,
+        double_sided: bool = False,
+        bias: float = 0.0,
+    ) -> None:
+        """Append a continuous welded multi-segment tube sharing exact vertex rings (zero seams)."""
+        pts = np.asarray(points, dtype=np.float32)
+        rads = np.asarray(radii, dtype=np.float32)
+        m = pts.shape[0]
+        if m < 2 or sides < 3:
+            return
+
+        ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
+        ca, sa = np.cos(ang), np.sin(ang)
+        rib_scale = (1.0 + rib_amp * np.cos(ang * (sides // 2))).astype(np.float32) if abs(rib_amp) > 1e-5 else np.ones(sides, dtype=np.float32)
+
+        # Compute parallel-transport frames along polyline so adjacent rings never twist or separate
+        tangents = np.zeros((m, 3), dtype=np.float32)
+        for i in range(m):
+            if i == 0:
+                tangents[i] = _unit(pts[1] - pts[0])
+            elif i == m - 1:
+                tangents[i] = _unit(pts[-1] - pts[-2])
+            else:
+                tangents[i] = _unit(pts[i + 1] - pts[i - 1])
+
+        t0 = tangents[0]
+        ref = np.array([1.0, 0.0, 0.0], dtype=np.float32) if abs(float(t0[1])) > 0.9 else np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        u_cur = _unit(np.cross(t0, ref))
+        v_cur = _unit(np.cross(t0, u_cur))
+
+        rings: list[np.ndarray] = []
+        for i in range(m):
+            ti = tangents[i]
+            if i > 0:
+                # Project previous u_cur orthogonal to new tangent to keep minimal twist
+                u_proj = u_cur - float(np.dot(u_cur, ti)) * ti
+                if float(np.linalg.norm(u_proj)) > 1e-5:
+                    u_cur = _unit(u_proj)
+                else:
+                    ref_i = np.array([1.0, 0.0, 0.0], dtype=np.float32) if abs(float(ti[1])) > 0.9 else np.array([0.0, 1.0, 0.0], dtype=np.float32)
+                    u_cur = _unit(np.cross(ti, ref_i))
+                v_cur = _unit(np.cross(ti, u_cur))
+            r_mod = rads[i] * rib_scale
+            if rng is not None and radial_jitter > 1e-5:
+                r_mod = r_mod * (1.0 + rng.uniform(-radial_jitter, radial_jitter, size=sides)).astype(np.float32)
+            ring = (
+                pts[i][None, :]
+                + (r_mod * ca)[:, None] * u_cur[None, :]
+                + (r_mod * sa)[:, None] * v_cur[None, :]
+            )
+            rings.append(ring.astype(np.float32))
+
+        vert_blocks = list(rings)
+        top_c_idx = -1
+        bot_c_idx = -1
+        if cap_top and float(rads[-1]) > 1e-4:
+            top_c_idx = m * sides
+            vert_blocks.append(pts[-1][None, :])
+        if cap_bottom and float(rads[0]) > 1e-4:
+            bot_c_idx = m * sides + (1 if top_c_idx >= 0 else 0)
+            vert_blocks.append(pts[0][None, :])
+        verts = np.vstack(vert_blocks)
+
+        idx = np.arange(sides, dtype=np.int32)
+        nxt = (idx + 1) % sides
+        per_seg_rgb = isinstance(rgb, list) or (isinstance(rgb, tuple) and len(rgb) > 0 and isinstance(rgb[0], (tuple, list, np.ndarray)))
+        for seg in range(m - 1):
+            r0_i = seg * sides
+            r1_i = (seg + 1) * sides
+            quads = np.stack((r0_i + idx, r0_i + nxt, r1_i + nxt, r1_i + idx), axis=1)
+            seg_col = np.array(rgb[seg] if per_seg_rgb else rgb, dtype=np.float32)
+            if rng is not None and color_jitter > 0.0:
+                q_cols = np.clip(
+                    seg_col[None, :] + rng.uniform(-color_jitter, color_jitter, size=(sides, 3)).astype(np.float32),
+                    0.0,
+                    255.0,
+                )
+            else:
+                q_cols = np.broadcast_to(seg_col[None, :], (sides, 3)).copy()
+            self.add_quads(verts, quads, q_cols, emissive=emissive, double_sided=double_sided, bias=bias)
+
+        if top_c_idx >= 0:
+            last_i = (m - 1) * sides
+            top_col = np.array(rgb[-1] if per_seg_rgb else rgb, dtype=np.float32)
+            tris = np.stack((last_i + idx, last_i + nxt, np.full(sides, top_c_idx, dtype=np.int32)), axis=1)
+            self.add_triangles(verts, tris, top_col, emissive=emissive, double_sided=double_sided, bias=bias)
+        if bot_c_idx >= 0:
+            bot_col = np.array(rgb[0] if per_seg_rgb else rgb, dtype=np.float32)
+            tris = np.stack((nxt, idx, np.full(sides, bot_c_idx, dtype=np.int32)), axis=1)
+            self.add_triangles(verts, tris, bot_col, emissive=emissive, double_sided=double_sided, bias=bias)
+
+    def add_welded_strata(
+        self,
+        ring_pts_xz: list[np.ndarray],
+        ring_ys: list[float | np.ndarray],
+        band_rgbs: list[tuple[float, float, float]],
+        top_rgb: tuple[float, float, float] | None = None,
+        *,
+        rng: np.random.Generator | None = None,
+        color_jitter: float = 7.0,
+        cap_top: bool = True,
+        cap_bottom: bool = False,
+        bottom_rgb: tuple[float, float, float] | None = None,
+        emissive: bool = False,
+        double_sided: bool = False,
+        bias: float = 0.0,
+    ) -> None:
+        """Append stacked strata rings sharing exact welded vertices (zero horizontal light leaks)."""
+        k = len(ring_pts_xz)
+        if k < 2:
+            return
+        pts0 = np.asarray(ring_pts_xz[0], dtype=np.float32)
+        n = pts0.shape[0]
+        if n < 3:
+            return
+        # Ensure clockwise in (X, Z) so right-handed cross products face outward and +Y upward
+        x_p, z_p = pts0[:, 0], pts0[:, 1]
+        flip = float(np.sum(x_p * np.roll(z_p, -1) - np.roll(x_p, -1) * z_p)) > 0.0
+
+        ring_verts: list[np.ndarray] = []
+        for i in range(k):
+            pxz = np.asarray(ring_pts_xz[i], dtype=np.float32)
+            if flip:
+                pxz = pxz[::-1]
+            y_val = ring_ys[i]
+            if np.ndim(y_val) == 0:
+                y_arr = np.full(n, float(y_val), dtype=np.float32)
+            else:
+                y_arr = np.asarray(y_val, dtype=np.float32)
+                if flip:
+                    y_arr = y_arr[::-1]
+            ring_verts.append(np.stack((pxz[:, 0], y_arr, pxz[:, 1]), axis=1))
+
+        blocks = list(ring_verts)
+        top_c_idx = -1
+        bot_c_idx = -1
+        if cap_top:
+            top_c_idx = k * n
+            blocks.append(np.mean(ring_verts[-1], axis=0, keepdims=True).astype(np.float32))
+        if cap_bottom:
+            bot_c_idx = k * n + (1 if top_c_idx >= 0 else 0)
+            blocks.append(np.mean(ring_verts[0], axis=0, keepdims=True).astype(np.float32))
+        verts = np.vstack(blocks)
+
+        idx = np.arange(n, dtype=np.int32)
+        nxt = (idx + 1) % n
+        for b_i in range(k - 1):
+            r0 = b_i * n
+            r1 = (b_i + 1) * n
+            quads = np.stack((r0 + idx, r0 + nxt, r1 + nxt, r1 + idx), axis=1)
+            s_base = np.array(band_rgbs[min(b_i, len(band_rgbs) - 1)], dtype=np.float32)
+            if rng is not None and color_jitter > 0.0:
+                s_cols = np.clip(
+                    s_base[None, :] + rng.uniform(-color_jitter, color_jitter, size=(n, 3)).astype(np.float32),
+                    0.0,
+                    255.0,
+                )
+            else:
+                s_cols = np.broadcast_to(s_base[None, :], (n, 3)).copy()
+            self.add_quads(verts, quads, s_cols, emissive=emissive, double_sided=double_sided, bias=bias)
+
+        if top_c_idx >= 0:
+            last_r = (k - 1) * n
+            tris = np.stack((last_r + idx, last_r + nxt, np.full(n, top_c_idx, dtype=np.int32)), axis=1)
+            t_base = np.array(top_rgb if top_rgb is not None else band_rgbs[-1], dtype=np.float32)
+            if rng is not None and color_jitter > 0.0:
+                t_cols = np.clip(
+                    t_base[None, :] + rng.uniform(-color_jitter * 0.6, color_jitter * 0.6, size=(n, 3)).astype(np.float32),
+                    0.0,
+                    255.0,
+                )
+            else:
+                t_cols = np.broadcast_to(t_base[None, :], (n, 3)).copy()
+            self.add_triangles(verts, tris, t_cols, emissive=emissive, double_sided=double_sided, bias=bias)
+
+        if bot_c_idx >= 0:
+            tris = np.stack((nxt, idx, np.full(n, bot_c_idx, dtype=np.int32)), axis=1)
+            b_base = np.array(bottom_rgb if bottom_rgb is not None else band_rgbs[0], dtype=np.float32)
+            self.add_triangles(verts, tris, b_base, emissive=emissive, double_sided=double_sided, bias=bias)
+
+    def add_subdivided_icosa(
+        self,
+        center: tuple[float, float, float],
+        scale: tuple[float, float, float],
+        rgb: tuple[float, float, float],
+        *,
+        subdivisions: int = 1,
+        rng: np.random.Generator | None = None,
+        jitter: float = 0.14,
+        color_jitter: float = 10.0,
+        emissive: bool = False,
+        bias: float = 0.0,
+    ) -> None:
+        """Append a watertight subdivided icosphere/boulder (1->80 tris, 2->320 tris)."""
+        unit_v, faces_arr = _subdivide_icosa_unit(subdivisions)
+
+        if jitter > 0.0 and rng is not None:
+            # Smooth low-frequency organic rock lumps + subtle per-vertex facet jitter
+            ax1 = _unit(rng.normal(size=3).astype(np.float32))
+            ax2 = _unit(rng.normal(size=3).astype(np.float32))
+            lump = 0.55 * jitter * np.sin(unit_v @ ax1 * 3.1) + 0.45 * jitter * np.cos(unit_v @ ax2 * 3.7)
+            noise = rng.uniform(-jitter * 0.45, jitter * 0.45, size=unit_v.shape[0]).astype(np.float32)
+            unit_v = unit_v * (1.0 + lump + noise)[:, None]
+
+        verts = unit_v * np.array(scale, dtype=np.float32)[None, :] + np.array(center, dtype=np.float32)[None, :]
+        nf = faces_arr.shape[0]
+        base_col = np.array(rgb, dtype=np.float32)
+        if rng is not None and color_jitter > 0.0:
+            cols = np.clip(
+                base_col[None, :] + rng.uniform(-color_jitter, color_jitter, size=(nf, 3)).astype(np.float32),
+                0.0,
+                255.0,
+            )
+        else:
+            cols = np.broadcast_to(base_col[None, :], (nf, 3)).copy()
+        self.add_triangles(verts, faces_arr, cols, emissive=emissive, bias=bias)
 
     def add_icosa_rock(
         self,
@@ -493,28 +771,31 @@ class MeshBuilder:
         emissive: bool = True,
         bias: float = 0.0,
     ) -> None:
-        """Append a smooth multi-sided vertical disc facing -Z (ideal for sun/moon)."""
-        n = max(8, int(sides))
+        """Append a smooth multi-sided vertical disc facing -Z with 3-ring gradient."""
+        n = max(12, int(sides))
         ang = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False, dtype=np.float32)
         cx, cy, cz = center
-        inner_r = 0.72
-        ring_in = np.stack(
-            (cx + rx * inner_r * np.cos(ang), cy + ry * inner_r * np.sin(ang), np.full(n, cz, dtype=np.float32)),
-            axis=1,
-        )
-        ring_out = np.stack(
-            (cx + rx * np.cos(ang), cy + ry * np.sin(ang), np.full(n, cz, dtype=np.float32)),
-            axis=1,
-        )
+        r_in, r_mid = 0.56, 0.80
+        ca, sa = np.cos(ang), np.sin(ang)
+        ring_in = np.stack((cx + rx * r_in * ca, cy + ry * r_in * sa, np.full(n, cz, dtype=np.float32)), axis=1)
+        ring_mid = np.stack((cx + rx * r_mid * ca, cy + ry * r_mid * sa, np.full(n, cz, dtype=np.float32)), axis=1)
+        ring_out = np.stack((cx + rx * ca, cy + ry * sa, np.full(n, cz, dtype=np.float32)), axis=1)
         c_v = np.array([[cx, cy, cz]], dtype=np.float32)
-        verts = np.vstack((c_v, ring_in, ring_out))
+        verts = np.vstack((c_v, ring_in, ring_mid, ring_out))
         idx = np.arange(n, dtype=np.int32)
         nxt = (idx + 1) % n
         # Facing -Z (toward camera): center -> ring[nxt] -> ring[idx]
         core_tris = np.stack((np.zeros(n, dtype=np.int32), 1 + nxt, 1 + idx), axis=1)
         self.add_triangles(verts, core_tris, core_rgb, emissive=emissive, double_sided=True, bias=bias)
         rim_col = rim_rgb if rim_rgb is not None else core_rgb
-        rim_quads = np.stack((1 + idx, 1 + nxt, 1 + n + nxt, 1 + n + idx), axis=1)
+        mid_col = (
+            core_rgb[0] * 0.55 + rim_col[0] * 0.45,
+            core_rgb[1] * 0.55 + rim_col[1] * 0.45,
+            core_rgb[2] * 0.55 + rim_col[2] * 0.45,
+        )
+        mid_quads = np.stack((1 + idx, 1 + nxt, 1 + n + nxt, 1 + n + idx), axis=1)
+        self.add_quads(verts, mid_quads, mid_col, emissive=emissive, double_sided=True, bias=bias)
+        rim_quads = np.stack((1 + n + idx, 1 + n + nxt, 1 + 2 * n + nxt, 1 + 2 * n + idx), axis=1)
         self.add_quads(verts, rim_quads, rim_col, emissive=emissive, double_sided=True, bias=bias)
 
     def compile(self) -> MeshData:
@@ -750,34 +1031,80 @@ class BiomeScene:
     wipe_style: str  # "fissure", "facet", "crack", "bubble", "ember", "droplet", "sun_ring", "none"
 
 
+def _misty_forest_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
+    """Analytical undulating mossy forest floor height for Biome 0."""
+    return 0.45 * np.sin(x * 0.28) * np.cos(z * 0.24) - 0.15 * np.exp(-(x ** 2) / 20.0)
+
+
 def _red_canyon_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
     """Analytical undulating sand dune & canyon floor height for Biome 1."""
     dune_phase = z * 0.42 + 0.65 * np.sin(x * 0.20) + 0.16 * x
     dune_ridge = 0.34 * np.sin(dune_phase) + 0.14 * np.sin(dune_phase * 2.0 - 0.6)
     valley_wall = 0.055 * np.maximum(0.0, np.abs(x) - 6.2) ** 1.48
-    # Keep a gentle hollow/flattening near the central portal boulder so it seats cleanly
     boulder_pad = 0.18 * np.exp(-((x) ** 2 + (z - 7.0) ** 2) / 5.5)
     return dune_ridge + valley_wall + boulder_pad
 
 
+def _glacial_crevasse_metrics(
+    x: np.ndarray | float, z: np.ndarray | float
+) -> tuple[np.ndarray | float, np.ndarray | float, np.ndarray | float]:
+    """Return (signed_dx, crack_half_width, z_envelope) for the continuous glacial crevasse."""
+    cx = 0.36 * np.sin((z - 6.5) * 0.68) + 0.16 * np.cos((z - 5.2) * 1.15)
+    dx = x - cx
+    z_norm = (z - 6.45) / 3.35
+    z_env = np.clip(1.0 - z_norm * z_norm, 0.0, 1.0)
+    z_env = z_env * z_env * (3.0 - 2.0 * z_env)
+    half_w = (0.76 + 0.24 * np.sin((z - 3.6) * 1.45)) * z_env
+    return dx, half_w, z_env
+
+
 def _glacial_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
-    """Analytical snowfield height with carved depression beneath the meltwater crevasse."""
-    base = 0.42 * np.sin(x * 0.24) * np.cos(z * 0.16) + 0.14 * np.maximum(0.0, z - 10.5)
-    # Carve a clean sunken basin beneath the crevasse (x in [-3.4..3.4], z in [3.2..9.8])
-    cx_off = 0.35 * np.sin((z - 6.5) * 0.65)
-    dx = (x - cx_off) / 2.9
-    dz = (z - 6.5) / 3.4
-    basin = -1.25 * np.exp(-(dx * dx * 1.4 + dz * dz * 1.2))
-    return base + basin
+    """Analytical continuous snowfield height with sculpted non-overlapping meltwater crevasse."""
+    base = 0.38 * np.sin(x * 0.24) * np.cos(z * 0.16) + 0.14 * np.maximum(0.0, z - 10.5)
+    dx, half_w, z_env = _glacial_crevasse_metrics(x, z)
+    adx = np.abs(dx)
+    # Raised wind-packed snowbank rims flanking the crevasse edge
+    rim_dist = adx - (half_w + 0.85)
+    rim_bank = (0.64 + 0.16 * np.sin(z * 1.1 + np.sign(dx) * 0.9)) * z_env * np.exp(-(rim_dist * rim_dist) / 2.2)
+    # Steep sculpted plunge into the dark meltwater crack
+    t_crack = np.clip((adx - half_w * 0.55) / np.maximum(0.18, half_w * 0.72 + 0.18), 0.0, 1.0)
+    t_smooth = t_crack * t_crack * (3.0 - 2.0 * t_crack)
+    crack_depth = -1.22 * z_env * (1.0 - t_smooth)
+    return base + rim_bank + crack_depth
+
+
+def _kelp_seabed_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
+    """Analytical rippled turquoise-lit ocean seabed height for Biome 3."""
+    macro = 0.36 * np.sin(x * 0.40) * np.cos(z * 0.34) - 0.62
+    ripples = 0.075 * np.sin(x * 1.45 + z * 0.55 + 0.4 * np.sin(z * 0.4))
+    return macro + ripples
+
+
+def _volcanic_channel_dist(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
+    """Smooth approximate distance from the branching lava channel network in Biome 4."""
+    # Main winding channel centerline x(z) for z in [2.3..9.9]
+    cx_main = 0.32 * np.sin((z - 4.0) * 0.85) - 0.28 * np.exp(-((z - 2.8) ** 2) / 2.0)
+    z_m = np.clip(z, 2.4, 9.8)
+    d_main = np.hypot(x - cx_main, z - z_m) - (0.68 + 0.58 * np.exp(-((z - 6.0) ** 2) / 3.8))
+    # Left & right branch channels for clean recessed shore banks
+    t_l = np.clip((-x - 0.3) / 3.2, 0.0, 1.0)
+    d_left = np.hypot(x - (-0.3 - 3.2 * t_l), z - (4.6 - 1.4 * t_l)) - (0.48 - 0.24 * t_l)
+    t_r = np.clip((x - 0.3) / 3.3, 0.0, 1.0)
+    d_right = np.hypot(x - (0.3 + 3.3 * t_r), z - (5.8 - 1.3 * t_r)) - (0.52 - 0.28 * t_r)
+    t_rl = np.clip((-x - 0.15) / 3.1, 0.0, 1.0)
+    d_rleft = np.hypot(x - (-0.15 - 3.1 * t_rl), z - (6.6 + 2.1 * t_rl)) - (0.46 - 0.26 * t_rl)
+    return np.minimum(np.minimum(d_main, d_left), np.minimum(d_right, d_rleft))
 
 
 def _volcanic_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
-    """Analytical volcanic basalt shore height with recessed shelf under the lava fissure."""
-    base = 0.20 * np.sin(x * 0.38 + z * 0.30) - 0.34
-    dx = x / 4.8
-    dz = (z - 6.1) / 4.2
-    recess = -0.36 * np.exp(-(dx * dx + dz * dz))
-    return base + recess
+    """Analytical volcanic basalt shore height sealing tightly against the branching lava stream."""
+    base = 0.18 * np.sin(x * 0.38 + z * 0.30) + 0.06 * np.cos(x * 0.72 - z * 0.45) - 0.14
+    d_ch = _volcanic_channel_dist(x, z)
+    # Smooth recessed channel trough (-0.64 inside stream) rising tightly to dark basalt shore banks (+0.08..+0.26)
+    bank_t = np.clip((d_ch + 0.22) / 1.15, 0.0, 1.0)
+    bank_s = bank_t * bank_t * (3.0 - 2.0 * bank_t)
+    bank_lip = 0.24 * np.exp(-((d_ch - 0.75) ** 2) / 1.2)
+    return base + bank_lip - 0.56 * (1.0 - bank_s)
 
 
 def _rainforest_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
@@ -791,10 +1118,12 @@ def _savanna_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray 
 
 
 def _coast_return_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
-    """Analytical Pacific coast bluff sloping down to moonlit ocean for Biome 7."""
-    land_h = 0.44 * np.sin(x * 0.25) + 0.12 * np.maximum(0.0, 10.0 - z)
-    sea_h = -0.45 + 0.06 * np.sin(x * 0.4 + z * 0.5)
-    return np.where(z < 11.0, land_h, sea_h)
+    """Analytical smooth Pacific coast bluff sloping cleanly into calm moonlit ocean for Biome 7."""
+    land_h = 0.42 * np.sin(x * 0.25) + 0.12 * np.cos(x * 0.55 + z * 0.35) + 0.11 * np.maximum(0.0, 10.2 - z)
+    sea_h = -0.48 + 0.018 * np.sin(x * 0.45 + z * 0.55)
+    t_shore = np.clip((z - 9.4) / 2.2, 0.0, 1.0)
+    s_shore = t_shore * t_shore * (3.0 - 2.0 * t_shore)
+    return land_h * (1.0 - s_shore) + sea_h * s_shore
 
 
 def _add_organic_pine(
@@ -808,70 +1137,269 @@ def _add_organic_pine(
     trunk_rgb: tuple[float, float, float],
     foliage_rgb: tuple[float, float, float],
     *,
-    n_tiers: int = 4,
+    n_tiers: int = 5,
 ) -> None:
-    """Append an organic conifer with gentle trunk lean/taper and asymmetric drooping tiers."""
-    lean_x = float(rng.uniform(-0.45, 0.45))
-    lean_z = float(rng.uniform(-0.35, 0.35))
-    mid_y = base_y + height * 0.48
-    mid_x = tx + lean_x * 0.42
-    mid_z = tz + lean_z * 0.42
-    top_x = tx + lean_x
-    top_z = tz + lean_z
+    """Append a higher-poly conifer with welded curved trunk, root flare & multi-layered boughs."""
+    lean_x = float(rng.uniform(-0.52, 0.52))
+    lean_z = float(rng.uniform(-0.42, 0.42))
+    bow_x = float(rng.uniform(-0.24, 0.24))
+    bow_z = float(rng.uniform(-0.22, 0.22))
 
-    # Gently tapered 2-segment leaning trunk with flared root base
-    mb.add_cylinder(
-        (tx, base_y - 0.35, tz),
-        (mid_x, mid_y, mid_z),
-        trunk_r * 1.28,
-        trunk_r * 0.72,
-        7,
-        trunk_rgb,
-        cap_top=False,
-    )
-    mb.add_cylinder(
-        (mid_x, mid_y, mid_z),
-        (top_x, base_y + height, top_z),
-        trunk_r * 0.72,
-        trunk_r * 0.22,
-        7,
-        trunk_rgb,
-    )
+    # Single continuous welded 5-node curved trunk with pronounced root flare sunk below ground
+    t_fracs = (0.0, 0.12, 0.42, 0.72, 1.0)
+    t_pts: list[tuple[float, float, float]] = []
+    t_rads: list[float] = []
+    for f_u in t_fracs:
+        py = base_y - 0.45 if f_u == 0.0 else base_y + height * f_u
+        bend = math.sin(f_u * math.pi)
+        px = tx + lean_x * f_u + bow_x * bend
+        pz = tz + lean_z * f_u + bow_z * bend
+        t_pts.append((px, py, pz))
+        if f_u == 0.0:
+            rad = trunk_r * 1.48
+        elif f_u < 0.2:
+            rad = trunk_r * 1.08
+        else:
+            rad = trunk_r * _lerp(0.95, 0.18, (f_u - 0.12) / 0.88)
+        t_rads.append(rad)
+    mb.add_tube(t_pts, t_rads, 10, trunk_rgb, rng=rng, radial_jitter=0.05, color_jitter=6.0)
 
-    # Organic foliage tiers with varied vertical spacing, droop/skew & asymmetric widths
-    y_cur = base_y + height * float(rng.uniform(0.26, 0.34))
-    span_h = height * 0.70
-    for tier in range(n_tiers):
-        frac = tier / float(max(1, n_tiers - 1))
-        step_h = (span_h / float(n_tiers)) * float(rng.uniform(0.84, 1.16))
-        tier_h = step_h * float(rng.uniform(1.30, 1.62))
-        y1 = min(base_y + height + 1.15, y_cur + tier_h)
+    # Denser multi-layered asymmetric bough tiers (main tier + offset secondary bough lobes)
+    tiers = max(4, int(n_tiers))
+    y_cur = base_y + height * float(rng.uniform(0.22, 0.30))
+    span_h = height * 0.74
+    for tier in range(tiers):
+        frac = tier / float(max(1, tiers - 1))
+        step_h = (span_h / float(tiers)) * float(rng.uniform(0.86, 1.14))
+        tier_h = step_h * float(rng.uniform(1.42, 1.78))
+        y1 = min(base_y + height + 1.25, y_cur + tier_h)
         t_u0 = _clamp((y_cur - base_y) / max(0.5, height), 0.0, 1.0)
         t_u1 = _clamp((y1 - base_y) / max(0.5, height), 0.0, 1.0)
-        # Asymmetric horizontal skew per tier
-        sk_x = float(rng.uniform(-0.24, 0.24)) * (1.0 - 0.4 * frac)
-        sk_z = float(rng.uniform(-0.22, 0.22)) * (1.0 - 0.4 * frac)
-        p0 = (tx + lean_x * t_u0 + sk_x, y_cur, tz + lean_z * t_u0 + sk_z)
-        p1 = (tx + lean_x * t_u1 + sk_x * 0.3, y1, tz + lean_z * t_u1 + sk_z * 0.3)
-        base_rad = (2.85 - frac * 1.35) * (height / 13.0) * float(rng.uniform(0.88, 1.14))
+        sk_x = float(rng.uniform(-0.26, 0.26)) * (1.0 - 0.45 * frac)
+        sk_z = float(rng.uniform(-0.24, 0.24)) * (1.0 - 0.45 * frac)
+        b0 = math.sin(t_u0 * math.pi)
+        b1 = math.sin(t_u1 * math.pi)
+        p0 = (tx + lean_x * t_u0 + bow_x * b0 + sk_x, y_cur, tz + lean_z * t_u0 + bow_z * b0 + sk_z)
+        p1 = (tx + lean_x * t_u1 + bow_x * b1 + sk_x * 0.3, y1, tz + lean_z * t_u1 + bow_z * b1 + sk_z * 0.3)
+        base_rad = (2.95 - frac * 1.55) * (height / 13.0) * float(rng.uniform(0.88, 1.14))
         col = (
-            _clamp(foliage_rgb[0] + tier * 5.0 + float(rng.uniform(-4.0, 4.0)), 8.0, 235.0),
-            _clamp(foliage_rgb[1] + tier * 7.0 + float(rng.uniform(-5.0, 5.0)), 12.0, 235.0),
-            _clamp(foliage_rgb[2] + tier * 4.0 + float(rng.uniform(-4.0, 4.0)), 10.0, 235.0),
+            _clamp(foliage_rgb[0] + tier * 4.5 + float(rng.uniform(-4.0, 4.0)), 8.0, 235.0),
+            _clamp(foliage_rgb[1] + tier * 6.5 + float(rng.uniform(-5.0, 5.0)), 12.0, 235.0),
+            _clamp(foliage_rgb[2] + tier * 3.8 + float(rng.uniform(-4.0, 4.0)), 10.0, 235.0),
         )
         mb.add_organic_cone(
             p0,
             p1,
             base_rad,
-            0.16 if tier == n_tiers - 1 else 0.28,
-            7,
+            0.12 if tier == tiers - 1 else 0.24,
+            10,
             col,
             rng=rng,
-            radial_jitter=0.22,
-            droop=0.34 * (1.0 - 0.35 * frac),
-            color_jitter=7.0,
+            radial_jitter=0.25,
+            droop=0.40 * (1.0 - 0.35 * frac),
+            color_jitter=8.0,
         )
+        # Secondary asymmetric sub-bough lobe breaking up the cone silhouette on lower/mid tiers
+        if tier < tiers - 2:
+            lobe_ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            lobe_off = base_rad * 0.32
+            lp0 = (p0[0] + math.cos(lobe_ang) * lobe_off, p0[1] - 0.12, p0[2] + math.sin(lobe_ang) * lobe_off)
+            lp1 = (p1[0] + math.cos(lobe_ang) * lobe_off * 0.4, p1[1] - 0.25, p1[2] + math.sin(lobe_ang) * lobe_off * 0.4)
+            mb.add_organic_cone(
+                lp0,
+                lp1,
+                base_rad * 0.66,
+                0.18,
+                7,
+                (_clamp(col[0] - 4.0, 6.0, 235.0), _clamp(col[1] - 5.0, 10.0, 235.0), _clamp(col[2] - 3.0, 8.0, 235.0)),
+                rng=rng,
+                radial_jitter=0.24,
+                droop=0.32,
+                color_jitter=7.0,
+            )
         y_cur += step_h
+
+
+def _add_hero_fissure_cedar(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    cz: float,
+) -> None:
+    """Build a single watertight hero cedar trunk with an inset hollow bark fissure (zero seams)."""
+    g_y = float(_misty_forest_height(cx, cz))
+    # Densely pack angles near theta=0 (-Z camera-facing fissure) for crisp recessed bark walls
+    front_th = np.array(
+        [-0.48, -0.34, -0.22, -0.13, -0.05, 0.05, 0.13, 0.22, 0.34, 0.48],
+        dtype=np.float32,
+    )
+    back_th = np.linspace(0.72, 2.0 * math.pi - 0.72, 14, dtype=np.float32)
+    thetas = np.concatenate((front_th, back_th))
+    n = thetas.shape[0]
+    ys = np.array(
+        [
+            g_y - 0.55, g_y + 0.18, g_y + 0.95, g_y + 1.85, g_y + 2.80,
+            g_y + 3.65, g_y + 4.30, g_y + 4.95, g_y + 6.20, g_y + 8.60, g_y + 12.60,
+        ],
+        dtype=np.float32,
+    )
+    k = ys.shape[0]
+
+    rings: list[np.ndarray] = []
+    for yi in range(k):
+        yv = float(ys[yi])
+        u = _clamp((yv - g_y) / 12.6, 0.0, 1.0)
+        # Pronounced basal root flare tapering naturally upward
+        base_r = 1.68 * (1.0 - 0.32 * u) + 0.58 * math.exp(-max(0.0, yv - (g_y - 0.2)) / 1.35)
+        h_env = _smoothstep(g_y + 4.90, g_y + 3.55, yv)
+        ring = np.zeros((n, 3), dtype=np.float32)
+        for j in range(n):
+            th = float(thetas[j])
+            # Wrap to [-pi, pi]
+            d_th = math.atan2(math.sin(th), math.cos(th))
+            a_th = abs(d_th)
+            # Subtle organic vertical cedar bark ribs
+            flute = 0.065 * math.cos(th * 9.0 + yv * 0.22) + 0.035 * math.sin(th * 5.0 - yv * 0.18)
+            rad = base_r + flute
+            if h_env > 1e-4:
+                if a_th < 0.28:
+                    # Deep watertight inward recess forming the hollow fissure cavity
+                    recess_f = math.cos((a_th / 0.28) * (math.pi * 0.5)) ** 0.78
+                    rad = max(0.24, rad - 1.34 * h_env * recess_f)
+                elif a_th < 0.48:
+                    # Raised weathered split-bark jamb ridge framing the opening
+                    ridge_f = math.sin(((0.48 - a_th) / 0.20) * math.pi)
+                    rad += 0.14 * h_env * ridge_f
+            # Clockwise in XZ so quad [r0+i, r0+nxt, r1+nxt, r1+i] has strictly outward normals
+            ring[j, 0] = cx - rad * math.sin(th)
+            ring[j, 1] = yv
+            ring[j, 2] = cz - rad * math.cos(th)
+        rings.append(ring)
+
+    top_c = np.array([[cx, float(ys[-1]), cz]], dtype=np.float32)
+    verts = np.vstack(rings + [top_c])
+
+    # Build per-quad faces split into dark hollow interior vs lit cedar bark
+    lit_quads: list[tuple[int, int, int, int]] = []
+    lit_cols: list[tuple[float, float, float]] = []
+    dark_quads: list[tuple[int, int, int, int]] = []
+    dark_cols: list[tuple[float, float, float]] = []
+
+    for yi in range(k - 1):
+        y_mid = 0.5 * (float(ys[yi]) + float(ys[yi + 1]))
+        r0 = yi * n
+        r1 = (yi + 1) * n
+        for j in range(n):
+            jn = (j + 1) % n
+            t0 = math.atan2(math.sin(float(thetas[j])), math.cos(float(thetas[j])))
+            t1 = math.atan2(math.sin(float(thetas[jn])), math.cos(float(thetas[jn])))
+            # Handle wrap across +/- pi
+            if abs(t1 - t0) > math.pi:
+                a_mid = math.pi
+            else:
+                a_mid = abs(0.5 * (t0 + t1))
+            q = (r0 + j, r0 + jn, r1 + jn, r1 + j)
+            if y_mid < g_y + 4.45 and a_mid < 0.16:
+                dark_quads.append(q)
+                dark_cols.append((16.0, 10.0, 9.0))
+            elif y_mid < g_y + 4.75 and a_mid < 0.30:
+                jit = float(rng.uniform(-5.0, 5.0))
+                lit_quads.append(q)
+                lit_cols.append((44.0 + jit, 28.0 + jit * 0.7, 20.0 + jit * 0.5))
+            else:
+                jit = float(rng.uniform(-9.0, 9.0))
+                moss_t = _smoothstep(g_y + 1.6, g_y - 0.1, y_mid) * 0.35
+                lit_quads.append(q)
+                lit_cols.append(
+                    (
+                        _clamp(86.0 * (1.0 - moss_t) + 44.0 * moss_t + jit, 20.0, 140.0),
+                        _clamp(56.0 * (1.0 - moss_t) + 68.0 * moss_t + jit * 0.8, 20.0, 130.0),
+                        _clamp(40.0 * (1.0 - moss_t) + 46.0 * moss_t + jit * 0.6, 16.0, 110.0),
+                    )
+                )
+
+    if lit_quads:
+        mb.add_quads(verts, np.array(lit_quads, dtype=np.int32), np.array(lit_cols, dtype=np.float32))
+    if dark_quads:
+        mb.add_quads(
+            verts, np.array(dark_quads, dtype=np.int32), np.array(dark_cols, dtype=np.float32), emissive=True
+        )
+    # Cap top cleanly
+    idx = np.arange(n, dtype=np.int32)
+    nxt = (idx + 1) % n
+    last_r = (k - 1) * n
+    top_tris = np.stack((last_r + idx, last_r + nxt, np.full(n, k * n, dtype=np.int32)), axis=1)
+    mb.add_triangles(verts, top_tris, (74, 48, 34))
+
+    # Dark mossy shadow threshold floor inside the hollow fissure base (prevents bright grass slicing inside)
+    h_ang = np.linspace(0.0, 2.0 * math.pi, 10, endpoint=False, dtype=np.float32)
+    h_pts = np.stack((cx + 0.72 * np.cos(h_ang), (cz - 0.72) - 0.62 * np.sin(h_ang)), axis=1).astype(np.float32)
+    mb.add_polygon_prism(
+        h_pts,
+        g_y - 0.18,
+        g_y + 0.08,
+        (20, 16, 14),
+        (22, 18, 15),
+        emissive=True,
+        bias=-0.10,
+    )
+
+    # 5 flared curved root spurs emerging from deep inside trunk core and diving below terrain
+    root_angles = (-0.78, 0.78, -1.65, 1.68, 2.75)
+    for ra in root_angles:
+        dx_r = -math.sin(ra)
+        dz_r = -math.cos(ra)
+        end_x = cx + dx_r * 2.55
+        end_z = cz + dz_r * 2.55
+        end_y = float(_misty_forest_height(end_x, end_z)) - 0.42
+        r_pts = [
+            (cx + dx_r * 0.95, g_y + 1.85, cz + dz_r * 0.95),
+            (cx + dx_r * 1.65, g_y + 0.85, cz + dz_r * 1.65),
+            (cx + dx_r * 2.18, g_y + 0.12, cz + dz_r * 2.18),
+            (end_x, end_y, end_z),
+        ]
+        mb.add_tube(r_pts, [0.34, 0.48, 0.44, 0.26], 7, (72, 48, 34), rng=rng, color_jitter=5.0)
+
+
+def _add_forest_fern_clump(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    fx: float,
+    ground_y: float,
+    fz: float,
+    scale: float = 1.0,
+) -> None:
+    """Append a lush forest-floor fern cluster with curved 2-segment fronds sunk below terrain."""
+    n_fronds = int(rng.integers(5, 8))
+    base_yaw = float(rng.uniform(0.0, 2.0 * math.pi))
+    for i in range(n_fronds):
+        ang = base_yaw + i * (2.0 * math.pi / n_fronds) + float(rng.uniform(-0.25, 0.25))
+        reach = float(rng.uniform(0.65, 1.15)) * scale
+        arch_y = float(rng.uniform(0.38, 0.68)) * scale
+        ca, sa = math.cos(ang), math.sin(ang)
+        px, pz = -sa, ca
+        w0 = 0.11 * scale
+        w1 = 0.16 * scale
+        p_base = np.array([fx, ground_y - 0.14, fz], dtype=np.float32)
+        p_mid = np.array([fx + ca * reach * 0.55, ground_y + arch_y, fz + sa * reach * 0.55], dtype=np.float32)
+        p_tip = np.array([fx + ca * reach, ground_y + arch_y * 0.42, fz + sa * reach], dtype=np.float32)
+        side_v = np.array([px, 0.0, pz], dtype=np.float32)
+        verts = np.vstack(
+            (
+                p_base - side_v * w0,
+                p_base + side_v * w0,
+                p_mid - side_v * w1,
+                p_mid + side_v * w1,
+                p_tip,
+            )
+        ).astype(np.float32)
+        faces = np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32)
+        col = (
+            float(34 + rng.uniform(-6, 8)),
+            float(96 + rng.uniform(-12, 16)),
+            float(52 + rng.uniform(-6, 8)),
+        )
+        mb.add_triangles(verts, faces, col, double_sided=True)
 
 
 def _add_sandstone_mesa(
@@ -883,50 +1411,172 @@ def _add_sandstone_mesa(
     rz: float,
     height: float,
     yaw: float = 0.0,
-    sides: int = 9,
+    sides: int = 14,
 ) -> None:
-    """Append an eroded multi-strata sandstone canyon mesa/butte with sloped cliff walls."""
+    """Append a welded multi-strata sandstone canyon mesa/butte with zero horizontal seams."""
     ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
-    ang += rng.uniform(-0.14, 0.14, size=sides).astype(np.float32)
-    rad_j = rng.uniform(0.76, 1.18, size=sides).astype(np.float32)
-    ca, sa = np.cos(yaw), math.sin(yaw)
+    ang += rng.uniform(-0.10, 0.10, size=sides).astype(np.float32)
+    # Coherent wind-carved cliff contours around the perimeter
+    rad_j = (
+        1.0
+        + 0.16 * np.sin(ang * 2.0 + float(rng.uniform(0.0, 6.2)))
+        + 0.10 * np.cos(ang * 3.0 + float(rng.uniform(0.0, 6.2)))
+        + rng.uniform(-0.07, 0.07, size=sides)
+    ).astype(np.float32)
+    ca, sa = math.cos(yaw), math.sin(yaw)
     lx = rx * rad_j * np.cos(ang)
     lz = rz * rad_j * np.sin(ang)
-    base_pts = np.stack((cx + lx * ca - lz * sa, cz + lx * sa + lz * ca), axis=1).astype(np.float32)
+    base_rel = np.stack((lx * ca - lz * sa, lx * sa + lz * ca), axis=1).astype(np.float32)
 
-    # Stacked eroded strata: (y_frac0, y_frac1, scale0, scale1, side_rgb, top_rgb)
-    strata = (
-        (-0.08, 0.24, 1.18, 0.94, (158, 72, 44), (176, 86, 52)),   # Talus apron slope
-        (0.23, 0.42, 0.94, 0.88, (132, 54, 38), (156, 68, 44)),    # Dark iron-oxide strata band
-        (0.41, 0.66, 0.88, 0.80, (186, 88, 52), (202, 106, 62)),   # Warm terracotta cliff wall
-        (0.65, 0.80, 0.80, 0.72, (214, 134, 80), (222, 146, 88)),  # Pale ochre sandstone band
-        (0.79, 0.92, 0.72, 0.66, (164, 68, 42), (186, 88, 52)),    # Deep rust recessed band
-        (0.91, 1.00, 0.67, 0.60, (206, 114, 68), (220, 140, 86)),  # Eroded flat mesa caprock
+    # 10 welded vertical rings from buried talus apron (-0.14) to wind-eroded flat mesa caprock (1.0)
+    ring_specs = (
+        (-0.14, 1.32),  # Buried talus footing (sunk well below terrain)
+        (0.06, 1.14),   # Lower talus fan
+        (0.20, 0.98),   # Upper talus slope meeting vertical cliff
+        (0.34, 0.93),   # Dark iron-oxide ledge
+        (0.47, 0.89),   # Recessed wind-carved notch
+        (0.60, 0.85),   # Warm terracotta cliff face
+        (0.72, 0.79),   # Pale ochre sandstone band
+        (0.83, 0.74),   # Deep rust undercut
+        (0.92, 0.70),   # Caprock shoulder
+        (1.00, 0.62),   # Eroded flat mesa rim
     )
-    drift_x = float(rng.uniform(-0.45, 0.45))
-    drift_z = float(rng.uniform(-0.45, 0.45))
-    for i, (f0, f1, s0, s1, s_rgb, t_rgb) in enumerate(strata):
-        y0 = height * f0
-        y1 = height * f1
-        # Slightly shift each stratum center for weathered cliff asymmetry
-        pts_s = (base_pts - np.array([cx, cz], dtype=np.float32)[None, :]) * s0 + np.array(
-            [cx + drift_x * f0, cz + drift_z * f0], dtype=np.float32
+    band_rgbs = [
+        (146, 68, 44),   # Buried talus skirt
+        (164, 78, 48),   # Talus apron slope
+        (134, 56, 38),   # Dark iron-oxide band
+        (178, 84, 50),   # Terracotta undercut
+        (194, 96, 56),   # Warm sunlit terracotta wall
+        (216, 136, 82),  # Pale ochre sandstone band
+        (158, 66, 42),   # Deep rust recessed strata
+        (192, 102, 60),  # Upper sandstone band
+        (208, 118, 70),  # Caprock rim bevel
+    ]
+    drift_x = float(rng.uniform(-0.48, 0.48))
+    drift_z = float(rng.uniform(-0.48, 0.48))
+    ring_pts: list[np.ndarray] = []
+    ring_ys: list[float | np.ndarray] = []
+    for idx_r, (frac_y, sc_r) in enumerate(ring_specs):
+        # Gentle subtle cliff contour undulation per ring without creating seams
+        ring_mod = 1.0 + 0.04 * np.sin(ang * 3.0 + idx_r * 0.75)
+        pts_i = base_rel * (sc_r * ring_mod[:, None]) + np.array(
+            [cx + drift_x * max(0.0, frac_y), cz + drift_z * max(0.0, frac_y)], dtype=np.float32
         )[None, :]
-        # Mild eroded rim height modulation on caprock
-        dy = rng.uniform(-0.22, 0.22, size=sides).astype(np.float32) if i == len(strata) - 1 else None
-        mb.add_polygon_prism(
-            pts_s,
-            y0,
-            y1,
-            s_rgb,
-            t_rgb,
-            top_scale=s1 / max(0.05, s0),
-            top_offset=(drift_x * (f1 - f0), drift_z * (f1 - f0)),
-            top_dy=dy,
-            rng=rng,
-            color_jitter=8.0,
-            cap_top=(i == len(strata) - 1 or s1 < s0 * 0.93),
-        )
+        ring_pts.append(pts_i)
+        if idx_r == len(ring_specs) - 1:
+            ring_ys.append(height * frac_y + rng.uniform(-0.22, 0.22, size=sides).astype(np.float32))
+        else:
+            ring_ys.append(height * frac_y)
+
+    mb.add_welded_strata(
+        ring_pts,
+        ring_ys,
+        band_rgbs,
+        top_rgb=(220, 142, 88),
+        rng=rng,
+        color_jitter=7.5,
+        cap_top=True,
+    )
+
+
+def _add_quartz_crystal_spire(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    base_pt: np.ndarray,
+    axis_dir: np.ndarray,
+    radius: float,
+    shaft_len: float,
+    tip_len: float,
+    rgb: tuple[float, float, float],
+    *,
+    bias: float = -0.32,
+) -> None:
+    """Append a closed watertight 6-sided faceted quartz crystal prism + pyramid apex."""
+    d = _unit(axis_dir)
+    ref = np.array([1.0, 0.0, 0.0], dtype=np.float32) if abs(float(d[1])) > 0.85 else np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    u = _unit(np.cross(d, ref))
+    v = _unit(np.cross(d, u))
+    sides = 6
+    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32) + float(rng.uniform(0.0, 0.5))
+    ca, sa = np.cos(ang), np.sin(ang)
+    p0 = base_pt
+    p1 = base_pt + d * shaft_len
+    apex = p1 + d * tip_len
+    ring0 = p0[None, :] + (radius * ca)[:, None] * u[None, :] + (radius * sa)[:, None] * v[None, :]
+    ring1 = p1[None, :] + (radius * 0.86 * ca)[:, None] * u[None, :] + (radius * 0.86 * sa)[:, None] * v[None, :]
+    verts = np.vstack((ring0, ring1, apex[None, :], p0[None, :])).astype(np.float32)
+    idx = np.arange(sides, dtype=np.int32)
+    nxt = (idx + 1) % sides
+    base_c = np.array(rgb, dtype=np.float32)
+    s_cols = np.clip(base_c[None, :] + rng.uniform(-16.0, 18.0, size=(sides, 3)).astype(np.float32), 70.0, 246.0)
+    t_cols = np.clip(base_c[None, :] + 16.0 + rng.uniform(-12.0, 14.0, size=(sides, 3)).astype(np.float32), 95.0, 248.0)
+    quads = np.stack((idx, nxt, sides + nxt, sides + idx), axis=1)
+    mb.add_quads(verts, quads, s_cols, emissive=True, bias=bias)
+    tip_tris = np.stack((sides + idx, sides + nxt, np.full(sides, 2 * sides, dtype=np.int32)), axis=1)
+    mb.add_triangles(verts, tip_tris, t_cols, emissive=True, bias=bias)
+    bot_tris = np.stack((nxt, idx, np.full(sides, 2 * sides + 1, dtype=np.int32)), axis=1)
+    mb.add_triangles(verts, bot_tris, base_c * 0.7, emissive=True, bias=bias)
+
+
+def _add_obsidian_quartz_boulder(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    ground_y: float,
+    cz: float,
+) -> None:
+    """Build a closed watertight obsidian boulder with cleanly recessed cradle & inset blue quartz cluster."""
+    unit_v, faces_arr = _subdivide_icosa_unit(2)
+
+    # Carve a smooth recessed cradle on the camera-facing front-upper obsidian face for the quartz cluster
+    cradle_dir = _unit(np.array([0.08, 0.30, -0.95], dtype=np.float32))
+    dot_c = unit_v @ cradle_dir
+    ax1 = _unit(np.array([0.62, 0.45, -0.64], dtype=np.float32))
+    ax2 = _unit(np.array([-0.52, 0.74, 0.42], dtype=np.float32))
+    rock_disp = (
+        1.0
+        + 0.14 * np.sin(unit_v @ ax1 * 3.4)
+        + 0.10 * np.cos(unit_v @ ax2 * 4.1)
+        + rng.uniform(-0.045, 0.045, size=unit_v.shape[0]).astype(np.float32)
+    )
+    # Recessed cradle pocket so crystal bases seat cleanly without overlapping boulder faces
+    cradle_w = np.clip((dot_c - 0.80) / 0.20, 0.0, 1.0)
+    rock_disp = rock_disp * (1.0 - 0.22 * (cradle_w * cradle_w))
+    rock_disp = np.where(unit_v[:, 1] < -0.55, rock_disp * 0.88, rock_disp)
+
+    scale = np.array([1.92, 1.54, 1.66], dtype=np.float32)
+    center = np.array([cx, ground_y + 0.94, cz], dtype=np.float32)
+    world_v = (unit_v * rock_disp[:, None]) * scale[None, :] + center[None, :]
+
+    nf = faces_arr.shape[0]
+    obs_cols = np.clip(
+        np.array([44.0, 38.0, 62.0], dtype=np.float32)[None, :]
+        + rng.uniform(-10.0, 14.0, size=(nf, 3)).astype(np.float32),
+        22.0,
+        96.0,
+    )
+    mb.add_triangles(world_v, faces_arr, obs_cols, bias=-0.04)
+
+    # Inset faceted blue quartz crystal cluster seated cleanly inside the recessed obsidian cradle
+    socket_pt = center + (cradle_dir * 0.74) * scale
+    _add_quartz_crystal_spire(
+        mb, rng,
+        socket_pt + np.array([0.08, 0.06, 0.05], dtype=np.float32),
+        np.array([0.16, 0.48, -0.86], dtype=np.float32),
+        0.38, 0.62, 0.42, (152, 208, 236), bias=-0.34,
+    )
+    _add_quartz_crystal_spire(
+        mb, rng,
+        socket_pt + np.array([-0.34, -0.06, 0.06], dtype=np.float32),
+        np.array([-0.34, 0.30, -0.89], dtype=np.float32),
+        0.28, 0.46, 0.34, (124, 182, 224), bias=-0.36,
+    )
+    _add_quartz_crystal_spire(
+        mb, rng,
+        socket_pt + np.array([0.36, -0.14, 0.08], dtype=np.float32),
+        np.array([0.42, 0.22, -0.88], dtype=np.float32),
+        0.24, 0.40, 0.30, (134, 194, 230), bias=-0.35,
+    )
 
 
 def _add_saguaro(
@@ -938,26 +1588,47 @@ def _add_saguaro(
     height: float,
     yaw: float = 0.0,
 ) -> None:
-    """Append a low-poly desert saguaro cactus silhouette with upturned arms."""
+    """Append a fluted/ribbed desert saguaro cactus with welded curved upturned arms."""
     col = (
         float(54 + rng.uniform(-6, 6)),
-        float(94 + rng.uniform(-8, 8)),
+        float(96 + rng.uniform(-8, 8)),
         float(54 + rng.uniform(-5, 5)),
     )
-    r = 0.18 + height * 0.015
-    mb.add_cylinder((x, ground_y - 0.15, z), (x, ground_y + height, z), r * 1.1, r * 0.85, 6, col)
+    r = 0.19 + height * 0.015
+    # 10-sided fluted trunk via welded multi-node tube sunk below ground
+    trunk_pts = [
+        (x, ground_y - 0.25, z),
+        (x, ground_y + height * 0.25, z),
+        (x, ground_y + height * 0.65, z),
+        (x, ground_y + height * 0.92, z),
+        (x, ground_y + height, z),
+    ]
+    trunk_rads = [r * 1.12, r * 1.04, r * 0.96, r * 0.88, r * 0.56]
+    mb.add_tube(trunk_pts, trunk_rads, 10, col, rib_amp=0.085, rng=rng, color_jitter=5.0)
     dx, dz = math.cos(yaw), math.sin(yaw)
-    # Left arm
-    arm1_y = ground_y + height * float(rng.uniform(0.38, 0.52))
-    arm1_out = (x + dx * 0.62, arm1_y + 0.08, z + dz * 0.62)
-    mb.add_cylinder((x, arm1_y, z), arm1_out, r * 0.72, r * 0.64, 5, col)
-    mb.add_cylinder(arm1_out, (arm1_out[0], arm1_y + height * 0.38, arm1_out[2]), r * 0.66, r * 0.52, 5, col)
-    # Right arm (slightly higher)
+
+    # Smooth curved welded left arm
+    arm1_y = ground_y + height * float(rng.uniform(0.36, 0.48))
+    arm1_pts = [
+        (x, arm1_y, z),
+        (x + dx * 0.42, arm1_y + 0.04, z + dz * 0.42),
+        (x + dx * 0.64, arm1_y + 0.24, z + dz * 0.64),
+        (x + dx * 0.66, arm1_y + height * 0.34, z + dz * 0.66),
+        (x + dx * 0.66, arm1_y + height * 0.42, z + dz * 0.66),
+    ]
+    mb.add_tube(arm1_pts, [r * 0.64, r * 0.66, r * 0.64, r * 0.58, r * 0.36], 8, col, rib_amp=0.07, rng=rng, color_jitter=5.0)
+
+    # Smooth curved welded right arm
     if height > 2.1:
-        arm2_y = ground_y + height * float(rng.uniform(0.50, 0.64))
-        arm2_out = (x - dx * 0.56, arm2_y + 0.06, z - dz * 0.56)
-        mb.add_cylinder((x, arm2_y, z), arm2_out, r * 0.68, r * 0.60, 5, col)
-        mb.add_cylinder(arm2_out, (arm2_out[0], arm2_y + height * 0.30, arm2_out[2]), r * 0.62, r * 0.48, 5, col)
+        arm2_y = ground_y + height * float(rng.uniform(0.48, 0.62))
+        arm2_pts = [
+            (x, arm2_y, z),
+            (x - dx * 0.38, arm2_y + 0.03, z - dz * 0.38),
+            (x - dx * 0.58, arm2_y + 0.20, z - dz * 0.58),
+            (x - dx * 0.60, arm2_y + height * 0.26, z - dz * 0.60),
+            (x - dx * 0.60, arm2_y + height * 0.34, z - dz * 0.60),
+        ]
+        mb.add_tube(arm2_pts, [r * 0.60, r * 0.62, r * 0.58, r * 0.52, r * 0.34], 8, col, rib_amp=0.07, rng=rng, color_jitter=5.0)
 
 
 def _add_alpine_mountain(
@@ -974,138 +1645,188 @@ def _add_alpine_mountain(
     snow_frac: float,
     sub_ridges: tuple[tuple[float, float, float, float], ...] = (),
 ) -> None:
-    """Append a unique asymmetric jagged alpine mountain with irregular snowline & sub-ridges."""
-    sides = 8
+    """Append a high-detail welded alpine mountain with craggy mid-cliffs, snow cornices & sub-peaks."""
+    sides = 14
     ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
-    ang += rng.uniform(-0.16, 0.16, size=sides).astype(np.float32)
-    # Elongate along ridge_angle for distinct rocky ridge profile
-    rad_j = rng.uniform(0.72, 1.24, size=sides).astype(np.float32)
+    ang += rng.uniform(-0.10, 0.10, size=sides).astype(np.float32)
+    # Multi-harmonic ridge star profile for sharp alpine arêtes & gullies
+    rad_j = (
+        1.0
+        + 0.22 * np.cos(ang * 3.0 + float(rng.uniform(0.0, 6.2)))
+        + 0.14 * np.sin(ang * 4.0 + float(rng.uniform(0.0, 6.2)))
+        + rng.uniform(-0.08, 0.08, size=sides)
+    ).astype(np.float32)
     ca, sa = math.cos(ridge_angle), math.sin(ridge_angle)
     lx = rx * rad_j * np.cos(ang)
     lz = rz * rad_j * np.sin(ang)
     base_xz = np.stack((cx + lx * ca - lz * sa, cz + lx * sa + lz * ca), axis=1).astype(np.float32)
 
-    # Ensure clockwise in (X, Z) so cross products point outward
-    x_p, z_p = base_xz[:, 0], base_xz[:, 1]
-    if float(np.sum(x_p * np.roll(z_p, -1) - np.roll(x_p, -1) * z_p)) > 0.0:
-        base_xz = base_xz[::-1].copy()
-
     px = cx + peak_offset[0]
     pz = cz + peak_offset[1]
-    # Irregular per-vertex snowline height (dips in gullies, higher on steep faces)
-    snow_f = np.clip(snow_frac + rng.uniform(-0.11, 0.10, size=sides), 0.32, 0.78).astype(np.float32)
-    mid_xz = base_xz * (1.0 - snow_f[:, None]) + np.array([px, pz], dtype=np.float32)[None, :] * snow_f[:, None]
-    mid_xz += rng.uniform(-0.45, 0.45, size=(sides, 2)).astype(np.float32)
+    peak_xz = np.array([px, pz], dtype=np.float32)[None, :]
 
-    bot_v = np.stack((base_xz[:, 0], np.full(sides, -0.6, dtype=np.float32), base_xz[:, 1]), axis=1)
-    mid_v = np.stack((mid_xz[:, 0], height * snow_f, mid_xz[:, 1]), axis=1)
-    top_v = np.array([[px, height, pz]], dtype=np.float32)
-    verts = np.vstack((bot_v, mid_v, top_v))
+    # Irregular per-vertex snowline height (dips in couloirs, climbs on steep rock faces)
+    snow_f = np.clip(snow_frac + rng.uniform(-0.11, 0.10, size=sides), 0.34, 0.74).astype(np.float32)
+    low_f = snow_f * 0.48
+    cornice_f = np.clip(snow_f + (1.0 - snow_f) * 0.56, 0.62, 0.88).astype(np.float32)
 
-    idx = np.arange(sides, dtype=np.int32)
-    nxt = (idx + 1) % sides
-    # Lower granite rock faces with varied slate-blue & granite-grey tones
-    rock_quads = np.stack((idx, nxt, sides + nxt, sides + idx), axis=1)
-    rock_base = np.array([80.0 + float(rng.uniform(-10, 10)), 94.0 + float(rng.uniform(-8, 10)), 118.0 + float(rng.uniform(-8, 10))], dtype=np.float32)
-    rock_cols = np.clip(rock_base[None, :] + rng.uniform(-14.0, 14.0, size=(sides, 3)).astype(np.float32), 45.0, 155.0)
-    mb.add_quads(verts, rock_quads, rock_cols)
+    # Welded 4-ring strata from buried base -> steep craggy rock -> irregular snowline -> wind-sculpted cornice -> summit
+    ring0 = base_xz
+    ring1 = base_xz * (1.0 - low_f[:, None] * 0.86) + peak_xz * (low_f[:, None] * 0.86) + rng.uniform(-0.35, 0.35, size=(sides, 2)).astype(np.float32)
+    ring2 = base_xz * (1.0 - snow_f[:, None] * 0.94) + peak_xz * (snow_f[:, None] * 0.94) + rng.uniform(-0.42, 0.42, size=(sides, 2)).astype(np.float32)
+    # Ridgeline snow cornice: subtle windward overhang flare along +X ridge direction
+    cornice_push = np.array([0.45 * ca, 0.45 * sa], dtype=np.float32)[None, :]
+    ring3 = base_xz * (1.0 - cornice_f[:, None] * 0.92) + peak_xz * (cornice_f[:, None] * 0.92) + cornice_push * (0.4 + 0.6 * np.maximum(0.0, np.cos(ang))[:, None])
+    ring4 = peak_xz + (base_xz - peak_xz) * 0.03
 
-    # Upper jagged snow-cap pyramid converging to asymmetric summit
-    snow_tris = np.stack((sides + idx, sides + nxt, np.full(sides, 2 * sides, dtype=np.int32)), axis=1)
-    snow_cols = np.clip(
-        np.array([216.0, 228.0, 240.0], dtype=np.float32)[None, :]
-        + rng.uniform(-9.0, 9.0, size=(sides, 3)).astype(np.float32),
-        190.0,
-        246.0,
+    rock_base = (
+        float(76.0 + rng.uniform(-10, 10)),
+        float(90.0 + rng.uniform(-8, 10)),
+        float(114.0 + rng.uniform(-8, 10)),
     )
-    mb.add_triangles(verts, snow_tris, snow_cols)
+    rock_mid = (rock_base[0] + 10.0, rock_base[1] + 12.0, rock_base[2] + 14.0)
+    # Conform base ring flush to local glacier snowfield height (zero sawtooth skirt clipping!)
+    base_y = np.asarray(_glacial_height(ring0[:, 0], ring0[:, 1]), dtype=np.float32) - 0.04
+    mb.add_welded_strata(
+        [ring0, ring1, ring2, ring3, ring4],
+        [
+            base_y,
+            np.maximum(base_y + 1.2, height * low_f),
+            height * snow_f,
+            height * cornice_f,
+            height,
+        ],
+        [
+            rock_base,           # Lower granite talus cliffs
+            rock_mid,            # Upper craggy slate arêtes
+            (204.0, 218.0, 234.0),  # Lower snowfield / firn transition
+            (224.0, 234.0, 244.0),  # Bright sunlit snow cornice & summit
+        ],
+        top_rgb=(230.0, 238.0, 246.0),
+        rng=rng,
+        color_jitter=11.0,
+        cap_top=True,
+        bias=-0.42,
+    )
 
-    # Secondary jagged sub-ridges / shoulder spires welded onto the flanks
+    # Secondary craggy sub-peaks / shoulder spires welded cleanly onto the flanks (8 sides, 3 tiers)
     for sdx, sdz, s_rad, s_h in sub_ridges:
-        s_sides = 6
-        s_ang = np.linspace(0.0, 2.0 * math.pi, s_sides, endpoint=False, dtype=np.float32) + rng.uniform(-0.2, 0.2, size=s_sides).astype(np.float32)
-        s_rj = s_rad * rng.uniform(0.75, 1.25, size=s_sides).astype(np.float32)
+        s_sides = 8
+        s_ang = np.linspace(0.0, 2.0 * math.pi, s_sides, endpoint=False, dtype=np.float32) + rng.uniform(-0.15, 0.15, size=s_sides).astype(np.float32)
+        s_rj = s_rad * (1.0 + 0.20 * np.cos(s_ang * 3.0) + rng.uniform(-0.10, 0.10, size=s_sides)).astype(np.float32)
         scx, scz = cx + sdx, cz + sdz
         s_base = np.stack((scx + s_rj * np.cos(s_ang), scz - s_rj * np.sin(s_ang)), axis=1).astype(np.float32)
-        sf = np.clip(snow_frac + 0.08 + rng.uniform(-0.08, 0.08, size=s_sides), 0.42, 0.82).astype(np.float32)
-        spx = scx + float(rng.uniform(-0.8, 0.8))
-        spz = scz + float(rng.uniform(-0.6, 0.6))
-        s_mid = s_base * (1.0 - sf[:, None]) + np.array([spx, spz], dtype=np.float32)[None, :] * sf[:, None]
-        sv = np.vstack(
-            (
-                np.stack((s_base[:, 0], np.full(s_sides, -0.6, dtype=np.float32), s_base[:, 1]), axis=1),
-                np.stack((s_mid[:, 0], s_h * sf, s_mid[:, 1]), axis=1),
-                np.array([[spx, s_h, spz]], dtype=np.float32),
-            )
-        )
-        si = np.arange(s_sides, dtype=np.int32)
-        sn = (si + 1) % s_sides
-        mb.add_quads(
-            sv,
-            np.stack((si, sn, s_sides + sn, s_sides + si), axis=1),
-            np.clip(rock_base[None, :] + rng.uniform(-12, 12, size=(s_sides, 3)).astype(np.float32), 45.0, 155.0),
-        )
-        mb.add_triangles(
-            sv,
-            np.stack((s_sides + si, s_sides + sn, np.full(s_sides, 2 * s_sides, dtype=np.int32)), axis=1),
-            np.clip(np.array([212.0, 226.0, 238.0], dtype=np.float32)[None, :] + rng.uniform(-8, 8, size=(s_sides, 3)).astype(np.float32), 188.0, 244.0),
+        sf = np.clip(snow_frac + 0.06 + rng.uniform(-0.08, 0.08, size=s_sides), 0.42, 0.78).astype(np.float32)
+        spx = scx + float(rng.uniform(-0.7, 0.7))
+        spz = scz + float(rng.uniform(-0.5, 0.5))
+        sp_xz = np.array([[spx, spz]], dtype=np.float32)
+        s_low = s_base * 0.62 + sp_xz * 0.38
+        s_mid = s_base * (1.0 - sf[:, None]) + sp_xz * sf[:, None]
+        s_top = sp_xz + (s_base - sp_xz) * 0.04
+        s_base_y = np.asarray(_glacial_height(s_base[:, 0], s_base[:, 1]), dtype=np.float32) - 0.04
+        mb.add_welded_strata(
+            [s_base, s_low, s_mid, s_top],
+            [s_base_y, np.maximum(s_base_y + 1.0, s_h * sf * 0.52), s_h * sf, s_h],
+            [rock_base, rock_mid, (216.0, 228.0, 240.0)],
+            top_rgb=(226.0, 236.0, 244.0),
+            rng=rng,
+            color_jitter=10.0,
+            cap_top=True,
+            bias=-0.42,
         )
 
 
 def _build_biome_misty_forest() -> BiomeScene:
-    """Biome 0: Pacific Northwest Misty Forest w/ hero hollow cedar bark fissure."""
+    """Biome 0: Pacific Northwest Misty Forest w/ watertight hero cedar bark fissure & lush floor."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20101)
 
-    # Undulating mossy forest floor
-    xs = np.linspace(-22.0, 22.0, 18, dtype=np.float32)
-    zs = np.linspace(-18.0, 26.0, 18, dtype=np.float32)
+    # Higher-res undulating mossy forest floor (28x28)
+    xs = np.linspace(-22.0, 22.0, 28, dtype=np.float32)
+    zs = np.linspace(-18.0, 26.0, 28, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
-    h = (0.45 * np.sin(gx * 0.28) * np.cos(gz * 0.24) - 0.15 * np.exp(-((gx) ** 2) / 20.0)).astype(np.float32)
-    rgb_g = np.zeros((18, 18, 3), dtype=np.float32)
+    h = _misty_forest_height(gx, gz).astype(np.float32)
+    rgb_g = np.zeros((28, 28, 3), dtype=np.float32)
     rgb_g[:, :, 0] = 34.0 + 10.0 * np.sin(gx * 0.5)
-    rgb_g[:, :, 1] = 62.0 + 14.0 * np.cos(gz * 0.4)
+    rgb_g[:, :, 1] = 64.0 + 14.0 * np.cos(gz * 0.4)
     rgb_g[:, :, 2] = 42.0 + 8.0 * np.sin((gx + gz) * 0.3)
     mb.add_terrain_grid(xs, zs, h, rgb_g)
 
-    # Surrounding Pacific red cedar trunks + organically varied drooping evergreen tiers
+    # Surrounding Pacific red cedar trunks + multi-layered drooping evergreen tiers anchored below terrain
     tree_coords = (
         (-8.5, 4.0), (-5.5, 9.5), (-11.0, 14.0), (-3.8, 16.5),
         (5.2, 5.5), (9.0, 10.0), (4.5, 14.5), (11.5, 16.0),
         (-7.5, -2.5), (7.2, -1.5), (-2.2, 20.0), (3.4, 21.5),
-        (-13.5, 6.0), (13.2, 7.5),
+        (-13.5, 6.0), (13.2, 7.5), (-9.6, 19.2), (9.8, 19.8),
     )
     for tx, tz in tree_coords:
-        th = float(rng.uniform(11.2, 16.2))
-        tr = float(rng.uniform(0.52, 0.88))
-        n_t = 4 if th > 13.4 else 3
+        th = float(rng.uniform(11.4, 16.4))
+        tr = float(rng.uniform(0.54, 0.88))
+        ty = float(_misty_forest_height(tx, tz))
         _add_organic_pine(
             mb,
             rng,
             tx,
-            -0.15,
+            ty,
             tz,
             th,
             tr,
             (76, 52, 38),
             (28, 68, 48),
-            n_tiers=n_t,
+            n_tiers=6 if th > 13.6 else 5,
         )
 
-    # Hero foreground ancient cedar trunk at (0.0, y, 5.5) with deep vertical hollow bark fissure
-    # Left & right split bark jambs framing a dark interior cavity at z=5.5
-    mb.add_cylinder((-1.15, -0.4, 5.5), (-1.05, 12.0, 5.5), 1.08, 0.72, 7, (86, 56, 40))
-    mb.add_cylinder((1.15, -0.4, 5.5), (1.05, 12.0, 5.5), 1.08, 0.72, 7, (82, 54, 38))
-    # Subtle flared root spurs grounding the ancient cedar into the mossy floor
-    mb.add_cylinder((-1.75, -0.35, 5.1), (-1.10, 1.35, 5.45), 0.58, 0.24, 5, (74, 50, 36))
-    mb.add_cylinder((1.75, -0.35, 5.1), (1.10, 1.35, 5.45), 0.58, 0.24, 5, (72, 48, 34))
-    # Arching upper bark lintel & dark hollow fissure backing
-    mb.add_box((0.0, 6.8, 5.6), (2.4, 4.6, 1.4), (78, 52, 36))
-    mb.add_box((0.0, 2.3, 6.1), (1.5, 4.8, 0.6), (18, 12, 10), emissive=True)
+    # Single watertight foreground ancient cedar trunk at (0.0, y, 5.5) with recessed bark fissure
+    _add_hero_fissure_cedar(mb, rng, 0.0, 5.5)
 
-    # Mossy boulders & forest fern tufts
-    for bx, bz, sc in ((-3.5, 3.0, 0.9), (3.6, 2.6, 0.75), (-2.6, 8.8, 1.1), (2.8, 9.5, 0.85)):
-        mb.add_icosa_rock((bx, 0.15, bz), (sc * 1.2, sc * 0.65, sc), (54, 72, 58), rng=rng)
+    # Fallen mossy nurse logs anchored cleanly into the undulating forest floor
+    nurse_logs = (
+        ((-6.2, 2.2), (-4.0, 4.4), 0.34),
+        ((4.2, 7.8), (6.8, 6.6), 0.30),
+        ((-5.0, 12.2), (-2.4, 11.4), 0.32),
+    )
+    for (x0, z0), (x1, z1), lr in nurse_logs:
+        pts_log: list[tuple[float, float, float]] = []
+        rads_log: list[float] = []
+        cols_log: list[tuple[float, float, float]] = []
+        for si in range(5):
+            u = si / 4.0
+            lx = _lerp(x0, x1, u)
+            lz = _lerp(z0, z1, u) + 0.16 * math.sin(u * math.pi)
+            ly = float(_misty_forest_height(lx, lz)) + lr * 0.42
+            pts_log.append((lx, ly, lz))
+            rads_log.append(lr * _lerp(1.12, 0.72, u))
+            if si < 4:
+                cols_log.append((54, 68, 44) if si in (1, 2) else (70, 54, 38))
+        mb.add_tube(pts_log, rads_log, 8, cols_log, cap_top=True, cap_bottom=True, rng=rng, color_jitter=6.0)
+
+    # Forest floor fern clumps sunk cleanly below terrain
+    fern_coords = (
+        (-3.0, 2.4, 1.05), (2.9, 2.2, 0.95), (-4.6, 5.6, 1.15), (4.4, 4.2, 1.0),
+        (-2.6, 7.6, 0.95), (2.8, 8.2, 1.10), (-1.9, 3.8, 0.85), (2.1, 3.9, 0.88),
+        (-5.6, 8.2, 1.12), (5.8, 8.8, 1.05),
+    )
+    for fx, fz, fsc in fern_coords:
+        _add_forest_fern_clump(mb, rng, fx, float(_misty_forest_height(fx, fz)), fz, scale=fsc)
+
+    # Varied higher-poly mossy ground rocks sunk cleanly into the forest floor
+    rock_specs = (
+        (-3.5, 3.0, 0.92), (3.6, 2.6, 0.78), (-2.6, 8.8, 1.12), (2.8, 9.5, 0.88),
+        (-1.8, 2.0, 0.52), (2.2, 1.8, 0.48), (-4.8, 6.8, 0.74), (4.7, 6.2, 0.68),
+        (-0.9, 10.6, 0.82), (1.6, 11.4, 0.64),
+    )
+    for bx, bz, sc in rock_specs:
+        by = float(_misty_forest_height(bx, bz))
+        # Center slightly above ground so bottom vertices embed cleanly below terrain
+        mb.add_subdivided_icosa(
+            (bx, by + sc * 0.14, bz),
+            (sc * 1.24, sc * 0.62, sc * 1.02),
+            (54, 74, 58),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.18,
+            color_jitter=10.0,
+        )
 
     return BiomeScene(
         biome_id="misty_forest",
@@ -1135,32 +1856,32 @@ def _build_biome_misty_forest() -> BiomeScene:
 
 
 def _build_biome_red_canyon() -> BiomeScene:
-    """Biome 1: Red Canyon Desert w/ eroded sandstone mesas, sand dunes & seated obsidian portal."""
+    """Biome 1: Red Canyon Desert w/ welded sandstone mesas, dunes & watertight obsidian/quartz boulder."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20202)
 
-    # Undulating wind-sculpted terracotta sand dune floor (26x26 for crisp dune ridges)
-    xs = np.linspace(-24.0, 24.0, 26, dtype=np.float32)
-    zs = np.linspace(-18.0, 28.0, 26, dtype=np.float32)
+    # Undulating wind-sculpted terracotta sand dune floor (34x34 for smooth rounded dune ridges)
+    xs = np.linspace(-24.0, 24.0, 34, dtype=np.float32)
+    zs = np.linspace(-18.0, 28.0, 34, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _red_canyon_height(gx, gz).astype(np.float32)
     dune_crest = np.sin(gz * 0.42 + 0.65 * np.sin(gx * 0.20) + 0.16 * gx)
-    rgb_g = np.zeros((26, 26, 3), dtype=np.float32)
+    rgb_g = np.zeros((34, 34, 3), dtype=np.float32)
     rgb_g[:, :, 0] = np.clip(188.0 + 24.0 * dune_crest + 10.0 * np.cos(gx * 0.25), 140.0, 230.0)
     rgb_g[:, :, 1] = np.clip(104.0 + 22.0 * dune_crest + 8.0 * np.sin(gz * 0.30), 72.0, 146.0)
     rgb_g[:, :, 2] = np.clip(64.0 + 12.0 * dune_crest + 6.0 * np.cos(gx * 0.35), 42.0, 92.0)
     mb.add_terrain_grid(xs, zs, h, rgb_g)
 
-    # Eroded sandstone slot-canyon entry arch behind camera / framing exit at z=-3.5
-    _add_sandstone_mesa(mb, rng, -4.4, -3.5, 2.2, 2.6, 9.2, yaw=0.18, sides=7)
-    _add_sandstone_mesa(mb, rng, 4.4, -3.5, 2.2, 2.6, 9.4, yaw=-0.22, sides=7)
+    # Welded eroded sandstone slot-canyon entry arch behind camera / framing exit at z=-3.5
+    _add_sandstone_mesa(mb, rng, -4.4, -3.5, 2.2, 2.6, 9.2, yaw=0.18, sides=10)
+    _add_sandstone_mesa(mb, rng, 4.4, -3.5, 2.2, 2.6, 9.4, yaw=-0.22, sides=10)
     arch_pts = np.array(
         [[-5.2, -5.2], [5.2, -5.0], [5.5, -2.0], [2.4, -1.6], [-2.6, -1.7], [-5.4, -2.2]],
         dtype=np.float32,
     )
     mb.add_polygon_prism(arch_pts, 7.2, 9.8, (186, 92, 56), (212, 122, 74), top_scale=0.86, rng=rng)
 
-    # Eroded stratified red-rock canyon walls, stepped mesas & notched horizon buttes
+    # Welded stratified red-rock canyon walls, stepped mesas & notched horizon buttes (14 sides)
     mesa_specs = (
         (-11.8, 5.8, 4.4, 5.6, 11.4, 0.22),
         (12.2, 7.2, 4.8, 6.2, 12.6, -0.18),
@@ -1170,90 +1891,97 @@ def _build_biome_red_canyon() -> BiomeScene:
         (6.8, 25.4, 6.4, 4.2, 11.8, -0.15),
     )
     for mx, mz, mrx, mrz, mh, myaw in mesa_specs:
-        _add_sandstone_mesa(mb, rng, mx, mz, mrx, mrz, mh, yaw=myaw, sides=9)
+        _add_sandstone_mesa(mb, rng, mx, mz, mrx, mrz, mh, yaw=myaw, sides=14)
 
-    # Weathered stratified sandstone rock outcrops flanking the canyon floor
+    # Welded stratified sandstone rock outcrops flanking the canyon floor (zero seams)
     outcrops = (
         (-5.6, 4.2, 1.35, 1.05, 1.45, 0.4),
         (6.0, 5.0, 1.55, 1.10, 1.65, -0.35),
         (-6.8, 11.5, 1.90, 1.40, 2.35, 0.25),
         (6.5, 12.4, 1.75, 1.25, 2.10, -0.45),
         (-3.6, 15.8, 1.40, 1.15, 1.70, 0.6),
+        (3.8, 17.2, 1.65, 1.20, 1.95, -0.3),
     )
     for ox, oz, orx, orz, oh, oyaw in outcrops:
         oy = float(_red_canyon_height(ox, oz))
-        ang = np.linspace(0.0, 2.0 * math.pi, 7, endpoint=False, dtype=np.float32) + oyaw
-        rj = rng.uniform(0.75, 1.22, size=7).astype(np.float32)
-        opts = np.stack((ox + orx * rj * np.cos(ang), oz - orz * rj * np.sin(ang)), axis=1).astype(np.float32)
-        mb.add_polygon_prism(opts, oy - 0.3, oy + oh * 0.55, (158, 70, 44), (186, 92, 54), top_scale=0.82, rng=rng)
-        mb.add_polygon_prism(
-            (opts - np.array([ox, oz], dtype=np.float32)[None, :]) * 0.80 + np.array([ox, oz], dtype=np.float32)[None, :],
-            oy + oh * 0.52,
-            oy + oh,
-            (196, 106, 62),
-            (214, 132, 82),
-            top_scale=0.68,
+        ang = np.linspace(0.0, 2.0 * math.pi, 10, endpoint=False, dtype=np.float32) + oyaw
+        rj = rng.uniform(0.78, 1.20, size=10).astype(np.float32)
+        base_rel = np.stack((orx * rj * np.cos(ang), -orz * rj * np.sin(ang)), axis=1).astype(np.float32)
+        c_xz = np.array([[ox, oz]], dtype=np.float32)
+        mb.add_welded_strata(
+            [c_xz + base_rel * 1.14, c_xz + base_rel * 0.94, c_xz + base_rel * 0.78, c_xz + base_rel * 0.56],
+            [oy - 0.45, oy + oh * 0.42, oy + oh * 0.76, oy + oh],
+            [(154, 68, 44), (186, 92, 54), (206, 118, 70)],
+            top_rgb=(218, 136, 84),
             rng=rng,
+            color_jitter=7.0,
         )
 
-    # Sparse saguaro cactus silhouettes & low desert scrub tufts
+    # Fluted saguaro cacti with curved welded arms
     for sx, sz, sh, syaw in (
         (-5.8, 8.2, 2.85, 0.35),
         (6.4, 9.6, 3.15, -0.50),
         (-7.6, 14.5, 2.55, 0.72),
         (5.5, 15.6, 2.35, -0.25),
+        (-4.5, 18.4, 2.65, 0.15),
     ):
         _add_saguaro(mb, rng, sx, float(_red_canyon_height(sx, sz)), sz, sh, yaw=syaw)
 
+    # Denser branching desert scrub tufts anchored cleanly below sand surface
     scrub_coords = (
         (-4.2, 5.8), (4.4, 6.4), (-3.8, 10.6), (4.6, 11.2),
         (-5.2, 13.0), (3.4, 14.2), (-2.6, 4.4), (2.9, 9.4),
+        (-1.8, 3.2), (2.2, 3.8), (-4.8, 8.6), (5.0, 8.0),
+        (-2.2, 12.8), (1.8, 13.6),
     )
     for bx, bz in scrub_coords:
         by = float(_red_canyon_height(bx, bz))
-        for twig in range(4):
-            ta = twig * 1.55 + float(rng.uniform(-0.3, 0.3))
-            tr = float(rng.uniform(0.32, 0.56))
-            th = float(rng.uniform(0.35, 0.62))
-            scol = (84, 96, 54) if twig % 2 == 0 else (126, 108, 62)
-            mb.add_cylinder(
-                (bx, by - 0.08, bz),
+        for twig in range(6):
+            ta = twig * (2.0 * math.pi / 6.0) + float(rng.uniform(-0.28, 0.28))
+            tr = float(rng.uniform(0.32, 0.62))
+            th = float(rng.uniform(0.34, 0.66))
+            scol = (84, 98, 54) if twig % 2 == 0 else (126, 110, 62)
+            pts_t = [
+                (bx, by - 0.14, bz),
+                (bx + math.cos(ta) * tr * 0.55, by + th * 0.58, bz + math.sin(ta) * tr * 0.55),
                 (bx + math.cos(ta) * tr, by + th, bz + math.sin(ta) * tr),
-                0.08,
-                0.02,
-                4,
-                scol,
-            )
+            ]
+            mb.add_tube(pts_t, [0.065, 0.042, 0.014], 5, scol)
 
-    # Seat hero glistening faceted quartz/obsidian boulder naturally into drifted sand + debris pebbles
+    # Drifted sand berm & single closed watertight obsidian/quartz boulder + embedded pebble clusters
     b_ground = float(_red_canyon_height(0.0, 7.0))
-    berm_ang = np.linspace(0.0, 2.0 * math.pi, 10, endpoint=False, dtype=np.float32)
-    berm_r = 2.45 * rng.uniform(0.86, 1.14, size=10).astype(np.float32)
-    berm_pts = np.stack((berm_r * np.cos(berm_ang), 7.0 - berm_r * 0.88 * np.sin(berm_ang)), axis=1).astype(np.float32)
-    mb.add_polygon_prism(
-        berm_pts,
-        b_ground - 0.35,
-        b_ground + 0.34,
-        (182, 98, 58),
-        (198, 114, 68),
-        top_scale=0.68,
+    berm_ang = np.linspace(0.0, 2.0 * math.pi, 14, endpoint=False, dtype=np.float32)
+    berm_r = 2.55 * (1.0 + 0.12 * np.sin(berm_ang * 3.0) + rng.uniform(-0.07, 0.07, size=14)).astype(np.float32)
+    berm_rel = np.stack((berm_r * np.cos(berm_ang), -berm_r * 0.88 * np.sin(berm_ang)), axis=1).astype(np.float32)
+    berm_c = np.array([[0.0, 7.0]], dtype=np.float32)
+    mb.add_welded_strata(
+        [berm_c + berm_rel * 1.08, berm_c + berm_rel * 0.78, berm_c + berm_rel * 0.52],
+        [b_ground - 0.42, b_ground + 0.18, b_ground + 0.34],
+        [(182, 98, 58), (196, 112, 66)],
+        top_rgb=(204, 120, 72),
         rng=rng,
-        color_jitter=6.0,
+        color_jitter=5.0,
     )
-    # Slightly buried obsidian boulder base (centered lower into sand berm) + glowing quartz crystals
-    mb.add_icosa_rock((0.0, b_ground + 1.08, 7.0), (1.88, 1.48, 1.62), (42, 36, 58), rng=rng, jitter=0.16)
-    mb.add_icosa_rock((0.25, b_ground + 1.72, 6.08), (0.62, 0.78, 0.50), (146, 198, 224), rng=rng, jitter=0.12, emissive=True)
-    mb.add_icosa_rock((-0.45, b_ground + 1.44, 6.20), (0.50, 0.64, 0.45), (118, 168, 210), rng=rng, jitter=0.12)
-    # Surrounding embedded obsidian & red-sandstone debris pebbles
-    for p_i in range(11):
-        pa = p_i * (2.0 * math.pi / 11.0) + float(rng.uniform(-0.22, 0.22))
-        pr = float(rng.uniform(1.55, 2.75))
+    _add_obsidian_quartz_boulder(mb, rng, 0.0, b_ground, 7.0)
+
+    # Surrounding embedded obsidian & red-sandstone pebble clusters
+    for p_i in range(18):
+        pa = p_i * (2.0 * math.pi / 18.0) + float(rng.uniform(-0.18, 0.18))
+        pr = float(rng.uniform(1.68, 3.35))
         px = math.cos(pa) * pr
-        pz = 7.0 + math.sin(pa) * pr * 0.85
-        py = float(_red_canyon_height(px, pz)) + 0.04
-        psc = float(rng.uniform(0.16, 0.36))
-        pcol = (54, 46, 68) if p_i % 3 == 0 else (154, 72, 46)
-        mb.add_icosa_rock((px, py, pz), (psc * 1.25, psc * 0.58, psc), pcol, rng=rng, jitter=0.22)
+        pz = 7.0 + math.sin(pa) * pr * 0.88
+        py = float(_red_canyon_height(px, pz))
+        psc = float(rng.uniform(0.15, 0.36))
+        pcol = (50, 44, 66) if p_i % 3 == 0 else (158, 74, 46)
+        mb.add_subdivided_icosa(
+            (px, py + psc * 0.10, pz),
+            (psc * 1.28, psc * 0.52, psc * 1.04),
+            pcol,
+            subdivisions=1,
+            rng=rng,
+            jitter=0.20,
+            color_jitter=9.0,
+        )
 
     return BiomeScene(
         biome_id="red_canyon",
@@ -1283,39 +2011,174 @@ def _build_biome_red_canyon() -> BiomeScene:
 
 
 def _build_biome_glacial_peak() -> BiomeScene:
-    """Biome 2: Alpine Glacial Peak w/ distinct jagged mountains & irregular meltwater crevasse."""
+    """Biome 2: Alpine Glacial Peak w/ high-detail mountains & continuous non-overlapping crevasse."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20303)
 
-    # Crisp snowfield & glacier shelf with carved basin beneath the meltwater fissure (26x26)
-    xs = np.linspace(-24.0, 24.0, 26, dtype=np.float32)
-    zs = np.linspace(-16.0, 30.0, 26, dtype=np.float32)
+    # Non-uniformly refined 44x44 continuous snowfield + sculpted crevasse rim & walls (ZERO stacked slabs!)
+    xs = np.unique(
+        np.concatenate(
+            (
+                np.linspace(-24.0, -5.2, 10, dtype=np.float32),
+                np.linspace(-5.2, 5.2, 24, dtype=np.float32),
+                np.linspace(5.2, 24.0, 10, dtype=np.float32),
+            )
+        )
+    )
+    zs = np.unique(
+        np.concatenate(
+            (
+                np.linspace(-16.0, 2.2, 10, dtype=np.float32),
+                np.linspace(2.2, 10.6, 24, dtype=np.float32),
+                np.linspace(10.6, 30.0, 10, dtype=np.float32),
+            )
+        )
+    )
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _glacial_height(gx, gz).astype(np.float32)
-    rgb_g = np.zeros((26, 26, 3), dtype=np.float32)
-    rgb_g[:, :, 0] = 194.0 + 18.0 * np.cos(gx * 0.28)
-    rgb_g[:, :, 1] = 212.0 + 14.0 * np.sin(gz * 0.28)
-    rgb_g[:, :, 2] = 232.0
+
+    # Color each continuous snowfield/crevasse cell smoothly by distance into the sculpted fissure
+    cx_cell = 0.5 * (gx[:-1, :-1] + gx[1:, 1:])
+    cz_cell = 0.5 * (gz[:-1, :-1] + gz[1:, 1:])
+    dx_c, hw_c, zenv_c = _glacial_crevasse_metrics(cx_cell, cz_cell)
+    adx_c = np.abs(dx_c)
+    ch_cell = 0.25 * (h[:-1, :-1] + h[1:, :-1] + h[:-1, 1:] + h[1:, 1:])
+
+    nx, nz = h.shape
+    rgb_g = np.zeros((nx, nz, 3), dtype=np.float32)
+    # Default outer sunlit snowfield
+    snow_r = 204.0 + 18.0 * np.cos(cx_cell * 0.28)
+    snow_g = 218.0 + 14.0 * np.sin(cz_cell * 0.28)
+    snow_b = np.full_like(cx_cell, 236.0)
+
+    # Blend smoothly: outer snow -> cyan ice lip -> deep sapphire crevasse walls -> dark meltwater floor
+    in_crevasse = zenv_c > 0.08
+    rel_d = adx_c / np.maximum(0.22, hw_c + 0.10)
+    lip_w = np.where(in_crevasse, np.clip(1.0 - (rel_d - 0.72) / 0.85, 0.0, 1.0) * zenv_c, 0.0)
+    wall_w = np.where(in_crevasse, np.clip((0.18 - ch_cell) / 0.65, 0.0, 1.0) * zenv_c, 0.0)
+    deep_w = np.where(in_crevasse, np.clip((-0.34 - ch_cell) / 0.42, 0.0, 1.0) * zenv_c, 0.0)
+
+    # Mix snow -> cyan glacial ice -> deep sapphire wall -> dark meltwater
+    r_c = snow_r * (1.0 - lip_w) + 146.0 * lip_w
+    g_c = snow_g * (1.0 - lip_w) + 210.0 * lip_w
+    b_c = snow_b * (1.0 - lip_w) + 238.0 * lip_w
+
+    r_c = r_c * (1.0 - wall_w) + 64.0 * wall_w
+    g_c = g_c * (1.0 - wall_w) + 136.0 * wall_w
+    b_c = b_c * (1.0 - wall_w) + 190.0 * wall_w
+
+    r_c = r_c * (1.0 - deep_w) + 10.0 * deep_w
+    g_c = g_c * (1.0 - deep_w) + 38.0 * deep_w
+    b_c = b_c * (1.0 - deep_w) + 64.0 * deep_w
+
+    rgb_g[:-1, :-1, 0] = np.clip(r_c, 8.0, 240.0)
+    rgb_g[:-1, :-1, 1] = np.clip(g_c, 28.0, 244.0)
+    rgb_g[:-1, :-1, 2] = np.clip(b_c, 50.0, 248.0)
     mb.add_terrain_grid(xs, zs, h, rgb_g, bias=0.45)
 
-    # Jagged crystalline ice cave exit arch at z=-3.2
-    mb.add_organic_cone((-3.2, -0.5, -3.2), (-2.1, 6.4, -3.2), 2.0, 1.15, 6, (108, 178, 224), rng=rng, radial_jitter=0.18)
-    mb.add_organic_cone((3.2, -0.5, -3.2), (2.1, 6.4, -3.2), 2.0, 1.15, 6, (102, 172, 220), rng=rng, radial_jitter=0.18)
+    # Single clean non-overlapping meltwater surface strip strictly INSIDE the carved crevasse trough
+    z_w = np.linspace(3.55, 9.35, 16, dtype=np.float32)
+    w_verts: list[np.ndarray] = []
+    for zv in z_w:
+        cx_w = float(0.36 * math.sin((zv - 6.5) * 0.68) + 0.16 * math.cos((zv - 5.2) * 1.15))
+        _, hw_v, _ = _glacial_crevasse_metrics(cx_w, float(zv))
+        hw_in = max(0.14, float(hw_v) * 0.72)
+        w_verts.append(
+            np.array(
+                [
+                    [cx_w - hw_in, -0.34, float(zv)],
+                    [cx_w - hw_in * 0.42, -0.34, float(zv)],
+                    [cx_w + hw_in * 0.42, -0.34, float(zv)],
+                    [cx_w + hw_in, -0.34, float(zv)],
+                ],
+                dtype=np.float32,
+            )
+        )
+    wv_all = np.vstack(w_verts)
+    w_quads: list[tuple[int, int, int, int]] = []
+    w_cols: list[tuple[float, float, float]] = []
+    for i in range(len(z_w) - 1):
+        r0 = i * 4
+        r1 = (i + 1) * 4
+        # Left cyan fringe, deep dark core, right cyan fringe — side-by-side non-overlapping!
+        w_quads.extend(((r0 + 0, r1 + 0, r1 + 1, r0 + 1), (r0 + 1, r1 + 1, r1 + 2, r0 + 2), (r0 + 2, r1 + 2, r1 + 3, r0 + 3)))
+        w_cols.extend(((20.0, 78.0, 118.0), (8.0, 30.0, 56.0), (20.0, 78.0, 118.0)))
+    mb.add_quads(wv_all, np.array(w_quads, dtype=np.int32), np.array(w_cols, dtype=np.float32), emissive=True, bias=-0.06)
+
+    # Sleek sculpted low-poly glacial ice shards embedded cleanly inside the blue-ice crevasse walls
+    ice_shards = (
+        (-1.12, 4.45, -0.44, 4.58, 0.15),
+        (-0.92, 5.75, -0.26, 5.88, 0.16),
+        (-1.10, 7.15, -0.42, 7.28, 0.15),
+        (-0.84, 8.35, -0.28, 8.44, 0.13),
+        (1.06, 4.35, 0.38, 4.48, 0.15),
+        (0.98, 5.85, 0.28, 5.98, 0.16),
+        (1.16, 7.40, 0.48, 7.52, 0.15),
+        (0.88, 8.55, 0.32, 8.64, 0.13),
+    )
+    for x0, z0, x1, z1, sr in ice_shards:
+        y_wall = float(_glacial_height(x0, z0))
+        pts_sh = [
+            (x0, y_wall - 0.14, z0),
+            (_lerp(x0, x1, 0.45), y_wall - 0.18, _lerp(z0, z1, 0.45)),
+            (x1, -0.18, z1),
+        ]
+        mb.add_tube(pts_sh, [sr * 0.92, sr * 0.56, 0.018], 6, (162, 220, 242), rng=rng, color_jitter=8.0, bias=-0.16)
+
+    # Upward crystalline serac spires anchored firmly along outer crevasse shoulders
+    seracs = (
+        (-2.15, 4.9, -1.78, 4.75, 0.92, 0.28),
+        (2.35, 5.25, 1.96, 5.08, 0.98, 0.30),
+        (-1.75, 3.65, -1.35, 3.85, 0.68, 0.24),
+        (1.65, 3.75, 1.25, 3.92, 0.72, 0.24),
+        (-2.05, 8.20, -1.68, 8.05, 0.80, 0.26),
+        (2.15, 8.45, 1.78, 8.28, 0.84, 0.26),
+    )
+    for sx0, sz0, sx1, sz1, sh, sr in seracs:
+        sy0 = float(_glacial_height(sx0, sz0)) - 0.30
+        mb.add_tube(
+            [(sx0, sy0, sz0), (_lerp(sx0, sx1, 0.55), sy0 + sh * 0.62, _lerp(sz0, sz1, 0.55)), (sx1, sy0 + sh, sz1)],
+            [sr, sr * 0.58, 0.03],
+            6,
+            (172, 224, 244),
+            rng=rng,
+            color_jitter=8.0,
+        )
+
+    # Jagged crystalline ice cave exit arch at z=-3.2 (welded faceted pillars + arch keystone)
+    mb.add_tube(
+        [(-3.3, -0.8, -3.2), (-2.9, 2.6, -3.2), (-2.1, 6.4, -3.2)],
+        [2.05, 1.60, 1.12],
+        8,
+        (108, 178, 224),
+        rng=rng,
+        radial_jitter=0.14,
+        color_jitter=8.0,
+    )
+    mb.add_tube(
+        [(3.3, -0.8, -3.2), (2.9, 2.6, -3.2), (2.1, 6.4, -3.2)],
+        [2.05, 1.60, 1.12],
+        8,
+        (102, 172, 220),
+        rng=rng,
+        radial_jitter=0.14,
+        color_jitter=8.0,
+    )
     arch_ice = np.array(
         [[-3.9, -4.6], [3.8, -4.5], [4.1, -1.8], [1.2, -1.5], [-1.5, -1.7], [-3.8, -2.0]],
         dtype=np.float32,
     )
     mb.add_polygon_prism(arch_ice, 5.4, 7.6, (120, 192, 232), (212, 228, 240), top_scale=0.84, rng=rng)
 
-    # De-duplicated asymmetric jagged alpine mountains with distinct heights, angles, snowlines & sub-ridges
+    # High-detail welded asymmetric alpine mountains with craggy sub-peaks & snow cornices
     mountain_specs = (
-        (-15.5, 17.5, 6.8, 5.4, 15.8, 0.35, (-1.6, 0.8), 0.56, ((4.2, -1.5, 3.6, 10.4),)),
+        (-15.5, 17.5, 6.8, 5.4, 15.8, 0.35, (-1.6, 0.8), 0.56, ((4.2, -1.5, 3.6, 10.4), (-3.8, -2.6, 3.2, 9.6))),
         (-5.8, 23.5, 8.8, 6.6, 21.2, -0.28, (1.4, -1.1), 0.48, ((-4.8, -2.4, 4.4, 13.8), (4.6, -1.8, 4.0, 12.6))),
-        (5.6, 21.0, 7.4, 5.8, 16.4, 0.52, (-1.2, 0.9), 0.62, ((4.4, -2.0, 3.8, 11.2),)),
-        (15.2, 15.8, 6.2, 5.0, 13.2, -0.46, (1.5, -0.6), 0.66, ((-3.6, -1.6, 3.2, 8.8),)),
+        (5.6, 21.0, 7.4, 5.8, 16.4, 0.52, (-1.2, 0.9), 0.62, ((4.4, -2.0, 3.8, 11.2), (-3.2, -2.5, 3.1, 10.2))),
+        (15.2, 15.8, 6.2, 5.0, 13.2, -0.46, (1.5, -0.6), 0.66, ((-3.6, -1.6, 3.2, 8.8), (2.8, -2.2, 2.8, 8.2))),
         (-11.2, 8.2, 4.6, 3.8, 9.6, 0.72, (-0.9, 0.5), 0.54, ((2.4, 1.4, 2.5, 6.4),)),
         (11.6, 9.0, 5.2, 4.2, 11.4, -0.62, (0.8, 0.7), 0.58, ((-2.6, 1.2, 2.6, 7.2),)),
-        (0.4, 26.8, 6.6, 5.2, 14.4, 0.14, (-0.7, 0.4), 0.44, ()),
+        (0.4, 26.8, 6.6, 5.2, 14.4, 0.14, (-0.7, 0.4), 0.44, ((-3.4, -1.6, 3.0, 9.8), (3.6, -1.4, 3.2, 10.4))),
     )
     for mx, mz, mrx, mrz, mh, mang, moff, msnow, msubs in mountain_specs:
         _add_alpine_mountain(
@@ -1332,164 +2195,31 @@ def _build_biome_glacial_peak() -> BiomeScene:
             sub_ridges=msubs,
         )
 
-    # Foreground irregular jagged glacial meltwater crevasse at (0, ~0.0, 6.5)
-    # 1) Deep dark turquoise meltwater fissure (winding irregular shape sitting above sunken floor)
-    water_outer = np.array(
-        [
-            [-0.42, 3.5], [0.58, 3.7], [0.92, 4.9], [0.68, 6.1],
-            [1.10, 7.5], [0.62, 9.1], [-0.38, 9.3], [-0.88, 7.8],
-            [-0.56, 6.4], [-0.96, 5.0],
-        ],
-        dtype=np.float32,
+    # Varied granite & frost-dusted boulder outcrops anchored cleanly across the glacier floor
+    floor_rocks = (
+        (-3.2, 3.2, 0.48, (148, 206, 234)),
+        (3.1, 3.1, 0.44, (144, 204, 232)),
+        (-5.4, 6.4, 0.78, (96, 112, 134)),
+        (5.6, 6.8, 0.84, (92, 108, 130)),
+        (-6.8, 12.2, 1.15, (86, 102, 126)),
+        (6.4, 12.8, 1.05, (88, 104, 128)),
+        (-3.6, 14.4, 0.92, (108, 124, 146)),
+        (3.8, 15.2, 0.88, (102, 118, 142)),
+        (-1.6, 2.6, 0.34, (156, 212, 236)),
+        (1.8, 2.8, 0.38, (152, 210, 236)),
     )
-    mb.add_polygon_prism(
-        water_outer,
-        -0.45,
-        -0.02,
-        (22, 84, 122),
-        (24, 96, 136),
-        emissive=True,
-        bias=-0.10,
-    )
-    water_core = np.array(
-        [
-            [-0.20, 3.8], [0.34, 4.0], [0.58, 5.1], [0.40, 6.2],
-            [0.72, 7.4], [0.32, 8.8], [-0.18, 8.9], [-0.52, 7.6],
-            [-0.30, 6.4], [-0.62, 5.1],
-        ],
-        dtype=np.float32,
-    )
-    mb.add_polygon_prism(
-        water_core,
-        -0.30,
-        0.05,
-        (10, 34, 58),
-        (8, 30, 54),
-        emissive=True,
-        bias=-0.22,
-    )
-
-    # 2) Asymmetric fractured glacial ice shelves framing left & right crevasse rims
-    # Outer front/side vertices slope gently down into the snowfield; inner crevasse walls drop steeply!
-    left_shelf_a = np.array(
-        [
-            [-4.4, 3.8], [-0.62, 3.6], [-1.06, 5.0], [-0.62, 6.3],
-            [-1.08, 7.4], [-3.8, 7.1], [-4.8, 5.4],
-        ],
-        dtype=np.float32,
-    )
-    mb.add_polygon_prism(
-        left_shelf_a,
-        -0.55,
-        0.74,
-        (78, 148, 198),
-        (152, 212, 238),
-        top_scale=0.94,
-        top_dy=np.array([-0.68, -0.32, 0.08, 0.20, 0.08, -0.45, -0.64], dtype=np.float32),
-        rng=rng,
-        bias=-0.32,
-    )
-    left_shelf_b = np.array(
-        [
-            [-4.1, 6.8], [-0.96, 7.2], [-0.52, 8.8], [-1.6, 9.6], [-3.9, 9.1],
-        ],
-        dtype=np.float32,
-    )
-    mb.add_polygon_prism(
-        left_shelf_b,
-        -0.55,
-        0.62,
-        (86, 158, 206),
-        (164, 218, 240),
-        top_scale=0.90,
-        top_dy=np.array([-0.46, 0.14, 0.02, -0.42, -0.54], dtype=np.float32),
-        rng=rng,
-        bias=-0.30,
-    )
-
-    right_shelf_a = np.array(
-        [
-            [0.64, 3.7], [4.2, 4.1], [4.7, 5.9], [3.7, 7.2],
-            [0.80, 6.9], [0.64, 5.7], [0.98, 4.8],
-        ],
-        dtype=np.float32,
-    )
-    mb.add_polygon_prism(
-        right_shelf_a,
-        -0.55,
-        0.80,
-        (72, 142, 194),
-        (146, 208, 236),
-        top_scale=0.94,
-        top_dy=np.array([-0.34, -0.68, -0.66, -0.48, 0.16, 0.02, 0.14], dtype=np.float32),
-        rng=rng,
-        bias=-0.32,
-    )
-    right_shelf_b = np.array(
-        [
-            [0.86, 6.7], [3.9, 7.0], [4.4, 8.9], [1.9, 9.5], [0.64, 8.9], [1.14, 7.6],
-        ],
-        dtype=np.float32,
-    )
-    mb.add_polygon_prism(
-        right_shelf_b,
-        -0.55,
-        0.68,
-        (82, 154, 204),
-        (160, 216, 238),
-        top_scale=0.90,
-        top_dy=np.array([0.12, -0.48, -0.58, -0.44, -0.10, 0.15], dtype=np.float32),
-        rng=rng,
-        bias=-0.30,
-    )
-
-    # 3) Uneven snowbank drifts spilling organically over the jagged ice rims
-    snow_drifts = (
-        (np.array([[-4.6, 4.2], [-2.2, 4.0], [-1.3, 5.4], [-2.6, 6.8], [-4.8, 6.1]], dtype=np.float32), 0.62, 1.04),
-        (np.array([[2.1, 4.2], [4.6, 4.6], [4.5, 6.6], [1.8, 6.2], [1.3, 5.1]], dtype=np.float32), 0.66, 1.12),
-        (np.array([[-3.8, 7.4], [-1.5, 7.6], [-1.1, 9.0], [-3.4, 9.3]], dtype=np.float32), 0.50, 0.88),
-        (np.array([[1.7, 7.2], [4.1, 7.5], [3.8, 9.2], [1.3, 8.8]], dtype=np.float32), 0.54, 0.92),
-    )
-    for s_pts, sy0, sy1 in snow_drifts:
-        mb.add_polygon_prism(
-            s_pts,
-            sy0,
-            sy1,
-            (204, 222, 236),
-            (230, 238, 244),
-            top_scale=0.62,
+    for rx, rz, rsc, rcol in floor_rocks:
+        ry = float(_glacial_height(rx, rz))
+        mb.add_subdivided_icosa(
+            (rx, ry + rsc * 0.22, rz),
+            (rsc * 1.25, rsc * 0.50, rsc * 1.02),
+            rcol,
+            subdivisions=1,
             rng=rng,
-            color_jitter=5.0,
-            bias=-0.38,
+            jitter=0.18,
+            color_jitter=10.0,
+            bias=-0.24,
         )
-
-    # 4) Scattered fractured ice shards & angled icicle fragments leading into the dark water crack
-    ice_shards = (
-        (-1.15, 0.72, 4.5, -0.55, 0.16, 4.65, 0.24),
-        (-0.88, 0.84, 5.8, -0.34, 0.20, 5.95, 0.22),
-        (-1.12, 0.76, 7.2, -0.50, 0.18, 7.35, 0.25),
-        (1.08, 0.82, 4.4, 0.46, 0.18, 4.55, 0.22),
-        (0.95, 0.78, 5.9, 0.36, 0.14, 6.10, 0.26),
-        (1.18, 0.74, 7.5, 0.56, 0.18, 7.62, 0.24),
-        (-2.2, 0.92, 4.8, -1.8, 1.55, 4.6, 0.30),
-        (2.4, 0.96, 5.2, 2.0, 1.62, 5.0, 0.32),
-        (-1.6, 0.65, 3.6, -1.1, 0.98, 3.9, 0.26),
-        (1.5, 0.68, 3.7, 1.0, 1.04, 4.0, 0.24),
-    )
-    for x0, y0, z0, x1, y1, z1, sr in ice_shards:
-        mb.add_cylinder(
-            (x0, y0, z0),
-            (x1, y1, z1),
-            sr,
-            0.03,
-            5,
-            (168, 224, 242),
-            bias=-0.42,
-        )
-    # Small tumbled frost/ice chunks near foreground rim
-    for ix, iz, isc in ((-2.8, 3.4, 0.42), (2.7, 3.3, 0.38), (-1.4, 2.8, 0.30), (1.6, 2.9, 0.34)):
-        iy = float(_glacial_height(ix, iz)) + isc * 0.35
-        mb.add_icosa_rock((ix, iy, iz), (isc * 1.2, isc * 0.7, isc), (144, 206, 234), rng=rng, jitter=0.26, bias=-0.35)
 
     return BiomeScene(
         biome_id="glacial_peak",
@@ -1518,29 +2248,116 @@ def _build_biome_glacial_peak() -> BiomeScene:
     )
 
 
+def _add_coral_tuft(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    ground_y: float,
+    cz: float,
+    rgb: tuple[float, float, float],
+    scale: float = 1.0,
+) -> None:
+    """Append a branching low-poly underwater coral tuft anchored below seabed/reef."""
+    n_arms = int(rng.integers(4, 7))
+    yaw0 = float(rng.uniform(0.0, 2.0 * math.pi))
+    for i in range(n_arms):
+        ang = yaw0 + i * (2.0 * math.pi / n_arms) + float(rng.uniform(-0.25, 0.25))
+        arm_h = float(rng.uniform(0.55, 1.05)) * scale
+        spread = float(rng.uniform(0.28, 0.56)) * scale
+        ca, sa = math.cos(ang), math.sin(ang)
+        p_mid = (cx + ca * spread * 0.52, ground_y + arm_h * 0.54, cz + sa * spread * 0.52)
+        p_tip = (cx + ca * spread, ground_y + arm_h, cz + sa * spread)
+        mb.add_tube(
+            [(cx, ground_y - 0.18, cz), p_mid, p_tip],
+            [0.095 * scale, 0.072 * scale, 0.044 * scale],
+            6,
+            rgb,
+            rng=rng,
+            color_jitter=8.0,
+        )
+        # Small forked coral sub-tip
+        sub_ang = ang + float(rng.uniform(-0.7, 0.7))
+        p_sub = (
+            p_mid[0] + math.cos(sub_ang) * spread * 0.45,
+            p_mid[1] + arm_h * 0.36,
+            p_mid[2] + math.sin(sub_ang) * spread * 0.45,
+        )
+        mb.add_tube([p_mid, p_sub], [0.056 * scale, 0.032 * scale], 5, rgb, rng=rng, color_jitter=8.0)
+
+
 def _build_biome_kelp_ocean() -> BiomeScene:
-    """Biome 3: Deep Kelp Forest / Ocean w/ seabed, reef mounds & shimmering air-bubble vent."""
+    """Biome 3: Deep Kelp Forest / Ocean w/ rippled seabed, reef rocks, coral & smooth air-bubble vent."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20404)
 
-    # Rippled turquoise-lit ocean seabed
-    xs = np.linspace(-22.0, 22.0, 18, dtype=np.float32)
-    zs = np.linspace(-16.0, 26.0, 18, dtype=np.float32)
+    # Higher-res sand-rippled turquoise-lit ocean seabed (32x32)
+    xs = np.linspace(-22.0, 22.0, 32, dtype=np.float32)
+    zs = np.linspace(-16.0, 26.0, 32, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
-    h = (0.35 * np.sin(gx * 0.42) * np.cos(gz * 0.35) - 0.6).astype(np.float32)
-    rgb_g = np.zeros((18, 18, 3), dtype=np.float32)
-    rgb_g[:, :, 0] = 28.0 + 10.0 * np.sin(gx * 0.5)
-    rgb_g[:, :, 1] = 86.0 + 16.0 * np.cos(gz * 0.4)
-    rgb_g[:, :, 2] = 98.0 + 14.0 * np.sin(gz * 0.3)
+    h = _kelp_seabed_height(gx, gz).astype(np.float32)
+    ripple_s = np.sin(gx * 1.45 + gz * 0.55)
+    rgb_g = np.zeros((32, 32, 3), dtype=np.float32)
+    rgb_g[:, :, 0] = 28.0 + 10.0 * np.sin(gx * 0.5) + 5.0 * ripple_s
+    rgb_g[:, :, 1] = 86.0 + 16.0 * np.cos(gz * 0.4) + 8.0 * ripple_s
+    rgb_g[:, :, 2] = 98.0 + 14.0 * np.sin(gz * 0.3) + 6.0 * ripple_s
     mb.add_terrain_grid(xs, zs, h, rgb_g)
 
-    # Coral & rocky reef outcrops
-    for rx, rz, rs in ((-6.5, 4.5, 1.8), (6.8, 6.0, 2.1), (-8.5, 13.5, 2.4), (8.2, 14.0, 2.2), (-2.5, 16.0, 1.9), (3.0, 18.0, 2.0)):
-        mb.add_icosa_rock((rx, 0.1, rz), (rs, rs * 0.65, rs * 0.9), (32, 82, 92), rng=rng)
+    # Higher-poly reef rocks seated cleanly into seabed
+    reef_rocks = (
+        (-6.5, 4.5, 1.8), (6.8, 6.0, 2.1), (-8.5, 13.5, 2.4), (8.2, 14.0, 2.2),
+        (-2.5, 16.0, 1.9), (3.0, 18.0, 2.0), (-3.8, 2.8, 1.05), (4.4, 3.2, 1.15),
+        (-5.2, 9.0, 1.35), (5.4, 10.2, 1.45),
+    )
+    for rx, rz, rs in reef_rocks:
+        ry = float(_kelp_seabed_height(rx, rz))
+        mb.add_subdivided_icosa(
+            (rx, ry + rs * 0.20, rz),
+            (rs, rs * 0.62, rs * 0.90),
+            (32, 82, 94),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.18,
+            color_jitter=10.0,
+        )
 
-    # Foreground hydrothermal reef vent / bubble emitter at (0.0, 0.4, 6.8)
-    mb.add_cylinder((0.0, -0.6, 6.8), (0.0, 0.9, 6.8), 1.4, 0.65, 8, (36, 62, 74))
-    mb.add_icosa_rock((0.0, 2.4, 6.8), (0.85, 0.85, 0.85), (128, 226, 232), rng=rng, jitter=0.04, emissive=True)
+    # Branching coral tufts anchored onto seabed & reef ledges
+    corals = (
+        (-4.6, 4.4, (164, 92, 94), 0.95),
+        (5.0, 5.2, (152, 106, 86), 1.05),
+        (-3.2, 6.4, (74, 164, 152), 0.82),
+        (3.4, 7.6, (176, 102, 114), 0.88),
+        (-6.2, 11.4, (158, 96, 90), 1.10),
+        (6.0, 11.8, (86, 174, 156), 1.05),
+        (1.6, 5.4, (168, 114, 92), 0.72),
+    )
+    for cx, cz, ccol, csc in corals:
+        _add_coral_tuft(mb, rng, cx, float(_kelp_seabed_height(cx, cz)), cz, ccol, scale=csc)
+
+    # Welded multi-ring hydrothermal reef vent chimney at (0.0, y, 6.8)
+    vy = float(_kelp_seabed_height(0.0, 6.8))
+    v_ang = np.linspace(0.0, 2.0 * math.pi, 12, endpoint=False, dtype=np.float32)
+    v_rj = (1.0 + 0.12 * np.cos(v_ang * 3.0) + rng.uniform(-0.06, 0.06, size=12)).astype(np.float32)
+    v_rel = np.stack((v_rj * np.cos(v_ang), -v_rj * np.sin(v_ang)), axis=1).astype(np.float32)
+    v_c = np.array([[0.0, 6.8]], dtype=np.float32)
+    mb.add_welded_strata(
+        [v_c + v_rel * 1.65, v_c + v_rel * 1.24, v_c + v_rel * 0.92, v_c + v_rel * 0.66],
+        [vy - 0.45, vy + 0.42, vy + 1.02, vy + 1.52],
+        [(30, 56, 68), (38, 66, 78), (44, 76, 88)],
+        top_rgb=(22, 46, 58),
+        rng=rng,
+        color_jitter=6.0,
+    )
+    # Smooth 2-subdivision shimmering portal air bubble (320 facets)
+    mb.add_subdivided_icosa(
+        (0.0, 2.4, 6.8),
+        (0.86, 0.86, 0.86),
+        (132, 228, 236),
+        subdivisions=2,
+        rng=rng,
+        jitter=0.025,
+        color_jitter=10.0,
+        emissive=True,
+    )
 
     return BiomeScene(
         biome_id="kelp_ocean",
@@ -1569,51 +2386,127 @@ def _build_biome_kelp_ocean() -> BiomeScene:
     )
 
 
-def _add_lava_ribbon(
+def _add_lava_stream_strip(
     mb: MeshBuilder,
     centerline: tuple[tuple[float, float, float], ...],
-    y0: float,
-    y1: float,
-    rgb: tuple[float, float, float],
+    y_surface: float,
     *,
-    bias: float = 0.0,
+    has_core: bool = True,
+    sub_steps: int = 2,
+    bias: float = -0.14,
 ) -> None:
-    """Append a winding, variable-width organic molten lava ribbon from (x, z, half_w) nodes."""
+    """Append a single-layer non-overlapping subdivided lava stream (outer/mid/core side-by-side)."""
     if len(centerline) < 2:
         return
-    left_pts: list[tuple[float, float]] = []
-    right_pts: list[tuple[float, float]] = []
-    n = len(centerline)
-    for i, (cx, cz, hw) in enumerate(centerline):
+    # Interpolate centerline into finer segments so triangles stay compact for clean Painter's sort
+    dense: list[tuple[float, float, float]] = []
+    for i in range(len(centerline) - 1):
+        x0, z0, w0 = centerline[i]
+        x1, z1, w1 = centerline[i + 1]
+        for s in range(sub_steps):
+            u = s / float(sub_steps)
+            dense.append((_lerp(x0, x1, u), _lerp(z0, z1, u), _lerp(w0, w1, u)))
+    dense.append(centerline[-1])
+
+    n = len(dense)
+    # Cross-stream fractional offsets (side-by-side non-overlapping quads at one exact Y!)
+    if has_core:
+        offsets = (-1.0, -0.72, -0.30, 0.30, 0.72, 1.0)
+        band_cols = (
+            (168.0, 42.0, 18.0),   # Outer cooling crimson
+            (234.0, 96.0, 26.0),   # Molten orange
+            (248.0, 182.0, 64.0),  # Incandescent gold core
+            (234.0, 96.0, 26.0),   # Molten orange
+            (168.0, 42.0, 18.0),   # Outer cooling crimson
+        )
+    else:
+        offsets = (-1.0, -0.58, 0.58, 1.0)
+        band_cols = (
+            (168.0, 42.0, 18.0),
+            (234.0, 96.0, 26.0),
+            (168.0, 42.0, 18.0),
+        )
+    m = len(offsets)
+
+    rows: list[np.ndarray] = []
+    for i, (cx, cz, hw) in enumerate(dense):
         if i == 0:
-            tx = centerline[1][0] - cx
-            tz = centerline[1][1] - cz
+            tx, tz = dense[1][0] - cx, dense[1][1] - cz
         elif i == n - 1:
-            tx = cx - centerline[n - 2][0]
-            tz = cz - centerline[n - 2][1]
+            tx, tz = cx - dense[n - 2][0], cz - dense[n - 2][1]
         else:
-            tx = centerline[i + 1][0] - centerline[i - 1][0]
-            tz = centerline[i + 1][1] - centerline[i - 1][1]
+            tx, tz = dense[i + 1][0] - dense[i - 1][0], dense[i + 1][1] - dense[i - 1][1]
         t_len = max(1e-5, math.hypot(tx, tz))
         nx, nz = -tz / t_len, tx / t_len
-        left_pts.append((cx + nx * hw, cz + nz * hw))
-        right_pts.append((cx - nx * hw, cz - nz * hw))
-
-    # Build individual convex quads per segment so concave bends triangulate cleanly
-    for i in range(n - 1):
-        quad_xz = np.array(
-            [left_pts[i], right_pts[i], right_pts[i + 1], left_pts[i + 1]],
+        row = np.array(
+            [[cx + nx * hw * f, y_surface, cz + nz * hw * f] for f in offsets],
             dtype=np.float32,
         )
-        mb.add_polygon_prism(
-            quad_xz,
-            y0,
-            y1,
-            rgb,
-            rgb,
+        rows.append(row)
+
+    verts = np.vstack(rows)
+    quads: list[tuple[int, int, int, int]] = []
+    cols: list[tuple[float, float, float]] = []
+    for i in range(n - 1):
+        r0 = i * m
+        r1 = (i + 1) * m
+        for b_j in range(m - 1):
+            # Upward +Y winding: check cross((r0+j+1)-(r0+j), (r1+j+1)-(r0+j))
+            quads.append((r0 + b_j, r0 + b_j + 1, r1 + b_j + 1, r1 + b_j))
+            cols.append(band_cols[b_j])
+    mb.add_quads(verts, np.array(quads, dtype=np.int32), np.array(cols, dtype=np.float32), emissive=True, double_sided=True, bias=bias)
+
+
+def _add_basalt_column_cluster(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    cz: float,
+    base_h: float,
+) -> None:
+    """Append a stepped hexagonal/polygonal columnar basalt sea stack with beveled column tops."""
+    col_specs = (
+        (0.0, 0.0, 1.00, 0.78, 6),
+        (-1.15, 0.62, 0.76, 0.70, 6),
+        (1.15, 0.54, 0.70, 0.68, 6),
+        (0.18, -1.12, 0.60, 0.66, 6),
+        (-0.92, -0.78, 0.44, 0.60, 6),
+        (1.05, -0.68, 0.36, 0.58, 7),
+    )
+    for dx, dz, h_mul, rad, sides in col_specs:
+        px, pz = cx + dx, cz + dz
+        ch = base_h * h_mul
+        yaw = float(rng.uniform(0.0, math.pi / 3.0))
+        ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32) + yaw
+        rj = rad * rng.uniform(0.93, 1.07, size=sides).astype(np.float32)
+        base_rel = np.stack((rj * np.cos(ang), -rj * np.sin(ang)), axis=1).astype(np.float32)
+        c_xz = np.array([[px, pz]], dtype=np.float32)
+        # Welded 4-ring stepped hexagonal column: buried footing -> main shaft -> bevel chamfer -> flat weathered cap
+        bevel_y = max(0.2, ch - 0.24)
+        mid_y = ch * 0.48
+        tilt_x = float(rng.uniform(-0.08, 0.08))
+        tilt_z = float(rng.uniform(-0.08, 0.08))
+        off_mid = np.array([[tilt_x * 0.5, tilt_z * 0.5]], dtype=np.float32)
+        off_top = np.array([[tilt_x, tilt_z]], dtype=np.float32)
+        top_dy = rng.uniform(-0.06, 0.06, size=sides).astype(np.float32)
+        shade = float(rng.uniform(-4.0, 8.0))
+        mb.add_welded_strata(
+            [
+                c_xz + base_rel * 1.08,
+                c_xz + off_mid + base_rel * 1.00,
+                c_xz + off_top + base_rel * 0.96,
+                c_xz + off_top + base_rel * 0.80,
+            ],
+            [-0.85, mid_y, bevel_y, ch + top_dy],
+            [
+                (36.0 + shade, 34.0 + shade, 44.0 + shade),
+                (44.0 + shade, 40.0 + shade, 52.0 + shade),
+                (58.0 + shade, 50.0 + shade, 60.0 + shade),
+            ],
+            top_rgb=(50.0 + shade, 44.0 + shade, 54.0 + shade),
+            rng=rng,
+            color_jitter=5.5,
             cap_top=True,
-            emissive=True,
-            bias=bias,
         )
 
 
@@ -1626,78 +2519,175 @@ def _add_rainforest_tree(
     height: float,
     trunk_r: float,
 ) -> None:
-    """Append an organic rainforest tree w/ flared buttress roots, leaning trunk & layered canopy."""
-    lean_x = float(rng.uniform(-0.75, 0.75))
-    lean_z = float(rng.uniform(-0.55, 0.55))
+    """Append a higher-poly curved rainforest tree w/ 3D buttress roots & multi-lobe canopy."""
+    lean_x = float(rng.uniform(-0.82, 0.82))
+    lean_z = float(rng.uniform(-0.62, 0.62))
+    bow_x = float(rng.uniform(-0.38, 0.38))
+    bow_z = float(rng.uniform(-0.32, 0.32))
     bark_col = (34, 48, 46)
     bark_hi = (42, 56, 52)
 
-    # Gently curving 2-segment tapered trunk
-    mid_y = ground_y + height * 0.50
-    mid_p = (tx + lean_x * 0.40, mid_y, tz + lean_z * 0.40)
-    top_p = (tx + lean_x, ground_y + height, tz + lean_z)
-    mb.add_cylinder((tx, ground_y - 0.35, tz), mid_p, trunk_r * 1.18, trunk_r * 0.68, 7, bark_col, cap_top=False)
-    mb.add_cylinder(mid_p, top_p, trunk_r * 0.68, trunk_r * 0.30, 7, bark_hi)
+    # Smooth 5-segment curved welded trunk (10 sides) sunk firmly below mossy floor
+    t_fracs = (0.0, 0.16, 0.42, 0.72, 1.0)
+    t_pts: list[tuple[float, float, float]] = []
+    t_rads: list[float] = []
+    t_cols: list[tuple[float, float, float]] = []
+    for idx_f, u in enumerate(t_fracs):
+        py = ground_y - 0.50 if u == 0.0 else ground_y + height * u
+        bend = math.sin(u * math.pi)
+        t_pts.append((tx + lean_x * u + bow_x * bend, py, tz + lean_z * u + bow_z * bend))
+        t_rads.append(trunk_r * (1.42 if u == 0.0 else _lerp(1.06, 0.28, u)))
+        if idx_f < len(t_fracs) - 1:
+            t_cols.append(bark_col if u < 0.4 else bark_hi)
+    mb.add_tube(t_pts, t_rads, 10, t_cols, rng=rng, radial_jitter=0.05, color_jitter=5.0)
+    top_p = t_pts[-1]
 
-    # 4-5 wide flaring buttress root fins anchoring trunk into mossy ground
+    # 5 sculptural 3D buttress roots sweeping outward from trunk into the mossy floor
     n_roots = 5
     root_yaw = float(rng.uniform(0.0, 2.0 * math.pi))
     for r_i in range(n_roots):
         ra = root_yaw + r_i * (2.0 * math.pi / n_roots) + float(rng.uniform(-0.22, 0.22))
-        reach = trunk_r * float(rng.uniform(2.0, 2.85))
-        r_h = float(rng.uniform(1.8, 2.9))
+        reach = trunk_r * float(rng.uniform(2.2, 3.1))
+        r_h = float(rng.uniform(2.0, 3.0))
         ca, sa = math.cos(ra), math.sin(ra)
-        pa, pb = -sa, ca
-        w_base = trunk_r * 0.26
-        verts = np.array(
-            [
-                [tx + ca * (trunk_r * 0.45) + pa * w_base, ground_y - 0.25, tz + sa * (trunk_r * 0.45) + pb * w_base],
-                [tx + ca * (trunk_r * 0.45) - pa * w_base, ground_y - 0.25, tz + sa * (trunk_r * 0.45) - pb * w_base],
-                [tx + ca * reach, ground_y - 0.22, tz + sa * reach],
-                [tx + ca * (trunk_r * 0.55) + lean_x * 0.10, ground_y + r_h, tz + sa * (trunk_r * 0.55) + lean_z * 0.10],
-            ],
-            dtype=np.float32,
-        )
-        faces = np.array([[0, 2, 3], [2, 1, 3], [0, 1, 2]], dtype=np.int32)
-        mb.add_triangles(verts, faces, bark_col, double_sided=True)
+        end_x = tx + ca * reach
+        end_z = tz + sa * reach
+        end_y = float(_rainforest_height(end_x, end_z)) - 0.36
+        r_pts = [
+            (tx + ca * (trunk_r * 0.42) + lean_x * 0.12, ground_y + r_h, tz + sa * (trunk_r * 0.42) + lean_z * 0.12),
+            (tx + ca * (reach * 0.46), ground_y + r_h * 0.42, tz + sa * (reach * 0.46)),
+            (tx + ca * (reach * 0.80), ground_y + 0.18, tz + sa * (reach * 0.80)),
+            (end_x, end_y, end_z),
+        ]
+        mb.add_tube(r_pts, [trunk_r * 0.24, trunk_r * 0.34, trunk_r * 0.28, trunk_r * 0.16], 6, bark_col, rng=rng, color_jitter=5.0)
 
-    # 3 forked upper boughs + layered asymmetric canopy clusters (no stiff umbrella cone!)
-    bough_y = ground_y + height * 0.64
-    bough_base = (tx + lean_x * 0.62, bough_y, tz + lean_z * 0.62)
+    # 4 curved forked upper boughs + organic multi-lobe canopy clusters
+    bough_u = 0.62
+    bough_base = (
+        tx + lean_x * bough_u + bow_x * math.sin(bough_u * math.pi),
+        ground_y + height * bough_u,
+        tz + lean_z * bough_u + bow_z * math.sin(bough_u * math.pi),
+    )
     b_yaw = float(rng.uniform(0.0, 2.0 * math.pi))
-    for b_i in range(3):
-        ba = b_yaw + b_i * (2.0 * math.pi / 3.0) + float(rng.uniform(-0.35, 0.35))
-        b_len = float(rng.uniform(2.2, 3.4))
-        b_rise = float(rng.uniform(1.6, 2.8))
-        tip = (
-            bough_base[0] + math.cos(ba) * b_len,
-            bough_base[1] + b_rise,
-            bough_base[2] + math.sin(ba) * b_len,
-        )
-        mb.add_cylinder(bough_base, tip, trunk_r * 0.34, trunk_r * 0.14, 5, bark_col)
-        # Flattened organic foliage dome/cluster at bough tip
-        c_rx = float(rng.uniform(2.0, 3.1))
-        c_ry = float(rng.uniform(0.95, 1.45))
+    for b_i in range(4):
+        ba = b_yaw + b_i * (2.0 * math.pi / 4.0) + float(rng.uniform(-0.30, 0.30))
+        b_len = float(rng.uniform(2.2, 3.5))
+        b_rise = float(rng.uniform(1.6, 2.9))
+        ca, sa = math.cos(ba), math.sin(ba)
+        mid_b = (bough_base[0] + ca * b_len * 0.52, bough_base[1] + b_rise * 0.46, bough_base[2] + sa * b_len * 0.52)
+        tip = (bough_base[0] + ca * b_len, bough_base[1] + b_rise, bough_base[2] + sa * b_len)
+        mb.add_tube([bough_base, mid_b, tip], [trunk_r * 0.34, trunk_r * 0.22, trunk_r * 0.12], 6, bark_col)
+
+        # Multi-lobe subdivided organic canopy cluster at each bough tip
+        c_rx = float(rng.uniform(1.85, 2.85))
+        c_ry = float(rng.uniform(0.90, 1.38))
         c_col = (
             float(16 + rng.uniform(-4, 8)),
             float(64 + rng.uniform(-8, 18)),
             float(58 + rng.uniform(-6, 14)),
         )
-        mb.add_icosa_rock(
-            (tip[0], tip[1] + 0.35, tip[2]),
-            (c_rx, c_ry, c_rx * float(rng.uniform(0.82, 1.16))),
+        mb.add_subdivided_icosa(
+            (tip[0], tip[1] + 0.32, tip[2]),
+            (c_rx, c_ry, c_rx * float(rng.uniform(0.84, 1.15))),
             c_col,
+            subdivisions=1,
             rng=rng,
-            jitter=0.22,
+            jitter=0.18,
+            color_jitter=8.0,
         )
-    # Upper crown asymmetric canopy cluster capping the main trunk
-    crown_r = float(rng.uniform(2.5, 3.5))
-    mb.add_icosa_rock(
-        (top_p[0] + float(rng.uniform(-0.4, 0.4)), top_p[1] - 0.3, top_p[2] + float(rng.uniform(-0.4, 0.4))),
-        (crown_r, float(rng.uniform(1.1, 1.6)), crown_r * 0.92),
+        # Secondary layered canopy lobe slightly offset outward/upward
+        mb.add_subdivided_icosa(
+            (tip[0] + ca * 0.72, tip[1] + 0.78, tip[2] + sa * 0.72),
+            (c_rx * 0.68, c_ry * 0.68, c_rx * 0.66),
+            (_clamp(c_col[0] + 6.0, 8.0, 230.0), _clamp(c_col[1] + 10.0, 16.0, 230.0), _clamp(c_col[2] + 8.0, 16.0, 230.0)),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.18,
+            color_jitter=8.0,
+        )
+
+    # Multi-lobe upper crown capping the main trunk
+    crown_r = float(rng.uniform(2.5, 3.4))
+    mb.add_subdivided_icosa(
+        (top_p[0], top_p[1] - 0.18, top_p[2]),
+        (crown_r, float(rng.uniform(1.15, 1.55)), crown_r * 0.94),
         (22, 78, 68),
+        subdivisions=1,
         rng=rng,
-        jitter=0.22,
+        jitter=0.18,
+        color_jitter=8.0,
+    )
+
+
+def _add_glowing_mushroom(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    mx: float,
+    ground_y: float,
+    mz: float,
+    height: float,
+    cap_r: float,
+    tilt_x: float,
+    tilt_z: float,
+    col: tuple[float, float, float],
+) -> None:
+    """Append a higher-poly glowing mushroom with curved stem, smooth dome cap & faint gill underside."""
+    # Curved 4-segment tapered stem (8 sides) seated cleanly below mossy floor
+    stem_pts = [
+        (mx, ground_y - 0.20, mz),
+        (mx + tilt_x * 0.28, ground_y + height * 0.34, mz + tilt_z * 0.28),
+        (mx + tilt_x * 0.72, ground_y + height * 0.70, mz + tilt_z * 0.72),
+        (mx + tilt_x, ground_y + height, mz + tilt_z),
+    ]
+    stem_rads = [cap_r * 0.26, cap_r * 0.21, cap_r * 0.17, cap_r * 0.15]
+    mb.add_tube(stem_pts, stem_rads, 8, (44, 84, 82), rng=rng, color_jitter=5.0)
+
+    sx, sy, sz = stem_pts[-1]
+    sides = 12
+    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
+    rj = (1.0 + 0.06 * np.sin(ang * 3.0 + float(rng.uniform(0.0, 6.2))) + rng.uniform(-0.04, 0.04, size=sides)).astype(np.float32)
+    base_rel = np.stack((rj * np.cos(ang), -rj * np.sin(ang)), axis=1).astype(np.float32)
+    c_xz = np.array([[sx, sz]], dtype=np.float32)
+
+    # Smooth 5-ring rounded dome cap (welded continuous strata: brim -> lower dome -> mid dome -> upper dome -> crown)
+    cap_h = cap_r * 0.62
+    ring_scales = (1.00, 0.94, 0.76, 0.48, 0.16)
+    ring_y_offs = (-0.04, cap_h * 0.24, cap_h * 0.56, cap_h * 0.84, cap_h)
+    brim_dy = rng.uniform(-0.03, 0.03, size=sides).astype(np.float32)
+    ring_pts = [c_xz + base_rel * (cap_r * sc) for sc in ring_scales]
+    ring_ys: list[float | np.ndarray] = [
+        sy + ring_y_offs[0] + brim_dy,
+        sy + ring_y_offs[1],
+        sy + ring_y_offs[2],
+        sy + ring_y_offs[3],
+        sy + ring_y_offs[4],
+    ]
+    col_hi = (min(242.0, col[0] + 16.0), min(242.0, col[1] + 14.0), min(244.0, col[2] + 12.0))
+    col_top = (min(246.0, col[0] + 28.0), min(246.0, col[1] + 24.0), min(248.0, col[2] + 18.0))
+    mb.add_welded_strata(
+        ring_pts,
+        ring_ys,
+        [col, col, col_hi, col_top],
+        top_rgb=col_top,
+        rng=rng,
+        color_jitter=6.0,
+        cap_top=True,
+        emissive=True,
+    )
+
+    # Faint glowing gill underside recessed slightly below the dome brim (clean outward -Y normals)
+    gill_col = (
+        _clamp(col[0] * 0.62 + 16.0, 18.0, 220.0),
+        _clamp(col[1] * 0.68 + 18.0, 24.0, 228.0),
+        _clamp(col[2] * 0.72 + 20.0, 28.0, 232.0),
+    )
+    mb.add_welded_strata(
+        [c_xz + base_rel * (cap_r * 0.20), c_xz + base_rel * (cap_r * 0.94)],
+        [sy - 0.01, sy - 0.055 + brim_dy * 0.7],
+        [gill_col],
+        cap_top=False,
+        emissive=True,
+        double_sided=True,
     )
 
 
@@ -1708,59 +2698,58 @@ def _add_arched_fern_frond(
     arch_height: float,
     max_leaflet_len: float,
     *,
-    n_segments: int = 9,
+    n_segments: int = 14,
     stem_rgb: tuple[float, float, float] = (28, 114, 82),
     leaf_rgb: tuple[float, float, float] = (38, 148, 102),
     bias: float = 0.0,
 ) -> None:
-    """Append an arched, segmented fern frond with curved spine and paired angled leaflets."""
+    """Append a welded arched fern frond with smooth tapered spine & denser curved angled leaflets."""
     p0 = np.array(base_pos, dtype=np.float32)
     p2 = np.array(tip_pos, dtype=np.float32)
-    # Quadratic Bezier control point arching gracefully above & slightly beyond midpoint
     p1 = (p0 + p2) * 0.5 + np.array([0.0, arch_height, 0.0], dtype=np.float32)
 
     pts: list[np.ndarray] = []
+    rads: list[float] = []
     for i in range(n_segments + 1):
         u = i / float(n_segments)
         pt = ((1.0 - u) ** 2) * p0 + 2.0 * (1.0 - u) * u * p1 + (u ** 2) * p2
         pts.append(pt.astype(np.float32))
+        rads.append(_lerp(0.115, 0.020, u ** 0.85))
 
+    # Single continuous welded tapered spine (zero segment seams!)
+    mb.add_tube([tuple(p) for p in pts], rads, 6, stem_rgb, cap_top=True, bias=bias)
+
+    # Denser paired curved 2-segment angled leaflets framing the raindrop portal cleanly
     world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
-    for i in range(n_segments):
+    for i in range(1, n_segments):
         u0 = i / float(n_segments)
         u1 = (i + 1) / float(n_segments)
         a, b = pts[i], pts[i + 1]
-        r0 = _lerp(0.11, 0.025, u0)
-        r1 = _lerp(0.11, 0.025, u1)
-        mb.add_cylinder(tuple(a), tuple(b), r0, r1, 5, stem_rgb, cap_top=(i == n_segments - 1), bias=bias)
-
-        # Attach paired angled pinnae (leaflets) along segments 1..n_segments-1
-        if i >= 1:
-            um = 0.5 * (u0 + u1)
-            env = math.sin(math.pi * _clamp(um, 0.08, 0.96)) ** 0.72
-            l_len = max_leaflet_len * env
-            l_wid = l_len * 0.34
-            fwd = _unit(b - a)
-            side = _unit(np.cross(fwd, world_up))
-            if float(np.linalg.norm(side)) < 0.2:
-                side = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-            up_l = _unit(np.cross(side, fwd))
-            mid = 0.5 * (a + b)
-            for sign in (-1.0, 1.0):
-                # Angle leaflet slightly forward along frond & softly drooping outward
-                l_dir = _unit(side * (0.84 * sign) + fwd * 0.44 - up_l * 0.22)
-                tip = mid + l_dir * l_len
-                base_a = mid - fwd * (l_wid * 0.42) + side * (0.04 * sign)
-                base_b = mid + fwd * (l_wid * 0.58) + side * (0.04 * sign)
-                mid_rib = mid + l_dir * (l_len * 0.48) + up_l * (l_len * 0.07)
-                verts = np.vstack((base_a, base_b, mid_rib, tip)).astype(np.float32)
-                faces = np.array([[0, 1, 2], [1, 3, 2], [0, 2, 3]], dtype=np.int32)
-                l_col = (
-                    _clamp(leaf_rgb[0] + um * 18.0, 0.0, 235.0),
-                    _clamp(leaf_rgb[1] + um * 24.0, 0.0, 235.0),
-                    _clamp(leaf_rgb[2] + um * 14.0, 0.0, 235.0),
-                )
-                mb.add_triangles(verts, faces, l_col, double_sided=True, bias=bias)
+        um = 0.5 * (u0 + u1)
+        env = math.sin(math.pi * _clamp(um, 0.06, 0.97)) ** 0.68
+        l_len = max_leaflet_len * env
+        l_wid = l_len * 0.32
+        fwd = _unit(b - a)
+        side = _unit(np.cross(fwd, world_up))
+        if float(np.linalg.norm(side)) < 0.2:
+            side = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        up_l = _unit(np.cross(side, fwd))
+        mid = 0.5 * (a + b)
+        for sign in (-1.0, 1.0):
+            l_dir = _unit(side * (0.84 * sign) + fwd * 0.46 - up_l * 0.16)
+            base_a = mid - fwd * (l_wid * 0.36) + side * (0.03 * sign)
+            base_b = mid + fwd * (l_wid * 0.50) + side * (0.03 * sign)
+            mid_a = mid + l_dir * (l_len * 0.52) - fwd * (l_wid * 0.24) + up_l * (l_len * 0.08)
+            mid_b = mid + l_dir * (l_len * 0.52) + fwd * (l_wid * 0.30) + up_l * (l_len * 0.08)
+            tip = mid + l_dir * l_len - up_l * (l_len * 0.10)
+            verts = np.vstack((base_a, base_b, mid_a, mid_b, tip)).astype(np.float32)
+            faces = np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32)
+            l_col = (
+                _clamp(leaf_rgb[0] + um * 20.0, 0.0, 235.0),
+                _clamp(leaf_rgb[1] + um * 26.0, 0.0, 235.0),
+                _clamp(leaf_rgb[2] + um * 16.0, 0.0, 235.0),
+            )
+            mb.add_triangles(verts, faces, l_col, double_sided=True, bias=bias)
 
 
 def _add_acacia_tree(
@@ -1772,154 +2761,213 @@ def _add_acacia_tree(
     height: float,
     scale: float = 1.0,
 ) -> None:
-    """Append an authentic savanna acacia with slender forked branches & layered flat canopies."""
+    """Append a higher-poly savanna acacia with curved slender trunk, secondary forks & layered pads."""
     bark_col = (68, 46, 30)
-    lean_x = float(rng.uniform(-0.55, 0.55)) * scale
-    lean_z = float(rng.uniform(-0.35, 0.35)) * scale
-    fork_y = ground_y + height * 0.52
-    fork_p = (ax + lean_x * 0.55, fork_y, az + lean_z * 0.55)
-    # Slender slightly leaning lower trunk
-    mb.add_cylinder(
-        (ax, ground_y - 0.3, az),
-        fork_p,
-        0.24 * scale,
-        0.15 * scale,
-        6,
-        bark_col,
-    )
+    lean_x = float(rng.uniform(-0.62, 0.62)) * scale
+    lean_z = float(rng.uniform(-0.42, 0.42)) * scale
+    bow_x = float(rng.uniform(-0.28, 0.28)) * scale
+    bow_z = float(rng.uniform(-0.24, 0.24)) * scale
+    fork_y = ground_y + height * 0.48
 
-    # 3-4 slender spreading forked branches holding flat layered asymmetrical canopy pads
+    # Slender gently curved 4-node welded trunk sunk below rolling steppe terrain
+    t_pts = [
+        (ax, ground_y - 0.42, az),
+        (ax + lean_x * 0.18 + bow_x * 0.65, ground_y + height * 0.16, az + lean_z * 0.18 + bow_z * 0.65),
+        (ax + lean_x * 0.40 + bow_x * 0.85, ground_y + height * 0.34, az + lean_z * 0.40 + bow_z * 0.85),
+        (ax + lean_x * 0.56, fork_y, az + lean_z * 0.56),
+    ]
+    mb.add_tube(t_pts, [0.25 * scale, 0.18 * scale, 0.145 * scale, 0.125 * scale], 8, bark_col, rng=rng, color_jitter=5.0)
+    fork_p = t_pts[-1]
+
+    # 4 primary spreading forks each splitting into 2 secondary sub-forks holding fuller layered canopy pads
     n_branches = 4
     base_yaw = float(rng.uniform(0.0, 2.0 * math.pi))
     for b_i in range(n_branches):
-        ang = base_yaw + b_i * (2.0 * math.pi / n_branches) + float(rng.uniform(-0.35, 0.35))
-        spread = float(rng.uniform(1.3, 2.4)) * scale
-        tip_y = ground_y + height * float(rng.uniform(0.86, 1.06))
+        ang = base_yaw + b_i * (2.0 * math.pi / n_branches) + float(rng.uniform(-0.32, 0.32))
+        spread = float(rng.uniform(1.35, 2.35)) * scale
+        tip_y = ground_y + height * float(rng.uniform(0.84, 1.04))
         mid_b = (
-            fork_p[0] + math.cos(ang) * spread * 0.52,
-            _lerp(fork_y, tip_y, 0.58),
-            fork_p[2] + math.sin(ang) * spread * 0.52,
+            fork_p[0] + math.cos(ang) * spread * 0.56,
+            _lerp(fork_y, tip_y, 0.56),
+            fork_p[2] + math.sin(ang) * spread * 0.56,
         )
-        tip_b = (
-            fork_p[0] + math.cos(ang) * spread,
-            tip_y,
-            fork_p[2] + math.sin(ang) * spread,
-        )
-        mb.add_cylinder(fork_p, mid_b, 0.12 * scale, 0.08 * scale, 5, bark_col, cap_top=False)
-        mb.add_cylinder(mid_b, tip_b, 0.08 * scale, 0.045 * scale, 5, bark_col)
+        mb.add_tube([fork_p, mid_b], [0.105 * scale, 0.068 * scale], 6, bark_col, cap_top=False)
 
-        # Flat layered acacia canopy disc at branch crown
-        c_sides = 8
+        # Two secondary sub-forks radiating from mid_b
+        for s_sign in (-1.0, 1.0):
+            s_ang = ang + s_sign * float(rng.uniform(0.32, 0.58))
+            s_spread = spread * float(rng.uniform(0.55, 0.80))
+            s_tip = (
+                mid_b[0] + math.cos(s_ang) * s_spread,
+                tip_y + float(rng.uniform(-0.18, 0.24)) * scale,
+                mid_b[2] + math.sin(s_ang) * s_spread,
+            )
+            mb.add_tube([mid_b, s_tip], [0.064 * scale, 0.032 * scale], 5, bark_col)
+
+        # Fuller multi-layered 12-sided beveled flat canopy pad bridging the fork crown
+        crown_c = (
+            fork_p[0] + math.cos(ang) * spread * 1.05,
+            tip_y,
+            fork_p[2] + math.sin(ang) * spread * 1.05,
+        )
+        c_sides = 12
         c_ang = np.linspace(0.0, 2.0 * math.pi, c_sides, endpoint=False, dtype=np.float32) + float(rng.uniform(-0.2, 0.2))
-        c_rad = float(rng.uniform(1.55, 2.35)) * scale * rng.uniform(0.78, 1.22, size=c_sides).astype(np.float32)
-        c_pts = np.stack((tip_b[0] + c_rad * np.cos(c_ang), tip_b[2] - c_rad * 0.84 * np.sin(c_ang)), axis=1).astype(np.float32)
-        pad_h = float(rng.uniform(0.32, 0.52)) * scale
+        c_rad = float(rng.uniform(1.65, 2.45)) * scale * (1.0 + 0.16 * np.sin(c_ang * 3.0) + rng.uniform(-0.08, 0.08, size=c_sides)).astype(np.float32)
+        c_rel = np.stack((c_rad * np.cos(c_ang), -c_rad * 0.84 * np.sin(c_ang)), axis=1).astype(np.float32)
+        c_xz = np.array([[crown_c[0], crown_c[2]]], dtype=np.float32)
+        pad_h = float(rng.uniform(0.30, 0.48)) * scale
         shade = float(rng.uniform(-10.0, 12.0))
-        mb.add_polygon_prism(
-            c_pts,
-            tip_b[1] - 0.10 * scale,
-            tip_b[1] + pad_h,
-            (_clamp(78 + shade, 45, 130), _clamp(70 + shade, 42, 120), _clamp(34 + shade * 0.5, 20, 65)),
-            (_clamp(104 + shade, 55, 155), _clamp(92 + shade, 50, 140), _clamp(44 + shade * 0.5, 24, 75)),
-            top_scale=0.80,
+        low_col = (_clamp(70 + shade, 40, 125), _clamp(64 + shade, 38, 115), _clamp(30 + shade * 0.5, 18, 60))
+        mid_col = (_clamp(92 + shade, 50, 145), _clamp(82 + shade, 46, 130), _clamp(38 + shade * 0.5, 22, 70))
+        top_col = (_clamp(112 + shade, 60, 162), _clamp(98 + shade, 54, 148), _clamp(46 + shade * 0.5, 26, 78))
+        # Welded 3-ring flat umbrella crown with sealed shaded underside (no sky peeking from below!)
+        mb.add_welded_strata(
+            [c_xz + c_rel * 0.72, c_xz + c_rel * 1.00, c_xz + c_rel * 0.82],
+            [crown_c[1] - 0.10 * scale, crown_c[1] + pad_h * 0.35, crown_c[1] + pad_h],
+            [low_col, mid_col],
+            top_rgb=top_col,
             rng=rng,
             color_jitter=6.0,
+            cap_top=True,
+            cap_bottom=True,
+            bottom_rgb=(_clamp(low_col[0] * 0.72, 24, 96), _clamp(low_col[1] * 0.72, 22, 90), _clamp(low_col[2] * 0.72, 12, 48)),
+        )
+        # Offset smaller upper canopy tuft for lush multi-layered acacia silhouette
+        u_off = np.array([[float(rng.uniform(-0.35, 0.35)) * scale, float(rng.uniform(-0.30, 0.30)) * scale]], dtype=np.float32)
+        mb.add_welded_strata(
+            [c_xz + u_off + c_rel * 0.62, c_xz + u_off + c_rel * 0.46],
+            [crown_c[1] + pad_h * 0.88, crown_c[1] + pad_h * 1.48],
+            [mid_col],
+            top_rgb=top_col,
+            rng=rng,
+            color_jitter=5.0,
+            cap_top=True,
+            cap_bottom=True,
+            bottom_rgb=low_col,
         )
 
 
 def _build_biome_volcanic_coast() -> BiomeScene:
-    """Biome 4: Volcanic Basalt Coast at dusk w/ branching organic lava fissure & portal ember."""
+    """Biome 4: Volcanic Basalt Coast w/ non-overlapping lava stream, 3D crust islands & hex sea stacks."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20505)
 
-    # Dark volcanic sea & black basalt shore recessed cleanly beneath the lava fissure (26x26)
-    xs = np.linspace(-24.0, 24.0, 26, dtype=np.float32)
-    zs = np.linspace(-16.0, 28.0, 26, dtype=np.float32)
+    # Non-uniformly refined 38x38 volcanic basalt shore sealing tightly against the lava channels
+    xs = np.unique(
+        np.concatenate(
+            (
+                np.linspace(-24.0, -5.0, 9, dtype=np.float32),
+                np.linspace(-5.0, 5.0, 20, dtype=np.float32),
+                np.linspace(5.0, 24.0, 9, dtype=np.float32),
+            )
+        )
+    )
+    zs = np.unique(
+        np.concatenate(
+            (
+                np.linspace(-16.0, 1.8, 9, dtype=np.float32),
+                np.linspace(1.8, 10.6, 20, dtype=np.float32),
+                np.linspace(10.6, 28.0, 9, dtype=np.float32),
+            )
+        )
+    )
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _volcanic_height(gx, gz).astype(np.float32)
-    rgb_g = np.zeros((26, 26, 3), dtype=np.float32)
+    rgb_g = np.zeros((len(xs), len(zs), 3), dtype=np.float32)
     rgb_g[:, :, 0] = 36.0 + 10.0 * np.sin(gz * 0.3)
     rgb_g[:, :, 1] = 28.0 + 7.0 * np.cos(gx * 0.3)
     rgb_g[:, :, 2] = 44.0 + 10.0 * np.sin(gx * 0.35)
-    mb.add_terrain_grid(xs, zs, h, rgb_g, bias=0.45)
+    mb.add_terrain_grid(xs, zs, h, rgb_g, bias=0.28)
 
-    # Hexagonal columnar black basalt sea stacks (clusters of 6-sided columns)
+    # Stepped hexagonal/polygonal basalt sea stacks with beveled tops
     stack_clusters = (
         (-7.5, 8.0, 9.0), (-4.2, 13.5, 11.5), (5.5, 9.0, 10.2),
         (9.0, 15.0, 12.5), (-11.0, 17.5, 13.0), (0.8, 18.5, 11.0),
     )
     for cx, cz, ch in stack_clusters:
-        for dx, dz, h_mul in ((0.0, 0.0, 1.0), (-1.1, 0.6, 0.72), (1.1, 0.5, 0.66), (0.2, -1.0, 0.55)):
-            mb.add_cylinder((cx + dx, -0.65, cz + dz), (cx + dx, ch * h_mul, cz + dz), 0.72, 0.68, 6, (34, 34, 42))
+        _add_basalt_column_cluster(mb, rng, cx, cz, ch)
 
-    # Branching, organic lava fissure / pooled magma stream with forked tributaries (no "7" shape!)
-    # Outer deep-crimson cooling glow border -> bright fiery molten orange stream -> incandescent gold veins
-    main_stream_outer = (
-        (-1.15, 2.5, 0.56), (-0.55, 3.7, 0.88), (0.18, 4.9, 1.25),
-        (-0.08, 6.2, 1.58), (0.45, 7.5, 1.18), (0.10, 8.7, 0.72), (-0.45, 9.8, 0.40),
+    # Single-layer, non-overlapping branching molten lava stream (outer/mid/core side-by-side at y=-0.22)
+    main_stream = (
+        (-1.15, 2.5, 0.58), (-0.55, 3.7, 0.90), (0.18, 4.9, 1.28),
+        (-0.08, 6.2, 1.62), (0.45, 7.5, 1.20), (0.10, 8.7, 0.74), (-0.45, 9.8, 0.42),
     )
-    main_stream_mid = (
-        (-1.12, 2.6, 0.38), (-0.52, 3.7, 0.66), (0.16, 4.9, 0.96),
-        (-0.06, 6.2, 1.22), (0.42, 7.5, 0.86), (0.08, 8.7, 0.48), (-0.42, 9.7, 0.24),
-    )
-    main_stream_core = (
-        (-0.85, 3.1, 0.16), (-0.42, 3.9, 0.28), (0.12, 5.0, 0.46),
-        (-0.04, 6.2, 0.56), (0.36, 7.4, 0.34), (0.06, 8.5, 0.18),
-    )
-    # Tributary A: forks left-forward across near basalt shelf
-    trib_left_outer = ((-0.32, 4.6, 0.64), (-1.45, 4.2, 0.52), (-2.55, 3.7, 0.38), (-3.55, 3.2, 0.22))
-    trib_left_mid = ((-0.32, 4.6, 0.42), (-1.45, 4.2, 0.34), (-2.55, 3.7, 0.22), (-3.45, 3.25, 0.12))
-    # Tributary B: forks right-mid toward sea stacks
-    trib_right_outer = ((0.35, 5.8, 0.72), (1.55, 5.5, 0.56), (2.68, 4.9, 0.40), (3.65, 4.5, 0.22))
-    trib_right_mid = ((0.35, 5.8, 0.48), (1.55, 5.5, 0.36), (2.68, 4.9, 0.22), (3.55, 4.55, 0.12))
-    # Tributary C: forks rear-left from main magma pool
-    trib_rear_outer = ((-0.15, 6.6, 0.66), (-1.35, 7.3, 0.50), (-2.48, 8.1, 0.34), (-3.35, 8.8, 0.18))
-    trib_rear_mid = ((-0.15, 6.6, 0.42), (-1.35, 7.3, 0.30), (-2.48, 8.1, 0.18), (-3.25, 8.75, 0.10))
-    # Tributary D: short right-rear spur
-    trib_spur_outer = ((0.40, 7.3, 0.52), (1.45, 7.8, 0.38), (2.35, 8.4, 0.22))
-    trib_spur_mid = ((0.40, 7.3, 0.32), (1.45, 7.8, 0.22), (2.25, 8.35, 0.11))
+    _add_lava_stream_strip(mb, main_stream, -0.22, has_core=True, sub_steps=2, bias=-0.18)
 
-    for ribbon in (main_stream_outer, trib_left_outer, trib_right_outer, trib_rear_outer, trib_spur_outer):
-        _add_lava_ribbon(mb, ribbon, -0.46, -0.23, (168, 42, 18), bias=-0.08)
-    for ribbon in (main_stream_mid, trib_left_mid, trib_right_mid, trib_rear_mid, trib_spur_mid):
-        _add_lava_ribbon(mb, ribbon, -0.36, -0.18, (234, 96, 26), bias=-0.26)
-    _add_lava_ribbon(mb, main_stream_core, -0.26, -0.12, (248, 178, 62), bias=-0.46)
+    # Tributaries start cleanly at outer main-stream rim and sit 0.025 lower so zero coplanar overlap
+    trib_left = ((-0.65, 4.55, 0.54), (-1.55, 4.20, 0.46), (-2.58, 3.72, 0.34), (-3.55, 3.22, 0.20))
+    trib_right = ((0.88, 5.75, 0.58), (1.72, 5.45, 0.48), (2.72, 4.92, 0.36), (3.65, 4.50, 0.20))
+    trib_rear = ((-0.95, 6.85, 0.54), (-1.68, 7.38, 0.44), (-2.54, 8.12, 0.30), (-3.35, 8.80, 0.18))
+    trib_spur = ((0.88, 7.52, 0.44), (1.58, 7.88, 0.34), (2.38, 8.42, 0.20))
+    for trib in (trib_left, trib_right, trib_rear, trib_spur):
+        _add_lava_stream_strip(mb, trib, -0.245, has_core=False, sub_steps=2, bias=-0.14)
 
-    # Dark cooled basalt rim shelves & irregular floating basalt crust islands breaking up the lava pool
+    # Raised 3D extruded cooled basalt crust islands with beveled/sloped sides (well above y_lava=-0.22!)
     crust_islands = (
-        # Small dark cooled basalt crust islands sitting right inside the magma pool & branches
-        (np.array([[-0.52, 5.35], [0.06, 5.25], [0.22, 5.72], [-0.34, 5.90], [-0.66, 5.64]], dtype=np.float32), -0.24, -0.05),
-        (np.array([[0.20, 6.38], [0.74, 6.30], [0.84, 6.76], [0.36, 6.92], [0.08, 6.66]], dtype=np.float32), -0.24, -0.04),
-        (np.array([[-0.88, 6.18], [-0.36, 6.08], [-0.26, 6.52], [-0.74, 6.68]], dtype=np.float32), -0.24, -0.06),
-        (np.array([[-0.22, 3.85], [0.18, 3.82], [0.24, 4.22], [-0.26, 4.28]], dtype=np.float32), -0.24, -0.06),
-        (np.array([[0.12, 7.62], [0.58, 7.56], [0.64, 7.98], [0.18, 8.05]], dtype=np.float32), -0.24, -0.05),
-        # Irregular fractured dark basalt shore banks framing the fissure organically
-        (np.array([[-4.4, 4.9], [-2.1, 4.7], [-1.3, 5.6], [-2.0, 6.8], [-4.5, 6.9]], dtype=np.float32), -0.58, 0.16),
-        (np.array([[1.7, 6.1], [4.3, 5.8], [4.8, 7.4], [2.4, 7.6], [1.4, 6.8]], dtype=np.float32), -0.58, 0.18),
-        (np.array([[1.2, 2.7], [3.8, 2.8], [3.5, 4.2], [1.4, 4.5], [0.6, 3.5]], dtype=np.float32), -0.58, 0.12),
-        (np.array([[-3.8, 1.8], [-1.6, 2.1], [-1.9, 3.3], [-4.1, 2.9]], dtype=np.float32), -0.58, 0.14),
+        (np.array([[-0.56, 5.32], [0.08, 5.22], [0.26, 5.74], [-0.34, 5.94], [-0.70, 5.64]], dtype=np.float32), 0.12, 0.22),
+        (np.array([[0.22, 6.36], [0.78, 6.28], [0.88, 6.78], [0.38, 6.96], [0.08, 6.66]], dtype=np.float32), 0.14, 0.24),
+        (np.array([[-0.92, 6.16], [-0.36, 6.06], [-0.24, 6.54], [-0.76, 6.70]], dtype=np.float32), 0.10, 0.18),
+        (np.array([[-0.24, 3.82], [0.22, 3.78], [0.28, 4.24], [-0.28, 4.30]], dtype=np.float32), 0.10, 0.18),
+        (np.array([[0.10, 7.60], [0.60, 7.54], [0.68, 8.00], [0.16, 8.08]], dtype=np.float32), 0.11, 0.20),
     )
-    for c_pts, cy0, cy1 in crust_islands:
-        mb.add_polygon_prism(
-            c_pts,
-            cy0,
-            cy1,
-            (32, 28, 34),
-            (42, 36, 42),
-            top_scale=0.88,
+    for c_pts, y_rim, y_cap in crust_islands:
+        c_mean = np.mean(c_pts, axis=0, keepdims=True)
+        rel = c_pts - c_mean
+        # 3 welded rings: submerged wide base (-0.50) -> sloped basalt flank -> beveled top cap
+        mb.add_welded_strata(
+            [c_mean + rel * 1.16, c_mean + rel * 0.94, c_mean + rel * 0.72],
+            [-0.50, y_rim, y_cap],
+            [(34, 28, 34), (48, 40, 46)],
+            top_rgb=(42, 36, 44),
             rng=rng,
             color_jitter=5.0,
-            bias=-0.62,
+            cap_top=True,
+            bias=-0.42,
         )
 
-    # Low broken hexagonal basalt shore steps flanking the magma banks
-    for bx, bz, bh in ((-3.5, 5.8, 1.1), (-2.8, 6.2, 0.72), (3.4, 6.6, 1.25), (2.7, 7.0, 0.80), (-2.4, 8.9, 0.95)):
-        mb.add_cylinder((bx, -0.55, bz), (bx, bh, bz), 0.56, 0.52, 6, (36, 34, 42), bias=-0.56)
+    # Low stepped hexagonal basalt shore boulders & broken columns framing the banks
+    for bx, bz, bh in ((-3.5, 5.8, 1.15), (-2.8, 6.2, 0.76), (3.4, 6.6, 1.28), (2.7, 7.0, 0.84), (-2.4, 8.9, 0.98)):
+        ang = np.linspace(0.0, 2.0 * math.pi, 6, endpoint=False, dtype=np.float32) + float(rng.uniform(0.0, 1.0))
+        rel_h = np.stack((0.56 * np.cos(ang), -0.56 * np.sin(ang)), axis=1).astype(np.float32)
+        c_h = np.array([[bx, bz]], dtype=np.float32)
+        mb.add_welded_strata(
+            [c_h + rel_h * 1.10, c_h + rel_h * 0.96, c_h + rel_h * 0.78],
+            [-0.65, bh - 0.14, bh],
+            [(38, 34, 44), (54, 46, 56)],
+            top_rgb=(48, 42, 52),
+            rng=rng,
+            color_jitter=5.0,
+            bias=-0.34,
+        )
 
-    # Hero drifting glowing volcanic ember at (0.0, 2.6, 6.2) — luminous incandescent molten core
-    mb.add_icosa_rock((0.0, 2.6, 6.2), (0.50, 0.52, 0.50), (246, 166, 62), rng=rng, jitter=0.14, emissive=True)
-    mb.add_icosa_rock((0.18, 2.48, 6.02), (0.28, 0.24, 0.26), (226, 92, 30), rng=rng, jitter=0.18, emissive=True)
-    mb.add_icosa_rock((-0.20, 2.70, 6.08), (0.22, 0.20, 0.22), (208, 68, 24), rng=rng, jitter=0.16, emissive=True)
+    # Higher-poly volcanic shore rocks anchored cleanly into the basalt shore
+    volc_rocks = (
+        (-3.2, 2.5, 0.62), (2.8, 3.2, 0.68), (-4.4, 5.2, 0.82), (4.2, 5.8, 0.88),
+        (-3.8, 7.8, 0.74), (3.6, 8.2, 0.78), (-1.8, 10.6, 0.86), (1.9, 10.8, 0.72),
+    )
+    for rx, rz, rsc in volc_rocks:
+        ry = float(_volcanic_height(rx, rz))
+        mb.add_subdivided_icosa(
+            (rx, ry + rsc * 0.18, rz),
+            (rsc * 1.28, rsc * 0.62, rsc * 1.04),
+            (42, 36, 46),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.22,
+            color_jitter=8.0,
+        )
+
+    # Hero floating glowing volcanic ember at (0.0, 2.6, 6.2) — single watertight 320-tri faceted ember
+    mb.add_subdivided_icosa(
+        (0.0, 2.6, 6.2),
+        (0.54, 0.56, 0.54),
+        (244, 152, 52),
+        subdivisions=2,
+        rng=rng,
+        jitter=0.14,
+        color_jitter=26.0,
+        emissive=True,
+    )
 
     return BiomeScene(
         biome_id="volcanic_coast",
@@ -1948,23 +2996,67 @@ def _build_biome_volcanic_coast() -> BiomeScene:
     )
 
 
+def _add_teardrop_portal(
+    mb: MeshBuilder,
+    cx: float,
+    cy: float,
+    cz: float,
+    radius: float,
+    height: float,
+    rgb: tuple[float, float, float],
+) -> None:
+    """Append a smooth watertight 3D golden raindrop mesh of revolution (16 sides x 10 rings)."""
+    sides = 16
+    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
+    ca, sa = np.cos(ang), -np.sin(ang)
+    # Profile from bottom apex (u=0) through plump belly (u=0.32) to tapered hanging top tip (u=1)
+    u_vals = (0.02, 0.12, 0.24, 0.36, 0.50, 0.64, 0.78, 0.90, 0.98)
+    ring_pts: list[np.ndarray] = []
+    ring_ys: list[float] = []
+    band_rgbs: list[tuple[float, float, float]] = []
+    for idx_u, u in enumerate(u_vals):
+        # Teardrop curve: sin(pi*u) modulated by (1 - 0.58*u) for classic plump base & pointed apex
+        r_u = radius * math.sin(math.pi * u) * (1.08 - 0.52 * u)
+        ring_pts.append(np.stack((cx + r_u * ca, cz + r_u * sa), axis=1).astype(np.float32))
+        ring_ys.append(cy + (u - 0.44) * height)
+        if idx_u < len(u_vals) - 1:
+            glow = 0.88 + 0.18 * math.sin(math.pi * u)
+            band_rgbs.append(
+                (
+                    _clamp(rgb[0] * glow, 0.0, 248.0),
+                    _clamp(rgb[1] * glow, 0.0, 236.0),
+                    _clamp(rgb[2] * glow, 0.0, 140.0),
+                )
+            )
+    mb.add_welded_strata(
+        ring_pts,
+        ring_ys,
+        band_rgbs,
+        top_rgb=(248, 226, 114),
+        bottom_rgb=(228, 178, 58),
+        cap_top=True,
+        cap_bottom=True,
+        emissive=True,
+    )
+
+
 def _build_biome_biolum_rainforest() -> BiomeScene:
-    """Biome 5: Bioluminescent Rainforest w/ buttress trees, arched fern frond & mushroom clusters."""
+    """Biome 5: Bioluminescent Rainforest w/ curved buttress trees, dome mushrooms & arched fern."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20606)
 
-    # Dark mossy nocturnal rainforest floor
-    xs = np.linspace(-22.0, 22.0, 20, dtype=np.float32)
-    zs = np.linspace(-16.0, 26.0, 20, dtype=np.float32)
+    # Higher-res mossy nocturnal rainforest floor (28x28)
+    xs = np.linspace(-22.0, 22.0, 28, dtype=np.float32)
+    zs = np.linspace(-16.0, 26.0, 28, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _rainforest_height(gx, gz).astype(np.float32)
-    rgb_g = np.zeros((20, 20, 3), dtype=np.float32)
+    rgb_g = np.zeros((28, 28, 3), dtype=np.float32)
     rgb_g[:, :, 0] = 16.0 + 6.0 * np.sin(gx * 0.5)
     rgb_g[:, :, 1] = 46.0 + 12.0 * np.cos(gz * 0.4)
     rgb_g[:, :, 2] = 48.0 + 10.0 * np.sin(gz * 0.3)
     mb.add_terrain_grid(xs, zs, h, rgb_g)
 
-    # Organic buttress-rooted rainforest trees with leaning trunks & multi-cluster layered canopies
+    # Higher-poly curved buttress-rooted rainforest trees with multi-lobe canopies
     tree_specs = (
         (-7.6, 5.2, 12.4, 0.72),
         (7.9, 5.6, 13.0, 0.76),
@@ -1977,7 +3069,7 @@ def _build_biome_biolum_rainforest() -> BiomeScene:
     for tx, tz, th, tr in tree_specs:
         _add_rainforest_tree(mb, rng, tx, float(_rainforest_height(tx, tz)), tz, th, tr)
 
-    # Varied bioluminescent mushroom clusters with distinct heights, tilted stems & dome caps
+    # Smooth domed glowing mushroom clusters w/ curved stems & gill undersides
     cluster_centers = (
         (-3.7, 4.3, (62, 226, 208)),
         (3.8, 4.8, (152, 120, 238)),
@@ -1988,96 +3080,84 @@ def _build_biome_biolum_rainforest() -> BiomeScene:
         (-1.8, 12.4, (70, 224, 214)),
     )
     for cx, cz, col in cluster_centers:
-        n_caps = int(rng.integers(2, 5))
+        n_caps = int(rng.integers(3, 5))
         for m_i in range(n_caps):
             ang = m_i * 2.1 + float(rng.uniform(-0.4, 0.4))
-            dist = 0.0 if m_i == 0 else float(rng.uniform(0.42, 0.92))
+            dist = 0.0 if m_i == 0 else float(rng.uniform(0.45, 0.96))
             mx = cx + math.cos(ang) * dist
             mz = cz + math.sin(ang) * dist
             my = float(_rainforest_height(mx, mz))
-            mh = float(rng.uniform(0.95, 1.48)) if m_i == 0 else float(rng.uniform(0.42, 0.92))
+            mh = float(rng.uniform(0.95, 1.48)) if m_i == 0 else float(rng.uniform(0.42, 0.90))
             cap_r = mh * float(rng.uniform(0.44, 0.62))
             tilt_x = math.cos(ang) * mh * float(rng.uniform(0.08, 0.24))
             tilt_z = math.sin(ang) * mh * float(rng.uniform(0.08, 0.24))
-            stem_top = (mx + tilt_x, my + mh, mz + tilt_z)
-            # Slightly curved/tilted stem
-            mb.add_cylinder((mx, my - 0.08, mz), stem_top, cap_r * 0.24, cap_r * 0.16, 6, (44, 84, 82))
-            # Rounded two-tier glowing mushroom cap (flared brim + domed top)
-            cap_mid = (stem_top[0] + tilt_x * 0.12, stem_top[1] + cap_r * 0.34, stem_top[2] + tilt_z * 0.12)
-            cap_apex = (cap_mid[0], cap_mid[1] + cap_r * 0.24, cap_mid[2])
-            mb.add_organic_cone(
-                (stem_top[0], stem_top[1] - 0.04, stem_top[2]),
-                cap_mid,
-                cap_r,
-                cap_r * 0.56,
-                8,
-                col,
-                rng=rng,
-                radial_jitter=0.10,
-                color_jitter=8.0,
-                cap_top=False,
-                emissive=True,
-            )
-            mb.add_organic_cone(
-                cap_mid,
-                cap_apex,
-                cap_r * 0.56,
-                0.08,
-                8,
-                (min(242.0, col[0] + 18.0), min(242.0, col[1] + 16.0), min(242.0, col[2] + 12.0)),
-                rng=rng,
-                radial_jitter=0.08,
-                color_jitter=5.0,
-                emissive=True,
-            )
+            _add_glowing_mushroom(mb, rng, mx, my, mz, mh, cap_r, tilt_x, tilt_z, col)
 
-    # Hero arched, segmented foreground fern frond curving gracefully toward golden raindrop at (0.0, 2.25, 6.1)
+    # Varied small mossy ground clusters & hummock boulders seated below mossy floor
+    moss_clusters = (
+        (-2.2, 3.2, 0.56), (2.4, 3.6, 0.52), (-4.6, 6.0, 0.70), (4.6, 6.2, 0.66),
+        (-1.2, 7.6, 0.48), (1.8, 8.4, 0.58), (-4.2, 11.2, 0.76), (4.4, 11.6, 0.72),
+        (-0.8, 4.6, 0.42), (1.1, 5.2, 0.44),
+    )
+    for mx, mz, msc in moss_clusters:
+        my = float(_rainforest_height(mx, mz))
+        mb.add_subdivided_icosa(
+            (mx, my + msc * 0.12, mz),
+            (msc * 1.25, msc * 0.48, msc * 1.05),
+            (24, 68, 56),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.18,
+            color_jitter=8.0,
+        )
+
+    # Hero welded arched fern frond curving gracefully toward golden raindrop at (0.0, 2.25, 6.1)
     f_ground = float(_rainforest_height(-2.9, 7.5))
     _add_arched_fern_frond(
         mb,
-        (-2.95, f_ground - 0.12, 7.55),
-        (-0.26, 2.34, 6.18),
-        arch_height=1.55,
-        max_leaflet_len=0.92,
-        n_segments=9,
+        (-2.95, f_ground - 0.18, 7.55),
+        (-0.24, 2.38, 6.16),
+        arch_height=1.58,
+        max_leaflet_len=0.96,
+        n_segments=14,
         stem_rgb=(32, 128, 90),
         leaf_rgb=(44, 166, 112),
     )
-    # Companion smaller arching fern fronds radiating from the same clump + opposite bank for lush depth
+    # Companion arching fern fronds radiating from the same clump + opposite bank
     _add_arched_fern_frond(
         mb,
-        (-3.10, f_ground - 0.12, 7.65),
-        (-4.85, f_ground + 1.35, 6.40),
-        arch_height=1.15,
-        max_leaflet_len=0.58,
-        n_segments=7,
+        (-3.10, f_ground - 0.18, 7.65),
+        (-4.85, f_ground + 1.38, 6.40),
+        arch_height=1.18,
+        max_leaflet_len=0.60,
+        n_segments=10,
         stem_rgb=(24, 98, 72),
         leaf_rgb=(30, 128, 88),
     )
     _add_arched_fern_frond(
         mb,
-        (-2.80, f_ground - 0.12, 7.75),
-        (-1.45, f_ground + 1.15, 9.20),
-        arch_height=0.95,
-        max_leaflet_len=0.52,
-        n_segments=7,
+        (-2.80, f_ground - 0.18, 7.75),
+        (-1.45, f_ground + 1.18, 9.20),
+        arch_height=0.98,
+        max_leaflet_len=0.54,
+        n_segments=10,
         stem_rgb=(24, 96, 70),
         leaf_rgb=(28, 122, 86),
     )
     rf_ground = float(_rainforest_height(3.6, 7.0))
     _add_arched_fern_frond(
         mb,
-        (3.65, rf_ground - 0.12, 7.05),
-        (1.95, rf_ground + 1.32, 6.20),
-        arch_height=1.05,
-        max_leaflet_len=0.54,
-        n_segments=7,
+        (3.65, rf_ground - 0.18, 7.05),
+        (1.95, rf_ground + 1.34, 6.20),
+        arch_height=1.08,
+        max_leaflet_len=0.56,
+        n_segments=10,
         stem_rgb=(24, 102, 76),
         leaf_rgb=(32, 134, 92),
     )
 
-    # Glistening golden raindrop poised at the arching fern tip
-    mb.add_icosa_rock((0.0, 2.25, 6.1), (0.50, 0.64, 0.50), (242, 204, 82), rng=rng, jitter=0.04, emissive=True)
+    # Smooth watertight golden teardrop raindrop poised at the arching fern tip
+    _add_teardrop_portal(mb, 0.0, 2.25, 6.1, 0.50, 1.24, (242, 204, 82))
 
     return BiomeScene(
         biome_id="biolum_rainforest",
@@ -2107,22 +3187,22 @@ def _build_biome_biolum_rainforest() -> BiomeScene:
 
 
 def _build_biome_highland_savanna() -> BiomeScene:
-    """Biome 6: Highland Savanna / Steppe at golden sunrise w/ forked acacias & round horizon sun."""
+    """Biome 6: Highland Savanna / Steppe at golden sunrise w/ layered acacias & smooth horizon sun."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20707)
 
-    # Rolling golden highland steppe hills
-    xs = np.linspace(-26.0, 26.0, 22, dtype=np.float32)
-    zs = np.linspace(-16.0, 32.0, 22, dtype=np.float32)
+    # Higher-res rolling golden highland steppe hills (30x30)
+    xs = np.linspace(-26.0, 26.0, 30, dtype=np.float32)
+    zs = np.linspace(-16.0, 32.0, 30, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _savanna_height(gx, gz).astype(np.float32)
-    rgb_g = np.zeros((22, 22, 3), dtype=np.float32)
+    rgb_g = np.zeros((30, 30, 3), dtype=np.float32)
     rgb_g[:, :, 0] = 198.0 + 18.0 * np.sin(gx * 0.25)
     rgb_g[:, :, 1] = 152.0 + 16.0 * np.cos(gz * 0.25)
     rgb_g[:, :, 2] = 62.0 + 10.0 * np.sin(gz * 0.3)
     mb.add_terrain_grid(xs, zs, h, rgb_g)
 
-    # Slender forked acacia trees with layered flat canopies framing the golden horizon
+    # Slender multi-forked acacia trees with fuller layered flat canopies
     acacias = (
         (-9.4, 11.0, 5.4, 1.00),
         (10.0, 12.4, 5.8, 1.05),
@@ -2134,14 +3214,27 @@ def _build_biome_highland_savanna() -> BiomeScene:
     for ax, az, ah, asc in acacias:
         _add_acacia_tree(mb, rng, ax, float(_savanna_height(ax, az)), az, ah, scale=asc)
 
-    # Smooth 24-sided circular golden sunrise sun disc at (0.0, 4.2, 21.5) (halo drawn on sky layer)
+    # Sun-baked steppe rock outcrops seated cleanly below the rolling terrain
+    for rx, rz, rsc in ((-6.8, 7.6, 0.68), (7.2, 8.2, 0.74), (-3.8, 14.5, 0.85), (4.4, 15.8, 0.78)):
+        ry = float(_savanna_height(rx, rz))
+        mb.add_subdivided_icosa(
+            (rx, ry + rsc * 0.14, rz),
+            (rsc * 1.35, rsc * 0.52, rsc * 1.05),
+            (152, 114, 68),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.18,
+            color_jitter=8.0,
+        )
+
+    # Smooth 32-sided 3-ring golden sunrise sun disc at (0.0, 4.2, 21.5) (smooth radial halo on sky layer)
     mb.add_faceted_disc(
         (0.0, 4.2, 21.5),
         3.05,
         3.05,
-        24,
-        (248, 220, 126),
-        (244, 186, 82),
+        32,
+        (250, 224, 134),
+        (244, 184, 80),
         emissive=True,
     )
 
@@ -2173,23 +3266,27 @@ def _build_biome_highland_savanna() -> BiomeScene:
 
 
 def _build_biome_pacific_coast_return() -> BiomeScene:
-    """Biome 7: Pacific Coast Return — calm moonlit coastal ridge, pines, boulders & round silver moon."""
+    """Biome 7: Pacific Coast Return — smooth coastal bluff, layered pines, boulders & 32-sided moon."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20808)
 
-    # Gentle coastal meadow bluff sloping toward calm moonlit Pacific ocean (22x22)
-    xs = np.linspace(-24.0, 24.0, 22, dtype=np.float32)
-    zs = np.linspace(-16.0, 30.0, 22, dtype=np.float32)
+    # Higher-res smooth undulating coastal meadow bluff sloping into calm moonlit Pacific ocean (34x34)
+    xs = np.linspace(-24.0, 24.0, 34, dtype=np.float32)
+    zs = np.linspace(-16.0, 30.0, 34, dtype=np.float32)
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
-    land_mask = gz < 11.0
     h = _coast_return_height(gx, gz).astype(np.float32)
-    rgb_g = np.zeros((22, 22, 3), dtype=np.float32)
-    rgb_g[:, :, 0] = np.where(land_mask, 34.0 + 6.0 * np.sin(gx * 0.35), 22.0)
-    rgb_g[:, :, 1] = np.where(land_mask, 60.0 + 8.0 * np.cos(gz * 0.35), 46.0)
-    rgb_g[:, :, 2] = np.where(land_mask, 56.0 + 6.0 * np.sin(gz * 0.3), 82.0)
-    mb.add_terrain_grid(xs, zs, h, rgb_g)
+    shore_t = np.clip((gz - 9.4) / 2.2, 0.0, 1.0)
+    shore_s = shore_t * shore_t * (3.0 - 2.0 * shore_t)
+    rgb_g = np.zeros((34, 34, 3), dtype=np.float32)
+    land_r = 34.0 + 6.0 * np.sin(gx * 0.35)
+    land_g = 62.0 + 8.0 * np.cos(gz * 0.35)
+    land_b = 56.0 + 6.0 * np.sin(gz * 0.3)
+    rgb_g[:, :, 0] = land_r * (1.0 - shore_s) + 20.0 * shore_s
+    rgb_g[:, :, 1] = land_g * (1.0 - shore_s) + 44.0 * shore_s
+    rgb_g[:, :, 2] = land_b * (1.0 - shore_s) + 80.0 * shore_s
+    mb.add_terrain_grid(xs, zs, h, rgb_g, bias=0.14)
 
-    # Staggered organic coastal pine/cedar silhouettes framing both headlands (callback to Biome 0)
+    # Higher-poly organic coastal pine/cedar silhouettes framing both headlands (callback to Biome 0)
     coastal_pines = (
         (-7.6, 4.8, 10.6, 0.56),
         (-10.2, 8.2, 11.8, 0.64),
@@ -2211,51 +3308,62 @@ def _build_biome_pacific_coast_return() -> BiomeScene:
             ch,
             cr,
             (40, 36, 44),
-            (22, 44, 54),
-            n_tiers=4 if ch > 9.0 else 3,
+            (22, 46, 56),
+            n_tiers=5 if ch > 9.0 else 4,
         )
 
-    # Dark coastal shoreline boulders & bluff rocks grounding the foreground/midground ridge
+    # Higher-poly dark coastal shoreline boulders sunk cleanly into the bluff & waterline
     boulders = (
-        (-4.6, 9.8, 0.95), (-3.5, 10.5, 0.62), (-6.8, 10.6, 1.15),
-        (4.5, 10.0, 0.90), (5.8, 10.7, 1.08), (3.2, 10.6, 0.58),
-        (-2.6, 6.4, 0.55), (2.9, 7.2, 0.64), (-5.2, 4.2, 0.72), (5.4, 4.8, 0.68),
+        (-4.6, 9.8, 0.95), (-3.5, 10.5, 0.64), (-6.8, 10.6, 1.15),
+        (4.5, 10.0, 0.92), (5.8, 10.7, 1.08), (3.2, 10.6, 0.60),
+        (-2.6, 6.4, 0.56), (2.9, 7.2, 0.64), (-5.2, 4.2, 0.72), (5.4, 4.8, 0.68),
+        (-1.4, 9.6, 0.46), (1.7, 9.8, 0.50),
     )
     for bx, bz, bsc in boulders:
         by = float(_coast_return_height(bx, bz))
-        mb.add_icosa_rock(
-            (bx, by + bsc * 0.22, bz),
-            (bsc * 1.30, bsc * 0.62, bsc * 0.96),
-            (32, 40, 54),
+        mb.add_subdivided_icosa(
+            (bx, by + bsc * 0.14, bz),
+            (bsc * 1.32, bsc * 0.58, bsc * 0.98),
+            (32, 42, 56),
+            subdivisions=1,
             rng=rng,
-            jitter=0.22,
+            jitter=0.20,
+            color_jitter=8.0,
         )
 
-    # Subtle silhouetted coastal bluff grass tufts along foreground meadow ridge
-    for tx, tz in ((-3.4, 5.6), (-1.9, 7.8), (1.8, 8.2), (3.5, 6.0), (-4.2, 8.4), (4.1, 8.6)):
+    # Denser curved 2-segment coastal bluff grass clumps sunk cleanly below foreground ridge
+    grass_spots = (
+        (-3.4, 5.6), (-1.9, 7.8), (1.8, 8.2), (3.5, 6.0), (-4.2, 8.4), (4.1, 8.6),
+        (-2.5, 4.4), (2.4, 4.6), (-0.8, 6.8), (0.9, 7.0), (-4.8, 6.6), (4.9, 6.8),
+    )
+    for tx, tz in grass_spots:
         ty = float(_coast_return_height(tx, tz))
-        for b_i in range(4):
-            ba = b_i * 1.5 + float(rng.uniform(-0.3, 0.3))
-            bh = float(rng.uniform(0.45, 0.85))
-            lean = float(rng.uniform(0.18, 0.36))
-            p0 = np.array([tx - 0.06, ty - 0.05, tz], dtype=np.float32)
-            p1 = np.array([tx + 0.06, ty - 0.05, tz], dtype=np.float32)
-            p2 = np.array([tx + math.cos(ba) * lean, ty + bh, tz + math.sin(ba) * lean], dtype=np.float32)
+        for b_i in range(6):
+            ba = b_i * (2.0 * math.pi / 6.0) + float(rng.uniform(-0.28, 0.28))
+            bh = float(rng.uniform(0.42, 0.84))
+            lean = float(rng.uniform(0.20, 0.40))
+            ca, sa = math.cos(ba), math.sin(ba)
+            px, pz = -sa * 0.055, ca * 0.055
+            p_b = np.array([tx + ca * 0.08, ty - 0.12, tz + sa * 0.08], dtype=np.float32)
+            p_m = np.array([tx + ca * lean * 0.48, ty + bh * 0.56, tz + sa * lean * 0.48], dtype=np.float32)
+            p_t = np.array([tx + ca * lean, ty + bh, tz + sa * lean], dtype=np.float32)
+            sv = np.array([px, 0.0, pz], dtype=np.float32)
+            verts = np.vstack((p_b - sv, p_b + sv, p_m - sv * 0.55, p_m + sv * 0.55, p_t)).astype(np.float32)
             mb.add_triangles(
-                np.vstack((p0, p1, p2)),
-                np.array([[0, 1, 2]], dtype=np.int32),
-                (28, 52, 54),
+                verts,
+                np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32),
+                (26 + (b_i % 3) * 3, 52 + (b_i % 3) * 4, 54 + (b_i % 3) * 3),
                 double_sided=True,
             )
 
-    # Smooth 24-sided silver full moon disc over the Pacific horizon (halo & stars on sky layer)
+    # Smooth 32-sided 3-ring silver full moon disc over the Pacific horizon (smooth halo & stars on sky layer)
     mb.add_faceted_disc(
         (0.0, 7.6, 24.0),
         2.15,
         2.15,
-        24,
-        (228, 236, 246),
-        (200, 216, 236),
+        32,
+        (232, 240, 248),
+        (198, 214, 236),
         emissive=True,
     )
 
@@ -2314,7 +3422,7 @@ def _add_lowpoly_fish(
     fin_rgb: tuple[float, float, float],
     tail_wag: float,
 ) -> None:
-    """Append a tapered low-poly swimming fish with dorsal fin and oscillating tail."""
+    """Append a detailed multi-section low-poly swimming fish w/ forked tail, dorsal & pectoral fins."""
     fwd = _unit(heading)
     world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
     right = _unit(np.cross(fwd, world_up))
@@ -2323,33 +3431,60 @@ def _add_lowpoly_fish(
     up = _unit(np.cross(right, fwd))
 
     hl = length * 0.5
-    bw = length * 0.16
-    bh = length * 0.24
+    bw = length * 0.165
+    bh = length * 0.245
     nose = pos + fwd * hl
-    mid_c = pos + fwd * (hl * 0.15)
-    top_m = mid_c + up * bh
-    bot_m = mid_c - up * (bh * 0.85)
-    lft_m = mid_c - right * bw
-    rgt_m = mid_c + right * bw
-    peduncle = pos - fwd * (hl * 0.72) + right * (tail_wag * bw * 0.45)
+    # Ring A: gill / shoulder ring
+    ca = pos + fwd * (hl * 0.44)
+    a_t, a_r, a_b, a_l = ca + up * (bh * 0.82), ca + right * (bw * 0.86), ca - up * (bh * 0.72), ca - right * (bw * 0.86)
+    # Ring B: full mid-body ring
+    cb = pos + fwd * (hl * 0.02) + right * (tail_wag * bw * 0.12)
+    b_t, b_r, b_b, b_l = cb + up * bh, cb + right * bw, cb - up * (bh * 0.88), cb - right * bw
+    # Ring C: tapered rear body ring
+    cc = pos - fwd * (hl * 0.44) + right * (tail_wag * bw * 0.34)
+    c_t, c_r, c_b, c_l = cc + up * (bh * 0.48), cc + right * (bw * 0.46), cc - up * (bh * 0.44), cc - right * (bw * 0.46)
+    peduncle = pos - fwd * (hl * 0.78) + right * (tail_wag * bw * 0.65)
 
-    body_v = np.vstack((nose, top_m, rgt_m, bot_m, lft_m, peduncle)).astype(np.float32)
+    body_v = np.vstack((nose, a_t, a_r, a_b, a_l, b_t, b_r, b_b, b_l, c_t, c_r, c_b, c_l, peduncle)).astype(np.float32)
     body_f = np.array(
         [
+            # Nose -> Ring A (1..4)
             [0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1],
-            [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4],
+            # Ring A -> Ring B (5..8)
+            [1, 5, 6], [1, 6, 2], [2, 6, 7], [2, 7, 3], [3, 7, 8], [3, 8, 4], [4, 8, 5], [4, 5, 1],
+            # Ring B -> Ring C (9..12)
+            [5, 9, 10], [5, 10, 6], [6, 10, 11], [6, 11, 7], [7, 11, 12], [7, 12, 8], [8, 12, 9], [8, 9, 5],
+            # Ring C -> Peduncle (13)
+            [9, 13, 10], [10, 13, 11], [11, 13, 12], [12, 13, 9],
         ],
         dtype=np.int32,
     )
     mb.add_triangles(body_v, body_f, body_rgb, double_sided=True)
 
-    # Oscillating caudal tail fin + dorsal fin
-    tail_top = pos - fwd * (hl * 1.28) + up * (bh * 0.95) + right * (tail_wag * bw * 1.35)
-    tail_bot = pos - fwd * (hl * 1.28) - up * (bh * 0.90) + right * (tail_wag * bw * 1.35)
-    dorsal_tip = mid_c - fwd * (hl * 0.28) + up * (bh * 1.55)
-    dorsal_back = mid_c - fwd * (hl * 0.42) + up * (bh * 0.45)
-    fin_v = np.vstack((peduncle, tail_top, tail_bot, top_m, dorsal_tip, dorsal_back)).astype(np.float32)
-    fin_f = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    # Forked oscillating caudal tail fin, sweeping dorsal fin & paired pectoral fins
+    tail_notch = pos - fwd * (hl * 1.06) + right * (tail_wag * bw * 1.12)
+    tail_top = pos - fwd * (hl * 1.34) + up * (bh * 1.02) + right * (tail_wag * bw * 1.48)
+    tail_bot = pos - fwd * (hl * 1.34) - up * (bh * 0.96) + right * (tail_wag * bw * 1.48)
+    dorsal_tip = cb - fwd * (hl * 0.24) + up * (bh * 1.62)
+    dorsal_back = cc + up * (bh * 0.56)
+    pec_l_tip = ca - fwd * (hl * 0.34) - right * (bw * 2.15) - up * (bh * 0.32)
+    pec_r_tip = ca - fwd * (hl * 0.34) + right * (bw * 2.15) - up * (bh * 0.32)
+    fin_v = np.vstack(
+        (
+            peduncle, tail_top, tail_notch, tail_bot,
+            b_t, dorsal_tip, dorsal_back,
+            a_l, b_l, pec_l_tip,
+            a_r, b_r, pec_r_tip,
+        )
+    ).astype(np.float32)
+    fin_f = np.array(
+        [
+            [0, 1, 2], [0, 2, 3],   # Forked tail lobes
+            [4, 5, 6],              # Dorsal fin
+            [7, 8, 9], [10, 12, 11],  # Paired pectoral fins
+        ],
+        dtype=np.int32,
+    )
     mb.add_triangles(fin_v, fin_f, fin_rgb, double_sided=True)
 
 
@@ -2361,29 +3496,51 @@ def _add_soaring_bird(
     flap: float,
     rgb: tuple[float, float, float],
 ) -> None:
-    """Append a distant low-poly soaring V-wing bird silhouette."""
+    """Append an articulated low-poly soaring bird w/ inner/outer swept wings & forked tail."""
     fwd = _unit(heading)
     right = _unit(np.cross(fwd, np.array([0.0, 1.0, 0.0], dtype=np.float32)))
     if float(np.linalg.norm(right)) < 0.2:
         right = np.array([1.0, 0.0, 0.0], dtype=np.float32)
     up = _unit(np.cross(right, fwd))
     hw = wingspan * 0.5
-    body_len = wingspan * 0.34
-    nose = pos + fwd * (body_len * 0.55)
-    tail = pos - fwd * (body_len * 0.65)
-    tip_l = pos - right * hw - fwd * (body_len * 0.15) + up * (flap * hw * 0.42)
-    tip_r = pos + right * hw - fwd * (body_len * 0.15) + up * (flap * hw * 0.42)
-    verts = np.vstack((nose, tail, tip_l, tip_r)).astype(np.float32)
-    faces = np.array([[0, 1, 2], [0, 3, 1]], dtype=np.int32)
+    body_len = wingspan * 0.36
+    nose = pos + fwd * (body_len * 0.58)
+    chest = pos + fwd * (body_len * 0.14)
+    rump = pos - fwd * (body_len * 0.42)
+    tail_l = pos - fwd * (body_len * 0.86) - right * (hw * 0.22)
+    tail_r = pos - fwd * (body_len * 0.86) + right * (hw * 0.22)
+
+    # Inner wing elbow + swept outer primary wingtip with subtle delayed tip flex
+    inner_lift = flap * hw * 0.26
+    outer_lift = (flap * 0.72 - 0.18 * math.cos(flap * 1.4)) * hw * 0.48
+    elbow_l = pos - right * (hw * 0.54) + fwd * (body_len * 0.06) + up * inner_lift
+    elbow_r = pos + right * (hw * 0.54) + fwd * (body_len * 0.06) + up * inner_lift
+    trail_l = pos - right * (hw * 0.46) - fwd * (body_len * 0.26) + up * (inner_lift * 0.85)
+    trail_r = pos + right * (hw * 0.46) - fwd * (body_len * 0.26) + up * (inner_lift * 0.85)
+    tip_l = pos - right * hw - fwd * (body_len * 0.24) + up * outer_lift
+    tip_r = pos + right * hw - fwd * (body_len * 0.24) + up * outer_lift
+
+    verts = np.vstack(
+        (nose, chest, rump, tail_l, tail_r, elbow_l, elbow_r, trail_l, trail_r, tip_l, tip_r)
+    ).astype(np.float32)
+    faces = np.array(
+        [
+            [0, 5, 2], [2, 5, 7], [5, 9, 7],   # Left inner + swept outer wing
+            [0, 2, 6], [2, 8, 6], [6, 8, 10],  # Right inner + swept outer wing
+            [2, 3, 4],                         # Forked tail
+        ],
+        dtype=np.int32,
+    )
     mb.add_triangles(verts, faces, rgb, double_sided=True)
 
 
-# Precomputed deterministic savanna grass tuft layout: (gx, gz, blade_count, base_seed)
+# Precomputed deterministic savanna grass clump layout: (gx, gz, blade_count)
 _SAVANNA_TUFT_LAYOUT: tuple[tuple[float, float, int], ...] = (
-    (-7.8, 2.4, 4), (-5.1, 3.0, 4), (-2.4, 2.1, 4), (0.6, 2.7, 4), (3.4, 2.3, 4), (6.4, 2.9, 4),
-    (-6.6, 5.4, 4), (-3.8, 5.8, 5), (-0.8, 5.2, 4), (2.2, 5.7, 5), (5.0, 5.3, 4), (7.8, 6.0, 4),
-    (-8.2, 8.8, 4), (-4.8, 9.2, 4), (-1.5, 8.6, 4), (1.8, 9.0, 4), (4.6, 8.5, 4), (7.6, 9.4, 4),
-    (-5.6, 12.6, 3), (-1.8, 12.2, 3), (2.4, 12.8, 3), (5.8, 12.4, 3),
+    (-8.2, 2.2, 5), (-5.8, 2.8, 6), (-3.4, 1.9, 5), (-1.2, 2.5, 6), (1.0, 2.1, 5), (3.4, 2.6, 6), (6.0, 2.3, 5), (8.0, 2.9, 5),
+    (-7.2, 5.1, 6), (-4.6, 5.6, 6), (-2.2, 4.9, 5), (0.4, 5.4, 6), (2.8, 5.1, 6), (5.2, 5.7, 5), (7.6, 5.3, 5),
+    (-8.4, 8.5, 5), (-5.6, 9.0, 6), (-2.8, 8.3, 5), (-0.4, 8.8, 5), (2.2, 8.6, 6), (4.8, 9.1, 5), (7.4, 8.7, 5),
+    (-6.4, 12.2, 4), (-3.2, 11.8, 5), (0.2, 12.4, 5), (3.4, 12.0, 4), (6.2, 12.5, 4),
+    (-4.2, 15.2, 4), (-0.8, 15.6, 4), (2.8, 15.0, 4),
 )
 
 
@@ -2412,19 +3569,66 @@ def _build_dynamic_biome_mesh(
         return mb.compile()
 
     if biome_idx == 3:
-        # Swaying giant kelp fronds (1x bass wave) + rising shimmer bubbles (2x flux)
-        kelp_roots = ((-4.2, 4.0), (-2.6, 8.2), (3.8, 5.2), (5.2, 9.5), (-5.8, 10.5), (2.2, 11.2))
-        for k_i, (kx, kz) in enumerate(kelp_roots):
-            px, py = kx, -0.5
-            for seg in range(5):
-                ny = py + 1.35
-                nx = kx + sway_1x * (0.22 * (seg + 1) ** 1.25) * math.sin(k_i * 1.1 + seg * 0.7)
-                mb.add_cylinder((px, py, kz), (nx, ny, kz), 0.14 - seg * 0.015, 0.11 - seg * 0.015, 4, (36, 138 + seg * 12, 94))
-                px, py = nx, ny
-        for b_i in range(12):
+        # Welded continuous swaying kelp stalks (zero horizontal seams!) + curved leaf fronds + bubbles
+        kelp_roots = (
+            (-4.2, 4.0, 7.6), (-2.6, 8.2, 7.2), (3.8, 5.2, 7.8), (5.2, 9.5, 7.4),
+            (-5.8, 10.5, 7.0), (2.2, 11.2, 6.8), (-1.8, 13.6, 7.4), (4.6, 13.8, 7.2),
+        )
+        n_segs = 8
+        for k_i, (kx, kz, kh) in enumerate(kelp_roots):
+            ky0 = float(_kelp_seabed_height(kx, kz)) - 0.30
+            pts_k: list[tuple[float, float, float]] = []
+            rads_k: list[float] = []
+            cols_k: list[tuple[float, float, float]] = []
+            for seg in range(n_segs + 1):
+                u = seg / float(n_segs)
+                phase = t_sec * 1.05 + k_i * 1.15 - u * 2.4
+                amp = (u ** 1.35) * (0.48 + 0.32 * bass_rms)
+                sx = kx + math.sin(phase) * amp + sway_1x * 0.22 * (u ** 1.4)
+                sz = kz + math.cos(phase * 0.85) * amp * 0.35
+                sy = ky0 + kh * u
+                pts_k.append((sx, sy, sz))
+                rads_k.append(_lerp(0.145, 0.045, u))
+                if seg < n_segs:
+                    cols_k.append((34.0, 128.0 + u * 54.0, 88.0 + u * 16.0))
+            mb.add_tube(pts_k, rads_k, 6, cols_k, cap_top=True)
+
+            # Attach curved low-poly translucent-look kelp leaf blades along the stalk
+            for seg in range(1, n_segs):
+                u = seg / float(n_segs)
+                node = np.array(pts_k[seg], dtype=np.float32)
+                b_sign = -1.0 if ((seg + k_i) % 2 == 0) else 1.0
+                yaw_b = k_i * 0.9 + seg * 1.25 + math.sin(t_sec * 1.4 + seg + k_i) * 0.25
+                blade_len = (0.72 + 0.28 * math.sin(u * math.pi)) * (1.0 - 0.22 * u)
+                blade_w = 0.16 * (1.0 - 0.25 * u)
+                dir_x = math.cos(yaw_b) * 0.72 + b_sign * 0.45
+                dir_z = math.sin(yaw_b) * 0.55
+                b_dir = _unit(np.array([dir_x, 0.22 + 0.12 * math.sin(t_sec * 1.8 + seg), dir_z], dtype=np.float32))
+                b_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+                b_side = _unit(np.cross(b_dir, b_up))
+                if float(np.linalg.norm(b_side)) < 0.2:
+                    b_side = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+                flutter = math.sin(t_sec * 2.4 + seg * 1.3 + k_i + beat_2x * 0.3) * 0.10
+                p_root = node
+                p_m1 = node + b_dir * (blade_len * 0.46) + b_up * (0.08 + flutter)
+                p_tip = node + b_dir * blade_len - b_up * (0.12 - flutter * 1.4)
+                lv = np.vstack(
+                    (
+                        p_root - b_up * (blade_w * 0.45),
+                        p_root + b_up * (blade_w * 0.45),
+                        p_m1 - b_up * blade_w + b_side * 0.06,
+                        p_m1 + b_up * blade_w - b_side * 0.06,
+                        p_tip,
+                    )
+                ).astype(np.float32)
+                lf = np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32)
+                l_col = (52.0 + u * 18.0, 162.0 + u * 34.0, 112.0 + u * 16.0)
+                mb.add_triangles(lv, lf, l_col, double_sided=True)
+
+        for b_i in range(14):
             by = ((t_sec * (0.7 + 0.25 * (b_i % 3)) + b_i * 0.9) % 6.5) + 0.2
-            bx = math.sin(b_i * 2.1 + t_sec * 1.4) * 0.8 + (0.0 if b_i < 4 else ((b_i % 5) - 2) * 2.2)
-            bz = 6.8 if b_i < 4 else 3.0 + (b_i % 5) * 2.4
+            bx = math.sin(b_i * 2.1 + t_sec * 1.4) * 0.8 + (0.0 if b_i < 5 else ((b_i % 5) - 2) * 2.2)
+            bz = 6.8 if b_i < 5 else 3.0 + (b_i % 5) * 2.4
             sz = 0.09 + 0.05 * high_flux * shimmer_2x
             mb.add_box((bx, by, bz), (sz, sz, sz), (168, 240, 244), emissive=True)
 
@@ -2530,50 +3734,62 @@ def _build_dynamic_biome_mesh(
         return mb.compile()
 
     if biome_idx == 6:
-        # Highland savanna varied clustered grass tufts + distant soaring sunset birds + warm dust motes
-        blade_colors = ((226, 184, 72), (206, 160, 58), (186, 138, 48), (236, 198, 86))
+        # Highland savanna dense curved 2-segment grass clumps sunk below ground + soaring birds + dust
+        blade_colors = ((224, 180, 68), (204, 158, 56), (184, 136, 46), (236, 196, 84))
         for t_i, (gx, gz, n_blades) in enumerate(_SAVANNA_TUFT_LAYOUT):
-            gy = float(_savanna_height(gx, gz)) - 0.06
-            # Spatial wind wave + 1x bass gentle sway with unique tuft phase offset
             wind_wave = math.sin(t_sec * 1.35 + gx * 0.34 + gz * 0.28 + t_i * 0.7)
             for b_i in range(n_blades):
-                b_ang = (b_i * 1.62 + t_i * 1.17) % (2.0 * math.pi)
-                bh = 0.52 + 0.18 * ((t_i + b_i * 2) % 4) + 0.14 * bass_rms
-                splay = 0.22 + 0.09 * ((t_i + b_i) % 3)
-                bx = gx + math.cos(b_ang) * 0.14
-                bz = gz + math.sin(b_ang) * 0.14
-                sway_x = 0.18 + sway_1x * 0.38 + wind_wave * 0.24 + math.cos(b_ang) * splay
+                b_ang = (b_i * (2.0 * math.pi / n_blades) + t_i * 1.17) % (2.0 * math.pi)
+                bh = 0.56 + 0.18 * ((t_i + b_i * 2) % 4) + 0.14 * bass_rms
+                splay = 0.24 + 0.10 * ((t_i + b_i) % 3)
+                bx = gx + math.cos(b_ang) * 0.18
+                bz = gz + math.sin(b_ang) * 0.18
+                # Anchor each individual blade cleanly below the analytical ground surface (zero gap/pop!)
+                gy = float(_savanna_height(bx, bz)) - 0.14
+                sway_x = 0.18 + sway_1x * 0.36 + wind_wave * 0.22 + math.cos(b_ang) * splay
                 sway_z = math.sin(b_ang) * splay + wind_wave * 0.08
-                bw = 0.065
+                bw0 = 0.058
+                bw1 = 0.032
+                px_b = -math.sin(b_ang)
+                pz_b = math.cos(b_ang)
+                # Curved 2-segment tapered grass blade (3 triangles: root quad + arched tip)
+                mid_x = bx + sway_x * 0.42
+                mid_y = gy + bh * 0.58
+                mid_z = bz + sway_z * 0.42
+                tip_x = bx + sway_x
+                tip_y = gy + bh * 0.96
+                tip_z = bz + sway_z
                 verts = np.array(
                     [
-                        [bx - bw, gy, bz],
-                        [bx + bw, gy, bz + 0.02],
-                        [bx + sway_x, gy + bh, bz + sway_z],
+                        [bx - px_b * bw0, gy, bz - pz_b * bw0],
+                        [bx + px_b * bw0, gy, bz + pz_b * bw0],
+                        [mid_x - px_b * bw1, mid_y, mid_z - pz_b * bw1],
+                        [mid_x + px_b * bw1, mid_y, mid_z + pz_b * bw1],
+                        [tip_x, tip_y, tip_z],
                     ],
                     dtype=np.float32,
                 )
                 mb.add_triangles(
                     verts,
-                    np.array([[0, 1, 2]], dtype=np.int32),
+                    np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32),
                     blade_colors[(t_i + b_i) % len(blade_colors)],
                     double_sided=True,
                 )
 
-        # Distant low-poly soaring birds gliding slowly across the golden sunset sky
-        for bird_i in range(5):
-            b_u = ((t_sec * (0.042 + 0.008 * (bird_i % 3)) + bird_i * 0.21) % 1.0)
+        # Articulated low-poly soaring birds gliding across the golden sunset sky
+        for bird_i in range(6):
+            b_u = ((t_sec * (0.042 + 0.008 * (bird_i % 3)) + bird_i * 0.18) % 1.0)
             bx = -16.5 + b_u * 33.0
-            bz = 15.5 + (bird_i % 3) * 2.6 + math.sin(b_u * math.pi * 2.0 + bird_i) * 1.2
-            by = 7.4 + (bird_i % 4) * 0.85 + 0.45 * math.sin(t_sec * 0.5 + bird_i * 1.4)
-            flap = math.sin(t_sec * 2.4 + bird_i * 1.9) * 0.55 + 0.22
+            bz = 15.0 + (bird_i % 3) * 2.5 + math.sin(b_u * math.pi * 2.0 + bird_i) * 1.2
+            by = 7.2 + (bird_i % 4) * 0.85 + 0.45 * math.sin(t_sec * 0.5 + bird_i * 1.4)
+            flap = math.sin(t_sec * 2.5 + bird_i * 1.9) * 0.62 + 0.18
             _add_soaring_bird(
                 mb,
                 np.array([bx, by, bz], dtype=np.float32),
                 np.array([1.0, 0.05 * math.cos(t_sec * 0.5 + bird_i), 0.12 * math.cos(b_u * math.pi * 2.0)], dtype=np.float32),
-                wingspan=0.88 + 0.18 * (bird_i % 2),
+                wingspan=0.96 + 0.22 * (bird_i % 2),
                 flap=flap,
-                rgb=(62, 46, 54),
+                rgb=(58, 44, 54),
             )
 
         # Warm drifting golden dust motes catching the sunrise
@@ -2586,39 +3802,56 @@ def _build_dynamic_biome_mesh(
         return mb.compile()
 
     if biome_idx == 7:
-        # Pacific coast layered wave-crest foam lines + calm moonlight water reflection ripples
-        for w_i in range(5):
-            # Gentle rolling shoreward wave-crest foam ribbons reflecting silver moonlight
-            drift = (t_sec * 0.22 + w_i * 0.37) % 1.0
-            wz = 16.4 - drift * 5.2
-            wx = math.sin(t_sec * 0.35 + w_i * 1.6) * 1.6
-            ww = 4.6 + 1.8 * math.sin(w_i * 1.3 + beat_1x * 0.35)
-            # Tapered thin silver-blue foam ribbon
-            foam_pts = np.array(
+        # Pacific coast: strictly depth-separated wave crests (y=-0.40) & moon reflections (y=-0.31)
+        # Ocean surface sits at y=-0.48 -> zero coplanar z-fighting!
+        for w_i in range(6):
+            drift = (t_sec * 0.20 + w_i * (1.0 / 6.0)) % 1.0
+            wz = 18.2 - drift * 6.0
+            wx = math.sin(t_sec * 0.35 + w_i * 1.6) * 1.8
+            ww = 4.8 + 1.8 * math.sin(w_i * 1.3 + beat_1x * 0.35)
+            # Multi-segment gently curving wave crest strictly above ocean surface (y=-0.40)
+            xs_w = np.linspace(-0.5, 0.5, 7, dtype=np.float32)
+            bow_z = -0.22 * (1.0 - (xs_w * 2.0) ** 2)
+            thick = 0.12 * (1.0 - 0.72 * (xs_w * 2.0) ** 2)
+            front_v = np.stack((wx + xs_w * ww, np.full(7, -0.40, dtype=np.float32), wz + bow_z - thick * 0.5), axis=1)
+            back_v = np.stack((wx + xs_w * ww, np.full(7, -0.40, dtype=np.float32), wz + bow_z + thick * 0.5), axis=1)
+            w_verts = np.vstack((front_v, back_v)).astype(np.float32)
+            w_quads = np.array([[k, 7 + k, 7 + k + 1, k + 1] for k in range(6)], dtype=np.int32)
+            fade_c = math.sin(drift * math.pi) ** 0.7
+            f_rgb = (
+                _clamp(86.0 * fade_c + 44.0, 50.0, 198.0),
+                _clamp(112.0 * fade_c + 56.0, 68.0, 214.0),
+                _clamp(146.0 * fade_c + 64.0, 96.0, 232.0),
+            )
+            mb.add_quads(w_verts, w_quads, f_rgb, emissive=True, double_sided=True, bias=-0.16)
+
+        # Clean non-overlapping horizontal moonlit water-reflection strips strictly above waves (y=-0.31)
+        for r_i in range(16):
+            u_r = r_i / 15.0
+            rz = 12.1 + u_r * 12.2
+            rx = math.sin(t_sec * 0.80 + r_i * 1.42) * (0.38 + 0.26 * bass_rms) * (1.0 - 0.35 * u_r)
+            rw = (0.62 + 0.36 * math.sin(beat_1x * math.pi + r_i * 1.1)) * (1.18 - 0.42 * u_r)
+            rd = 0.14 + 0.04 * u_r
+            # Perspective fade & gentle shimmer toward moon horizon
+            lum = 0.72 + 0.28 * (1.0 - 0.35 * u_r) + 0.08 * math.sin(t_sec * 1.8 + r_i)
+            col_r = (
+                _clamp(182.0 * lum, 120.0, 228.0),
+                _clamp(202.0 * lum, 140.0, 238.0),
+                _clamp(228.0 * lum, 168.0, 246.0),
+            )
+            # Single clean thin horizontal ribbon quad strictly above wave geometry (y=-0.31, bias=-0.34)
+            hw_r = rw * 0.5
+            hd_r = rd * 0.5
+            r_verts = np.array(
                 [
-                    [wx - ww * 0.5, wz - 0.06],
-                    [wx, wz - 0.14],
-                    [wx + ww * 0.5, wz - 0.05],
-                    [wx + ww * 0.46, wz + 0.08],
-                    [wx, wz + 0.02],
-                    [wx - ww * 0.46, wz + 0.08],
+                    [rx - hw_r, -0.31, rz - hd_r],
+                    [rx - hw_r, -0.31, rz + hd_r],
+                    [rx + hw_r, -0.31, rz + hd_r],
+                    [rx + hw_r, -0.31, rz - hd_r],
                 ],
                 dtype=np.float32,
             )
-            fade_c = 1.0 - 0.45 * abs(drift - 0.5) * 2.0
-            f_rgb = (
-                _clamp(112.0 * fade_c + 44.0, 60.0, 210.0),
-                _clamp(138.0 * fade_c + 52.0, 78.0, 224.0),
-                _clamp(172.0 * fade_c + 56.0, 108.0, 238.0),
-            )
-            mb.add_polygon_prism(foam_pts, -0.44, -0.37, f_rgb, f_rgb, emissive=True, bias=-0.18)
-
-        for r_i in range(14):
-            rz = 11.6 + r_i * 1.08
-            rx = math.sin(t_sec * 0.85 + r_i * 1.45) * (0.45 + 0.32 * bass_rms)
-            rw = (0.55 + 0.38 * math.sin(beat_1x * math.pi + r_i)) * (1.0 + 0.04 * r_i)
-            col_r = (206, 222, 242) if (r_i % 3 != 0) else (164, 188, 220)
-            mb.add_box((rx, -0.34, rz), (rw, 0.035, 0.15), col_r, emissive=True, bias=-0.24)
+            mb.add_quads(r_verts, np.array([[0, 1, 2, 3]], dtype=np.int32), col_r, emissive=True, double_sided=True, bias=-0.34)
         return mb.compile()
 
     # Biomes 1 & 2: desert sand/quartz glints or alpine snow crystals
@@ -2775,16 +4008,57 @@ class MeridianOdysseyRenderer:
         star_rng = np.random.default_rng(20888)
         self._night_stars: tuple[tuple[int, int, float, float, int], ...] = tuple(
             (
-                int(star_rng.integers(8, max(9, self.native_w - 8))),
-                int(star_rng.integers(6, max(7, int(self.native_h * 0.44)))),
+                int(star_rng.integers(6, max(7, self.native_w - 6))),
+                int(star_rng.integers(5, max(6, int(self.native_h * 0.46)))),
                 float(star_rng.uniform(0.0, 2.0 * math.pi)),
-                float(star_rng.uniform(0.9, 2.4)),
-                1 if float(star_rng.random()) > 0.22 else 2,
+                float(star_rng.uniform(0.9, 2.6)),
+                2 if i < 10 else (1 if float(star_rng.random()) > 0.25 else 0),
             )
-            for _ in range(38)
+            for i in range(56)
         )
+        # Pre-baked smooth radial gradient halo surfaces (zero concentric banding!)
+        self._sun_halo_surf = self._bake_radial_halo(120, (248, 198, 108), (242, 162, 74), max_alpha=96.0, power=2.1)
+        self._moon_halo_surf = self._bake_radial_halo(96, (206, 224, 248), (156, 186, 228), max_alpha=84.0, power=2.2)
+        self._ember_halo_surf = self._bake_radial_halo(76, (250, 188, 76), (226, 86, 30), max_alpha=110.0, power=2.3)
+        self._steam_puff_surf = self._bake_radial_halo(64, (190, 132, 118), (144, 88, 86), max_alpha=36.0, power=1.9)
         self.last_triangle_count: int = 0
         self.last_biome_id: str = self.biomes[0].biome_id
+
+    def _bake_radial_halo(
+        self,
+        radius: int,
+        inner_rgb: tuple[int, int, int],
+        outer_rgb: tuple[int, int, int],
+        *,
+        max_alpha: float,
+        power: float = 2.0,
+    ) -> Any:
+        """Pre-render a smooth Bayer-dithered radial glow sprite with zero hard bands."""
+        r = max(8, int(radius))
+        sz = r * 2
+        coords = (np.arange(sz, dtype=np.float32) - (r - 0.5)) / float(r)
+        gx, gy = np.meshgrid(coords, coords, indexing="ij")
+        dist = np.sqrt(gx * gx + gy * gy)
+        t = np.clip(1.0 - dist, 0.0, 1.0)
+        falloff = t ** power
+        bayer = build_bayer_dither_map(sz, sz)
+        alpha = np.clip(falloff * max_alpha + bayer * 0.65, 0.0, 255.0).astype(np.uint8)
+        alpha[dist >= 1.0] = 0
+        mix = np.clip(dist, 0.0, 1.0)[:, :, None]
+        c_in = np.array(inner_rgb, dtype=np.float32)[None, None, :]
+        c_out = np.array(outer_rgb, dtype=np.float32)[None, None, :]
+        rgb = np.clip(c_in * (1.0 - mix) + c_out * mix, 0.0, 250.0).astype(np.uint8)
+        surf = self.pg.Surface((sz, sz), self.pg.SRCALPHA)
+        self.pg.surfarray.pixels3d(surf)[:] = rgb
+        self.pg.surfarray.pixels_alpha(surf)[:] = alpha
+        return surf
+
+    def _blit_scaled_halo(self, dest: Any, halo_surf: Any, cx: float, cy: float, radius: float) -> None:
+        """Blit a pre-baked smooth radial halo scaled to ``radius`` centered at (cx, cy)."""
+        rad = max(6, int(round(radius)))
+        diam = rad * 2
+        scaled = self.pg.transform.smoothscale(halo_surf, (diam, diam))
+        dest.blit(scaled, (int(round(cx)) - rad, int(round(cy)) - rad))
 
     def _bake_sky(self, biome: BiomeScene) -> Any:
         """Pre-render a 4x4 Bayer-dithered sky gradient surface at native resolution."""
@@ -2798,7 +4072,7 @@ class MeridianOdysseyRenderer:
         surf = self.pg.surfarray.make_surface(np.transpose(dithered, (1, 0, 2)))
         return surf
 
-    def _project_and_draw_mesh(
+    def _project_mesh_arrays(
         self,
         mesh: MeshData,
         biome: BiomeScene,
@@ -2808,10 +4082,10 @@ class MeridianOdysseyRenderer:
         fwd: np.ndarray,
         focal: float,
         bass_rms: float,
-    ) -> int:
-        """Vectorized NumPy camera transform, flat shading, fog & Painter's polygon draw."""
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+        """Project a single MeshData into screen-space (sx, sy, sort_key, final_rgb) arrays."""
         if mesh.tri_count == 0:
-            return 0
+            return None
         rel = mesh.verts - cam_pos[None, :]
         cx = rel @ right
         cy = rel @ up
@@ -2824,7 +4098,7 @@ class MeridianOdysseyRenderer:
         # Near-plane clip
         keep = (z0 > 0.25) & (z1 > 0.25) & (z2 > 0.25)
         if not np.any(keep):
-            return 0
+            return None
 
         f_k = f[keep]
         norms = mesh.normals[keep]
@@ -2833,12 +4107,12 @@ class MeridianOdysseyRenderer:
         ds = mesh.double_sided[keep]
         biases = mesh.bias[keep]
 
-        # Backface cull for single-sided solids
+        # Strict outward backface cull for single-sided closed solids (prevents grazing pops)
         v0_w = mesh.verts[f_k[:, 0]]
         to_cam = cam_pos[None, :] - v0_w
-        front = (np.sum(norms * to_cam, axis=1) > -0.05) | ds
+        front = (np.sum(norms * to_cam, axis=1) > 0.0) | ds
         if not np.any(front):
-            return 0
+            return None
 
         f_k = f_k[front]
         norms = norms[front]
@@ -2861,7 +4135,7 @@ class MeridianOdysseyRenderer:
             & (np.min(sy, axis=1) <= self.native_h + 4.0)
         )
         if not np.any(in_view):
-            return 0
+            return None
 
         sx = sx[in_view]
         sy = sy[in_view]
@@ -2885,8 +4159,37 @@ class MeridianOdysseyRenderer:
         fog_f = np.where(emis[:, None], fog_f * 0.18, fog_f)
         fog_arr = np.array(biome.fog_rgb, dtype=np.float32)[None, :]
         final_rgb = np.clip(lit * (1.0 - fog_f) + fog_arr * fog_f, 0.0, 240.0).astype(np.uint8)
+        sort_key = (depths + biases).astype(np.float32)
+        return sx, sy, sort_key, final_rgb
 
-        order = np.argsort(-(depths + biases))
+    def _project_and_draw_meshes(
+        self,
+        meshes: tuple[MeshData, ...],
+        biome: BiomeScene,
+        cam_pos: np.ndarray,
+        right: np.ndarray,
+        up: np.ndarray,
+        fwd: np.ndarray,
+        focal: float,
+        bass_rms: float,
+    ) -> int:
+        """Project static + dynamic meshes and depth-sort ALL triangles in one unified Painter pass."""
+        batches: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+        for mesh in meshes:
+            res = self._project_mesh_arrays(mesh, biome, cam_pos, right, up, fwd, focal, bass_rms)
+            if res is not None:
+                batches.append(res)
+        if not batches:
+            return 0
+        if len(batches) == 1:
+            sx, sy, sort_key, final_rgb = batches[0]
+        else:
+            sx = np.concatenate([b[0] for b in batches], axis=0)
+            sy = np.concatenate([b[1] for b in batches], axis=0)
+            sort_key = np.concatenate([b[2] for b in batches], axis=0)
+            final_rgb = np.concatenate([b[3] for b in batches], axis=0)
+
+        order = np.argsort(-sort_key)
         sx_i = np.rint(sx[order]).astype(np.int32)
         sy_i = np.rint(sy[order]).astype(np.int32)
         pts_list = np.stack((sx_i, sy_i), axis=2).tolist()
@@ -2935,58 +4238,64 @@ class MeridianOdysseyRenderer:
         w, h = self.native_w, self.native_h
 
         if biome_idx == 6:
-            # Highland Savanna: warm high wispy sunset clouds + concentric golden sun glow rings
+            # Highland Savanna: feathered wispy sunset clouds + smooth radial sun glow halo
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
-            for ci in range(4):
-                drift = ((t_sec * (2.6 + 0.6 * ci) + ci * 124.0) % (w + 180.0)) - 90.0
-                cy = int(h * (0.14 + 0.065 * ci) + math.sin(t_sec * 0.25 + ci) * 3.0)
-                cw = int(96 + 38 * (ci % 2))
-                ch = int(10 + 4 * (ci % 3))
-                self.pg.draw.ellipse(fx, (238, 168, 108, 22), (int(drift) - cw // 2, cy - ch // 2, cw, ch))
-                self.pg.draw.ellipse(
-                    fx, (246, 194, 128, 18), (int(drift) - cw // 3, cy - ch // 2 - 2, int(cw * 0.68), max(4, ch - 2))
-                )
+            for ci in range(5):
+                drift = ((t_sec * (2.2 + 0.55 * ci) + ci * 106.0) % (w + 200.0)) - 100.0
+                cy = int(h * (0.12 + 0.055 * ci) + math.sin(t_sec * 0.25 + ci) * 3.0)
+                cw = int(104 + 36 * (ci % 2))
+                ch = int(11 + 4 * (ci % 3))
+                # Multi-pass soft cloud wisp
+                for scale_m, alpha_c, col_c in (
+                    (1.22, 10, (232, 158, 100)),
+                    (1.00, 14, (240, 174, 112)),
+                    (0.68, 15, (248, 198, 130)),
+                ):
+                    rw = max(8, int(cw * scale_m))
+                    rh = max(4, int(ch * scale_m))
+                    self.pg.draw.ellipse(fx, (*col_c, alpha_c), (int(drift) - rw // 2, cy - rh // 2, rw, rh))
             proj_sun = self._project_point((0.0, 4.2, 21.5), cam_pos, right, up, fwd, focal)
             if proj_sun is not None:
                 sx, sy, depth = proj_sun
                 base_r = max(14.0, (3.05 * focal) / max(1.0, depth))
-                pulse = 1.0 + 0.05 * bass_rms
-                for mult, alpha, col in (
-                    (2.35, 16, (244, 178, 86)),
-                    (1.75, 24, (248, 198, 102)),
-                    (1.32, 34, (250, 218, 126)),
-                ):
-                    self.pg.draw.circle(fx, (*col, alpha), (int(sx), int(sy)), int(base_r * mult * pulse))
+                pulse = 1.0 + 0.045 * bass_rms
+                self._blit_scaled_halo(fx, self._sun_halo_surf, sx, sy, base_r * 2.85 * pulse)
             surf.blit(fx, (0, 0))
 
         elif biome_idx == 7:
-            # Pacific Coast Return: sparse twinkling stars, faint horizon mist & soft moonlight halo
+            # Pacific Coast Return: crisp multi-magnitude twinkling starfield, horizon mist & smooth moon halo
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
             shimmer = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
-            for sx, sy, phase, freq, rad in self._night_stars:
-                tw = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t_sec * freq + phase))
-                alpha = int(_clamp((75.0 + 115.0 * tw + 24.0 * high_flux * shimmer), 45.0, 215.0))
-                if rad == 1:
-                    fx.set_at((sx, sy), (214, 226, 244, alpha))
+            for sx, sy, phase, freq, tier in self._night_stars:
+                tw = 0.42 + 0.58 * (0.5 + 0.5 * math.sin(t_sec * freq + phase))
+                alpha = int(_clamp((68.0 + 132.0 * tw + 26.0 * high_flux * shimmer), 40.0, 228.0))
+                if tier == 0:
+                    fx.set_at((sx, sy), (194, 210, 236, int(alpha * 0.72)))
+                elif tier == 1:
+                    fx.set_at((sx, sy), (218, 230, 248, alpha))
                 else:
-                    self.pg.draw.circle(fx, (224, 234, 248, alpha), (sx, sy), 1)
-            # Soft concentric moonlight halo ring behind the smooth silver moon disc
+                    fx.set_at((sx, sy), (236, 242, 252, alpha))
+                    glint_a = int(alpha * 0.46)
+                    for dx_s, dy_s in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nx_s, ny_s = sx + dx_s, sy + dy_s
+                        if 0 <= nx_s < w and 0 <= ny_s < h:
+                            fx.set_at((nx_s, ny_s), (206, 222, 246, glint_a))
+            # Smooth Bayer-dithered moonlight halo behind the 32-sided silver moon disc
             proj_moon = self._project_point((0.0, 7.6, 24.0), cam_pos, right, up, fwd, focal)
             if proj_moon is not None:
                 mx, my, depth = proj_moon
                 base_r = max(10.0, (2.15 * focal) / max(1.0, depth))
-                pulse = 1.0 + 0.04 * bass_rms
-                for mult, alpha in ((2.45, 14), (1.80, 22), (1.32, 30)):
-                    self.pg.draw.circle(fx, (186, 208, 238, alpha), (int(mx), int(my)), int(base_r * mult * pulse))
-                self.pg.draw.circle(
-                    fx, (198, 218, 242, 26), (int(mx), int(my)), int(base_r * 1.55 * pulse), 1
-                )
-            # Faint low horizon mist band softening the night ocean/sky seam
-            mist_y = int(h * 0.50)
-            for band, bh, alpha in ((0, 34, 16), (8, 22, 18), (15, 12, 14)):
-                self.pg.draw.rect(fx, (88, 114, 148, alpha), (0, mist_y + band, w, bh))
+                pulse = 1.0 + 0.035 * bass_rms
+                self._blit_scaled_halo(fx, self._moon_halo_surf, mx, my, base_r * 2.95 * pulse)
+            # Soft multi-strip horizon mist gradient softening the night ocean/sky seam
+            mist_y = int(h * 0.49)
+            for row in range(36):
+                mf = math.sin((row / 35.0) * math.pi)
+                ma = int(20.0 * mf)
+                if ma > 0:
+                    self.pg.draw.line(fx, (86, 112, 148, ma), (0, mist_y + row), (w - 1, mist_y + row))
             surf.blit(fx, (0, 0))
 
     def _draw_biome_atmosphere(
@@ -3019,27 +4328,21 @@ class MeridianOdysseyRenderer:
                 )
             surf.blit(beam, (0, 0))
         elif biome_idx == 4:
-            # Soft multi-layered fumarole steam wisps + warm portal ember glow blending into sparks
+            # Smooth feathered fumarole steam wisps + smooth warm portal ember halo
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(4):
-                cx = int(w * (0.20 + 0.20 * i) + math.sin(t_sec * 0.72 + i * 1.3) * 18)
-                cy = int(h * 0.74 - ((t_sec * (18 + 4 * (i % 2)) + i * 28) % 98))
-                rad = int(38 + 14 * bass_rms)
-                for mult, alpha in ((1.35, 9), (1.0, 12), (0.62, 13)):
-                    self.pg.draw.circle(veil, (182, 118, 104, alpha), (cx, cy), int(rad * mult))
-            # Soft warm amber halo centered on the floating portal ember at (0.0, 2.6, 6.2)
+                cx = w * (0.20 + 0.20 * i) + math.sin(t_sec * 0.72 + i * 1.3) * 18.0
+                cy = h * 0.74 - ((t_sec * (18.0 + 4.0 * (i % 2)) + i * 28.0) % 98.0)
+                rad = 44.0 + 14.0 * bass_rms
+                self._blit_scaled_halo(veil, self._steam_puff_surf, cx, cy, rad)
+            # Smooth radial amber halo centered on the floating portal ember at (0.0, 2.6, 6.2)
             proj_ember = self._project_point((0.0, 2.6, 6.2), cam_pos, right, up, fwd, focal)
             if proj_ember is not None:
                 ex, ey, depth = proj_ember
-                er = max(8.0, (0.58 * focal) / max(0.8, depth))
+                er = max(8.0, (0.60 * focal) / max(0.8, depth))
                 flicker = 1.0 + 0.14 * high_flux + 0.08 * bass_rms
-                for mult, alpha, col in (
-                    (3.1, 16, (228, 92, 34)),
-                    (2.1, 26, (242, 134, 46)),
-                    (1.35, 36, (250, 186, 74)),
-                ):
-                    self.pg.draw.circle(veil, (*col, alpha), (int(ex), int(ey)), int(er * mult * flicker))
+                self._blit_scaled_halo(veil, self._ember_halo_surf, ex, ey, er * 3.2 * flicker)
             surf.blit(veil, (0, 0))
         elif biome_idx == 7:
             # Faint drifting low coastal shoreline mist
@@ -3128,15 +4431,12 @@ class MeridianOdysseyRenderer:
             cam.biome_idx, t_sec, b2, bass, hflux, cam.cam_pos, right, up, fwd, focal
         )
 
-        # 3) Render pre-compiled static biome + dynamic audio-reactive props
-        tri_count = self._project_and_draw_mesh(
-            biome.static_mesh, biome, cam.cam_pos, right, up, fwd, focal, bass
-        )
+        # 3) Render pre-compiled static biome + dynamic audio-reactive props in ONE unified depth sort
         dyn_mesh = _build_dynamic_biome_mesh(cam.biome_idx, t_sec, b1, b2, bass, hflux)
-        if dyn_mesh is not None:
-            tri_count += self._project_and_draw_mesh(
-                dyn_mesh, biome, cam.cam_pos, right, up, fwd, focal, bass
-            )
+        meshes = (biome.static_mesh, dyn_mesh) if dyn_mesh is not None else (biome.static_mesh,)
+        tri_count = self._project_and_draw_meshes(
+            meshes, biome, cam.cam_pos, right, up, fwd, focal, bass
+        )
         self.last_triangle_count = tri_count
 
         # 4) Biome volumetric atmosphere + foreground-object portal wipe + outro fade
