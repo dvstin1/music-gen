@@ -6633,6 +6633,17 @@ def test_meridian_odyssey_timing_harmony_and_map():
     peak_air = float(np.sum(peak_spec[(peak_freqs >= 4000.0) & (peak_freqs <= 9000.0)])) / (float(np.sum(peak_spec)) + 1e-12)
     assert peak_air > rest_air * 1.8
 
+    # Act 6 -> Act 7 bridge drums match Act 7's smoothed resting gated snare (<0.5% energy >8 kHz)
+    act6 = meridian_cfg.ACTS[5]
+    act6_stems = meridian_patterns.render_act6_liquid_dnb()
+    act6_ramp_s0 = act6.ramp_start_sample - act6.start_sample
+    act6_ramp_d = 0.5 * (
+        act6_stems["drums_hybrid"][act6_ramp_s0:, 0] + act6_stems["drums_hybrid"][act6_ramp_s0:, 1]
+    )
+    a6_spec = np.abs(np.fft.rfft(act6_ramp_d)) ** 2
+    a6_freqs = np.fft.rfftfreq(len(act6_ramp_d), d=1.0 / float(sr))
+    assert float(np.sum(a6_spec[a6_freqs > 8000.0])) / (float(np.sum(a6_spec)) + 1e-12) < 0.005
+
     # Act 7->8 smooth 112->116 BPM handoff (zero whiplash)
     act7 = meridian_cfg.ACTS[6]
     act8 = meridian_cfg.ACTS[7]

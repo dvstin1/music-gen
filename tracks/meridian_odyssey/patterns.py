@@ -1628,7 +1628,17 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
 
     # 4) 4-Bar Bridge: TempoBridgeRamp(86 -> 112 BPM) lifting out of half-time into Act VII climax
     ramp = TempoBridgeRamp(act.ramp_start_bpm, act.ramp_end_bpm, act.ramp_bars, curve="cosine")
-    sn_gated = synth_gated_snare(duration=0.28, body_hz=195.0, gate_ms=175.0, seed=16601)
+    sn_gated_raw = synth_gated_snare(duration=0.28, body_hz=195.0, gate_ms=175.0, seed=16601)
+    # Match Act VII's smoothed resting gated snare (5-8 kHz de-harsh EQ, 4.2 kHz 3rd-order LPF, -2.0 dB trim)
+    sn_gated = (
+        lowpass_filter(
+            smooth_act7_gated_snare_hit(sn_gated_raw, desizzle_db=-3.2),
+            cutoff_hz=4200.0,
+            order=3,
+            sample_rate=SAMPLE_RATE,
+        )
+        * np.float32(10.0 ** (-2.0 / 20.0))
+    ).astype(np.float32)
     bridge_ev = [
         StepEvent(0, k_dnb, velocity=0.92),
         StepEvent(8, sn_gated, velocity=0.88),
