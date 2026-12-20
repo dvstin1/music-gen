@@ -64,7 +64,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `thunder_surge_ultra_slowed` (`0.72x` varispeed + `3.8s` reverb tail, `~103.7 BPM`, `-5.69 st`): 52 bars (`124.17s` / `02:04`).
   - `pacific_meadow` (112 BPM, 56% swing): `SAMPLES_PER_BEAT = 23625`, `SAMPLES_PER_BAR = 94500`, 96 bars (`205.71s` / `03:25`).
   - `canopy_glitch` (140 BPM): `SAMPLES_PER_BEAT = 18900`, `SAMPLES_PER_BAR = 75600`, 120 bars (`205.71s` / `03:26`).
-  - `meridian_odyssey` (multi-tempo 8-act `96 -> 116 -> 128 -> 104 -> 140 -> 172 -> 112 -> 96 BPM` via `TempoBridgeRamp`): 273 bars (`540.00s` / `09:00` exact, `TOTAL_SAMPLES = 23,814,000`).
+  - `meridian_odyssey` (multi-tempo 8-act `116 -> 116 -> 128 -> 104 -> 140 -> 172 -> 112 -> 116 BPM` via `TempoBridgeRamp`): 282 bars (`540.00s` / `09:00` exact, `TOTAL_SAMPLES = 23,814,000`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic

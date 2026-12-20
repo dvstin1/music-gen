@@ -87,6 +87,7 @@ from tracks.motifs import (  # noqa: E402
     pacific_meadow_v1_melody,
     pacific_meadow_v2_melody,
     meridian_odyssey_v1_patterns,
+    meridian_odyssey_v2_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6517,20 +6518,31 @@ def test_meridian_odyssey_timing_harmony_and_map():
     peak_db = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_out)))))
     assert math.isclose(peak_db, -1.0, abs_tol=0.05)
 
-    # Verify v1 archived motif & v2 listening-feedback refinements (Act 3 lead, Act 1/8 pulse, Act 5->6 bridge)
+    # Verify v1/v2 archived motifs & v3 upgrades (116 BPM Act 1/8 groove, strict diatonic Act 3 lead)
     assert len(meridian_odyssey_v1_patterns.ACT1_CELLO_V1) == 4
     assert len(meridian_odyssey_v1_patterns.ACT3_POLYSYNTH_STABS_V1) == 5
     assert len(meridian_odyssey_v1_patterns.ACT5_DRY_BRIDGE_STEPS_V1) == 7
-    assert len(meridian_patterns.ACT3_LEAD_MELODY_8BAR) >= 24
-    # Confirm Act 1 & Act 8 now carry subtle sub_bass & drums_hybrid pulse while Act 3 carries cello + lead
+    assert len(meridian_odyssey_v2_patterns.ACT3_LEAD_MELODY_V2_8BAR) == 28
+    assert len(meridian_patterns.ACT1_HOOK_4BAR) >= 15
+
+    # Strict D Natural Minor {D=2, E=4, F=5, G=7, A=9, Bb=10, C=0} + negative space on Act 3 lead
+    d_minor_pcs = {0, 2, 4, 5, 7, 9, 10}
+    act3_lead = meridian_patterns.ACT3_LEAD_MELODY_8BAR
+    assert 16 <= len(act3_lead) <= 22  # ~35-50% sparser than v2's 28-note nonstop lead
+    assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in act3_lead)
+    # Strong chord tones {D, F, A, C} on beat-1 downbeats
+    downbeat_pcs = {0, 2, 5, 9}
+    assert all((config.note_to_midi(n) % 12) in downbeat_pcs for _, st, n, _, _ in act3_lead if st == 0)
+
+    # Confirm Act 1 & Act 8 run full active groove (beat + sub/FM bass + keys/lead)
     act1_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[0])
     act3_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[2])
     act5_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[4])
     act8_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[7])
-    assert {"sub_bass", "drums_hybrid", "keys_plucks", "strings_cello"} <= act1_tracks
+    assert {"drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks"} <= act1_tracks
     assert {"strings_cello", "lead_hooks", "keys_plucks"} <= act3_tracks
     assert "keys_plucks" in act5_tracks  # Act 6 upright piano preview in 140->172 bridge
-    assert {"sub_bass", "drums_hybrid", "keys_plucks", "strings_cello"} <= act8_tracks
+    assert {"drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks"} <= act8_tracks
 
 
 def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):

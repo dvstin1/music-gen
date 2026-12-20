@@ -131,15 +131,15 @@ class BarTiming:
 
 _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] = (
     (
-        "Act I: Mist & Felt Piano",
+        "Act I: Meridian Pulse Opening",
         "misty_forest",
-        "Soft",
-        96,
-        19,
-        8,
-        96,
+        "Medium-High",
         116,
-        "TempoBridgeRamp 96->116 BPM over final 8 bars w/ muffled dusty kick fade-in",
+        32,
+        0,
+        116,
+        116,
+        "Immediate 116 BPM rhythmic groove & FM bassline locking directly into Act II",
     ),
     (
         "Act II: Deep Desert Pulse",
@@ -208,15 +208,15 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         "Progressive LockState mute-out over final 8 bars + TempoBridgeRamp 112->96 BPM",
     ),
     (
-        "Act VIII: Earth Return Outro",
+        "Act VIII: Earth Return Finale",
         "pacific_coast_return",
-        "Very Soft",
-        96,
-        24,
+        "Medium",
+        116,
+        28,
         0,
-        96,
-        96,
-        "Piano, nylon guitar, subtle sub/brushed pulse & warm stereo_reverb_swell pad fading to silence at 9:00.0",
+        116,
+        116,
+        "Medium-energy groove finale reprising Act I/VII hooks -> decisive Bar 28 chord hit + 1.8s tail",
     ),
 )
 
@@ -365,12 +365,11 @@ PHRYGIAN_BASS_ROOTS: tuple[str, ...] = ("D1", "Eb1", "Bb1", "A1")
 
 
 def build_harmony_track() -> HarmonyTrack:
-    """Build the 273-bar D Minor / Dorian HarmonyTrack with F Lydian & D Phrygian lifts."""
+    """Build the full D Minor / Dorian HarmonyTrack with F Lydian (Act VII) & D Phrygian (Act V)."""
     scale_notes = ("D", "Eb", "E", "F", "G", "A", "Bb", "B", "C")
     spans: list[tuple[int, int, str, tuple[str, ...]]] = []
     act5 = ACTS[4]
     act7 = ACTS[6]
-    act3 = ACTS[2]
 
     for bt in BAR_TIMINGS:
         bar_num = bt.bar
@@ -378,9 +377,7 @@ def build_harmony_track() -> HarmonyTrack:
         chord_idx = (bar_num - act_local.start_bar) % 4
         if act5.start_bar <= bar_num <= act5.end_bar:
             c_name, c_notes = PHRYGIAN_CHORD_VOICINGS[chord_idx]
-        elif (act3.start_bar <= bar_num <= act3.end_bar and ((bar_num - act3.start_bar) // 4) % 2 == 1) or (
-            act7.start_bar <= bar_num <= act7.end_bar and ((bar_num - act7.start_bar) // 4) % 2 == 1
-        ):
+        elif act7.start_bar <= bar_num <= act7.end_bar and ((bar_num - act7.start_bar) // 4) % 2 == 1:
             c_name, c_notes = LYDIAN_CHORD_VOICINGS[chord_idx]
         else:
             c_name, c_notes = CORE_CHORD_VOICINGS[chord_idx]

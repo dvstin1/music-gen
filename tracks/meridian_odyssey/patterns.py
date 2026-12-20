@@ -30,7 +30,6 @@ from groovebox import (
     sync_lfo,
 )
 from synth import (
-    GranularMicroDelay,
     bandpass_filter,
     bus_soft_clip,
     effect_beat_repeat,
@@ -119,39 +118,60 @@ MERIDIAN_MOTIF_EVENTS: tuple[tuple[int, int, str, float, float], ...] = (
 )
 
 
-# Act III 8-bar soaring Meridian lead melody (D Minor/Dorian -> F Lydian lift):
-# (bar_offset_0_to_7, step_16, note_name, dur_steps, velocity)
+# Catchy Act I / Act VIII 4-bar rhythmic hook strictly in D Natural Minor {D, E, F, G, A, Bb, C}:
+# (bar_offset_0_to_3, step_16, note_name, dur_steps, velocity)
+ACT1_HOOK_4BAR: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 0, "D5", 2.0, 0.94),
+    (0, 3, "F5", 2.0, 0.88),
+    (0, 6, "A5", 2.5, 0.96),
+    (0, 10, "G5", 2.0, 0.86),
+    (0, 14, "F5", 1.5, 0.82),
+    (1, 0, "F5", 2.0, 0.90),
+    (1, 4, "D5", 2.0, 0.86),
+    (1, 6, "A4", 2.5, 0.88),
+    (1, 10, "C5", 2.5, 0.90),
+    (2, 0, "C5", 2.0, 0.92),
+    (2, 3, "F5", 2.0, 0.88),
+    (2, 6, "A5", 2.5, 0.96),
+    (2, 10, "G5", 2.5, 0.90),
+    (3, 0, "G5", 2.0, 0.92),
+    (3, 4, "F5", 2.0, 0.88),
+    (3, 8, "E5", 2.5, 0.84),
+    (3, 12, "C5", 2.0, 0.86),
+)
+
+# Act III 8-bar punchy call-and-response lead strictly in D Natural Minor {D, E, F, G, A, Bb, C}
+# Emphasizes chord tones (D, F, A, C) on downbeats with 1-2 beat breathing rests every bar:
 ACT3_LEAD_MELODY_8BAR: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bars 1-4: D Minor / Dorian statement (Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4)
-    (0, 0, "D5", 3.0, 0.94),
-    (0, 4, "F5", 2.0, 0.88),
-    (0, 6, "A5", 4.0, 0.98),
-    (0, 12, "G5", 2.5, 0.86),
-    (1, 0, "F5", 3.5, 0.92),
-    (1, 6, "E5", 2.0, 0.84),
-    (1, 8, "D5", 4.0, 0.90),
-    (2, 0, "C5", 3.0, 0.88),
-    (2, 4, "E5", 2.0, 0.88),
-    (2, 6, "G5", 4.0, 0.96),
-    (2, 12, "A5", 2.5, 0.92),
-    (3, 0, "G5", 3.0, 0.92),
-    (3, 4, "F5", 2.5, 0.86),
-    (3, 8, "E5", 4.0, 0.84),
-    # Bars 5-8: F Lydian soaring lift (Dm9 -> Bbmaj7#11 -> Fmaj9#11 -> Csus4)
-    (4, 0, "D5", 2.5, 0.94),
-    (4, 3, "F5", 2.5, 0.90),
-    (4, 6, "A5", 3.5, 0.98),
-    (4, 10, "C6", 4.0, 1.00),
-    (5, 0, "A5", 3.5, 0.94),
-    (5, 6, "G5", 2.5, 0.88),
-    (5, 10, "F5", 4.0, 0.90),
-    (6, 0, "E5", 2.5, 0.88),
-    (6, 4, "G5", 2.5, 0.92),
-    (6, 8, "B5", 4.0, 0.98),
-    (6, 14, "A5", 2.0, 0.90),
-    (7, 0, "G5", 3.5, 0.94),
-    (7, 6, "F5", 3.0, 0.88),
-    (7, 10, "D5", 4.0, 0.86),
+    # Bar 0 (Dm9): punchy 3-note call -> Beat 4 rest
+    (0, 0, "D5", 2.5, 0.96),
+    (0, 6, "F5", 1.8, 0.88),
+    (0, 8, "A5", 3.2, 0.98),
+    # Bar 1 (Bbmaj7): Beats 1-2 rest (dotted delay breathes) -> 2-note response
+    (1, 8, "F5", 2.8, 0.92),
+    (1, 12, "D5", 2.5, 0.88),
+    # Bar 2 (Fmaj9): chord-tone climb -> Beat 4 rest
+    (2, 0, "C5", 2.5, 0.92),
+    (2, 4, "F5", 2.5, 0.90),
+    (2, 8, "A5", 3.2, 0.96),
+    # Bar 3 (Csus4): Beat 1 rest -> concise answer -> Beat 4 rest
+    (3, 4, "G5", 2.8, 0.92),
+    (3, 8, "F5", 2.8, 0.88),
+    # Bar 4 (Dm9): high chord-tone call -> Beat 4 rest
+    (4, 0, "A5", 2.5, 0.98),
+    (4, 6, "G5", 1.8, 0.88),
+    (4, 8, "F5", 3.2, 0.94),
+    # Bar 5 (Bbmaj7): Beats 1-2 rest -> expressive Bb5 -> A5 lift
+    (5, 8, "Bb5", 2.8, 0.96),
+    (5, 12, "A5", 2.5, 0.90),
+    # Bar 6 (Fmaj9): peak C6 call -> Beat 4 rest
+    (6, 0, "C6", 2.8, 1.00),
+    (6, 6, "A5", 1.8, 0.90),
+    (6, 8, "G5", 3.2, 0.94),
+    # Bar 7 (Csus4): Beats 1-2 rest -> clean D-minor turnaround
+    (7, 8, "G5", 2.2, 0.92),
+    (7, 11, "F5", 2.2, 0.88),
+    (7, 14, "D5", 1.8, 0.90),
 )
 
 
@@ -203,288 +223,238 @@ def _apply_fade_edges(buf: np.ndarray, fade_in_s: float = 0.015, fade_out_s: flo
 
 
 # ---------------------------------------------------------------------------
-# Act I — Mist & Felt Piano (0:00–1:05, ~96 BPM -> 116 BPM Ramp, Soft)
+# Act I — Meridian Pulse Opening (0:00–1:06, 116 BPM, Medium-High Energy)
 # ---------------------------------------------------------------------------
 
 
 def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-many-locals
-    """Act I: felt upright piano ostinato, lyrical cello, quiet sub/brushed pulse & 96->116 ramp."""
+    """Act I: immediate 116 BPM medium-high groove, FM bass, upright piano/FM bell hook & stabs."""
     act = ACTS[0]
     total_n = act.end_sample - act.start_sample
-    const_n = act.ramp_start_sample - act.start_sample
-    ramp_n = act.end_sample - act.ramp_start_sample
     spb = samples_per_bar_for_bpm(act.bpm)
-    bar_s = spb / float(SAMPLE_RATE)
-
     stems = _empty_act_stems(total_n)
 
-    # 1) Constant 19 bars @ 96 BPM: rhythmic felt upright piano ostinato + bass anchors
-    piano_4b = make_stereo_buffer(4 * spb)
-    arp_pattern = (0, 2, 1, 3, 4, 2, 3, 1)
+    # 1) Punchy rhythmic drum foundation (kick + snare/rim + VelocityRoundRobinVoice choked hats)
+    k_tight = synth_kick(duration=0.25, start_freq=156.0, end_freq=45.0, drive=2.2)
+    k_body = synth_dusty_kick(duration=0.26, start_freq=124.0, end_freq=44.0)
+    k_combo = (k_tight * np.float32(0.72) + k_body[: k_tight.shape[0]] * np.float32(0.36)).astype(np.float32)
+    sn_crisp = synth_snare_rim(duration=0.19, tone_freq=212.0, rim_freq=910.0, seed=11101)
+    hat_c_rr = VelocityRoundRobinVoice(
+        synth_hihat(duration=0.052, is_open=False, velocity=0.92, seed=11102),
+        layers=4,
+        pitch_cents=9.0,
+        seed=11102,
+    )
+    hat_o = synth_hihat(duration=0.18, is_open=True, velocity=0.88, seed=11103)
+    shk_rr = VelocityRoundRobinVoice(
+        synth_shaker(duration=0.06, velocity=0.82, seed=11104),
+        layers=4,
+        seed=11104,
+    )
+
+    drums_4b = make_stereo_buffer(4 * spb)
+    hat_events: list[tuple[int, np.ndarray, float, float]] = []
     for b_i in range(4):
-        _, c_notes = CORE_CHORD_VOICINGS[b_i]
-        # Warm low-octave rhythmic bass pulse on beat 1 & beat 2-and for harmonic movement
-        f_bass_lo = freq_of(CORE_BASS_ROOTS[b_i]) * 2.0
-        for b_st, b_vel in ((0, 0.80), (6, 0.62), (10, 0.68)):
-            s_b = b_i * spb + (b_st * spb) // 16
-            p_lo = synth_upright_piano(
-                f_bass_lo,
-                duration=1.15,
-                velocity=b_vel,
-                felt_softness=0.66,
-                warmth=0.80,
-                seed=11050 + b_i * 19 + b_st,
-            )
-            mix_into(piano_4b, p_lo, s_b, gain=0.46, pan=-0.10)
+        b0 = b_i * spb
+        # Driving syncopated electronic groove: kicks on 0, 6, 10 (+ pickup 14 on even bars)
+        mix_into(drums_4b, k_combo, b0, gain=1.00)
+        mix_into(drums_4b, k_combo, b0 + (6 * spb) // 16, gain=0.80)
+        mix_into(drums_4b, k_combo, b0 + (10 * spb) // 16, gain=0.94)
+        if b_i % 2 == 1:
+            mix_into(drums_4b, k_combo, b0 + (14 * spb) // 16, gain=0.70)
+        # Crisp backbeat snare on 2 & 4 + light ghost snare on 15 (bar 4 turnaround)
+        mix_into(drums_4b, sn_crisp, b0 + (4 * spb) // 16, gain=0.88, pan=-0.05)
+        mix_into(drums_4b, sn_crisp, b0 + (12 * spb) // 16, gain=0.94, pan=0.05)
+        if b_i == 3:
+            mix_into(drums_4b, sn_crisp, b0 + (15 * spb) // 16, gain=0.58, pan=0.10)
 
-        for idx, tone_i in enumerate(arp_pattern):
-            note_name = c_notes[tone_i % len(c_notes)]
-            s0 = b_i * spb + (idx * spb) // 8
-            vel = 0.80 if idx in (0, 3, 6) else 0.62
-            note_sig = synth_upright_piano(
-                freq_of(note_name),
-                duration=1.30,
-                velocity=vel,
-                felt_softness=0.60,
-                warmth=0.76,
-                seed=11001 + b_i * 17 + idx,
-            )
-            pan = -0.26 + 0.075 * idx
-            mix_into(piano_4b, note_sig, s0, gain=0.52, pan=pan)
+        grid = humanize_grid(list(range(16)), spb, swing=0.54, jitter_ms=1.6, seed=11110 + b_i)
+        for st_idx, (off_s, vel) in enumerate(grid):
+            if st_idx in (6, 14):
+                hat_events.append((b0 + off_s, hat_o, vel * 0.56, 0.22))
+            else:
+                hat_events.append(
+                    (b0 + off_s, hat_c_rr.hit(vel), vel * (0.52 if st_idx % 2 == 0 else 0.36), -0.18 if st_idx % 2 == 0 else 0.18)
+                )
+            if st_idx % 2 == 1:
+                mix_into(drums_4b, shk_rr.hit(vel * 0.65), b0 + off_s, gain=0.28, pan=0.24 if st_idx % 4 == 1 else -0.24)
 
-    # Clearer upper felt Meridian motif (with 2nd-phrase answer) on Bars 5..19
-    motif_8b = make_stereo_buffer(8 * spb)
-    for b_off, st, n_name, d_st, vel in MERIDIAN_MOTIF_EVENTS:
-        s0 = b_off * spb + (st * spb) // 16
-        dur_s = max(0.38, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.45)
-        sig = synth_upright_piano(
-            freq_of(n_name),
-            duration=dur_s,
-            velocity=min(1.0, vel * 0.94),
-            felt_softness=0.50,
-            warmth=0.72,
-            seed=11200 + b_off * 31 + st,
-        )
-        mix_into(motif_8b, sig, s0, gain=0.66, pan=0.14)
-    # Bars 5..8 of motif_8b: expressive elevated answer phrasing
-    answer_phrase = (
-        (4, 0, "D5", 3.0, 0.92), (4, 4, "F5", 2.0, 0.86), (4, 6, "A5", 4.0, 0.96), (4, 12, "G5", 3.0, 0.86),
-        (5, 0, "F5", 3.0, 0.90), (5, 4, "A5", 3.0, 0.92), (5, 8, "G5", 4.0, 0.88),
-        (6, 0, "E5", 3.0, 0.88), (6, 4, "G5", 3.0, 0.92), (6, 8, "A5", 4.0, 0.94), (6, 14, "G5", 2.0, 0.84),
-        (7, 0, "F5", 3.5, 0.88), (7, 6, "E5", 3.0, 0.84), (7, 10, "D5", 4.5, 0.86),
-    )
-    for b_off, st, n_name, d_st, vel in answer_phrase:
-        s0 = b_off * spb + (st * spb) // 16
-        dur_s = max(0.38, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.45)
-        sig = synth_upright_piano(
-            freq_of(n_name),
-            duration=dur_s,
-            velocity=vel * 0.94,
-            felt_softness=0.48,
-            warmth=0.70,
-            seed=11260 + b_off * 29 + st,
-        )
-        mix_into(motif_8b, sig, s0, gain=0.68, pan=0.12)
+    drums_4b += render_choke_group(hat_events, 4 * spb, choke_fade_ms=4.0)
+    drums_4b = transient_shaper(drums_4b, attack_boost=0.32, sustain_cut=0.20)
+    drums_4b = parallel_drum_glue(drums_4b, threshold_db=-17.0, ratio=4.2, wet=0.34)
+    drums_full = _tile_to_length(drums_4b, total_n)
 
-    piano_const = _tile_to_length(piano_4b, const_n)
-    if const_n > 4 * spb:
-        motif_tiled = _tile_to_length(motif_8b, const_n - 4 * spb)
-        piano_const[4 * spb :] += motif_tiled * np.float32(0.92)
+    # Bar 1-2 brisk pickup: kick + crisp hats launch immediately, opening cleanly into full Bar 3 drop
+    pickup_n = min(total_n, 2 * spb)
+    if pickup_n > 0:
+        drums_full[:pickup_n] = lowpass_sweep(drums_full[:pickup_n], start_hz=1100.0, end_hz=14000.0, order=2)
 
-    # 2) Lyrical multi-note legato cello counter-melody entering at Bar 5
-    cello_4b = make_stereo_buffer(4 * spb)
-    cello_notes = (
-        (0, 0, "D3", None, 1.35),
-        (0, 8, "F3", "D3", 1.25),
-        (1, 0, "G3", "F3", 1.35),
-        (1, 8, "F3", "G3", 1.25),
-        (2, 0, "A3", "F3", 1.35),
-        (2, 8, "G3", "A3", 1.25),
-        (3, 0, "F3", "G3", 1.30),
-        (3, 8, "E3", "F3", 1.30),
-    )
-    for idx_c, (b_i, st, note_n, prev_n, dur_s) in enumerate(cello_notes):
-        s0 = b_i * spb + (st * spb) // 16
-        c_sig = synth_cello_legato(
-            freq_of(note_n),
-            duration=dur_s,
-            bow_pressure=0.50,
-            slide_from_freq=freq_of(prev_n) if prev_n else None,
-            glide_ms=90.0,
-            attack_s=0.18,
-            release_s=0.22,
-            velocity=0.86,
-            seed=11400 + idx_c,
-        )
-        mix_into(cello_4b, c_sig, s0, gain=0.68, pan=-0.16)
-    cello_const = make_stereo_buffer(const_n)
-    if const_n > 4 * spb:
-        cello_const[4 * spb :] = _tile_to_length(cello_4b, const_n - 4 * spb)
-
-    # 3) Quiet warm mono sub-bass pulse + delicate tucked brushed percussion entering at Bar 5
+    # 2) Active melodic bassline (strict mono <120 Hz sub + punchy synth_fm_bass) starting at Bar 2
     sub_4b = make_stereo_buffer(4 * spb)
+    fm_4b = make_stereo_buffer(4 * spb)
+    # Melodic D Minor FM bass riff: (step_16, semitone_offset_from_root_oct2, dur_steps, vel)
+    fm_riff = (
+        (0, 0, 2.0, 1.00),
+        (3, 7, 1.5, 0.84),
+        (6, 12, 2.0, 0.90),
+        (8, 10, 1.5, 0.82),
+        (10, 0, 2.0, 0.94),
+        (13, 7, 1.5, 0.84),
+        (15, 10, 1.0, 0.78),
+    )
+    sub_steps = ((0, 3.0, 1.0), (6, 2.5, 0.84), (10, 3.0, 0.94), (14, 1.5, 0.78))
     for b_i in range(4):
         f_sub = freq_of(CORE_BASS_ROOTS[b_i])
-        for st, d_st, g_sub in ((0, 8.0, 0.72), (10, 5.5, 0.52)):
+        root_midi = note_to_midi(CORE_BASS_ROOTS[b_i]) + 12
+        for st, d_st, vel in sub_steps:
             s0 = b_i * spb + (st * spb) // 16
             dur_s = (d_st * spb) / (16.0 * SAMPLE_RATE)
-            s_sig = synth_sub_bass(f_sub, duration=dur_s, attack_s=0.035)
-            s_sig = lowpass_filter(s_sig, cutoff_hz=104.0, order=4)
-            mix_into(sub_4b, s_sig, s0, gain=g_sub, pan=0.0)
+            s_sig = synth_sub_bass(f_sub, duration=dur_s, attack_s=0.006, punch_start_hz=f_sub * 1.8, punch_ms=16.0)
+            s_sig = lowpass_filter(s_sig, cutoff_hz=112.0, order=4)
+            mix_into(sub_4b, s_sig, s0, gain=0.90 * vel, pan=0.0)
 
-    k_soft = lowpass_filter(
-        synth_dusty_kick(duration=0.28, start_freq=104.0, end_freq=42.0),
-        cutoff_hz=185.0,
-        order=3,
-    )
-    shk_soft = lowpass_filter(
-        synth_shaker(duration=0.06, velocity=0.68, seed=11501),
-        cutoff_hz=3600.0,
-        order=2,
-    )
-    rim_soft = lowpass_filter(
-        synth_room_snare_rim(duration=0.18, seed=11502),
-        cutoff_hz=1650.0,
-        order=2,
-    )
-    soft_perc_ev = [
-        StepEvent(0, k_soft, velocity=0.52),
-        StepEvent(6, k_soft, velocity=0.34, prob=0.88),
-        StepEvent(10, k_soft, velocity=0.40),
-        StepEvent(12, rim_soft, velocity=0.26, condition="2:2", pan=-0.10),
-    ] + [
-        StepEvent(st, shk_soft, velocity=0.28 if st % 4 == 2 else 0.18, pan=(-0.20 if st % 4 == 2 else 0.20))
-        for st in (2, 6, 10, 14)
-    ]
-    soft_perc_4b = render_step_sequence(soft_perc_ev, spb, bars=4, swing=0.56, jitter_ms=2.5, seed=11510)
-
-    sub_const = make_stereo_buffer(const_n)
-    drums_const = make_stereo_buffer(const_n)
-    if const_n > 4 * spb:
-        sub_seg = _tile_to_length(sub_4b, const_n - 4 * spb)
-        perc_seg = _tile_to_length(soft_perc_4b, const_n - 4 * spb)
-        in_fade = np.linspace(0.25, 1.0, min(sub_seg.shape[0], 2 * spb), dtype=np.float32)[:, np.newaxis]
-        sub_seg[: in_fade.shape[0]] *= in_fade
-        perc_seg[: in_fade.shape[0]] *= in_fade
-        sub_const[4 * spb :] = sub_seg * np.float32(0.58)
-        drums_const[4 * spb :] = perc_seg * np.float32(0.56)
-
-    # 4) Silky low-breathiness choir "oo" pad (zero windy per-bar noise puffs) + GranularMicroDelay
-    choir_4b = make_stereo_buffer(4 * spb)
-    for b_i in range(4):
-        pad = synth_vocal_pad_choir(
-            _chord_freqs(CORE_CHORD_VOICINGS, b_i),
-            duration=bar_s + 0.55,
-            vowel="oo",
-            end_vowel="oo",
-            breathiness=0.04,
-            attack_s=0.35,
-            release_s=0.55,
-            velocity=0.72,
-            seed=11600 + b_i,
-        )
-        mix_into(choir_4b, pad, b_i * spb, gain=0.48)
-    choir_const = _tile_to_length(choir_4b, const_n)
-    granular = GranularMicroDelay(
-        grain_min_ms=34.0,
-        grain_max_ms=85.0,
-        density=12.0,
-        delay_min_ms=65.0,
-        delay_max_ms=340.0,
-        pitch_ratios=(0.5, 1.0, 1.5, 2.0),
-        pitch_weights=(0.20, 0.48, 0.20, 0.12),
-        mix=0.36,
-        seed=11701,
-    )
-    mist_cloud = granular.process(piano_const, wet_only=True)
-    choir_const = (choir_const + mist_cloud * np.float32(0.34)).astype(np.float32)
-
-    # Gentle swell-in over first 1.5 bars
-    sw_n = min(const_n, int(round(1.5 * spb)))
-    if sw_n > 2:
-        fade_in = (0.32 + 0.68 * np.linspace(0.0, 1.0, sw_n, dtype=np.float32))[:, np.newaxis]
-        piano_const[:sw_n] *= fade_in
-        choir_const[:sw_n] *= fade_in
-
-    stems["drums_hybrid"][:const_n] = drums_const
-    stems["sub_bass"][:const_n] = sub_const
-    stems["keys_plucks"][:const_n] = piano_const
-    stems["strings_cello"][:const_n] = cello_const
-    stems["choir_pads"][:const_n] = choir_const
-
-    # 5) Final 8-bar Transition: TempoBridgeRamp 96 -> 116 BPM w/ muffled synth_dusty_kick & sub pulse
-    ramp = TempoBridgeRamp(act.ramp_start_bpm, act.ramp_end_bpm, act.ramp_bars, curve="cosine")
-    dusty_kick = lowpass_filter(
-        synth_dusty_kick(duration=0.30, start_freq=112.0, end_freq=42.0),
-        cutoff_hz=260.0,
-        order=3,
-    )
-    kick_events = [
-        StepEvent(0, dusty_kick, velocity=0.90),
-        StepEvent(4, dusty_kick, velocity=0.72),
-        StepEvent(8, dusty_kick, velocity=0.86),
-        StepEvent(12, dusty_kick, velocity=0.76),
-        StepEvent(2, shk_soft, velocity=0.32, pan=-0.20),
-        StepEvent(6, shk_soft, velocity=0.32, pan=0.20),
-        StepEvent(10, shk_soft, velocity=0.32, pan=-0.20),
-        StepEvent(14, shk_soft, velocity=0.34, pan=0.20),
-    ]
-    ramp_drums = ramp.render_events(kick_events, steps_per_bar=16, seed=11801)
-    ramp_env = np.linspace(0.32, 0.94, ramp_drums.shape[0], dtype=np.float32)
-    ramp_drums = lowpass_sweep(ramp_drums, start_hz=220.0, end_hz=1850.0, order=3)
-    ramp_drums *= ramp_env[:, np.newaxis]
-
-    ramp_piano = make_stereo_buffer(ramp.total_samples)
-    ramp_choir = make_stereo_buffer(ramp.total_samples)
-    ramp_cello = make_stereo_buffer(ramp.total_samples)
-    ramp_sub = make_stereo_buffer(ramp.total_samples)
-    bar_bounds = ramp.bar_sample_boundaries()
-    for b_i in range(act.ramp_bars):
-        b0 = bar_bounds[b_i]
-        b1 = bar_bounds[b_i + 1]
-        bar_dur_s = max(0.3, (b1 - b0) / float(SAMPLE_RATE))
-        _, c_notes = CORE_CHORD_VOICINGS[b_i % 4]
-        for sub in range(4):
-            s_hit = ramp.sample_for_beat(float(b_i * 4 + sub))
-            n_sig = synth_upright_piano(
-                freq_of(c_notes[sub % len(c_notes)]),
-                duration=min(1.1, bar_dur_s * 0.65),
-                velocity=0.76 + 0.04 * sub,
-                felt_softness=0.56,
-                seed=11900 + b_i * 11 + sub,
+        for idx_f, (st, semi_off, d_st, vel) in enumerate(fm_riff):
+            s0 = b_i * spb + (st * spb) // 16
+            dur_s = max(0.14, (d_st * spb) / (16.0 * SAMPLE_RATE))
+            # Snap strictly to D natural minor pitch classes {D=2, E=4, F=5, G=7, A=9, Bb=10, C=0}
+            cand_m = root_midi + semi_off
+            if cand_m % 12 not in (0, 2, 4, 5, 7, 9, 10):
+                cand_m -= 1
+            fm_sig = synth_fm_bass(
+                midi_to_freq(cand_m),
+                duration=dur_s,
+                mod_index=3.1,
+                cutoff_hz=2400.0,
+                sub_mix=0.06,
+                velocity=vel,
+                seed=11200 + b_i * 19 + idx_f,
             )
-            mix_into(ramp_piano, n_sig, s_hit, gain=0.58, pan=-0.20 + 0.14 * sub)
-        s_r = synth_sub_bass(freq_of(CORE_BASS_ROOTS[b_i % 4]), duration=bar_dur_s, attack_s=0.025)
-        s_r = lowpass_filter(s_r, cutoff_hz=106.0, order=4)
-        mix_into(ramp_sub, s_r, b0, gain=0.54, pan=0.0)
-        pad_r = synth_vocal_pad_choir(
-            _chord_freqs(CORE_CHORD_VOICINGS, b_i),
-            duration=bar_dur_s + 0.35,
-            vowel="oo",
-            end_vowel="oh",
-            breathiness=0.04,
-            attack_s=0.26,
-            release_s=0.35,
-            velocity=0.70,
-            seed=11950 + b_i,
-        )
-        mix_into(ramp_choir, pad_r, b0, gain=0.46)
-        c_r = synth_cello_legato(
-            freq_of(("D3", "F3", "A3", "G3")[b_i % 4]),
-            duration=bar_dur_s + 0.12,
-            bow_pressure=0.52,
-            attack_s=0.18,
-            release_s=0.22,
-            velocity=0.80,
-            seed=11980 + b_i,
-        )
-        mix_into(ramp_cello, c_r, b0, gain=0.60, pan=-0.12)
+            fm_sig = highpass_filter(fm_sig, cutoff_hz=118.0, order=2)
+            mix_into(fm_4b, fm_sig, s0, gain=0.72, pan=0.0)
 
-    stems["drums_hybrid"][const_n:] = _fit_buffer(ramp_drums, ramp_n)
-    stems["sub_bass"][const_n:] = _fit_buffer(ramp_sub, ramp_n)
-    stems["keys_plucks"][const_n:] = _fit_buffer(ramp_piano, ramp_n)
-    stems["strings_cello"][const_n:] = _fit_buffer(ramp_cello, ramp_n)
-    stems["choir_pads"][const_n:] = _fit_buffer(ramp_choir, ramp_n)
+    sub_full = make_stereo_buffer(total_n)
+    fm_full = make_stereo_buffer(total_n)
+    bass_enter = min(total_n, 2 * spb)
+    if total_n > bass_enter:
+        sub_full[bass_enter:] = _tile_to_length(sub_4b, total_n - bass_enter)
+        fm_full[bass_enter:] = _tile_to_length(fm_4b, total_n - bass_enter)
+
+    # 3) Catchy rhythmic upright piano motif layered with sparkling synth_opl_fm_bell & supersaw stabs
+    piano_4b = make_stereo_buffer(4 * spb)
+    bell_4b = make_stereo_buffer(4 * spb)
+    stab_4b = make_stereo_buffer(4 * spb)
+    # Bright rhythmic upright piano chord stabs underneath the melody hook
+    chord_rhythm = ((0, 0.88), (3, 0.72), (6, 0.84), (10, 0.80), (14, 0.74))
+    for b_i in range(4):
+        _, c_notes = CORE_CHORD_VOICINGS[b_i]
+        for st, vel in chord_rhythm:
+            s0 = b_i * spb + (st * spb) // 16
+            for n_i, n_name in enumerate(c_notes[:4]):
+                p_ch = synth_upright_piano(
+                    freq_of(n_name),
+                    duration=0.42,
+                    velocity=vel * 0.84,
+                    felt_softness=0.28,
+                    warmth=0.62,
+                    seed=11300 + b_i * 23 + st + n_i,
+                )
+                mix_into(piano_4b, p_ch, s0, gain=0.30, pan=-0.24 + 0.16 * n_i)
+        # Punchy rhythmic supersaw stabs on beat 1 & beat 3-and (zero sleepy sustained drones)
+        for st, d_beats, vel in ((0, 1.0, 0.86), (10, 0.75, 0.76)):
+            s0 = b_i * spb + (st * spb) // 16
+            dur_s = (d_beats * spb) / (4.0 * SAMPLE_RATE)
+            ss = synth_supersaw_pad(
+                _chord_freqs(CORE_CHORD_VOICINGS, b_i),
+                duration=dur_s,
+                detune_cents=16.0,
+                start_cutoff_hz=1200.0,
+                peak_cutoff_hz=4200.0,
+                end_cutoff_hz=1400.0,
+                filter_attack_s=0.06,
+                attack_s=0.015,
+                release_s=0.12,
+                sub_mix=0.0,
+                velocity=vel,
+                seed=11400 + b_i * 7 + st,
+            )
+            mix_into(stab_4b, ss, s0, gain=0.46)
+
+    # Catchy rhythmic ACT1_HOOK_4BAR on bright upright piano + sparkling OPL FM bell accents
+    for idx_h, (b_off, st, n_name, d_st, vel) in enumerate(ACT1_HOOK_4BAR):
+        s0 = b_off * spb + (st * spb) // 16
+        dur_s = max(0.22, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.15)
+        p_hook = synth_upright_piano(
+            freq_of(n_name),
+            duration=dur_s,
+            velocity=vel,
+            felt_softness=0.22,
+            warmth=0.58,
+            seed=11500 + idx_h,
+        )
+        mix_into(piano_4b, p_hook, s0, gain=0.70, pan=-0.10 if idx_h % 2 == 0 else 0.10)
+        b_hook = synth_opl_fm_bell(
+            freq_of(n_name),
+            duration=min(0.32, dur_s),
+            mod_index=3.2,
+            velocity=vel * 0.80,
+            seed=11560 + idx_h,
+        )
+        mix_into(bell_4b, b_hook, s0, gain=0.44, pan=0.22 if idx_h % 2 == 0 else -0.22)
+
+    bell_4b = effect_dotted_delay(bell_4b, bpm=float(act.bpm), mix=0.24, feedback=0.34, cutoff_hz=3400.0)
+    keys_full = _tile_to_length(piano_4b, total_n)
+    lead_full = make_stereo_buffer(total_n)
+    # Bells enter full on Bar 3 for immediate lift
+    if total_n > bass_enter:
+        lead_full[bass_enter:] = _tile_to_length(bell_4b, total_n - bass_enter)
+    stabs_full = make_stereo_buffer(total_n)
+    if total_n > bass_enter:
+        stabs_full[bass_enter:] = _tile_to_length(stab_4b, total_n - bass_enter)
+
+    # 4) Punchy counter-accents ONLY on cello & vocal choir (turnaround bars 4, 8, 12, ... — no sleepy drones!)
+    cello_full = make_stereo_buffer(total_n)
+    for b_turn in range(3, act.const_bars, 4):
+        b0 = b_turn * spb
+        for idx_c, (st, n_name, prev_n) in enumerate(((0, "G3", None), (6, "F3", "G3"), (10, "A3", "F3"))):
+            s0 = b0 + (st * spb) // 16
+            c_acc = synth_cello_legato(
+                freq_of(n_name),
+                duration=0.45,
+                bow_pressure=0.72,
+                slide_from_freq=freq_of(prev_n) if prev_n else None,
+                glide_ms=45.0,
+                attack_s=0.06,
+                release_s=0.10,
+                velocity=0.86,
+                seed=11700 + b_turn * 11 + idx_c,
+            )
+            mix_into(cello_full, c_acc, s0, gain=0.58, pan=-0.16)
+
+    # Short 1-bar vocal choir uplift swells only on bars 8, 16, 24, 32 (zero breathy wind!)
+    for b_sw in (7, 15, 23, 31):
+        if b_sw < act.const_bars:
+            b0 = b_sw * spb
+            sw_pad = synth_vocal_pad_choir(
+                _chord_freqs(CORE_CHORD_VOICINGS, 3),
+                duration=spb / float(SAMPLE_RATE),
+                vowel="ah",
+                end_vowel="oo",
+                breathiness=0.02,
+                attack_s=0.22,
+                release_s=0.24,
+                velocity=0.80,
+                seed=11800 + b_sw,
+            )
+            mix_into(stabs_full, sw_pad, b0, gain=0.52)
+
+    # Subtle bridge smoothing on final 2 bars into Act II (same 116 BPM — instant seamless handoff)
+    stems["drums_hybrid"] = drums_full
+    stems["sub_bass"] = sub_full
+    stems["mid_bass"] = fm_full
+    stems["keys_plucks"] = keys_full
+    stems["strings_cello"] = cello_full
+    stems["lead_hooks"] = lead_full
+    stems["choir_pads"] = stabs_full
 
     return stems
 
@@ -748,86 +718,99 @@ def render_act3_kinetic_house() -> dict[str, np.ndarray]:  # pylint: disable=too
     sub_full = _tile_to_length(sub_4b, total_n)
     mid_full = _tile_to_length(mid_4b, total_n)
 
-    # 3) Carved, warmer 7-voice synth_supersaw_pad leaving clean mid-band room for the lead
+    # 3) Carved, warmer 7-voice synth_supersaw_pad strictly in pure D Minor (no jazzy #11 clashes)
     pad_8b = make_stereo_buffer(8 * spb)
     for b_i in range(8):
-        voicings = CORE_CHORD_VOICINGS if b_i < 4 else LYDIAN_CHORD_VOICINGS
         pad = synth_supersaw_pad(
-            _chord_freqs(voicings, b_i),
+            _chord_freqs(CORE_CHORD_VOICINGS, b_i),
             duration=bar_s + 0.14,
             detune_cents=17.0,
             start_cutoff_hz=580.0,
-            peak_cutoff_hz=3300.0,
-            end_cutoff_hz=1550.0,
+            peak_cutoff_hz=3100.0,
+            end_cutoff_hz=1500.0,
             filter_attack_s=0.40,
             attack_s=0.14,
             release_s=0.24,
             sub_mix=0.0,
-            velocity=0.84,
+            velocity=0.82,
             seed=13300 + b_i,
         )
-        mix_into(pad_8b, pad, b_i * spb, gain=0.44)
+        mix_into(pad_8b, pad, b_i * spb, gain=0.42)
     # Gentle mid-band pocket carve (~850-2200 Hz) so the Act III lead cuts through cleanly
     mid_dip = bandpass_filter(pad_8b, 850.0, 2200.0, order=2)
-    pad_8b = (pad_8b - mid_dip * np.float32(0.32)).astype(np.float32)
+    pad_8b = (pad_8b - mid_dip * np.float32(0.34)).astype(np.float32)
 
-    # Sparser off-beat synth_80s_polysynth rhythmic backing accents (de-cluttered from 5 to 3 hits)
-    stab_steps = ((3, 1.5, 0.80), (10, 1.5, 0.84), (14, 1.25, 0.78))
+    # Sparser off-beat synth_80s_polysynth rhythmic backing accents strictly in D Minor
+    stab_steps = ((3, 1.5, 0.78), (10, 1.5, 0.82), (14, 1.25, 0.76))
     for b_i in range(8):
-        voicings = CORE_CHORD_VOICINGS if b_i < 4 else LYDIAN_CHORD_VOICINGS
-        freqs = [f * 2.0 for f in _chord_freqs(voicings, b_i)[:3]]
+        freqs = [f * 2.0 for f in _chord_freqs(CORE_CHORD_VOICINGS, b_i)[:3]]
         for st, d_st, vel in stab_steps:
             s0 = b_i * spb + (st * spb) // 16
             dur_s = (d_st * spb) / (16.0 * SAMPLE_RATE)
-            stab = synth_80s_polysynth(freqs, duration=dur_s, velocity=vel * 0.80)
-            stab = lowpass_filter(highpass_filter(stab, cutoff_hz=260.0, order=2), cutoff_hz=2400.0, order=2)
-            mix_into(pad_8b, stab, s0, gain=0.28)
+            stab = synth_80s_polysynth(freqs, duration=dur_s, velocity=vel * 0.78)
+            stab = lowpass_filter(highpass_filter(stab, cutoff_hz=260.0, order=2), cutoff_hz=2300.0, order=2)
+            mix_into(pad_8b, stab, s0, gain=0.26)
     pad_full = _tile_to_length(pad_8b, total_n)
 
-    # 4) Distinct, memorable Act III Lead Melody locked to HarmonyTrack + light legato cello doubling
+    # 4) Expressive, Modern Diatonic Act III Lead w/ 40-50% Negative Space:
+    #    Detuned dual-oscillator synth_80s_polysynth (+/-7 cents stereo shimmer + gentle filter
+    #    bloom + light soft_clip saturation) + subtle synth_pulse_duty_lead octave harmonic,
+    #    with tempo-synced effect_dotted_delay glowing inside the 1-2 beat rests.
     lead_8b = make_stereo_buffer(8 * spb)
     cello_8b = make_stereo_buffer(8 * spb)
+    det_up = 2.0 ** (7.0 / 1200.0)
+    det_dn = 2.0 ** (-7.0 / 1200.0)
     prev_cello_hz: float | None = None
     for idx_l, (b_off, st, n_name, d_st, vel) in enumerate(ACT3_LEAD_MELODY_8BAR):
         s0 = b_off * spb + (st * spb) // 16
-        dur_s = max(0.20, (d_st * spb) / (16.0 * SAMPLE_RATE))
-        snapped_midi = HARMONY_TRACK.snap_to_harmony(note_to_midi(n_name), bar=act.start_bar + b_off)
-        f_lead = midi_to_freq(snapped_midi)
+        dur_s = max(0.18, (d_st * spb) / (16.0 * SAMPLE_RATE))
+        f_lead = freq_of(n_name)
 
-        # Primary singing lead: warm 25%->50% pulse duty lead + airy polysynth sheen
-        l_pulse = synth_pulse_duty_lead(
-            f_lead,
-            duration=dur_s,
+        # Dual detuned synth_80s_polysynth voices for lush modern electronic lead body
+        osc_l = synth_80s_polysynth([f_lead * det_dn, f_lead * 0.5], duration=dur_s, velocity=vel * 0.94)
+        osc_r = synth_80s_polysynth([f_lead * det_up, f_lead * 0.5], duration=dur_s, velocity=vel * 0.94)
+        dual = make_stereo_buffer(min(osc_l.shape[0], osc_r.shape[0]))
+        dual[:, 0] = osc_l[: dual.shape[0], 0] * np.float32(0.76) + osc_r[: dual.shape[0], 1] * np.float32(0.24)
+        dual[:, 1] = osc_r[: dual.shape[0], 1] * np.float32(0.76) + osc_l[: dual.shape[0], 0] * np.float32(0.24)
+        # Dynamic filter bloom across each phrase hit + warm light saturation
+        dual = lowpass_sweep(dual, start_hz=1500.0, end_hz=6400.0, order=2)
+        dual = highpass_filter(dual, cutoff_hz=260.0, order=2)
+        dual = soft_clip(dual, drive=1.42)
+        mix_into(lead_8b, dual, s0, gain=0.72)
+
+        # Subtle upper-octave synth_pulse_duty_lead harmonic shimmer tucked softly behind body
+        l_oct = synth_pulse_duty_lead(
+            f_lead * 2.0,
+            duration=dur_s * 0.92,
             duty=0.25,
-            duty_end=0.50,
+            duty_end=0.125,
             vibrato_hz=5.4,
-            vibrato_depth=0.0052,
-            brightness_hz=6800.0,
-            velocity=vel * 0.94,
+            vibrato_depth=0.0045,
+            brightness_hz=7200.0,
+            velocity=vel * 0.72,
             seed=13400 + idx_l,
         )
-        l_poly = synth_80s_polysynth([f_lead, f_lead * 0.5], duration=dur_s, velocity=vel * 0.72)
-        l_poly = highpass_filter(l_poly, cutoff_hz=320.0, order=2)
-        mix_into(lead_8b, l_pulse, s0, gain=0.66, pan=0.06 if idx_l % 2 == 0 else -0.06)
-        mix_into(lead_8b, l_poly, s0, gain=0.36)
+        l_oct = highpass_filter(l_oct, cutoff_hz=680.0, order=2)
+        mix_into(lead_8b, l_oct, s0, gain=0.22, pan=0.14 if idx_l % 2 == 0 else -0.14)
 
-        # Light expressive synth_cello_legato doubling an octave below for continuity with Acts I/IV/VII
-        f_cello = f_lead * 0.5
-        c_sig = synth_cello_legato(
-            f_cello,
-            duration=dur_s * 1.12,
-            bow_pressure=0.60,
-            slide_from_freq=prev_cello_hz,
-            glide_ms=65.0,
-            attack_s=0.09,
-            release_s=0.14,
-            velocity=vel * 0.82,
-            seed=13500 + idx_l,
-        )
-        mix_into(cello_8b, c_sig, s0, gain=0.52, pan=-0.12)
-        prev_cello_hz = f_cello
+        # Light cello support ONLY on strong beat-1 downbeat anchors so rests stay spacious
+        if st == 0:
+            f_cello = f_lead * 0.5
+            c_sig = synth_cello_legato(
+                f_cello,
+                duration=dur_s * 1.15,
+                bow_pressure=0.58,
+                slide_from_freq=prev_cello_hz,
+                glide_ms=65.0,
+                attack_s=0.08,
+                release_s=0.16,
+                velocity=vel * 0.80,
+                seed=13500 + idx_l,
+            )
+            mix_into(cello_8b, c_sig, s0, gain=0.50, pan=-0.12)
+            prev_cello_hz = f_cello
 
-    lead_8b = effect_dotted_delay(lead_8b, bpm=float(act.bpm), mix=0.22, feedback=0.34, cutoff_hz=3400.0)
+    lead_8b = effect_dotted_delay(lead_8b, bpm=float(act.bpm), mix=0.30, feedback=0.42, cutoff_hz=3100.0)
     lead_full = _tile_to_length(lead_8b, total_n)
     cello_full = _tile_to_length(cello_8b, total_n)
 
@@ -1723,217 +1706,278 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
 
 
 # ---------------------------------------------------------------------------
-# Act VIII — Earth Return Outro (8:00–9:00, ~96 BPM, Very Soft -> Silence at 9:00.0)
+# Act VIII — Earth Return Finale (8:00–9:00, 116 BPM, Medium-Energy Groove -> Clean Hit)
 # ---------------------------------------------------------------------------
 
 
 def render_act8_earth_return() -> dict[str, np.ndarray]:  # pylint: disable=too-many-locals
-    """Act VIII: piano/nylon reprise, quiet sub & brushed pulse, warm reverb pad -> 9:00.0 silence."""
+    """Act VIII: medium-energy 116 BPM groove finale reprising Act I/VII -> decisive Bar 28 hit."""
     act = ACTS[7]
     total_n = act.end_sample - act.start_sample
     spb = samples_per_bar_for_bpm(act.bpm)
     bar_s = spb / float(SAMPLE_RATE)
     stems = _empty_act_stems(total_n)
 
-    # 1) Engaging reprise: rhythmic felt upright piano ostinato + warm nylon guitar fingerpicking
-    reprise_4b = make_stereo_buffer(4 * spb)
-    arp_pat = (0, 2, 1, 3, 4, 2, 3, 1)
+    # Active groove spans Bars 1..27; Bar 28 Beat 1 lands the decisive final tonic chord + ~1.8s tail
+    groove_bars = min(27, act.const_bars - 1)
+    groove_n = min(total_n, groove_bars * spb)
+
+    # 1) Active medium-energy electronic beat (tight kick + crisp snare + VelocityRoundRobinVoice hats)
+    k_fin = synth_kick(duration=0.26, start_freq=154.0, end_freq=45.0, drive=2.2)
+    sn_fin = synth_snare_rim(duration=0.20, tone_freq=212.0, rim_freq=900.0, seed=18101)
+    hat_c_rr = VelocityRoundRobinVoice(
+        synth_hihat(duration=0.052, is_open=False, velocity=0.90, seed=18102),
+        layers=4,
+        pitch_cents=9.0,
+        seed=18102,
+    )
+    hat_o = synth_hihat(duration=0.18, is_open=True, velocity=0.86, seed=18103)
+
+    drums_4b = make_stereo_buffer(4 * spb)
+    hat_ev: list[tuple[int, np.ndarray, float, float]] = []
     for b_i in range(4):
-        _, c_notes = CORE_CHORD_VOICINGS[b_i]
-        # Low piano harmonic pulse anchors matching Act I for full-circle bookend cohesion
-        f_bass_lo = freq_of(CORE_BASS_ROOTS[b_i]) * 2.0
-        for b_st, b_vel in ((0, 0.74), (6, 0.56), (10, 0.62)):
-            s_b = b_i * spb + (b_st * spb) // 16
-            p_lo = synth_upright_piano(
-                f_bass_lo,
-                duration=1.20,
-                velocity=b_vel,
-                felt_softness=0.70,
-                warmth=0.82,
-                seed=18050 + b_i * 19 + b_st,
-            )
-            mix_into(reprise_4b, p_lo, s_b, gain=0.42, pan=-0.10)
+        b0 = b_i * spb
+        mix_into(drums_4b, k_fin, b0, gain=1.00)
+        mix_into(drums_4b, k_fin, b0 + (6 * spb) // 16, gain=0.78)
+        mix_into(drums_4b, k_fin, b0 + (10 * spb) // 16, gain=0.94)
+        if b_i % 2 == 1:
+            mix_into(drums_4b, k_fin, b0 + (14 * spb) // 16, gain=0.68)
+        mix_into(drums_4b, sn_fin, b0 + (4 * spb) // 16, gain=0.88)
+        mix_into(drums_4b, sn_fin, b0 + (12 * spb) // 16, gain=0.94)
 
-        for idx, t_i in enumerate(arp_pat):
-            s0 = b_i * spb + (idx * spb) // 8
-            n_name = c_notes[t_i % len(c_notes)]
-            p_sig = synth_upright_piano(
-                freq_of(n_name),
-                duration=1.45,
-                velocity=0.74 if idx in (0, 3, 6) else 0.56,
-                felt_softness=0.64,
-                warmth=0.80,
-                seed=18100 + b_i * 19 + idx,
-            )
-            mix_into(reprise_4b, p_sig, s0, gain=0.50, pan=-0.22)
-            if idx % 2 == 0:
-                g_sig = synth_nylon_guitar(
-                    freq_of(n_name),
-                    duration=1.25,
-                    velocity=0.72,
-                    warmth=0.80,
-                    body_resonance=0.52,
-                    seed=18200 + b_i * 17 + idx,
+        grid = humanize_grid(list(range(16)), spb, swing=0.54, jitter_ms=1.5, seed=18110 + b_i)
+        for st_idx, (off_s, vel) in enumerate(grid):
+            if st_idx in (6, 14):
+                hat_ev.append((b0 + off_s, hat_o, vel * 0.54, 0.20))
+            else:
+                hat_ev.append(
+                    (b0 + off_s, hat_c_rr.hit(vel), vel * (0.50 if st_idx % 2 == 0 else 0.34), -0.18 if st_idx % 2 == 0 else 0.18)
                 )
-                mix_into(reprise_4b, g_sig, s0 + int(0.016 * SAMPLE_RATE), gain=0.56, pan=0.22)
 
-    # Clear Meridian Motif reprise on upright piano across Bars 1..18 of Act VIII
-    motif_4b = make_stereo_buffer(4 * spb)
-    for b_off, st, n_name, d_st, vel in MERIDIAN_MOTIF_EVENTS:
-        s0 = b_off * spb + (st * spb) // 16
-        dur_s = max(0.40, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.55)
-        sig = synth_upright_piano(
-            freq_of(n_name),
-            duration=dur_s,
-            velocity=vel * 0.84,
-            felt_softness=0.56,
-            warmth=0.78,
-            seed=18300 + b_off * 29 + st,
-        )
-        mix_into(motif_4b, sig, s0, gain=0.60, pan=0.06)
+    drums_4b += render_choke_group(hat_ev, 4 * spb, choke_fade_ms=4.0)
+    drums_4b = transient_shaper(drums_4b, attack_boost=0.30, sustain_cut=0.18)
+    drums_4b = parallel_drum_glue(drums_4b, threshold_db=-17.0, ratio=4.0, wet=0.32)
+    drums_full = make_stereo_buffer(total_n)
+    drums_full[:groove_n] = _tile_to_length(drums_4b, groove_n)
 
-    keys_full = _tile_to_length(reprise_4b, total_n)
-    motif_end = min(total_n, 18 * spb)
-    keys_full[:motif_end] += _tile_to_length(motif_4b, motif_end) * np.float32(0.88)
+    # Tight 2-beat snare turnaround fill at the end of Bar 27 leading straight into Bar 28 resolution hit
+    b27_fill0 = max(0, groove_n - spb // 2)
+    for f_i, vel_f in enumerate((0.68, 0.78, 0.86, 0.96)):
+        mix_into(drums_full, sn_fin, b27_fill0 + (f_i * spb) // 8, gain=vel_f, pan=-0.12 + 0.08 * f_i)
 
-    # Stop new note triggers gracefully in final 4 bars so reverb tail resolves cleanly to silence
-    tail_cut = min(total_n, 20 * spb)
-    if total_n > tail_cut:
-        fade_k = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, total_n - tail_cut, dtype=np.float32)))
-        keys_full[tail_cut:] *= fade_k[:, np.newaxis]
-
-    # 2) Quiet warm mono sub-bass pulse + delicate muffled brushed percussion (Bars 1..18, fading gently out)
+    # 2) Driving bassline (strict mono <115 Hz sub + melodic D-minor synth_fm_bass) through Bar 27
     sub_4b = make_stereo_buffer(4 * spb)
+    fm_4b = make_stereo_buffer(4 * spb)
+    fm_riff = ((0, 0, 2.0, 1.0), (3, 7, 1.5, 0.84), (6, 12, 2.0, 0.90), (10, 0, 2.0, 0.94), (13, 7, 1.5, 0.84))
+    sub_steps = ((0, 3.0, 1.0), (6, 2.5, 0.84), (10, 3.0, 0.94), (14, 1.5, 0.78))
     for b_i in range(4):
         f_sub = freq_of(CORE_BASS_ROOTS[b_i])
-        for st, d_st, g_sub in ((0, 8.0, 0.66), (10, 5.5, 0.48)):
+        root_m = note_to_midi(CORE_BASS_ROOTS[b_i]) + 12
+        for st, d_st, vel in sub_steps:
             s0 = b_i * spb + (st * spb) // 16
             dur_s = (d_st * spb) / (16.0 * SAMPLE_RATE)
-            s_sig = synth_sub_bass(f_sub, duration=dur_s, attack_s=0.040)
-            s_sig = lowpass_filter(s_sig, cutoff_hz=102.0, order=4)
-            mix_into(sub_4b, s_sig, s0, gain=g_sub, pan=0.0)
-    sub_full = _tile_to_length(sub_4b, total_n) * np.float32(0.54)
-    # Taper sub-bass gently out across Bars 15..20 so final 4 bars float purely on piano/pad
-    sub_fade0 = min(total_n, 14 * spb)
-    sub_fade1 = min(total_n, 20 * spb)
-    if sub_fade1 > sub_fade0:
-        sub_full[sub_fade0:sub_fade1] *= (
-            0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, sub_fade1 - sub_fade0, dtype=np.float32)))
-        )[:, np.newaxis]
-    sub_full[sub_fade1:] = 0.0
+            s_sig = synth_sub_bass(f_sub, duration=dur_s, attack_s=0.006, punch_start_hz=f_sub * 1.8, punch_ms=16.0)
+            s_sig = lowpass_filter(s_sig, cutoff_hz=112.0, order=4)
+            mix_into(sub_4b, s_sig, s0, gain=0.92 * vel, pan=0.0)
+        for idx_f, (st, semi_off, d_st, vel) in enumerate(fm_riff):
+            s0 = b_i * spb + (st * spb) // 16
+            dur_s = max(0.14, (d_st * spb) / (16.0 * SAMPLE_RATE))
+            cand_m = root_m + semi_off
+            if cand_m % 12 not in (0, 2, 4, 5, 7, 9, 10):
+                cand_m -= 1
+            fm_sig = synth_fm_bass(
+                midi_to_freq(cand_m),
+                duration=dur_s,
+                mod_index=2.9,
+                cutoff_hz=2300.0,
+                sub_mix=0.06,
+                velocity=vel,
+                seed=18200 + b_i * 19 + idx_f,
+            )
+            fm_sig = highpass_filter(fm_sig, cutoff_hz=118.0, order=2)
+            mix_into(fm_4b, fm_sig, s0, gain=0.70, pan=0.0)
 
-    k_outro = lowpass_filter(
-        synth_dusty_kick(duration=0.28, start_freq=100.0, end_freq=42.0),
-        cutoff_hz=175.0,
-        order=3,
-    )
-    shk_outro = lowpass_filter(
-        synth_shaker(duration=0.055, velocity=0.60, seed=18351),
-        cutoff_hz=3200.0,
-        order=2,
-    )
-    outro_perc_ev = [
-        StepEvent(0, k_outro, velocity=0.48),
-        StepEvent(10, k_outro, velocity=0.34, prob=0.85),
-    ] + [
-        StepEvent(st, shk_outro, velocity=0.24 if st % 4 == 2 else 0.16, pan=(-0.18 if st % 4 == 2 else 0.18))
-        for st in (2, 6, 10, 14)
-    ]
-    outro_perc_4b = render_step_sequence(outro_perc_ev, spb, bars=4, swing=0.56, jitter_ms=2.5, seed=18360)
-    drums_full = _tile_to_length(outro_perc_4b, total_n) * np.float32(0.50)
-    perc_fade0 = min(total_n, 12 * spb)
-    perc_fade1 = min(total_n, 18 * spb)
-    if perc_fade1 > perc_fade0:
-        drums_full[perc_fade0:perc_fade1] *= (
-            0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, perc_fade1 - perc_fade0, dtype=np.float32)))
-        )[:, np.newaxis]
-    drums_full[perc_fade1:] = 0.0
+    sub_full = make_stereo_buffer(total_n)
+    fm_full = make_stereo_buffer(total_n)
+    sub_full[:groove_n] = _tile_to_length(sub_4b, groove_n)
+    fm_full[:groove_n] = _tile_to_length(fm_4b, groove_n)
 
-    # 3) Expressive lyrical cello farewell counterphrase across Bars 1..18
-    cello_4b = make_stereo_buffer(4 * spb)
-    cello_outro_notes = (
-        (0, 0, "D3", None, 1.40),
-        (0, 8, "F3", "D3", 1.25),
-        (1, 0, "A3", "F3", 1.40),
-        (1, 8, "G3", "A3", 1.25),
-        (2, 0, "F3", "G3", 1.35),
-        (2, 8, "E3", "F3", 1.25),
-        (3, 0, "D3", "E3", 2.15),
-    )
-    for idx_c, (b_i, st, n_name, prev_n, dur_s) in enumerate(cello_outro_notes):
-        s0 = b_i * spb + (st * spb) // 16
-        c_sig = synth_cello_legato(
+    # 3) Reprise of strongest hooks from Act I & Act VII (upright piano + supersaw pad + pulse lead)
+    piano_4b = make_stereo_buffer(4 * spb)
+    pad_4b = make_stereo_buffer(4 * spb)
+    lead_4b = make_stereo_buffer(4 * spb)
+    for b_i in range(4):
+        _, c_notes = CORE_CHORD_VOICINGS[b_i]
+        for st, vel in ((0, 0.86), (3, 0.72), (6, 0.82), (10, 0.78), (14, 0.72)):
+            s0 = b_i * spb + (st * spb) // 16
+            for n_i, n_name in enumerate(c_notes[:4]):
+                p_ch = synth_upright_piano(
+                    freq_of(n_name),
+                    duration=0.46,
+                    velocity=vel * 0.82,
+                    felt_softness=0.30,
+                    warmth=0.66,
+                    seed=18300 + b_i * 23 + st + n_i,
+                )
+                mix_into(piano_4b, p_ch, s0, gain=0.30, pan=-0.22 + 0.15 * n_i)
+        ss = synth_supersaw_pad(
+            _chord_freqs(CORE_CHORD_VOICINGS, b_i),
+            duration=bar_s + 0.14,
+            detune_cents=18.0,
+            start_cutoff_hz=760.0,
+            peak_cutoff_hz=4400.0,
+            end_cutoff_hz=2100.0,
+            filter_attack_s=0.34,
+            attack_s=0.10,
+            release_s=0.20,
+            sub_mix=0.0,
+            velocity=0.86,
+            seed=18400 + b_i,
+        )
+        mix_into(pad_4b, ss, b_i * spb, gain=0.52)
+
+    # Reprise Act I catchy upright piano hook + Act VII soaring pulse/polysynth Meridian anthem
+    for idx_h, (b_off, st, n_name, d_st, vel) in enumerate(ACT1_HOOK_4BAR):
+        s0 = b_off * spb + (st * spb) // 16
+        dur_s = max(0.22, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.15)
+        p_sig = synth_upright_piano(
             freq_of(n_name),
             duration=dur_s,
-            bow_pressure=0.44,
-            slide_from_freq=freq_of(prev_n) if prev_n else None,
-            glide_ms=95.0,
-            attack_s=0.22,
-            release_s=0.28,
-            velocity=0.80,
-            seed=18500 + idx_c,
+            velocity=vel * 0.94,
+            felt_softness=0.26,
+            warmth=0.62,
+            seed=18450 + idx_h,
         )
-        mix_into(cello_4b, c_sig, s0, gain=0.62, pan=-0.12)
-    cello_out = _tile_to_length(cello_4b, total_n)
-    c_fade0 = min(total_n, 16 * spb)
-    c_fade1 = min(total_n, 21 * spb)
-    if c_fade1 > c_fade0:
-        cello_out[c_fade0:c_fade1] *= (
-            0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, c_fade1 - c_fade0, dtype=np.float32)))
-        )[:, np.newaxis]
-    cello_out[c_fade1:] = 0.0
+        mix_into(piano_4b, p_sig, s0, gain=0.64, pan=-0.12 if idx_h % 2 == 0 else 0.12)
 
-    # 4) Warm stereo_reverb_swell harmonic choir pad carrying the fade-out (NO repeating wind loops!)
-    #    Includes only a single, isolated 2.6s transition breath right at Bar 1 entry fading to 0.
-    choir_4b = make_stereo_buffer(4 * spb)
-    for b_i in range(4):
-        pad = synth_vocal_pad_choir(
-            _chord_freqs(CORE_CHORD_VOICINGS, b_i),
-            duration=bar_s + 0.55,
-            vowel="oo",
-            end_vowel="oo",
-            breathiness=0.03,
-            attack_s=0.38,
-            release_s=0.58,
-            velocity=0.72,
+    for idx_m, (b_off, st, n_name, d_st, vel) in enumerate(MERIDIAN_MOTIF_EVENTS):
+        s0 = b_off * spb + (st * spb) // 16
+        dur_s = max(0.22, (d_st * spb) / (16.0 * SAMPLE_RATE))
+        f_hi = freq_of(n_name)
+        l_pulse = synth_pulse_duty_lead(
+            f_hi,
+            duration=dur_s,
+            duty=0.25,
+            duty_end=0.50,
+            vibrato_depth=0.0052,
+            brightness_hz=7200.0,
+            velocity=vel * 0.88,
+            seed=18500 + idx_m,
+        )
+        l_poly = synth_80s_polysynth([f_hi, f_hi * 0.5], duration=dur_s, velocity=vel * 0.72)
+        l_poly = highpass_filter(l_poly, cutoff_hz=280.0, order=2)
+        mix_into(lead_4b, l_pulse, s0, gain=0.46, pan=0.14)
+        mix_into(lead_4b, l_poly, s0, gain=0.42, pan=-0.10)
+
+    lead_4b = effect_dotted_delay(lead_4b, bpm=float(act.bpm), mix=0.26, feedback=0.38, cutoff_hz=3200.0)
+
+    # Soaring cello counterline joining Bars 9..27
+    cello_4b = make_stereo_buffer(4 * spb)
+    for b_i, (n_name, prev_n) in enumerate((("D3", None), ("F3", "D3"), ("A3", "F3"), ("G3", "A3"))):
+        c_sig = synth_cello_legato(
+            freq_of(n_name),
+            duration=bar_s + 0.12,
+            bow_pressure=0.62,
+            slide_from_freq=freq_of(prev_n) if prev_n else None,
+            glide_ms=75.0,
+            attack_s=0.14,
+            release_s=0.20,
+            velocity=0.84,
             seed=18600 + b_i,
         )
-        mix_into(choir_4b, pad, b_i * spb, gain=0.54)
-    pad_bed = _tile_to_length(choir_4b, total_n)
-    pad_bed = lowpass_sweep(pad_bed, start_hz=3200.0, end_hz=950.0, order=2)
+        mix_into(cello_4b, c_sig, b_i * spb, gain=0.58, pan=-0.14)
 
-    # Single isolated one-off entry sigh (0.0s..2.6s only, never repeating)
-    breath_n = min(total_n, int(round(2.6 * SAMPLE_RATE)))
-    if breath_n > 64:
-        rng = np.random.default_rng(18401)
-        n_pair = np.stack((rng.standard_normal(breath_n), rng.standard_normal(breath_n)), axis=1).astype(
-            np.float32
+    keys_full = make_stereo_buffer(total_n)
+    pads_full = make_stereo_buffer(total_n)
+    lead_full = make_stereo_buffer(total_n)
+    cello_full = make_stereo_buffer(total_n)
+    keys_full[:groove_n] = _tile_to_length(piano_4b, groove_n)
+    pads_full[:groove_n] = _tile_to_length(pad_4b, groove_n)
+    lead_full[:groove_n] = _tile_to_length(lead_4b, groove_n)
+    cello_enter = min(groove_n, 8 * spb)
+    if groove_n > cello_enter:
+        cello_full[cello_enter:groove_n] = _tile_to_length(cello_4b, groove_n - cello_enter)
+
+    # 4) Decisive Bar 28 Musical Resolution Hit (NO long fade-out — tight hit + ~1.8s reverb tail)
+    hit_s0 = groove_n
+    rem_n = total_n - hit_s0
+    if rem_n > int(0.4 * SAMPLE_RATE):
+        mix_into(drums_full, k_fin, hit_s0, gain=1.05)
+        mix_into(drums_full, sn_fin, hit_s0, gain=0.86)
+        sub_hit = lowpass_filter(synth_sub_bass(freq_of("D1"), duration=1.35, attack_s=0.006), cutoff_hz=110.0, order=4)
+        mix_into(sub_full, sub_hit, hit_s0, gain=0.95, pan=0.0)
+
+        # Bold final Dm(add9) chord hit across upright piano + supersaw + cello, decaying in ~1.8s
+        final_chord = ("D3", "A3", "D4", "E4", "F4", "A4", "D5")
+        hit_keys = make_stereo_buffer(rem_n)
+        for idx_fc, n_name in enumerate(final_chord):
+            p_fin = synth_upright_piano(
+                freq_of(n_name),
+                duration=min(2.2, rem_n / float(SAMPLE_RATE) - 0.15),
+                velocity=0.96,
+                felt_softness=0.28,
+                warmth=0.68,
+                seed=18700 + idx_fc,
+            )
+            mix_into(hit_keys, p_fin, 0, gain=0.38, pan=-0.30 + 0.10 * idx_fc)
+        hit_keys = stereo_reverb_swell(hit_keys, wet_curve=0.36, feedback=0.76, damp=0.44)
+
+        hit_pad = synth_supersaw_pad(
+            [freq_of(n) for n in ("D3", "F3", "A3", "C4", "E4")],
+            duration=1.15,
+            detune_cents=18.0,
+            start_cutoff_hz=3200.0,
+            peak_cutoff_hz=5400.0,
+            end_cutoff_hz=1200.0,
+            filter_attack_s=0.08,
+            attack_s=0.02,
+            release_s=0.55,
+            sub_mix=0.0,
+            velocity=0.94,
+            seed=18750,
         )
-        once_air = bandpass_filter(n_pair, 220.0, 1400.0, order=2)
-        once_air = formant_filter_morph(once_air, start_state="oo", end_state="hollow", q_factor=3.2, mix=0.70)
-        b_env = (
-            np.maximum(0.0, np.sin(np.pi * np.linspace(0.0, 1.0, breath_n, dtype=np.float64))) ** 1.8
-        ).astype(np.float32)
-        pad_bed[:breath_n] += once_air * b_env[:, np.newaxis] * np.float32(0.07)
+        hit_pad_buf = make_stereo_buffer(rem_n)
+        mix_into(hit_pad_buf, hit_pad, 0, gain=0.66)
+        hit_pad_buf = stereo_reverb_swell(hit_pad_buf, wet_curve=0.40, feedback=0.76, damp=0.46)
 
-    wet_outro = np.linspace(0.30, 0.58, total_n, dtype=np.float32)
-    keys_rev = stereo_reverb_swell(keys_full, wet_curve=wet_outro, feedback=0.84, damp=0.46)
-    pad_rev = stereo_reverb_swell(pad_bed, wet_curve=wet_outro, feedback=0.85, damp=0.50)
+        c_fin = synth_cello_legato(
+            freq_of("D3"),
+            duration=1.45,
+            bow_pressure=0.66,
+            attack_s=0.05,
+            release_s=0.55,
+            velocity=0.90,
+            seed=18760,
+        )
+        mix_into(cello_full, c_fin, hit_s0, gain=0.66, pan=0.0)
 
-    # Smooth exponential-cosine fade to exact silence at 9:00.0 (final 8.5 seconds)
-    fade_n = min(total_n, int(round(8.5 * SAMPLE_RATE)))
-    fade_env = np.ones(total_n, dtype=np.float32)
-    u_f = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-    fade_env[-fade_n:] = (0.5 * (1.0 + np.cos(np.pi * u_f))) ** 1.6
+        # Crisp natural ~1.8s tail envelope landing cleanly at digital silence before 9:00.0
+        tail_env = np.ones(rem_n, dtype=np.float32)
+        t_hold = min(rem_n, int(round(0.95 * SAMPLE_RATE)))
+        t_zero = min(rem_n, int(round(0.14 * SAMPLE_RATE)))
+        decay_len = max(2, rem_n - t_hold - t_zero)
+        u_d = np.linspace(0.0, 1.0, decay_len, dtype=np.float32)
+        tail_env[t_hold : t_hold + decay_len] = (0.5 * (1.0 + np.cos(np.pi * u_d))) ** 1.4
+        tail_env[-t_zero:] = 0.0
+
+        keys_full[hit_s0:] += hit_keys * tail_env[:, np.newaxis]
+        pads_full[hit_s0:] += hit_pad_buf * tail_env[:, np.newaxis]
+        cello_full[hit_s0:] *= tail_env[:, np.newaxis]
+        sub_full[hit_s0:] *= tail_env[:, np.newaxis]
+        drums_full[hit_s0:] *= tail_env[:, np.newaxis]
+
     # Guarantee exact digital silence over final 120 ms
     zero_tail = min(total_n, int(round(0.12 * SAMPLE_RATE)))
-    fade_env[-zero_tail:] = 0.0
+    for buf in (drums_full, sub_full, fm_full, keys_full, cello_full, lead_full, pads_full):
+        buf[-zero_tail:] = 0.0
 
-    stems["drums_hybrid"] = (drums_full * fade_env[:, np.newaxis]).astype(np.float32)
-    stems["sub_bass"] = (sub_full * fade_env[:, np.newaxis]).astype(np.float32)
-    stems["keys_plucks"] = (keys_rev * fade_env[:, np.newaxis]).astype(np.float32)
-    stems["strings_cello"] = (cello_out * fade_env[:, np.newaxis]).astype(np.float32)
-    stems["choir_pads"] = (pad_rev * np.float32(0.84) * fade_env[:, np.newaxis]).astype(np.float32)
+    stems["drums_hybrid"] = drums_full
+    stems["sub_bass"] = sub_full
+    stems["mid_bass"] = fm_full
+    stems["keys_plucks"] = keys_full
+    stems["strings_cello"] = cello_full
+    stems["lead_hooks"] = lead_full
+    stems["choir_pads"] = pads_full
 
     return stems
 
@@ -1969,6 +2013,7 @@ def apply_master_bus(
 
 
 __all__ = [
+    "ACT1_HOOK_4BAR",
     "ACT3_LEAD_MELODY_8BAR",
     "MERIDIAN_MOTIF_EVENTS",
     "apply_master_bus",

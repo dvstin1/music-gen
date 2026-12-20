@@ -58,40 +58,40 @@ TRACK_MIX_GAINS: dict[str, float] = {
     "choir_pads": 0.78,
 }
 
-# Per-act loudness contour reinforcing Soft/Chill vs Hard/Loud pacing
+# Per-act loudness contour reinforcing dynamic energy arc across all 8 acts
 ACT_ENERGY_GAIN: tuple[float, ...] = (
-    0.72,  # Act I: Soft
-    0.84,  # Act II: Medium-Chill
+    0.90,  # Act I: Medium-High opening groove
+    0.86,  # Act II: Medium-Chill
     1.04,  # Act III: Hard
     0.66,  # Act IV: Very Soft
     1.10,  # Act V: Very Hard
     0.94,  # Act VI: Fast & Smooth
     1.06,  # Act VII: Loud & Triumphant
-    0.68,  # Act VIII: Very Soft Outro
+    0.90,  # Act VIII: Medium-Energy Finale -> clean resolution hit
 )
 
 # Per-act bass-bus soft-clip drive levels
 ACT_BASS_DRIVE: tuple[float, ...] = (
-    1.10,  # Act I
+    1.34,  # Act I
     1.30,  # Act II
     1.48,  # Act III
     1.10,  # Act IV
     1.62,  # Act V
     1.38,  # Act VI
     1.52,  # Act VII
-    1.10,  # Act VIII
+    1.34,  # Act VIII
 )
 
 # Active stem declarations per act for arrangement_map.json telemetry
 ACT_ACTIVE_TRACKS: tuple[tuple[str, ...], ...] = (
-    ("drums_hybrid", "sub_bass", "keys_plucks", "strings_cello", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "keys_plucks", "strings_cello", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "keys_plucks", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "strings_cello", "lead_hooks", "choir_pads"),
-    ("drums_hybrid", "sub_bass", "keys_plucks", "strings_cello", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
 )
 
 PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
@@ -155,12 +155,12 @@ PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
     {
-        "name": "Act I Mist Ramp & Dusty Kick LPF Open",
-        "effect": "TempoBridgeRamp + GranularMicroDelay + lowpass_sweep",
-        "target": "drums_hybrid, choir_pads, keys_plucks",
-        "start_bar": ACTS[0].start_bar + ACTS[0].const_bars,
+        "name": "Act I Immediate 116 BPM Groove Launch & Pickup LPF Open",
+        "effect": "lowpass_sweep + parallel_drum_glue + effect_dotted_delay",
+        "target": "drums_hybrid, mid_bass, keys_plucks, lead_hooks",
+        "start_bar": ACTS[0].start_bar,
         "end_bar": ACTS[0].end_bar,
-        "range": "96->116 BPM, LPF 175->1450 Hz",
+        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, FM bass + bell hook",
     },
     {
         "name": "Act II Reverse Swell + LockState HPF + CrossfadeStemBus",
@@ -211,12 +211,12 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "range": "112->96 BPM, progressive 8-bar LockState mute-out",
     },
     {
-        "name": "Act VIII Warm Reverb Pad, Pulse Taper & 9:00.0 Silence Fade",
-        "effect": "lowpass_sweep + stereo_reverb_swell",
-        "target": "drums_hybrid, sub_bass, keys_plucks, strings_cello, choir_pads",
+        "name": "Act VIII Medium-Energy Groove Finale & Decisive Chord Resolution",
+        "effect": "parallel_drum_glue + effect_dotted_delay + stereo_reverb_swell",
+        "target": "drums_hybrid, sub_bass, mid_bass, keys_plucks, lead_hooks, choir_pads",
         "start_bar": ACTS[7].start_bar,
         "end_bar": ACTS[7].end_bar,
-        "range": "LPF 3200->950 Hz, reverb 0.30->0.58, pulse taper -> silence at 9:00.0",
+        "range": "116 BPM full groove through Bar 27 -> decisive Bar 28 Dm(add9) hit + 1.8s tail",
     },
 )
 
@@ -325,7 +325,7 @@ def build_arrangement_map() -> dict:
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "bpm": BPM,
-        "bpm_display": "96->116->128->104->140->172->112->96 BPM (8-Act Multi-Tempo)",
+        "bpm_display": "116->116->128->104->140->172->112->116 BPM (8-Act Multi-Tempo)",
         "sample_rate": SAMPLE_RATE,
         "beats_per_bar": 4,
         "total_bars": TOTAL_BARS,
