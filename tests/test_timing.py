@@ -63,6 +63,9 @@ from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
 from tracks.keygen_horizon import config as keygen_cfg  # noqa: E402
 from tracks.keygen_horizon import patterns as keygen_patterns  # noqa: E402
 from tracks.keygen_horizon import song as keygen_song  # noqa: E402
+from tracks.meridian_odyssey import config as meridian_cfg  # noqa: E402
+from tracks.meridian_odyssey import patterns as meridian_patterns  # noqa: E402
+from tracks.meridian_odyssey import song as meridian_song  # noqa: E402
 from tracks.obsidian_dune import config as dune_cfg  # noqa: E402
 from tracks.obsidian_dune import patterns as dune_patterns  # noqa: E402
 from tracks.obsidian_dune import song as dune_song  # noqa: E402
@@ -127,6 +130,7 @@ import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_forest_sprint as forest_vis  # noqa: E402
 import visualizer_keygen_horizon as keygen_vis  # noqa: E402
+import visualizer_meridian_odyssey as meridian_vis  # noqa: E402
 import visualizer_obsidian_dune as dune_vis  # noqa: E402
 import visualizer_pacific_meadow as meadow_vis  # noqa: E402
 import visualizer_skeleton as skel_vis  # noqa: E402
@@ -172,6 +176,7 @@ def test_registry_and_cli_defaults():
         "thunder_surge_ultra_slowed",
         "pacific_meadow",
         "canopy_glitch",
+        "meridian_odyssey",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -6369,5 +6374,217 @@ def test_canopy_glitch_visualizer_clearances_and_render(monkeypatch):
         arr = pygame.surfarray.array3d(s_exp)
         assert float(np.std(arr)) > 10.0
         assert int(arr.max()) <= 238
+    finally:
+        pygame.quit()
+
+
+def test_modern_hybrid_dsp_and_groovebox_primitives():
+    """Verify upright piano, supersaw pad, legato cello, choir pad, TempoBridgeRamp & CrossfadeStemBus."""
+    sr = config.SAMPLE_RATE
+
+    # 1) synth_upright_piano
+    p_lo = synth.synth_upright_piano(293.66, duration=0.8, velocity=0.45, felt_softness=0.8, seed=101)
+    p_hi = synth.synth_upright_piano(293.66, duration=0.8, velocity=1.0, felt_softness=0.2, seed=101)
+    assert p_lo.ndim == 1 and p_lo.dtype == np.float32 and np.isfinite(p_lo).all()
+    assert float(np.max(np.abs(p_hi))) > float(np.max(np.abs(p_lo)))
+    # Determinism check
+    p_hi2 = synth.synth_upright_piano(293.66, duration=0.8, velocity=1.0, felt_softness=0.2, seed=101)
+    assert np.array_equal(p_hi, p_hi2)
+
+    # 2) synth_supersaw_pad (7-voice detuned stereo stack + slow filter envelope)
+    ss = synth.synth_supersaw_pad([293.66, 349.23, 440.0, 523.25], duration=1.2, detune_cents=18.0, seed=202)
+    assert ss.shape == (int(round(1.2 * sr)), 2) and ss.dtype == np.float32 and np.isfinite(ss).all()
+    assert float(np.max(np.abs(ss[:, 0] - ss[:, 1]))) > 0.02  # True stereo spread
+
+    # 3) synth_cello_legato (bow pressure, glide, vibrato)
+    cel = synth.synth_cello_legato(146.83, duration=1.0, bow_pressure=0.65, slide_from_freq=130.81, seed=303)
+    assert cel.ndim == 1 and cel.dtype == np.float32 and np.isfinite(cel).all()
+    assert float(np.max(np.abs(cel))) > 0.15
+
+    # 4) synth_vocal_pad_choir ("oo" / "ah" through formant_filter_morph + stereo chorus)
+    ch = synth.synth_vocal_pad_choir([293.66, 349.23, 440.0], duration=1.1, vowel="oo", end_vowel="ah", seed=404)
+    assert ch.shape == (int(round(1.1 * sr)), 2) and ch.dtype == np.float32 and np.isfinite(ch).all()
+    assert float(np.max(np.abs(ch))) > 0.08
+
+    # 5) TempoBridgeRamp (exact phase integral & inverse for linear and cosine curves)
+    for curve in ("linear", "cosine"):
+        ramp = groovebox.TempoBridgeRamp(96.0, 116.0, 8, curve=curve)
+        expected_dur = (120.0 * 32.0) / (96.0 + 116.0)
+        assert math.isclose(ramp.duration_seconds, expected_dur, rel_tol=1e-9)
+        assert math.isclose(ramp.phase_at(0.0), 0.0, abs_tol=1e-12)
+        assert math.isclose(ramp.phase_at(ramp.duration_seconds), 32.0, abs_tol=1e-9)
+        assert math.isclose(ramp.bpm_at(0.0), 96.0, abs_tol=1e-9)
+        assert math.isclose(ramp.bpm_at(ramp.duration_seconds), 116.0, abs_tol=1e-9)
+        for beat in (0.0, 4.0, 12.5, 24.0, 32.0):
+            t_inv = ramp.time_for_phase(beat)
+            assert math.isclose(ramp.phase_at(t_inv), beat, abs_tol=1e-9)
+        bounds = ramp.bar_sample_boundaries()
+        assert len(bounds) == 9 and bounds[0] == 0 and bounds[-1] == ramp.total_samples
+        assert all(bounds[i] < bounds[i + 1] for i in range(8))
+        # Later bars are shorter in samples when accelerating 96 -> 116 BPM
+        assert (bounds[8] - bounds[7]) < (bounds[1] - bounds[0])
+
+        kick = synth.synth_dusty_kick(duration=0.18)
+        rendered = ramp.render_events([groovebox.StepEvent(0, kick), groovebox.StepEvent(8, kick)], seed=505)
+        assert rendered.shape == (ramp.total_samples, 2) and np.isfinite(rendered).all()
+        assert float(np.max(np.abs(rendered))) > 0.1
+
+    # 6) CrossfadeStemBus (equal-power cos^2 + sin^2 == 1, LockState + morph_states compatible)
+    xf = groovebox.CrossfadeStemBus(["drums_a"], ["drums_b"], curve="cosine", sub_mono_hz=120.0)
+    ga, gb = xf.equal_power_gains(4096)
+    assert np.allclose(ga * ga + gb * gb, 1.0, atol=1e-5)
+    assert math.isclose(float(ga[0]), 1.0, abs_tol=1e-5) and math.isclose(float(gb[-1]), 1.0, abs_tol=1e-5)
+
+    st_a, st_b = xf.build_lock_states(
+        "scene_a", "scene_b", state_a_kwargs={"hpf_hz": 40.0}, state_b_kwargs={"hpf_hz": 420.0}
+    )
+    t_ax = np.arange(8820, dtype=np.float32) / float(sr)
+    buf_a = synth.to_stereo(0.4 * np.sin(2.0 * np.pi * 60.0 * t_ax).astype(np.float32), pan=-0.5)
+    buf_b = synth.to_stereo(0.4 * np.sin(2.0 * np.pi * 440.0 * t_ax).astype(np.float32), pan=0.5)
+    out = xf.crossfade_stems({"drums_a": buf_a, "drums_b": buf_b}, 0, 8820, state_a=st_a, state_b=st_b)
+    assert out.shape == (8820, 2) and np.isfinite(out).all() and float(np.max(np.abs(out))) > 0.05
+
+
+def test_meridian_odyssey_timing_harmony_and_map():
+    """Verify meridian_odyssey exact 9:00 (540.00s) 8-act timeline, harmony, registry & map."""
+    assert meridian_cfg.TRACK_ID == "meridian_odyssey"
+    assert meridian_cfg.SAMPLE_RATE == 44100
+    assert math.isclose(meridian_cfg.TOTAL_DURATION_SECONDS, 540.0, abs_tol=1e-6)
+    assert meridian_cfg.TOTAL_SAMPLES == 540 * 44100
+    assert len(meridian_cfg.ACTS) == 8
+    assert meridian_cfg.ACTS[0].start_sample == 0
+    assert meridian_cfg.ACTS[-1].end_sample == meridian_cfg.TOTAL_SAMPLES
+    # Continuous contiguous act boundaries
+    for i in range(7):
+        assert meridian_cfg.ACTS[i].end_sample == meridian_cfg.ACTS[i + 1].start_sample
+        assert meridian_cfg.ACTS[i].end_bar + 1 == meridian_cfg.ACTS[i + 1].start_bar
+
+    # Registry, CLI wiring, 7 layers & distinct player colors
+    assert get_track("meridian_odyssey").name == "meridian_odyssey"
+    assert cli_main.VISUALIZER_MODULES["meridian_odyssey"] == "visualizer_meridian_odyssey"
+    assert cli_main.resolve_visualizer_module("meridian_odyssey") == "visualizer_meridian_odyssey"
+    assert list(meridian_cfg.TRACK_NAMES) == [
+        "drums_hybrid",
+        "sub_bass",
+        "mid_bass",
+        "keys_plucks",
+        "strings_cello",
+        "lead_hooks",
+        "choir_pads",
+    ]
+    layer_colors = [player.TRACK_COLORS[layer] for layer in meridian_cfg.TRACK_NAMES]
+    assert len(set(layer_colors)) == len(meridian_cfg.TRACK_NAMES)
+
+    # HarmonyTrack: Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4 in Act I, D Phrygian in Act V
+    assert [meridian_cfg.HARMONY_TRACK.chord_at(b).name for b in range(1, 5)] == [
+        "Dm9",
+        "Bbmaj7",
+        "Fmaj9",
+        "Csus4",
+    ]
+    act5_b0 = meridian_cfg.ACTS[4].start_bar
+    assert meridian_cfg.HARMONY_TRACK.chord_at(act5_b0).name == "Dm(b9)"
+
+    # Arrangement map schema
+    amap = meridian_song.build_arrangement_map()
+    assert amap["track_name"] == "meridian_odyssey"
+    assert amap["audio_file"] == "master.ogg"
+    assert math.isclose(amap["duration_seconds"], 540.0, abs_tol=1e-4)
+    assert amap["duration_formatted"] == "09:00"
+    assert len(amap["sections"]) == 8
+    assert len(amap["portal_transitions"]) == 7
+    assert len(amap["tempo_bridges"]) >= 5
+    assert len(amap["bars"]) == meridian_cfg.TOTAL_BARS
+    assert len(amap["knob_automations"]) == 8
+    assert len(amap["cutouts"]) >= 2
+    assert len(amap["turnarounds"]) >= 7
+
+    # Bass bus & master normalization helpers (strict mono <120 Hz + -1.0 dBFS peak)
+    sr = config.SAMPLE_RATE
+    t_ax = np.arange(sr, dtype=np.float32) / float(sr)
+    sub_test = synth.to_stereo(0.5 * np.sin(2.0 * np.pi * 55.0 * t_ax).astype(np.float32), pan=0.4)
+    mid_test = synth.to_stereo(0.4 * np.sin(2.0 * np.pi * 320.0 * t_ax).astype(np.float32), pan=-0.3)
+    bass_out = meridian_patterns.combine_bass_bus(sub_test, mid_test, drive=1.45)
+    assert bass_out.shape == (sr, 2) and np.isfinite(bass_out).all()
+    low_band, _, _ = synth.multiband_split(bass_out, low_hz=110.0, high_hz=2400.0)
+    side_ratio = float(np.sqrt(np.mean((low_band[:, 0] - low_band[:, 1]) ** 2))) / max(
+        1e-6, float(np.sqrt(np.mean((low_band[:, 0] + low_band[:, 1]) ** 2)))
+    )
+    assert side_ratio < 0.02  # Strictly mono <120 Hz sub-bass (< -34 dB side leakage)
+
+    master_out, _ = meridian_patterns.apply_master_bus(bass_out, target_dbfs=-1.0)
+    peak_db = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_out)))))
+    assert math.isclose(peak_db, -1.0, abs_tol=0.05)
+
+
+def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):
+    """Verify all 8 nature biomes, 7 portal wipes, 480x360->1280x960 pipeline & headless render."""
+    assert cli_main._load_visualizer("meridian_odyssey") is meridian_vis
+    assert (meridian_vis.NATIVE_W, meridian_vis.NATIVE_H) == (480, 360)
+    assert (meridian_vis.PREVIEW_W, meridian_vis.PREVIEW_H) == (960, 720)
+    assert (meridian_vis.EXPORT_W, meridian_vis.EXPORT_H, meridian_vis.EXPORT_FPS) == (1280, 960, 30)
+
+    biomes = meridian_vis.build_all_biomes()
+    assert len(biomes) == 8
+    assert tuple(b.biome_id for b in biomes) == meridian_vis.BIOME_NAMES
+    assert all(b.static_mesh.tri_count > 200 for b in biomes)
+
+    amap = meridian_song.build_arrangement_map()
+    secs = tuple(
+        meridian_vis.BiomeSectionSpan(i, s["name"], s["biome"], s["bpm"], s["start_sec"], s["end_sec"])
+        for i, s in enumerate(amap["sections"])
+    )
+
+    # Verify every portal boundary triggers a high-opacity wipe right at the seam and clears after exit hold
+    for i in range(7):
+        seam_t = secs[i].end_sec
+        cam_pre = meridian_vis.compute_camera_and_portal(seam_t - 0.05, secs, biomes, 10.0, 0.7, 540.0)
+        cam_post = meridian_vis.compute_camera_and_portal(seam_t + 0.05, secs, biomes, 10.2, 0.7, 540.0)
+        cam_hold = meridian_vis.compute_camera_and_portal(seam_t + 1.5, secs, biomes, 12.0, 0.7, 540.0)
+        assert cam_pre.biome_idx == i and cam_pre.wipe_alpha > 0.7
+        assert cam_post.biome_idx == i + 1 and cam_post.wipe_alpha > 0.7
+        assert cam_hold.biome_idx == i + 1 and cam_hold.wipe_alpha == 0.0
+
+    # Outro fade reaches full darkness at 9:00.0
+    cam_end = meridian_vis.compute_camera_and_portal(539.95, secs, biomes, 900.0, 0.0, 540.0)
+    assert cam_end.biome_idx == 7 and cam_end.outro_fade > 0.95
+
+    # Headless Pygame render smoke test across all 8 biomes
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    nf = 540 * 30
+    ad = meridian_vis.MeridianAudioData(
+        duration_sec=540.0,
+        total_frames=nf,
+        fps=30,
+        title_display="Meridian Odyssey",
+        sections=secs,
+        beat_1x=np.linspace(0.0, 1000.0, nf, dtype=np.float32),
+        beat_2x=np.linspace(0.0, 2000.0, nf, dtype=np.float32),
+        bass_rms=np.full(nf, 0.65, dtype=np.float32),
+        drums_rms=np.full(nf, 0.55, dtype=np.float32),
+        high_flux=np.full(nf, 0.50, dtype=np.float32),
+        melody_rms=np.full(nf, 0.60, dtype=np.float32),
+        pad_rms=np.full(nf, 0.50, dtype=np.float32),
+    )
+
+    pygame.init()
+    try:
+        r = meridian_vis.MeridianOdysseyRenderer(pygame, ad, width=480, height=360)
+        samples: list[np.ndarray] = []
+        for s in secs:
+            f_mid = int(0.5 * (s.start_sec + s.end_sec) * 30)
+            surf = r.render_frame(f_mid)
+            assert surf.get_size() == (480, 360)
+            assert r.last_biome_id == s.biome
+            assert r.last_triangle_count > 80
+            arr = pygame.surfarray.array3d(surf).copy()
+            assert float(np.std(arr)) > 10.0
+            samples.append(arr)
+        # Neighboring biomes are visually distinct
+        for i in range(7):
+            assert not np.array_equal(samples[i], samples[i + 1])
     finally:
         pygame.quit()

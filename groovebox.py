@@ -46,6 +46,7 @@ from synth import (
     stereo_width_sculpt,
     synth_atabaque_tom,
     synth_baile_vocal_chop,
+    synth_cello_legato,
     synth_cuica_perc,
     synth_didgeridoo_drone,
     synth_fm_bass,
@@ -55,7 +56,10 @@ from synth import (
     synth_opl_fm_bell,
     synth_pancadao_snare,
     synth_pulse_duty_lead,
+    synth_supersaw_pad,
     synth_tracker_orch_hit,
+    synth_upright_piano,
+    synth_vocal_pad_choir,
     synth_wood_xylophone,
     to_stereo,
     trance_gate_chopper,
@@ -6278,6 +6282,437 @@ class ProbabilityFillGrid:
         )
 
 
+# ---------------------------------------------------------------------------
+# 27. Cross-Tempo Bridge Phase Integral Helper (`TempoBridgeRamp`)
+# ---------------------------------------------------------------------------
+
+
+class TempoBridgeRamp:  # pylint: disable=too-many-instance-attributes
+    """Analytical piecewise-linear / cosine phase integral for smooth cross-tempo bridges.
+
+    Computes exact beat-phase trajectories ``phase_at(t)`` and inverse trigger timestamps
+    ``time_for_phase(beat)`` across multi-bar tempo ramps (e.g. 96 -> 116 BPM over 8 bars)
+    so drums, bass, and melodic hits accelerate or decelerate smoothly without pitch-shifting.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        start_bpm: float,
+        end_bpm: float,
+        bars: int,
+        *,
+        beats_per_bar: int = 4,
+        curve: str = "cosine",
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        b0 = float(start_bpm)
+        b1 = float(end_bpm)
+        if b0 <= 0.0 or b1 <= 0.0:
+            raise ValueError(f"BPM values must be positive, got ({start_bpm}, {end_bpm})")
+        n_bars = int(bars)
+        if n_bars < 1:
+            raise ValueError(f"bars must be >= 1, got {bars}")
+        bpb = max(1, int(beats_per_bar))
+        c_key = str(curve).strip().lower()
+        if c_key not in ("linear", "cosine"):
+            raise ValueError(f"Unknown curve {curve!r}; expected 'linear' or 'cosine'")
+
+        self.start_bpm: float = b0
+        self.end_bpm: float = b1
+        self.bars: int = n_bars
+        self.beats_per_bar: int = bpb
+        self.curve: str = c_key
+        self.sample_rate: int = int(sample_rate)
+
+        self._total_beats: float = float(n_bars * bpb)
+        # Exact total duration T such that integral_0^T (BPM(t)/60) dt == total_beats
+        # holds analytically for both linear and raised-cosine S-curve BPM ramps.
+        self._duration_seconds: float = (120.0 * self._total_beats) / (b0 + b1)
+        self._total_samples: int = max(1, int(round(self._duration_seconds * float(self.sample_rate))))
+
+    @property
+    def total_beats(self) -> float:
+        """Total beat span across the bridge (``bars * beats_per_bar``)."""
+        return self._total_beats
+
+    @property
+    def duration_seconds(self) -> float:
+        """Exact analytical duration in seconds for the full tempo ramp."""
+        return self._duration_seconds
+
+    @property
+    def total_samples(self) -> int:
+        """Integer sample length of the full tempo ramp."""
+        return self._total_samples
+
+    def bpm_at(self, t_sec: float) -> float:
+        """Return instantaneous BPM at time ``t_sec`` (clamped to ``[0, duration_seconds]``)."""
+        t = float(np.clip(t_sec, 0.0, self._duration_seconds))
+        u = t / max(1e-12, self._duration_seconds)
+        if self.curve == "linear":
+            return self.start_bpm + (self.end_bpm - self.start_bpm) * u
+        return self.start_bpm + (self.end_bpm - self.start_bpm) * 0.5 * (1.0 - math.cos(math.pi * u))
+
+    def phase_at(self, t_sec: float) -> float:
+        """Exact analytical beat phase ``phi(t) = integral_0^t (BPM(tau) / 60) dtau``."""
+        t = float(np.clip(t_sec, 0.0, self._duration_seconds))
+        b0 = self.start_bpm
+        b1 = self.end_bpm
+        dur = self._duration_seconds
+        if self.curve == "linear":
+            return (b0 * t + 0.5 * (b1 - b0) * (t * t) / max(1e-12, dur)) / 60.0
+        avg_b = 0.5 * (b0 + b1)
+        return (
+            avg_b * t - ((b1 - b0) * dur / (2.0 * math.pi)) * math.sin(math.pi * t / max(1e-12, dur))
+        ) / 60.0
+
+    def time_for_phase(self, beat_phase: float) -> float:
+        """Exact inverse ``t(phi)`` in seconds for ``beat_phase`` in ``[0, total_beats]``."""
+        phi = float(np.clip(beat_phase, 0.0, self._total_beats))
+        if phi <= 0.0:
+            return 0.0
+        if phi >= self._total_beats:
+            return self._duration_seconds
+
+        b0 = self.start_bpm
+        b1 = self.end_bpm
+        dur = self._duration_seconds
+        if abs(b1 - b0) < 1e-9:
+            return (60.0 * phi) / b0
+
+        if self.curve == "linear":
+            # Solve 0.5*(b1-b0)/dur * t^2 + b0 * t - 60*phi = 0
+            a = 0.5 * (b1 - b0) / dur
+            disc = max(0.0, b0 * b0 + 4.0 * a * 60.0 * phi)
+            t_val = (-b0 + math.sqrt(disc)) / (2.0 * a)
+            return float(np.clip(t_val, 0.0, dur))
+
+        # Monotonic C1-smooth cosine ramp: Newton-Raphson converges to <1e-13 s in <= 8 iterations
+        t_cur = dur * (phi / self._total_beats)
+        for _ in range(10):
+            err = self.phase_at(t_cur) - phi
+            if abs(err) < 1e-12:
+                break
+            deriv = self.bpm_at(t_cur) / 60.0
+            t_cur = float(np.clip(t_cur - err / max(1e-9, deriv), 0.0, dur))
+        return t_cur
+
+    def sample_for_beat(self, beat_phase: float) -> int:
+        """Convert beat phase in ``[0, total_beats]`` to an exact integer sample offset."""
+        return int(np.clip(round(self.time_for_phase(beat_phase) * float(self.sample_rate)), 0, self._total_samples))
+
+    def bar_sample_boundaries(self) -> list[int]:
+        """Return integer sample indices for bar boundaries ``0..bars`` (length ``bars + 1``)."""
+        bounds = [self.sample_for_beat(float(b * self.beats_per_bar)) for b in range(self.bars)]
+        bounds.append(self._total_samples)
+        return bounds
+
+    def step_samples(self, steps_per_bar: int = 16) -> list[int]:
+        """Return integer sample start index for every step across the entire ramp."""
+        spb = max(1, int(steps_per_bar))
+        total_steps = self.bars * spb
+        beats_per_step = float(self.beats_per_bar) / float(spb)
+        return [self.sample_for_beat(float(st) * beats_per_step) for st in range(total_steps)]
+
+    def step_duration_s(self, step_index: int, steps_per_bar: int = 16) -> float:
+        """Return exact local duration in seconds for ``step_index`` (pitch-preserving)."""
+        spb = max(1, int(steps_per_bar))
+        beats_per_step = float(self.beats_per_bar) / float(spb)
+        b0 = float(step_index) * beats_per_step
+        b1 = float(step_index + 1) * beats_per_step
+        t0 = self.time_for_phase(min(b0, self._total_beats))
+        t1 = self.time_for_phase(min(b1, self._total_beats))
+        if t1 > t0:
+            return t1 - t0
+        return (60.0 * beats_per_step) / self.end_bpm
+
+    def bpm_curve(self, num_samples: Optional[int] = None) -> np.ndarray:
+        """Return per-sample instantaneous BPM array across the ramp."""
+        n = self._total_samples if num_samples is None else max(1, int(num_samples))
+        u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+        if self.curve == "linear":
+            vals = self.start_bpm + (self.end_bpm - self.start_bpm) * u
+        else:
+            vals = self.start_bpm + (self.end_bpm - self.start_bpm) * 0.5 * (1.0 - np.cos(np.pi * u))
+        return vals.astype(np.float32)
+
+    def render_events(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        events: Sequence[StepEvent],
+        *,
+        steps_per_bar: int = 16,
+        voice_fn: Optional[Callable[[Any, float, float], np.ndarray]] = None,
+        swing: float = 0.50,
+        jitter_ms: float = 0.0,
+        fill_bars: Optional[Sequence[int]] = None,
+        bar_offset: int = 0,
+        seed: int = 7901,
+    ) -> np.ndarray:
+        """Render ``StepEvent`` triggers along the analytical tempo ramp without pitch-shifting."""
+        spb = max(1, int(steps_per_bar))
+        beats_per_step = float(self.beats_per_bar) / float(spb)
+        out = make_stereo_buffer(self._total_samples)
+        if not events:
+            return out
+
+        rng = np.random.default_rng(int(seed))
+        fill_set = set(int(b) for b in (fill_bars or ()))
+        sw = float(np.clip(swing, 0.50, 0.62))
+        jitter_samps = max(0.0, float(jitter_ms)) * 0.001 * float(self.sample_rate)
+
+        for bar_i in range(self.bars):
+            global_bar = int(bar_offset) + bar_i
+            is_fill = global_bar in fill_set
+            for ev in events:
+                if not eval_step_condition(ev.condition, global_bar, is_fill=is_fill):
+                    continue
+                if ev.prob < 1.0 and float(rng.random()) > ev.prob:
+                    continue
+
+                step_in_bar = int(ev.step) % spb
+                # Optional MPC swing on odd 16th steps
+                swing_shift = (sw - 0.50) * 2.0 * beats_per_step if (step_in_bar % 2 == 1) else 0.0
+                base_beat = float(bar_i * self.beats_per_bar) + float(step_in_bar) * beats_per_step + swing_shift
+                if base_beat >= self._total_beats:
+                    continue
+
+                ratchet = max(1, int(ev.ratchet))
+                span_beats = max(0.05, float(ev.duration_steps)) * beats_per_step
+                sub_beats = span_beats / float(ratchet)
+                for r_idx in range(ratchet):
+                    hit_beat = base_beat + float(r_idx) * sub_beats
+                    if hit_beat >= self._total_beats:
+                        break
+                    t0 = self.time_for_phase(hit_beat)
+                    t1 = self.time_for_phase(min(self._total_beats, hit_beat + sub_beats))
+                    dur_s = max(0.015, t1 - t0) if t1 > t0 else (60.0 * sub_beats / self.end_bpm)
+                    jit = int(round(float(rng.uniform(-jitter_samps, jitter_samps)))) if jitter_samps > 0.0 else 0
+                    start_samp = int(
+                        np.clip(round(t0 * float(self.sample_rate)) + jit, 0, self._total_samples - 1)
+                    )
+                    r_vel = float(ev.velocity) * (1.0 - 0.45 * (r_idx / float(max(1, ratchet - 1))) if ratchet > 1 else 1.0)
+                    clip = _resolve_event_audio(ev.note_or_fn, dur_s, r_vel, voice_fn=voice_fn)
+                    if ratchet > 1:
+                        max_sub_n = max(16, int(round(dur_s * float(self.sample_rate))))
+                        clip = _apply_micro_fades(clip[:max_sub_n], sample_rate=self.sample_rate)
+                    mix_into(out, clip, start_samp, gain=1.0, pan=ev.pan)
+
+        return out.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 28. Equal-Power Crossfade Stem Bus (`CrossfadeStemBus`)
+# ---------------------------------------------------------------------------
+
+
+class CrossfadeStemBus:  # pylint: disable=too-many-instance-attributes
+    """Equal-power crossfade automation between two genre drum/bass palettes.
+
+    Maintains constant acoustic power (``cos^2(theta) + sin^2(theta) == 1``) across multi-bar
+    transitions while keeping sub-bass ``< sub_mono_hz`` strictly mono, and integrates directly
+    with :class:`LockState` and :func:`morph_states`.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        palette_a_tracks: Sequence[str] = (),
+        palette_b_tracks: Sequence[str] = (),
+        *,
+        curve: str = "cosine",
+        sub_mono_hz: float = 120.0,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        c_key = str(curve).strip().lower()
+        if c_key not in ("cosine", "linear", "exp"):
+            raise ValueError(f"Unknown crossfade curve {curve!r}; expected 'cosine', 'linear', or 'exp'")
+        self.palette_a_tracks: tuple[str, ...] = tuple(str(t) for t in palette_a_tracks)
+        self.palette_b_tracks: tuple[str, ...] = tuple(str(t) for t in palette_b_tracks)
+        self.curve: str = c_key
+        self.sub_mono_hz: float = float(np.clip(sub_mono_hz, 60.0, 220.0))
+        self.sample_rate: int = int(sample_rate)
+
+    def equal_power_gains(
+        self,
+        total_samples: int,
+        *,
+        curve: Optional[str] = None,
+        weight_curve: Optional[np.ndarray] = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return equal-power ``(gain_a, gain_b)`` curves satisfying ``gain_a^2 + gain_b^2 == 1``."""
+        n = max(1, int(total_samples))
+        if weight_curve is not None:
+            w = np.clip(np.asarray(weight_curve, dtype=np.float64), 0.0, 1.0)
+            if w.shape[0] != n:
+                xp = np.linspace(0.0, 1.0, max(1, w.shape[0]), dtype=np.float64)
+                xq = np.linspace(0.0, 1.0, n, dtype=np.float64)
+                w = np.interp(xq, xp, w)
+        else:
+            c_key = self.curve if curve is None else str(curve).strip().lower()
+            u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+            if c_key == "cosine":
+                w = 0.5 * (1.0 - np.cos(np.pi * u))
+            elif c_key == "linear":
+                w = u
+            elif c_key == "exp":
+                w = u * u
+            else:
+                raise ValueError(
+                    f"Unknown crossfade curve {c_key!r}; expected 'cosine', 'linear', or 'exp'"
+                )
+        theta = w * (0.5 * np.pi)
+        gain_a = np.cos(theta).astype(np.float32)
+        gain_b = np.sin(theta).astype(np.float32)
+        return gain_a, gain_b
+
+    def build_lock_states(  # pylint: disable=too-many-arguments
+        self,
+        name_a: str,
+        name_b: str,
+        *,
+        extra_gains_a: Optional[dict[str, float]] = None,
+        extra_gains_b: Optional[dict[str, float]] = None,
+        state_a_kwargs: Optional[dict[str, Any]] = None,
+        state_b_kwargs: Optional[dict[str, Any]] = None,
+    ) -> tuple[LockState, LockState]:
+        """Construct compatible ``(LockState_A, LockState_B)`` pairs for ``morph_states()``."""
+        gains_a: dict[str, float] = {t: 1.0 for t in self.palette_a_tracks}
+        gains_a.update({t: 0.0 for t in self.palette_b_tracks if t not in gains_a})
+        if extra_gains_a:
+            gains_a.update({str(k): float(v) for k, v in extra_gains_a.items()})
+
+        gains_b: dict[str, float] = {t: 0.0 for t in self.palette_a_tracks}
+        gains_b.update({t: 1.0 for t in self.palette_b_tracks})
+        if extra_gains_b:
+            gains_b.update({str(k): float(v) for k, v in extra_gains_b.items()})
+
+        kw_a = dict(state_a_kwargs or {})
+        kw_b = dict(state_b_kwargs or {})
+        return (
+            LockState(name=name_a, track_gains=gains_a, **kw_a),
+            LockState(name=name_b, track_gains=gains_b, **kw_b),
+        )
+
+    def crossfade_buffers(  # pylint: disable=too-many-arguments
+        self,
+        buf_a: np.ndarray,
+        buf_b: np.ndarray,
+        *,
+        curve: Optional[str] = None,
+        weight_curve: Optional[np.ndarray] = None,
+        enforce_mono_sub: bool = True,
+    ) -> np.ndarray:
+        """Equal-power crossfade two stereo/mono buffers with optional mono sub-bass guard."""
+        st_a = to_stereo(buf_a)
+        st_b = to_stereo(buf_b)
+        n = max(st_a.shape[0], st_b.shape[0])
+        if n == 0:
+            return make_stereo_buffer(0)
+
+        a_pad = st_a if st_a.shape[0] == n else np.pad(st_a, ((0, n - st_a.shape[0]), (0, 0)))
+        b_pad = st_b if st_b.shape[0] == n else np.pad(st_b, ((0, n - st_b.shape[0]), (0, 0)))
+        g_a, g_b = self.equal_power_gains(n, curve=curve, weight_curve=weight_curve)
+        mixed = (a_pad * g_a[:, np.newaxis] + b_pad * g_b[:, np.newaxis]).astype(np.float32)
+
+        if enforce_mono_sub and n >= 32:
+            mixed = stereo_width_sculpt(
+                mixed,
+                sub_mono_hz=self.sub_mono_hz,
+                mid_width=1.0,
+                high_width=1.0,
+                sample_rate=self.sample_rate,
+            )
+        return mixed.astype(np.float32)
+
+    def crossfade_stems(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        stems: dict[str, np.ndarray],
+        start_sample: int,
+        end_sample: int,
+        *,
+        state_a: Optional[LockState] = None,
+        state_b: Optional[LockState] = None,
+        curve: Optional[str] = None,
+        enforce_mono_sub: bool = True,
+    ) -> np.ndarray:
+        """Crossfade palette A -> palette B over ``[start_sample:end_sample]`` with LockState FX."""
+        s0 = max(0, int(start_sample))
+        s1 = max(s0, int(end_sample))
+        seg_len = s1 - s0
+        if seg_len <= 0:
+            return make_stereo_buffer(0)
+
+        c_key = self.curve if curve is None else str(curve).strip().lower()
+        morph_env: Optional[dict[str, Any]] = None
+        weight_curve: Optional[np.ndarray] = None
+        if state_a is not None and state_b is not None:
+            morph_env = morph_states(state_a, state_b, seg_len, curve=c_key)
+            weight_curve = morph_env["weight"]
+
+        def _sum_palette(track_names: Sequence[str], ref_state: Optional[LockState]) -> np.ndarray:
+            acc = make_stereo_buffer(seg_len)
+            for name in track_names:
+                if name not in stems:
+                    continue
+                seg = to_stereo(stems[name][s0:s1])
+                copy_n = min(seg_len, seg.shape[0])
+                if copy_n <= 0:
+                    continue
+                g_mul = (
+                    float(ref_state.track_gains.get(name, 1.0))
+                    if ref_state is not None
+                    else 1.0
+                )
+                acc[:copy_n] += seg[:copy_n] * np.float32(g_mul)
+            return acc
+
+        buf_a = _sum_palette(self.palette_a_tracks, state_a)
+        buf_b = _sum_palette(self.palette_b_tracks, state_b)
+        bus = self.crossfade_buffers(
+            buf_a,
+            buf_b,
+            curve=c_key,
+            weight_curve=weight_curve,
+            enforce_mono_sub=enforce_mono_sub,
+        )
+
+        # Blend any shared non-palette tracks driven by LockState track_gains
+        if morph_env is not None:
+            palette_union = set(self.palette_a_tracks) | set(self.palette_b_tracks)
+            for name, gain_env in morph_env["track_gains"].items():
+                if name in palette_union or name not in stems:
+                    continue
+                seg = to_stereo(stems[name][s0:s1])
+                copy_n = min(seg_len, seg.shape[0])
+                if copy_n > 0:
+                    bus[:copy_n] += seg[:copy_n] * gain_env[:copy_n, np.newaxis]
+
+            assert state_a is not None and state_b is not None
+            if min(state_a.lpf_hz, state_b.lpf_hz) < 17500.0:
+                bus = lowpass_sweep(
+                    bus,
+                    start_hz=state_a.lpf_hz,
+                    end_hz=state_b.lpf_hz,
+                    order=3,
+                    sample_rate=self.sample_rate,
+                )
+            if max(state_a.hpf_hz, state_b.hpf_hz) > 35.0:
+                bus = highpass_sweep(
+                    bus, morph_env["hpf_hz"], order=3, sample_rate=self.sample_rate
+                )
+            if max(state_a.drive, state_b.drive) > 1.02:
+                bus = drive_ramp(bus, morph_env["drive"], sample_rate=self.sample_rate)
+            if max(state_a.reverb_wet, state_b.reverb_wet) > 0.01:
+                bus = stereo_reverb_swell(
+                    bus,
+                    wet_curve=morph_env["reverb_wet"],
+                    feedback=0.80,
+                    damp=0.42,
+                    sample_rate=self.sample_rate,
+                )
+
+        return bus.astype(np.float32)
+
+
 __all__ = [
     "AccentFlangerDriveMacro",
     "ArticulationVoice",
@@ -6291,6 +6726,7 @@ __all__ = [
     "ChopBassNote",
     "ChopBassSequencer",
     "ChordSpan",
+    "CrossfadeStemBus",
     "DEFAULT_VELOCITY_ACCENTS",
     "DoubleKickEngine",
     "DoubleKickHit",
@@ -6314,6 +6750,7 @@ __all__ = [
     "PumpTarget",
     "SidechainPumpMatrix",
     "StepEvent",
+    "TempoBridgeRamp",
     "TrackerEffectSequencer",
     "TrackerStepEvent",
     "VelocityRoundRobinVoice",
@@ -6343,6 +6780,7 @@ __all__ = [
     "stereo_width_sculpt",
     "sync_lfo",
     "synth_baile_vocal_chop",
+    "synth_cello_legato",
     "synth_cuica_perc",
     "synth_didgeridoo_drone",
     "synth_fm_bass",
@@ -6351,7 +6789,10 @@ __all__ = [
     "synth_nes_triangle_bass",
     "synth_opl_fm_bell",
     "synth_pulse_duty_lead",
+    "synth_supersaw_pad",
     "synth_tracker_orch_hit",
+    "synth_upright_piano",
+    "synth_vocal_pad_choir",
     "synth_wood_xylophone",
     "trance_gate_chopper",
     "transient_shaper",

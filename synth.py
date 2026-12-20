@@ -6578,3 +6578,478 @@ class GranularMicroDelay:  # pylint: disable=too-many-instance-attributes
         return self.process(audio, mix=mix, wet_only=wet_only, seed_offset=seed_offset)
 
 
+# ---------------------------------------------------------------------------
+# Modern-Hybrid Acoustic & Cinematic Voices (Upright Piano, Supersaw, Cello, Choir)
+# ---------------------------------------------------------------------------
+
+
+def synth_upright_piano(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 1.2,
+    *,
+    velocity: float = 0.85,
+    felt_softness: float = 0.62,
+    inharmonicity: float = 0.00035,
+    warmth: float = 0.72,
+    body_resonance: float = 0.36,
+    detune_cents: float = 2.2,
+    seed: int = 9601,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Intimate upright / felt piano with velocity-scaled harmonics, felt hammer & inharmonicity.
+
+    Models stiff-string piano inharmonicity (``f_k = k * f0 * sqrt(1 + B * k^2)``), subtle
+    unison string beating, a soft felt-hammer impact noise transient, and hollow spruce
+    soundboard cavity resonances suited to modern electronic chords and solo felt passages.
+    """
+    dur = max(0.05, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(27.5, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    felt = float(np.clip(felt_softness, 0.0, 1.0))
+    w_warm = float(np.clip(warmth, 0.0, 1.0))
+    body_w = float(np.clip(body_resonance, 0.0, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    # Stiff-string inharmonicity coefficient B scales gently with register
+    b_coeff = max(0.0, float(inharmonicity)) * ((f0 / 261.63) ** 0.75)
+    nyq_limit = 0.45 * float(sample_rate)
+
+    # Register-dependent natural string decay time constant (slower in bass, faster in treble)
+    base_tau = float(np.clip(2.4 * ((261.63 / max(55.0, f0)) ** 0.48), 0.38, 4.6))
+    # Brightness index couples velocity and felt damping
+    bright = float(np.clip(0.32 + 0.68 * vel - 0.38 * felt, 0.14, 1.0))
+    rolloff_exp = 1.15 + 1.25 * (1.0 - bright) + 0.45 * felt
+
+    det_ratio = 2.0 ** (float(detune_cents) / 1200.0)
+    harmonics = np.zeros(n, dtype=np.float64)
+    n_partials = 11
+    for k in range(1, n_partials + 1):
+        fk = f0 * float(k) * math.sqrt(1.0 + b_coeff * float(k * k))
+        if fk >= nyq_limit:
+            break
+        amp = (1.0 / (float(k) ** rolloff_exp)) * (1.0 if k <= 3 else (0.55 + 0.55 * bright))
+        tau_k = max(0.045, base_tau / (float(k) ** (0.82 + 0.28 * felt)))
+        env_k = 0.78 * np.exp(-t / tau_k) + 0.22 * np.exp(-t / (tau_k * 2.15))
+        ph0 = float(rng.uniform(0.0, 2.0 * math.pi))
+        s1 = np.sin(2.0 * math.pi * fk * t + ph0)
+        if k <= 5 and abs(detune_cents) > 0.05:
+            ph1 = ph0 + float(rng.uniform(0.15, 0.85))
+            s2 = np.sin(2.0 * math.pi * (fk * det_ratio) * t + ph1)
+            partial = (0.62 * s1 + 0.38 * s2) * env_k
+        else:
+            partial = s1 * env_k
+        harmonics += amp * partial
+
+    body_sig = harmonics.astype(np.float32)
+
+    # Soft felt-hammer impact noise + subtle wooden key-action thump
+    noise = rng.standard_normal(n).astype(np.float32)
+    felt_thump = bandpass_filter(noise, 180.0, 1550.0, order=2, sample_rate=sample_rate)
+    felt_env = np.exp(-t / (0.008 + 0.011 * felt)).astype(np.float32)
+    wood_click = bandpass_filter(noise, 1800.0, 4400.0, order=2, sample_rate=sample_rate)
+    click_env = np.exp(-t / 0.0038).astype(np.float32)
+    hammer_sig = (
+        felt_thump * felt_env * np.float32(0.18 + 0.16 * felt)
+        + wood_click * click_env * np.float32(0.09 * (1.0 - 0.65 * felt))
+    ) * np.float32(0.55 + 0.65 * vel)
+
+    raw = (body_sig + hammer_sig).astype(np.float32)
+
+    # Upright spruce soundboard & cabinet cavity resonances
+    if body_w > 1e-4:
+        cab_lo = biquad_bandpass(raw, center_hz=138.0, q_factor=2.1, sample_rate=sample_rate)
+        board_mid = biquad_bandpass(raw, center_hz=315.0, q_factor=2.4, sample_rate=sample_rate)
+        bridge_hi = biquad_bandpass(raw, center_hz=790.0, q_factor=2.8, sample_rate=sample_rate)
+        wood = (
+            cab_lo * np.float32(0.42)
+            + board_mid * np.float32(0.38)
+            + bridge_hi * np.float32(0.20)
+        ) * np.float32(body_w * 0.65)
+        shaped = raw + wood
+    else:
+        shaped = raw
+
+    lp_hz = float(
+        np.clip(
+            1900.0 + 4600.0 * bright * (1.0 - 0.35 * w_warm),
+            1200.0,
+            float(sample_rate) * 0.44,
+        )
+    )
+    shaped = lowpass_filter(shaped, cutoff_hz=lp_hz, order=2, sample_rate=sample_rate)
+    shaped = highpass_filter(shaped, cutoff_hz=38.0, order=2, sample_rate=sample_rate)
+
+    # Smooth hammer attack (2.5-6 ms) and damper release
+    att_s = 0.0028 + 0.0042 * felt
+    att_n = min(n // 5, max(2, int(round(att_s * float(sample_rate)))))
+    rel_n = min(n // 3, max(8, int(round(min(0.065, dur * 0.20) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    if att_n >= 2:
+        env[:att_n] = np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(shaped * env * np.float32(0.72 * vel), drive=1.14)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_supersaw_pad(  # pylint: disable=too-many-arguments,too-many-locals
+    freqs: float | Sequence[float],
+    duration: float = 2.0,
+    detune_cents: float = 18.0,
+    *,
+    stereo_spread: float = 0.82,
+    start_cutoff_hz: float = 650.0,
+    peak_cutoff_hz: float = 5200.0,
+    end_cutoff_hz: float = 1800.0,
+    filter_attack_s: float = 0.45,
+    attack_s: float = 0.22,
+    release_s: float = 0.35,
+    sub_mix: float = 0.16,
+    velocity: float = 0.90,
+    seed: int = 9701,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """7-voice detuned PolyBLEP supersaw pad with wide stereo spread & slow filter envelope.
+
+    Accepts a single frequency or a chord sequence and returns a lush stereo float32 buffer.
+    """
+    dur = max(0.08, float(duration))
+    n = max(48, int(round(dur * float(sample_rate))))
+    freq_list = [float(freqs)] if isinstance(freqs, (int, float)) else [float(f) for f in freqs]
+    freq_list = [max(32.0, f) for f in freq_list if float(f) > 0.0]
+    if not freq_list:
+        return make_stereo_buffer(n)
+
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    spread = float(np.clip(stereo_spread, 0.0, 1.0))
+    det = float(np.clip(detune_cents, 0.0, 65.0))
+    rng = np.random.default_rng(int(seed))
+
+    # Classic 7-voice supersaw detune ratios, pan positions & voice weights
+    detune_offsets = (-1.0, -0.62, -0.28, 0.0, 0.28, 0.62, 1.0)
+    pan_positions = (-1.0, 0.72, -0.44, 0.0, 0.44, -0.72, 1.0)
+    voice_weights = (0.64, 0.76, 0.86, 1.00, 0.86, 0.76, 0.64)
+
+    t_idx = np.arange(n, dtype=np.float64)
+    buf_l = np.zeros(n, dtype=np.float64)
+    buf_r = np.zeros(n, dtype=np.float64)
+
+    norm_chord = 1.0 / math.sqrt(float(len(freq_list)))
+    for f0 in freq_list:
+        for d_off, p_pos, v_w in zip(detune_offsets, pan_positions, voice_weights):
+            f_v = f0 * (2.0 ** ((d_off * det) / 1200.0))
+            dt = f_v / float(sample_rate)
+            dt_arr = np.full(n, dt, dtype=np.float64)
+            ph0 = float(rng.uniform(0.0, 1.0))
+            frac = np.mod(ph0 + t_idx * dt, 1.0)
+            saw = (2.0 * frac - 1.0) - _polyblep_residual(frac, dt_arr)
+
+            pan = float(np.clip(p_pos * spread, -0.96, 0.96))
+            ang = (pan + 1.0) * (math.pi / 4.0)
+            w_scale = v_w * norm_chord * 0.24
+            buf_l += saw * (w_scale * math.cos(ang))
+            buf_r += saw * (w_scale * math.sin(ang))
+
+    # Optional centered warm sub reinforcement on lowest chord tone (strictly mono)
+    if sub_mix > 1e-4:
+        f_sub = max(36.0, min(freq_list) * 0.5)
+        sub_sig = np.sin(2.0 * math.pi * f_sub * (t_idx / float(sample_rate))) * (
+            float(np.clip(sub_mix, 0.0, 0.55)) * 0.42
+        )
+        buf_l += sub_sig
+        buf_r += sub_sig
+
+    stereo = np.stack((buf_l, buf_r), axis=1).astype(np.float32)
+
+    # Slow 2-stage filter envelope (start_cutoff -> peak_cutoff -> end_cutoff)
+    att_f_n = int(np.clip(round(float(filter_attack_s) * float(sample_rate)), 16, max(16, n - 16)))
+    f_start = float(np.clip(start_cutoff_hz, 120.0, float(sample_rate) * 0.44))
+    f_peak = float(np.clip(peak_cutoff_hz, 160.0, float(sample_rate) * 0.44))
+    f_end = float(np.clip(end_cutoff_hz, 120.0, float(sample_rate) * 0.44))
+
+    # Smooth 3-tap cutoff crossfade driven by exact filter envelope (click-free w/ or w/o SciPy)
+    lp_start = lowpass_filter(stereo, cutoff_hz=f_start, order=3, sample_rate=sample_rate)
+    lp_peak = lowpass_filter(stereo, cutoff_hz=f_peak, order=3, sample_rate=sample_rate)
+    lp_end = lowpass_filter(stereo, cutoff_hz=f_end, order=3, sample_rate=sample_rate)
+
+    w_peak = np.zeros(n, dtype=np.float32)
+    w_end = np.zeros(n, dtype=np.float32)
+    u_att = np.linspace(0.0, 1.0, att_f_n, dtype=np.float32)
+    w_peak[:att_f_n] = 0.5 * (1.0 - np.cos(np.pi * u_att))
+    rem = n - att_f_n
+    if rem > 0:
+        u_dec = np.linspace(0.0, 1.0, rem, dtype=np.float32)
+        dec_curve = 0.5 * (1.0 - np.cos(np.pi * u_dec))
+        w_peak[att_f_n:] = 1.0 - dec_curve
+        w_end[att_f_n:] = dec_curve
+    w_start = np.clip(1.0 - w_peak - w_end, 0.0, 1.0)
+
+    filtered = (
+        lp_start * w_start[:, np.newaxis]
+        + lp_peak * w_peak[:, np.newaxis]
+        + lp_end * w_end[:, np.newaxis]
+    ).astype(np.float32)
+
+    # Keep sub-120 Hz strictly mono while preserving lush upper stereo width
+    filtered = stereo_width_sculpt(
+        filtered, sub_mono_hz=120.0, mid_width=1.08, high_width=1.22, sample_rate=sample_rate
+    )
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(float(attack_s), dur * 0.45),
+        decay_s=min(0.35, dur * 0.25),
+        sustain=0.84,
+        release_s=min(float(release_s), dur * 0.40),
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(filtered * env[:, np.newaxis] * np.float32(0.88 * vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_cello_legato(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 1.6,
+    bow_pressure: float = 0.5,
+    *,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 75.0,
+    vibrato_hz: float = 5.1,
+    vibrato_depth: float = 0.0085,
+    vibrato_delay_s: float = 0.22,
+    attack_s: float = 0.16,
+    release_s: float = 0.18,
+    warmth: float = 0.72,
+    velocity: float = 0.90,
+    seed: int = 9801,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Expressive legato solo cello with formant wood body, rosin bow noise & delayed vibrato.
+
+    Blends a Helmholtz PolyBLEP sawtooth string with cello cavity resonances (``105 Hz`` air,
+    ``195 Hz`` main wood, ``430 Hz`` upper body, ``1150 Hz`` bridge hill), filtered rosin bow
+    friction noise, slow bow attack, optional portamento glide, and delayed vibrato.
+    """
+    dur = max(0.08, float(duration))
+    n = max(48, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f_target = max(55.0, float(freq))
+    bp = float(np.clip(bow_pressure, 0.10, 1.0))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    w_warm = float(np.clip(warmth, 0.0, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    # Instantaneous pitch trajectory: optional legato glide + delayed string vibrato
+    f_curve = np.full(n, f_target, dtype=np.float64)
+    if slide_from_freq is not None and float(slide_from_freq) > 20.0:
+        f_from = float(slide_from_freq)
+        g_n = min(n, max(8, int(round(max(8.0, float(glide_ms)) * 0.001 * float(sample_rate)))))
+        u_g = np.linspace(0.0, 1.0, g_n, dtype=np.float64)
+        s_g = 0.5 * (1.0 - np.cos(np.pi * u_g))
+        f_curve[:g_n] = f_from * ((f_target / f_from) ** s_g)
+
+    if vibrato_depth > 1e-5 and vibrato_hz > 0.1:
+        vib_delay = max(0.0, float(vibrato_delay_s))
+        vib_ramp = np.clip((t - vib_delay) / max(0.14, dur * 0.25), 0.0, 1.0)
+        vib_ramp = 0.5 * (1.0 - np.cos(np.pi * vib_ramp))
+        vib_ph0 = float(rng.uniform(0.0, 2.0 * math.pi))
+        vib_lfo = np.sin(2.0 * math.pi * float(vibrato_hz) * t + vib_ph0)
+        f_curve *= 1.0 + float(vibrato_depth) * vib_ramp * vib_lfo
+
+    dt = f_curve / float(sample_rate)
+    frac = np.mod(np.cumsum(dt), 1.0)
+    saw = (2.0 * frac - 1.0) - _polyblep_residual(frac, dt)
+    # Soft warm fundamental/2nd-harmonic body underpinning the Helmholtz sawtooth
+    ph_rad = 2.0 * math.pi * np.cumsum(dt)
+    warm_core = 0.55 * np.sin(ph_rad) + 0.22 * np.sin(2.0 * ph_rad + 0.25)
+    string_exc = (
+        saw * (0.58 + 0.42 * bp) + warm_core * (0.48 - 0.18 * bp)
+    ).astype(np.float32)
+
+    # Filtered rosin bow friction noise (stronger during bow catch, silky during sustain)
+    noise = rng.standard_normal(n).astype(np.float32)
+    rosin = bandpass_filter(noise, 1450.0, 5200.0, order=2, sample_rate=sample_rate)
+    bow_catch = (1.0 + 1.4 * np.exp(-t / max(0.035, float(attack_s) * 0.55))).astype(np.float32)
+    rosin_sig = rosin * bow_catch * np.float32((0.055 + 0.095 * bp) * (0.7 + 0.3 * vel))
+
+    exc = (string_exc + rosin_sig).astype(np.float32)
+
+    # Parallel cello wooden body formant cavities (A0 air, B1- wood, B1+ body, bridge hill)
+    c_air = biquad_bandpass(exc, center_hz=108.0, q_factor=2.4, sample_rate=sample_rate)
+    c_wood = biquad_bandpass(exc, center_hz=198.0, q_factor=2.6, sample_rate=sample_rate)
+    c_body = biquad_bandpass(exc, center_hz=435.0, q_factor=2.9, sample_rate=sample_rate)
+    c_bridge = biquad_bandpass(exc, center_hz=1180.0, q_factor=3.1, sample_rate=sample_rate)
+    formant_body = (
+        c_air * np.float32(0.40)
+        + c_wood * np.float32(0.48)
+        + c_body * np.float32(0.36)
+        + c_bridge * np.float32(0.18 + 0.16 * bp)
+    )
+
+    body_mix = exc * np.float32(0.46) + formant_body * np.float32(0.72)
+    lp_hz = float(
+        np.clip(1450.0 + 2800.0 * bp * (1.0 - 0.32 * w_warm), 900.0, float(sample_rate) * 0.42)
+    )
+    shaped = lowpass_filter(body_mix, cutoff_hz=lp_hz, order=3, sample_rate=sample_rate)
+    shaped = highpass_filter(shaped, cutoff_hz=55.0, order=2, sample_rate=sample_rate)
+
+    # Slow expressive bow attack, subtle mid-phrase swell, smooth release
+    att_s = min(float(attack_s), dur * 0.42)
+    rel_s = min(float(release_s), dur * 0.38)
+    env = adsr_envelope(
+        n,
+        attack_s=att_s,
+        decay_s=min(0.24, dur * 0.22),
+        sustain=0.86,
+        release_s=rel_s,
+        sample_rate=sample_rate,
+    )
+    bow_arch = (0.90 + 0.14 * np.sin(np.pi * np.linspace(0.0, 1.0, n, dtype=np.float32)))
+    out = soft_clip(shaped * env * bow_arch * np.float32(0.84 * vel), drive=1.18 + 0.25 * bp)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_vocal_pad_choir(  # pylint: disable=too-many-arguments,too-many-locals
+    freqs: float | Sequence[float],
+    duration: float = 2.4,
+    vowel: str = "oo",
+    *,
+    end_vowel: Optional[str] = None,
+    breathiness: float = 0.22,
+    vibrato_hz: float = 4.9,
+    vibrato_depth: float = 0.0055,
+    detune_cents: float = 11.0,
+    formant_q: float = 4.6,
+    chorus_mix: float = 0.50,
+    attack_s: float = 0.32,
+    release_s: float = 0.38,
+    velocity: float = 0.88,
+    seed: int = 9901,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Airy choir vocal pad: sustained glottal pulses through ``formant_filter_morph`` + chorus.
+
+    Synthesizes a 3-singer-per-note detuned glottal pulse ensemble with gentle breath aspiration,
+    shapes it through F1/F2/F3 vowel cavities via :func:`formant_filter_morph`, and widens it
+    with :func:`effect_stereo_chorus` for cinematic "ooh"/"aah" vocal pads.
+    """
+    dur = max(0.10, float(duration))
+    n = max(64, int(round(dur * float(sample_rate))))
+    freq_list = [float(freqs)] if isinstance(freqs, (int, float)) else [float(f) for f in freqs]
+    freq_list = [max(65.0, f) for f in freq_list if float(f) > 0.0]
+    if not freq_list:
+        return make_stereo_buffer(n)
+
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    breath = float(np.clip(breathiness, 0.0, 0.85))
+    det = float(np.clip(detune_cents, 0.0, 40.0))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    buf_l = np.zeros(n, dtype=np.float64)
+    buf_r = np.zeros(n, dtype=np.float64)
+
+    singer_offsets = (-1.0, 0.0, 1.0)
+    singer_pans = (-0.62, 0.0, 0.62)
+    norm_chord = 1.0 / math.sqrt(float(len(freq_list)))
+
+    # Smooth vibrato onset envelope
+    vib_ramp = np.clip((t - 0.18) / max(0.20, dur * 0.25), 0.0, 1.0)
+    vib_ramp = 0.5 * (1.0 - np.cos(np.pi * vib_ramp))
+
+    for f0 in freq_list:
+        for s_off, s_pan in zip(singer_offsets, singer_pans):
+            f_base = f0 * (2.0 ** ((s_off * det) / 1200.0))
+            v_rate = float(vibrato_hz) * float(rng.uniform(0.92, 1.08))
+            v_ph = float(rng.uniform(0.0, 2.0 * math.pi))
+            f_inst = f_base * (
+                1.0 + float(vibrato_depth) * vib_ramp * np.sin(2.0 * math.pi * v_rate * t + v_ph)
+            )
+            dt = f_inst / float(sample_rate)
+            ph0 = float(rng.uniform(0.0, 1.0))
+            frac = np.mod(ph0 + np.cumsum(dt), 1.0)
+
+            # Soft Rosenberg-style glottal pulse (rich odd/even harmonic rolloff w/ zero DC)
+            open_q = 0.44
+            phase_open = np.clip(frac / open_q, 0.0, 1.0)
+            glottal = np.where(
+                frac < open_q,
+                np.power(np.maximum(0.0, np.sin(math.pi * phase_open)), 1.65),
+                0.0,
+            )
+            glottal -= np.mean(glottal)
+            # Blend slight filtered sawtooth edge for consonant formant excitation
+            saw = (2.0 * frac - 1.0) - _polyblep_residual(frac, dt)
+            voice = glottal * 0.72 + saw * 0.28
+
+            ang = (s_pan + 1.0) * (math.pi / 4.0)
+            gain_v = norm_chord * 0.42
+            buf_l += voice * (gain_v * math.cos(ang))
+            buf_r += voice * (gain_v * math.sin(ang))
+
+    # Airy choir breath aspiration noise (gentle stereo whisper)
+    if breath > 1e-4:
+        n_l = rng.standard_normal(n).astype(np.float32)
+        n_r = rng.standard_normal(n).astype(np.float32)
+        air = bandpass_filter(
+            np.stack((n_l, n_r), axis=1), 950.0, 5800.0, order=2, sample_rate=sample_rate
+        )
+        buf_l += air[:, 0].astype(np.float64) * (breath * 0.16)
+        buf_r += air[:, 1].astype(np.float64) * (breath * 0.16)
+
+    raw = np.stack((buf_l, buf_r), axis=1).astype(np.float32)
+
+    # Shape through F1/F2/F3 vocal tract cavities using formant_filter_morph
+    v_start = str(vowel)
+    v_end = str(end_vowel) if end_vowel is not None else v_start
+    voiced = formant_filter_morph(
+        raw,
+        start_state=v_start,
+        end_state=v_end,
+        q_factor=float(formant_q),
+        mix=0.88,
+        curve="cosine",
+        dry_highpass_hz=140.0,
+        sample_rate=sample_rate,
+    )
+
+    # Stereo chorus shimmer & clean band limits (keep < 125 Hz out of vocal pads)
+    if chorus_mix > 1e-4:
+        voiced = effect_stereo_chorus(
+            voiced,
+            rate=0.42,
+            depth_ms=3.8,
+            mix=float(np.clip(chorus_mix, 0.0, 0.90)),
+            sample_rate=sample_rate,
+        )
+
+    voiced = highpass_filter(voiced, cutoff_hz=125.0, order=2, sample_rate=sample_rate)
+    voiced = lowpass_filter(voiced, cutoff_hz=7600.0, order=2, sample_rate=sample_rate)
+
+    env = adsr_envelope(
+        n,
+        attack_s=min(float(attack_s), dur * 0.45),
+        decay_s=min(0.32, dur * 0.22),
+        sustain=0.86,
+        release_s=min(float(release_s), dur * 0.42),
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(voiced * env[:, np.newaxis] * np.float32(0.95 * vel), drive=1.10)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.92:
+        out = (out * np.float32(0.92 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+

@@ -381,6 +381,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "canopy_glitch" / "song.py",
         ),
     ),
+    "meridian_odyssey": TrackSpec(
+        name="meridian_odyssey",
+        title="Meridian Odyssey (9:00 Multi-Tempo Modern-Hybrid)",
+        module_path="tracks.meridian_odyssey.song",
+        source_files=(
+            _TRACKS_DIR / "meridian_odyssey" / "config.py",
+            _TRACKS_DIR / "meridian_odyssey" / "patterns.py",
+            _TRACKS_DIR / "meridian_odyssey" / "song.py",
+        ),
+    ),
 }
 
 

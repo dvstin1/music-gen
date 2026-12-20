@@ -198,6 +198,12 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "wobble_retro_bass": (196, 72, 248),
     "retro_lead": (64, 242, 168),
     "canopy_pad": (66, 186, 232),
+    # Meridian Odyssey (9:00 Multi-Tempo Modern-Hybrid; shares sub_bass, mid_bass)
+    "drums_hybrid": (255, 104, 84),
+    "keys_plucks": (255, 214, 96),
+    "strings_cello": (232, 134, 92),
+    "lead_hooks": (72, 238, 186),
+    "choir_pads": (108, 178, 255),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
