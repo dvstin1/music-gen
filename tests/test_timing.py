@@ -6677,6 +6677,67 @@ def test_meridian_odyssey_timing_harmony_and_map():
     assert {"drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks"} <= act8_tracks
 
 
+def test_meridian_odyssey_act1_to_act2_bridge():
+    """Verify Act 1 -> Act 2 8-bar 116 BPM CrossfadeStemBus + LockState transition bridge."""
+    assert 4 <= meridian_patterns.ACT1_BRIDGE_BARS <= 8
+    act1 = meridian_cfg.ACTS[0]
+    spb_116 = meridian_cfg.samples_per_bar_for_bpm(116)
+    bridge_bars = meridian_patterns.ACT1_BRIDGE_BARS
+    bridge_s0 = (act1.const_bars - bridge_bars) * spb_116
+
+    # Direct helper check: pre-bridge samples must remain bit-for-bit untouched
+    dummy_n = 10 * spb_116
+    pre_n = dummy_n - bridge_bars * spb_116
+    rng = np.random.default_rng(2026)
+    dummy_stems = {
+        name: rng.uniform(-0.2, 0.2, size=(dummy_n, 2)).astype(np.float32)
+        for name in meridian_cfg.TRACK_NAMES
+    }
+    pre_snapshot = {name: buf[:pre_n].copy() for name, buf in dummy_stems.items()}
+    bridged_dummy = meridian_patterns.apply_act1_to_act2_bridge(
+        dummy_stems, spb_116, bpm=116, bridge_bars=bridge_bars
+    )
+    for name in meridian_cfg.TRACK_NAMES:
+        assert np.array_equal(bridged_dummy[name][:pre_n], pre_snapshot[name])
+
+    # Render full Act 1 and verify layered bridge behavior across Bars 25-32
+    a1 = meridian_patterns.render_act1_mist_piano()
+    for name in meridian_cfg.TRACK_NAMES:
+        assert a1[name].shape == (act1.end_sample - act1.start_sample, 2)
+        assert np.isfinite(a1[name]).all()
+
+    def _bar_rms(buf: np.ndarray, bar_idx: int) -> float:
+        seg = buf[bar_idx * spb_116 : (bar_idx + 1) * spb_116]
+        return float(np.sqrt(np.mean(seg.astype(np.float64) ** 2)))
+
+    # 1) Bridge sub_bass stays strictly mono <120 Hz and lands smoothly on didgeridoo energy
+    low_b, _, _ = synth.multiband_split(a1["sub_bass"][bridge_s0:], low_hz=110.0, high_hz=2400.0)
+    side_ratio = float(np.sqrt(np.mean((low_b[:, 0] - low_b[:, 1]) ** 2))) / max(
+        1e-6, float(np.sqrt(np.mean((low_b[:, 0] + low_b[:, 1]) ** 2)))
+    )
+    assert side_ratio < 0.02
+    assert _bar_rms(a1["sub_bass"], 31) > 0.15  # Didgeridoo sub is solidly established by Bar 32
+
+    # 2) Act 2 kalimba/xylophone (keys_plucks) blooms strongly across the bridge into Bar 32
+    assert _bar_rms(a1["keys_plucks"], 31) > _bar_rms(a1["keys_plucks"], 24) * 3.0
+    assert _bar_rms(a1["keys_plucks"], 31) > 0.08
+
+    # 3) Act 1 heavy Reese mid_bass eases down from Bars 23-24 across the bridge into Act 2 FM bass
+    assert _bar_rms(a1["mid_bass"], 29) < _bar_rms(a1["mid_bass"], 22) * 0.55
+    assert _bar_rms(a1["mid_bass"], 31) > 0.05  # Act 2 FM bass pocket active by Bar 32
+
+    # 4) Act 1 lead_hooks, choir_pads, and strings_cello taper smoothly to silence by Bar 32 end
+    tail_n = int(0.10 * config.SAMPLE_RATE)
+    assert _bar_rms(a1["lead_hooks"], 28) < _bar_rms(a1["lead_hooks"], 24) * 0.75
+    assert _bar_rms(a1["lead_hooks"], 31) < _bar_rms(a1["lead_hooks"], 24) * 0.15
+    assert _bar_rms(a1["choir_pads"], 31) < _bar_rms(a1["choir_pads"], 24) * 0.20
+    for fading_stem in ("lead_hooks", "choir_pads", "strings_cello"):
+        assert float(np.max(np.abs(a1[fading_stem][-tail_n:]))) < 1e-3
+
+    # 5) Drums maintain continuous energy through the CrossfadeStemBus handoff (no gap/cut)
+    assert _bar_rms(a1["drums_hybrid"], 31) > 0.12
+
+
 def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):
     """Verify all 8 nature biomes, 7 portal wipes, 480x360->1280x960 pipeline & headless render."""
     assert cli_main._load_visualizer("meridian_odyssey") is meridian_vis

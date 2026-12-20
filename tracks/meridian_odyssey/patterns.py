@@ -431,6 +431,413 @@ def _apply_fade_edges(buf: np.ndarray, fade_in_s: float = 0.015, fade_out_s: flo
     return out
 
 
+# Number of bars in the 116 BPM Act I -> Act II layered crossfade bridge (final 8 bars: Bars 25-32)
+ACT1_BRIDGE_BARS: int = 8
+
+
+def apply_act1_to_act2_bridge(  # pylint: disable=too-many-locals
+    stems: dict[str, np.ndarray],
+    spb: int,
+    *,
+    bpm: int = 116,
+    bridge_bars: int = ACT1_BRIDGE_BARS,
+) -> dict[str, np.ndarray]:
+    """Smooth the Act I -> Act II boundary with an 8-bar 116 BPM layered crossfade bridge.
+
+    Leaves all bars prior to the final ``bridge_bars`` (Bars 1-24) 100% untouched while using
+    ``CrossfadeStemBus`` and ``LockState`` morphing across Bars 25-32 to:
+    1. Gradually fade in Act II's signature textures (low-passed ``synth_didgeridoo_drone``,
+       sparse -> full ``synth_kalimba_tine`` / ``synth_wood_xylophone`` accents, subtle
+       ``synth_fm_bass`` pocket, and ``IDMPolyrhythmEngine`` desert percussion).
+    2. Ease out Act I's heavy dirty Reese bass (letting the final Bar 29 ``D1`` decay cleanly
+       into Act II's didgeridoo + FM bass) and low-pass/duck ``synth_supersaw_pad`` stabs.
+    3. Taper Act I's ``synth_opl_fm_bell`` lead over the final 4 bars into a light dotted-delay
+       and reverb tail so Act II's kalimba/xylophone hits enter with wide-open melodic space.
+    """
+    total_n = stems["drums_hybrid"].shape[0]
+    bridge_n = min(total_n, int(bridge_bars) * spb)
+    if bridge_n <= 0 or bridge_bars < 4:
+        return stems
+    bridge_s0 = total_n - bridge_n
+    bar_s = spb / float(SAMPLE_RATE)
+    u = np.linspace(0.0, 1.0, bridge_n, dtype=np.float32)
+
+    # ------------------------------------------------------------------
+    # A) Render Act II preview textures (phase-locked 116 BPM 4-bar grid)
+    # ------------------------------------------------------------------
+    # A1) Act II IDMPolyrhythmEngine (5/8 + 7/8) + dusty desert drum pocket
+    idm = IDMPolyrhythmEngine(spb, rush_ms=10.0, drag_ms=14.0, ratchet_prob=0.14, seed=12101)
+    poly_events = idm.generate_interlocking_pattern(bars=4, mode="groove")
+    k_desert = synth_dusty_kick(duration=0.30, start_freq=126.0, end_freq=44.0)
+    sn_rim = synth_room_snare_rim(duration=0.22, seed=12120)
+    wood_hi_clip = synth_wood_xylophone(freq_of("A5"), duration=0.18, mallet_hardness=0.70, seed=12110)
+    wood_lo_clip = synth_wood_xylophone(freq_of("D5"), duration=0.20, mallet_hardness=0.58, seed=12111)
+    poly_4b = idm.render_events(
+        poly_events,
+        bars=4,
+        voices={
+            "kick": k_desert,
+            "snare": sn_rim,
+            "rim": wood_lo_clip,
+            "tick": wood_hi_clip,
+        },
+        gain=0.72,
+    )
+    shk_rr = VelocityRoundRobinVoice(
+        synth_shaker(duration=0.065, velocity=0.95, seed=12125),
+        layers=4,
+        seed=12125,
+    )
+    desert_drum_events = [
+        StepEvent(0, k_desert, velocity=0.96),
+        StepEvent(6, k_desert, velocity=0.70, prob=0.92),
+        StepEvent(10, k_desert, velocity=0.84),
+        StepEvent(4, sn_rim, velocity=0.78, pan=-0.08),
+        StepEvent(12, sn_rim, velocity=0.88, pan=0.08),
+        StepEvent(15, sn_rim, velocity=0.44, prob=0.75, condition="2:2", pan=-0.12),
+    ] + [
+        StepEvent(st, shk_rr, velocity=0.45 if st % 2 == 1 else 0.62, pan=(-0.22 if st % 4 == 0 else 0.22))
+        for st in range(0, 16, 2)
+    ]
+    desert_seq_4b = render_step_sequence(desert_drum_events, spb, bars=4, swing=0.55, jitter_ms=2.2, seed=12130)
+    poly_bridge = _tile_to_length(poly_4b, bridge_n)
+    desert_bridge = _tile_to_length(desert_seq_4b, bridge_n)
+    # Introduce light IDM wood/rim hints slightly ahead of the full dusty kick/snare pocket
+    poly_weight = (np.sin(0.5 * np.pi * np.clip(u * np.float32(1.18), 0.0, 1.0)) * np.float32(0.55)).astype(
+        np.float32
+    )
+    desert_weight = (
+        0.5 * (1.0 - np.cos(np.pi * np.clip((u - np.float32(0.12)) / np.float32(0.88), 0.0, 1.0)))
+    ).astype(np.float32)
+    act2_drums_preview = (
+        desert_bridge * desert_weight[:, np.newaxis] + poly_bridge * poly_weight[:, np.newaxis]
+    ).astype(np.float32)
+    act2_drums_preview = lowpass_sweep(act2_drums_preview, start_hz=1800.0, end_hz=15000.0, order=2)
+
+    # A2) Act II didgeridoo drone (low-passed -> warm bore open, strictly mono <120 Hz)
+    didge_4b = make_stereo_buffer(4 * spb)
+    for b_i in range(4):
+        root_hz = freq_of(CORE_BASS_ROOTS[b_i]) * 2.0
+        if root_hz > 92.0:
+            root_hz *= 0.5
+        d_sig = synth_didgeridoo_drone(
+            freq=root_hz,
+            duration=bar_s + 0.08,
+            formant_rate_hz=0.52,
+            breath_rate_hz=float(bpm) / 60.0,
+            breath_depth=0.32,
+            bore_drive=1.65,
+            sub_weight=0.62,
+            seed=12200 + b_i,
+        )
+        mix_into(didge_4b, d_sig, b_i * spb, gain=0.84)
+    act2_didge_preview = _tile_to_length(didge_4b, bridge_n)
+    act2_didge_preview = lowpass_sweep(act2_didge_preview, start_hz=170.0, end_hz=1600.0, order=3)
+    act2_didge_preview = stereo_width_sculpt(
+        act2_didge_preview, sub_mono_hz=120.0, mid_width=0.95, high_width=1.05
+    )
+
+    # A3) Act II synth_fm_bass pocket (HPF >115 Hz, enters warmly as Reese decays)
+    act2_start_bar = ACTS[1].start_bar
+    fm_4b = make_stereo_buffer(4 * spb)
+    fm_steps = (0, 3, 6, 8, 11, 14)
+    for b_i in range(4):
+        root_midi = note_to_midi(CORE_BASS_ROOTS[b_i]) + 12
+        for idx, st in enumerate(fm_steps):
+            s0 = b_i * spb + (st * spb) // 16
+            note_m = root_midi + (7 if idx in (2, 5) else (12 if idx == 4 else 0))
+            note_m = HARMONY_TRACK.snap_to_harmony(note_m, bar=act2_start_bar + b_i)
+            fm_sig = synth_fm_bass(
+                midi_to_freq(note_m),
+                duration=0.22,
+                mod_index=2.8,
+                cutoff_hz=1900.0,
+                sub_mix=0.08,
+                velocity=0.86 if idx in (0, 3) else 0.70,
+                seed=12300 + b_i * 13 + idx,
+            )
+            fm_sig = highpass_filter(fm_sig, cutoff_hz=115.0, order=2)
+            mix_into(fm_4b, fm_sig, s0, gain=0.64, pan=0.0)
+    act2_fm_preview = _tile_to_length(fm_4b, bridge_n)
+    act2_fm_preview = lowpass_sweep(act2_fm_preview, start_hz=380.0, end_hz=1900.0, order=2)
+    fm_late_env = np.power(np.clip((u - np.float32(0.18)) / np.float32(0.82), 0.0, 1.0), 1.25).astype(np.float32)
+    act2_fm_preview = (act2_fm_preview * fm_late_env[:, np.newaxis]).astype(np.float32)
+
+    # A4) Act II kalimba tine + wood xylophone accents (sparse first 4 bars -> full Act II motif last 4 bars)
+    kalimba_sparse_4b = make_stereo_buffer(4 * spb)
+    for idx_m, (b_off, st, n_name, d_st, vel) in enumerate(MERIDIAN_MOTIF_EVENTS):
+        # Sparse accents answering Act I lead rests during Bars 25-28
+        if idx_m % 2 == 1:
+            s0 = b_off * spb + (st * spb) // 16
+            k_sig = synth_kalimba_tine(
+                freq_of(n_name) * 0.5,
+                duration=min(0.75, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.25),
+                velocity=vel * 0.78,
+                brightness=0.52,
+                seed=12400 + b_off * 19 + st,
+            )
+            mix_into(kalimba_sparse_4b, k_sig, s0, gain=0.56, pan=-0.24 if st < 8 else 0.24)
+    for b_i in range(4):
+        _, c_notes = CORE_CHORD_VOICINGS[b_i]
+        for st in (2, 13):
+            s0 = b_i * spb + (st * spb) // 16
+            x_sig = synth_wood_xylophone(
+                freq_of(c_notes[(b_i + st) % len(c_notes)]) * 2.0,
+                duration=0.18,
+                velocity=0.56,
+                seed=12460 + b_i * 7 + st,
+            )
+            mix_into(kalimba_sparse_4b, x_sig, s0, gain=0.34, pan=0.32 if st == 2 else -0.28)
+
+    kalimba_full_4b = make_stereo_buffer(4 * spb)
+    for b_off, st, n_name, d_st, vel in MERIDIAN_MOTIF_EVENTS:
+        s0 = b_off * spb + (st * spb) // 16
+        k_sig = synth_kalimba_tine(
+            freq_of(n_name) * 0.5,
+            duration=min(0.85, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.35),
+            velocity=vel,
+            brightness=0.58,
+            seed=12400 + b_off * 19 + st,
+        )
+        mix_into(kalimba_full_4b, k_sig, s0, gain=0.72, pan=-0.24 if st < 8 else 0.24)
+    for b_i in range(4):
+        _, c_notes = CORE_CHORD_VOICINGS[b_i]
+        for st in (2, 7, 13):
+            s0 = b_i * spb + (st * spb) // 16
+            x_sig = synth_wood_xylophone(
+                freq_of(c_notes[(b_i + st) % len(c_notes)]) * 2.0,
+                duration=0.18,
+                velocity=0.64,
+                seed=12460 + b_i * 7 + st,
+            )
+            mix_into(kalimba_full_4b, x_sig, s0, gain=0.44, pan=0.32 if st == 2 else -0.28)
+
+    if bridge_bars >= 8:
+        act2_keys_raw = np.concatenate((kalimba_sparse_4b, kalimba_full_4b), axis=0)[:bridge_n]
+    else:
+        act2_keys_raw = _tile_to_length(kalimba_full_4b, bridge_n)
+    act2_keys_preview = effect_dotted_delay(
+        act2_keys_raw, bpm=float(bpm), mix=0.26, feedback=0.38, cutoff_hz=2600.0
+    )
+    act2_keys_preview = lowpass_sweep(act2_keys_preview, start_hz=1400.0, end_hz=11000.0, order=2)
+    # Smooth gradual bloom envelope so sparse Bars 25-28 glide organically into full Bars 29-32
+    keys_bloom = (np.float32(0.55) + np.float32(0.45) * np.power(u, 0.85)).astype(np.float32)
+    act2_keys_preview = (act2_keys_preview * keys_bloom[:, np.newaxis]).astype(np.float32)
+
+    # ------------------------------------------------------------------
+    # B) Ease Act I layers out & crossfade cleanly via CrossfadeStemBus + LockState
+    # ------------------------------------------------------------------
+    # Target gain 0.94 on Act II previews matches Act II's ACT_ENERGY_GAIN ratio (0.86 / 0.90 = 0.956)
+    act2_match_gain = 0.94
+
+    # B1) Drums: LP-receding Act I groove -> Act II desert/IDM pocket via CrossfadeStemBus
+    act1_drums_lp = lowpass_sweep(
+        stems["drums_hybrid"][bridge_s0:total_n], start_hz=14000.0, end_hz=1800.0, order=2
+    )
+    xf_drums = CrossfadeStemBus(["act1_drums"], ["act2_drums"], curve="cosine", sub_mono_hz=120.0)
+    d_st_a, d_st_b = xf_drums.build_lock_states(
+        "act1_groove_out",
+        "act2_desert_in",
+        extra_gains_b={"act2_drums": act2_match_gain},
+        state_a_kwargs={"reverb_wet": 0.0},
+        state_b_kwargs={"reverb_wet": 0.035},
+    )
+    stems["drums_hybrid"][bridge_s0:total_n] = xf_drums.crossfade_stems(
+        {"act1_drums": act1_drums_lp, "act2_drums": act2_drums_preview},
+        0,
+        bridge_n,
+        state_a=d_st_a,
+        state_b=d_st_b,
+        enforce_mono_sub=True,
+    )
+
+    # B2) Sub & Mid Bass: ease Act I Reese out (final Bar 29 D1 decaying smoothly to 0.0) ->
+    #     Act II low-passed didgeridoo drone (sub_bass) + synth_fm_bass (mid_bass)
+    act1_sub_bridge = make_stereo_buffer(bridge_n)
+    act1_mid_bridge = make_stereo_buffer(bridge_n)
+    keep_bars = min(4, bridge_bars - 1)
+    keep_n = keep_bars * spb
+    act1_sub_bridge[:keep_n] = stems["sub_bass"][bridge_s0 : bridge_s0 + keep_n]
+    act1_mid_bridge[:keep_n] = stems["mid_bass"][bridge_s0 : bridge_s0 + keep_n]
+
+    # Render final sustained D1 Reese note on local bar 4 (Bar 29) with smooth natural decay to 0
+    if bridge_bars >= 5:
+        decay_s0 = keep_n
+        decay_s1 = min(bridge_n, decay_s0 + spb)
+        decay_n = decay_s1 - decay_s0
+        last_sub_8b, last_mid_8b = render_act1_dirty_reese_8bar(spb, ((0, 0, "D1", 15.5, 1.00),))
+        u_dec = np.linspace(0.0, 1.0, decay_n, dtype=np.float32)
+        dec_env = (
+            0.5 * (1.0 + np.cos(np.pi * u_dec)) * np.exp(-np.float32(1.4) * u_dec)
+        ).astype(np.float32)
+        act1_sub_bridge[decay_s0:decay_s1] = last_sub_8b[:decay_n] * dec_env[:, np.newaxis]
+        act1_mid_bridge[decay_s0:decay_s1] = last_mid_8b[:decay_n] * dec_env[:, np.newaxis]
+
+    reese_active_n = min(bridge_n, (keep_bars + 1) * spb)
+    if reese_active_n > 32:
+        act1_mid_bridge[:reese_active_n] = lowpass_sweep(
+            act1_mid_bridge[:reese_active_n], start_hz=2150.0, end_hz=180.0, order=3
+        )
+        act1_mid_bridge[:reese_active_n] = highpass_filter(
+            act1_mid_bridge[:reese_active_n], cutoff_hz=120.0, order=2
+        )
+
+    xf_sub = CrossfadeStemBus(["act1_sub"], ["act2_didge"], curve="cosine", sub_mono_hz=120.0)
+    s_st_a, s_st_b = xf_sub.build_lock_states(
+        "act1_reese_sub_out",
+        "act2_didge_in",
+        extra_gains_b={"act2_didge": act2_match_gain},
+    )
+    bridged_sub = xf_sub.crossfade_stems(
+        {"act1_sub": act1_sub_bridge, "act2_didge": act2_didge_preview},
+        0,
+        bridge_n,
+        state_a=s_st_a,
+        state_b=s_st_b,
+        enforce_mono_sub=True,
+    )
+    stems["sub_bass"][bridge_s0:total_n] = stereo_width_sculpt(
+        bridged_sub, sub_mono_hz=120.0, mid_width=0.95, high_width=1.05
+    )
+
+    xf_mid = CrossfadeStemBus(["act1_mid"], ["act2_fm"], curve="cosine", sub_mono_hz=120.0)
+    m_st_a, m_st_b = xf_mid.build_lock_states(
+        "act1_reese_mid_out",
+        "act2_fm_in",
+        extra_gains_b={"act2_fm": act2_match_gain},
+    )
+    stems["mid_bass"][bridge_s0:total_n] = xf_mid.crossfade_stems(
+        {"act1_mid": act1_mid_bridge, "act2_fm": act2_fm_preview},
+        0,
+        bridge_n,
+        state_a=m_st_a,
+        state_b=m_st_b,
+        enforce_mono_sub=True,
+    )
+
+    # B3) Keys/Plucks: crossfade Act I sparse ghost shimmer -> Act II kalimba/xylophone bloom
+    xf_keys = CrossfadeStemBus(["act1_keys"], ["act2_keys"], curve="cosine", sub_mono_hz=120.0)
+    k_st_a, k_st_b = xf_keys.build_lock_states(
+        "act1_keys_out",
+        "act2_keys_in",
+        extra_gains_b={"act2_keys": act2_match_gain},
+    )
+    stems["keys_plucks"][bridge_s0:total_n] = xf_keys.crossfade_stems(
+        {"act1_keys": stems["keys_plucks"][bridge_s0:total_n], "act2_keys": act2_keys_preview},
+        0,
+        bridge_n,
+        state_a=k_st_a,
+        state_b=k_st_b,
+        enforce_mono_sub=False,
+    )
+
+    # B4) Lead Hooks (synth_opl_fm_bell): taper smoothly across final 4 bars into a clean
+    #     dotted-delay + light reverb tail so Act II's kalimba/xylophone enter in open space
+    lead_bridge = make_stereo_buffer(bridge_n)
+    bar_vel_scales = (1.00, 0.94, 0.84, 0.74)
+    for idx_h, (b_off, st, n_name, d_st, vel) in enumerate(ACT1_HOOK_4BAR):
+        if b_off >= min(4, bridge_bars):
+            continue
+        s0 = b_off * spb + (st * spb) // 16
+        dur_s = max(0.24, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.15)
+        b_hook = synth_opl_fm_bell(
+            freq_of(n_name),
+            duration=min(0.42, dur_s),
+            mod_index=2.6,
+            brightness_hz=9200.0,
+            vibrato_depth=0.0045,
+            velocity=vel * 0.90 * bar_vel_scales[b_off],
+            seed=11560 + idx_h,
+        )
+        mix_into(lead_bridge, b_hook, s0, gain=0.68, pan=-0.12 if idx_h % 2 == 0 else 0.12)
+
+    # Final 3-note farewell echo on local bar 4 (Bar 29); Bars 30-32 carry only delay/reverb tail
+    if bridge_bars >= 5:
+        farewell_notes = (
+            (0, "D5", 2.0, 0.60),
+            (3, "F5", 2.0, 0.50),
+            (6, "A5", 2.5, 0.42),
+        )
+        for idx_f, (st, n_name, d_st, vel) in enumerate(farewell_notes):
+            s0 = 4 * spb + (st * spb) // 16
+            dur_s = max(0.24, (d_st * spb) / (16.0 * SAMPLE_RATE) * 1.15)
+            b_hook = synth_opl_fm_bell(
+                freq_of(n_name),
+                duration=min(0.42, dur_s),
+                mod_index=2.4,
+                brightness_hz=7200.0,
+                vibrato_depth=0.0045,
+                velocity=vel * 0.88,
+                seed=11560 + idx_f,
+            )
+            mix_into(lead_bridge, b_hook, s0, gain=0.62, pan=-0.12 if idx_f % 2 == 0 else 0.12)
+
+    lead_bridge = effect_dotted_delay(
+        lead_bridge, bpm=float(bpm), mix=0.30, feedback=0.44, cutoff_hz=2800.0
+    )
+    lead_bridge = highpass_filter(lead_bridge, cutoff_hz=240.0, order=2)
+    lead_rev_curve = np.linspace(0.0, 0.34, bridge_n, dtype=np.float32) * np.clip(
+        (u - np.float32(0.30)) / np.float32(0.70), 0.0, 1.0
+    )
+    lead_bridge = stereo_reverb_swell(
+        lead_bridge, wet_curve=lead_rev_curve, feedback=0.84, damp=0.46
+    )
+    # Smooth cosine fade-out across final 1.5 bars so delay/reverb settles silently before Act II
+    tail_n = min(bridge_n // 2, int(round(1.5 * spb)))
+    if tail_n >= 4:
+        tail_env = (0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, tail_n, dtype=np.float32)))).astype(
+            np.float32
+        )
+        lead_bridge[-tail_n:] *= tail_env[:, np.newaxis]
+    stems["lead_hooks"][bridge_s0:total_n] = lead_bridge
+
+    # B5) Choir/Pads (synth_supersaw_pad stabs): gentle LockState LPF + duck + subtle tail to 0
+    pad_st_a = LockState(
+        name="act1_stabs_full",
+        track_gains={"choir_pads": 1.0},
+        lpf_hz=4200.0,
+        reverb_wet=0.02,
+    )
+    pad_st_b = LockState(
+        name="act1_stabs_out",
+        track_gains={"choir_pads": 0.0},
+        lpf_hz=380.0,
+        reverb_wet=0.22,
+    )
+    pad_morphed = apply_state_morph(
+        {"choir_pads": stems["choir_pads"]},
+        pad_st_a,
+        pad_st_b,
+        bridge_s0,
+        total_n,
+        curve="cosine",
+        bus_tracks=("choir_pads",),
+        sample_rate=SAMPLE_RATE,
+    )
+    pad_tail_n = min(bridge_n // 4, int(round(0.45 * SAMPLE_RATE)))
+    if pad_tail_n >= 4:
+        pad_tail = (0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, pad_tail_n, dtype=np.float32)))).astype(
+            np.float32
+        )
+        pad_morphed[-pad_tail_n:] *= pad_tail[:, np.newaxis]
+    stems["choir_pads"][bridge_s0:total_n] = pad_morphed
+
+    # B6) Cello turnaround (Bar 28): gently warm & tuck in so Bars 29-32 hand off cleanly to silence
+    cello_seg = stems["strings_cello"][bridge_s0:total_n]
+    if float(np.max(np.abs(cello_seg))) > 1e-6:
+        cello_soft = lowpass_filter(cello_seg * np.float32(0.76), cutoff_hz=2600.0, order=2)
+        cello_soft = stereo_reverb_swell(cello_soft, wet_curve=0.14, feedback=0.72, damp=0.52)
+        c_tail_n = min(bridge_n // 2, 2 * spb)
+        if c_tail_n >= 4:
+            c_env = (0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, c_tail_n, dtype=np.float32)))).astype(
+                np.float32
+            )
+            cello_soft[-c_tail_n:] *= c_env[:, np.newaxis]
+        stems["strings_cello"][bridge_s0:total_n] = cello_soft
+
+    return stems
+
+
 # ---------------------------------------------------------------------------
 # Act I — Meridian Pulse Opening (0:00–1:06, 116 BPM, Medium-High Energy)
 # ---------------------------------------------------------------------------
@@ -592,7 +999,7 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
             c_acc = highpass_filter(c_acc, cutoff_hz=210.0, order=2)
             mix_into(cello_full, c_acc, s0, gain=0.52, pan=-0.16)
 
-    for b_sw in (7, 15, 23, 31):
+    for b_sw in (7, 15, 23):
         if b_sw >= act.const_bars:
             continue
         b0 = b_sw * spb + (6 * spb) // 16
@@ -619,7 +1026,8 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     stems["lead_hooks"] = lead_full
     stems["choir_pads"] = stabs_full
 
-    return stems
+    # 6) Final 8-bar (Bars 25-32) layered 116 BPM CrossfadeStemBus + LockState bridge into Act II
+    return apply_act1_to_act2_bridge(stems, spb, bpm=act.bpm, bridge_bars=ACT1_BRIDGE_BARS)
 
 
 # ---------------------------------------------------------------------------
@@ -2337,6 +2745,7 @@ def apply_master_bus(
 
 
 __all__ = [
+    "ACT1_BRIDGE_BARS",
     "ACT1_DIRTY_BASS_EVENTS_8BAR",
     "ACT1_HOOK_4BAR",
     "ACT3_LEAD_MELODY_8BAR",
@@ -2344,6 +2753,7 @@ __all__ = [
     "ACT8_808_EVENTS_4BAR",
     "ACT8_COUNTER_BELL_4BAR",
     "MERIDIAN_MOTIF_EVENTS",
+    "apply_act1_to_act2_bridge",
     "apply_master_bus",
     "combine_bass_bus",
     "process_act7_gated_snare_bus",

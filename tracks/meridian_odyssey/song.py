@@ -155,12 +155,12 @@ PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
     {
-        "name": "Act I Immediate 116 BPM Groove, Heavy Dirty Reese Bass & Bell Lead",
-        "effect": "lowpass_sweep + parallel_drum_glue + synth_agro_reese_bass + effect_dotted_delay",
-        "target": "drums_hybrid, sub_bass, mid_bass, lead_hooks, choir_pads",
+        "name": "Act I Groove, Dirty Reese Bass & 8-Bar CrossfadeStemBus Bridge into Act II",
+        "effect": "lowpass_sweep + synth_agro_reese_bass + CrossfadeStemBus + LockState + effect_dotted_delay",
+        "target": "drums_hybrid, sub_bass, mid_bass, keys_plucks, lead_hooks, choir_pads",
         "start_bar": ACTS[0].start_bar,
         "end_bar": ACTS[0].end_bar,
-        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, split-band dirty Reese (sub <120 Hz + 120-2200 Hz saw growl) + OPL bell lead",
+        "range": "116 BPM launch -> Bars 25-32 equal-power CrossfadeStemBus/LockState handoff into Act II didgeridoo, FM bass, kalimba & IDM pocket",
     },
     {
         "name": "Act II Reverse Swell + LockState HPF + CrossfadeStemBus",
@@ -234,6 +234,7 @@ CUTOUT_EVENTS: tuple[dict[str, object], ...] = (
 )
 
 TURNAROUND_EVENTS: tuple[dict[str, object], ...] = (
+    {"bar": ACTS[0].end_bar, "kind": "8-bar 116 BPM CrossfadeStemBus + LockState bridge into Act II"},
     {"bar": ACTS[1].end_bar, "kind": "4-bar effect_reverse_swell + CrossfadeStemBus snap"},
     {"bar": ACTS[2].end_bar - 1, "kind": "effect_beat_repeat stutter turnaround"},
     {"bar": ACTS[2].end_bar, "kind": "effect_tape_stop halt into silence"},
