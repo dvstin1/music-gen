@@ -139,7 +139,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         0,
         116,
         116,
-        "Immediate 116 BPM groove, D-Minor sunset 808 bass & clean OPL bell lead locking into Act II",
+        "Immediate 116 BPM groove, heavy sustained dirty Reese bass & clean OPL bell lead locking into Act II",
     ),
     (
         "Act II: Deep Desert Pulse",

@@ -89,6 +89,7 @@ from tracks.motifs import (  # noqa: E402
     meridian_odyssey_v1_patterns,
     meridian_odyssey_v2_patterns,
     meridian_odyssey_v3_patterns,
+    meridian_odyssey_v4_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6519,38 +6520,78 @@ def test_meridian_odyssey_timing_harmony_and_map():
     peak_db = 20.0 * math.log10(max(1e-9, float(np.max(np.abs(master_out)))))
     assert math.isclose(peak_db, -1.0, abs_tol=0.05)
 
-    # Verify v1/v2/v3 archived motifs & v4 upgrades (D-Minor 808, Act 1 phase lock, Act 7->8 112->116 BPM)
+    # Verify v1/v2/v3/v4 archived motifs & v5 Act I split-band dirty Reese upgrade
     assert len(meridian_odyssey_v1_patterns.ACT1_CELLO_V1) == 4
     assert len(meridian_odyssey_v1_patterns.ACT3_POLYSYNTH_STABS_V1) == 5
     assert len(meridian_odyssey_v1_patterns.ACT5_DRY_BRIDGE_STEPS_V1) == 7
     assert len(meridian_odyssey_v2_patterns.ACT3_LEAD_MELODY_V2_8BAR) == 28
     assert len(meridian_odyssey_v3_patterns.ACT1_HOOK_V3_4BAR) == 17
     assert meridian_odyssey_v3_patterns.ACT7_BRIDGE_V3_META["ramp_end_bpm"] == 96
+    assert len(meridian_odyssey_v4_patterns.ACT1_808_EVENTS_V4_4BAR) == 16
+    assert meridian_odyssey_v4_patterns.ACT1_BASS_V4_META["voice"] == "synth_grungy_808"
     assert len(meridian_patterns.ACT1_HOOK_4BAR) >= 15
     # Act 1 Bar 3 lead rests on steps 6..15 so cello/choir turnarounds sit strictly in the gap
     assert all(st < 6 for b_o, st, _, _, _ in meridian_patterns.ACT1_HOOK_4BAR if b_o == 3)
 
-    # Verify sunset-style D-Minor 808 grooves (Act 1 moderate grit 2.4..3.8, Act 8 rich grit 3.8..5.0)
+    # Verify Act 1 heavy sustained dirty Reese bass (1.5-3.0 beat notes, >=0.5 beat gaps, half-bar dropouts)
     d_minor_pcs = {0, 2, 4, 5, 7, 9, 10}
-    for events, lo_g, hi_g in (
-        (meridian_patterns.ACT1_808_EVENTS_4BAR, 2.4, 3.8),
-        (meridian_patterns.ACT8_808_EVENTS_4BAR, 3.8, 5.0),
-    ):
-        assert len(events) == 16
-        glides_per_bar = {b: 0 for b in range(4)}
-        for b_i, _st, n0, n1, d_st, grit, _gain in events:
-            assert lo_g <= grit <= hi_g
-            assert (config.note_to_midi(n0) % 12) in d_minor_pcs
-            if n1 is not None:
-                assert (config.note_to_midi(n1) % 12) in d_minor_pcs
-                glides_per_bar[b_i] += 1
-            assert d_st >= 1.8
-        assert all(2 <= cnt <= 4 for cnt in glides_per_bar.values())
+    act1_events = meridian_patterns.ACT1_DIRTY_BASS_EVENTS_8BAR
+    assert len(act1_events) == 10
+    spans_steps: list[tuple[float, float]] = []
+    for b_i, st, n_name, d_st, gain in act1_events:
+        assert 0 <= b_i < 8
+        assert 6.0 <= d_st <= 12.0  # 1.50..3.00 beats
+        assert 0.8 <= gain <= 1.0
+        assert (config.note_to_midi(n_name) % 12) in d_minor_pcs
+        assert meridian_cfg.freq_of(n_name) < 120.0
+        t0 = b_i * 16.0 + float(st)
+        spans_steps.append((t0, t0 + float(d_st)))
+    gaps_beats: list[float] = []
+    for idx_e, (_s0, e0) in enumerate(spans_steps):
+        next_s = spans_steps[(idx_e + 1) % len(spans_steps)][0]
+        if idx_e + 1 == len(spans_steps):
+            next_s += 128.0
+        gap_b = (next_s - e0) / 4.0
+        assert gap_b >= 0.5  # At least 0.5 beats of clear empty bass space between every hit
+        gaps_beats.append(gap_b)
+    assert sum(1 for g in gaps_beats if g >= 2.0) >= 2  # Half-bar turnaround dropouts
 
-    # Strictly mono 808 renderer check
+    # Verify split-band dirty Reese renderer: strictly mono <120 Hz sub, 120-2200 Hz stereo growl, silent rests
     spb_116 = meridian_cfg.samples_per_bar_for_bpm(116)
+    sub_8b, mid_8b = meridian_patterns.render_act1_dirty_reese_8bar(spb_116, act1_events)
+    assert sub_8b.shape == (8 * spb_116, 2) and mid_8b.shape == (8 * spb_116, 2)
+    assert float(np.max(np.abs(sub_8b[:, 0] - sub_8b[:, 1]))) < 1e-6  # Strictly mono sub
+    assert float(np.max(np.abs(mid_8b[:, 0] - mid_8b[:, 1]))) > 0.02  # Subtle stereo spread on dirty upper band
+    # Verify half-bar dropout on Bar 3 steps 9..15 is cleanly silent in both sub and dirty mid bands
+    gap_s0 = 3 * spb_116 + (9 * spb_116) // 16
+    gap_s1 = 3 * spb_116 + (15 * spb_116) // 16
+    assert float(np.max(np.abs(sub_8b[gap_s0:gap_s1]))) < 1e-5
+    assert float(np.max(np.abs(mid_8b[gap_s0:gap_s1]))) < 1e-5
+    # Verify dirty upper band stays focused in 120-2500 Hz without harsh fizz above 2.5 kHz
+    mid_mono = 0.5 * (mid_8b[:, 0] + mid_8b[:, 1])
+    spec = np.abs(np.fft.rfft(mid_mono[: 2 * spb_116])) ** 2
+    freqs = np.fft.rfftfreq(2 * spb_116, d=1.0 / float(sr))
+    total_e = float(np.sum(spec)) + 1e-12
+    fizz_ratio = float(np.sum(spec[freqs > 2500.0])) / total_e
+    sub_leak_ratio = float(np.sum(spec[freqs < 100.0])) / total_e
+    assert fizz_ratio < 0.03
+    assert sub_leak_ratio < 0.03
+
+    # Verify sunset-style D-Minor 808 remains exclusive to Act 8 (rich grit 3.8..5.0)
+    assert len(meridian_patterns.ACT8_808_EVENTS_4BAR) == 16
+    glides_per_bar = {b: 0 for b in range(4)}
+    for b_i, _st, n0, n1, d_st, grit, _gain in meridian_patterns.ACT8_808_EVENTS_4BAR:
+        assert 3.8 <= grit <= 5.0
+        assert (config.note_to_midi(n0) % 12) in d_minor_pcs
+        if n1 is not None:
+            assert (config.note_to_midi(n1) % 12) in d_minor_pcs
+            glides_per_bar[b_i] += 1
+        assert d_st >= 1.8
+    assert all(2 <= cnt <= 4 for cnt in glides_per_bar.values())
+
+    # Strictly mono Act 8 808 renderer check
     test_808 = meridian_patterns.render_dminor_grungy_808_4bar(
-        spb_116, meridian_patterns.ACT1_808_EVENTS_4BAR
+        spb_116, meridian_patterns.ACT8_808_EVENTS_4BAR
     )
     assert test_808.shape == (4 * spb_116, 2)
     assert float(np.max(np.abs(test_808[:, 0] - test_808[:, 1]))) < 1e-6

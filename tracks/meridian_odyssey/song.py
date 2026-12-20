@@ -155,12 +155,12 @@ PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
     {
-        "name": "Act I Immediate 116 BPM Groove, D-Minor 808 & Bell Lead",
-        "effect": "lowpass_sweep + parallel_drum_glue + synth_grungy_808 + effect_dotted_delay",
+        "name": "Act I Immediate 116 BPM Groove, Heavy Dirty Reese Bass & Bell Lead",
+        "effect": "lowpass_sweep + parallel_drum_glue + synth_agro_reese_bass + effect_dotted_delay",
         "target": "drums_hybrid, sub_bass, mid_bass, lead_hooks, choir_pads",
         "start_bar": ACTS[0].start_bar,
         "end_bar": ACTS[0].end_bar,
-        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, D-Minor 808 grit 2.6..3.6 + OPL bell lead",
+        "range": "116 BPM launch, pickup LPF 1100->14000 Hz, split-band dirty Reese (sub <120 Hz + 120-2200 Hz saw growl) + OPL bell lead",
     },
     {
         "name": "Act II Reverse Swell + LockState HPF + CrossfadeStemBus",
@@ -450,18 +450,34 @@ def render_track(  # pylint: disable=too-many-locals,too-many-branches
     sc_sub = compute_sidechain_envelope(
         tracks["drums_hybrid"], duck_depth=0.34, release_ms=95.0, lowpass_hz=220.0
     )
-    # Act I & Act VIII sunset-style 808 ducking against <115 Hz kick peaks (0.50 depth, 2.5 ms atk, 130 ms rel)
+    # Act I light-to-moderate kick sidechain (<115 Hz) so the sustained dirty Reese growl blooms smoothly
     mid_ducked = tracks["mid_bass"].copy()
-    for act_808 in (ACTS[0], ACTS[7]):
-        s0, s1 = act_808.start_sample, act_808.end_sample
-        sc_808 = compute_sidechain_envelope(
-            tracks["drums_hybrid"][s0:s1],
-            duck_depth=0.50,
-            release_ms=130.0,
-            lowpass_hz=115.0,
-        )
-        sc_sub[s0:s1] = sc_808
-        mid_ducked[s0:s1] *= sc_808[:, np.newaxis]
+    act1_s0, act1_s1 = ACTS[0].start_sample, ACTS[0].end_sample
+    sc_act1_sub = compute_sidechain_envelope(
+        tracks["drums_hybrid"][act1_s0:act1_s1],
+        duck_depth=0.34,
+        release_ms=115.0,
+        lowpass_hz=115.0,
+    )
+    sc_act1_mid = compute_sidechain_envelope(
+        tracks["drums_hybrid"][act1_s0:act1_s1],
+        duck_depth=0.28,
+        release_ms=125.0,
+        lowpass_hz=115.0,
+    )
+    sc_sub[act1_s0:act1_s1] = sc_act1_sub
+    mid_ducked[act1_s0:act1_s1] *= sc_act1_mid[:, np.newaxis]
+
+    # Act VIII sunset-style 808 ducking against <115 Hz kick peaks (0.50 depth, 2.5 ms atk, 130 ms rel)
+    act8_s0, act8_s1 = ACTS[7].start_sample, ACTS[7].end_sample
+    sc_808 = compute_sidechain_envelope(
+        tracks["drums_hybrid"][act8_s0:act8_s1],
+        duck_depth=0.50,
+        release_ms=130.0,
+        lowpass_hz=115.0,
+    )
+    sc_sub[act8_s0:act8_s1] = sc_808
+    mid_ducked[act8_s0:act8_s1] *= sc_808[:, np.newaxis]
 
     sc_pads = compute_sidechain_envelope(
         tracks["drums_hybrid"], duck_depth=0.20, release_ms=130.0, lowpass_hz=220.0

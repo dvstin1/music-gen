@@ -140,30 +140,30 @@ ACT1_HOOK_4BAR: tuple[tuple[int, int, str, float, float], ...] = (
     (3, 3, "F5", 2.0, 0.86),
 )
 
-# Sunset-style groovy D-Minor split-band 808 (Act I, moderate grit 2.6..3.6) locked to
-# Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4 on 3-3-2 / tamborzao steps (0, 6, 10, 14) & (0, 3, 6, 10):
-# (bar_in_4, step_16, start_note, slide_to_note, dur_steps, grit, gain)
-ACT1_808_EVENTS_4BAR: tuple[tuple[int, int, str, Optional[str], float, float, float], ...] = (
-    # Bar 0 (Dm9)
-    (0, 0, "D1", None, 5.2, 2.6, 0.96),
-    (0, 6, "D1", "D2", 3.6, 3.2, 0.90),
-    (0, 10, "A1", "F1", 3.4, 3.0, 0.88),
-    (0, 14, "G1", None, 1.8, 2.8, 0.82),
-    # Bar 1 (Bbmaj7)
-    (1, 0, "Bb1", None, 5.0, 2.8, 0.95),
-    (1, 6, "Bb1", "Bb2", 3.6, 3.5, 0.88),
-    (1, 10, "F1", "D2", 3.4, 3.2, 0.88),
-    (1, 14, "A1", None, 1.8, 2.6, 0.82),
-    # Bar 2 (Fmaj9 — syncopated 0, 3, 6, 10 bar variation)
-    (2, 0, "F1", None, 2.9, 2.8, 0.96),
-    (2, 3, "F2", "F1", 2.8, 3.4, 0.86),
-    (2, 6, "G1", "A1", 3.6, 3.2, 0.90),
-    (2, 10, "C2", "F1", 5.0, 3.6, 0.90),
-    # Bar 3 (Csus4 turnaround back into D1)
-    (3, 0, "C2", None, 4.8, 2.9, 0.94),
-    (3, 6, "G1", "C2", 3.6, 3.4, 0.90),
-    (3, 10, "F1", "A1", 3.5, 3.6, 0.90),
-    (3, 14, "A1", "D1", 1.8, 3.2, 0.84),
+# Heavy, sustained split-band dirty Reese bass for Act I (8-bar cycle in D Minor / Dorian):
+# Locked to Dm9 -> Bbmaj7 -> Fmaj9 -> Csus4 roots (D1/D2, Bb1, F1/F2, C2, G1).
+# Every note sustains 1.50..3.00 beats (6.0..12.0 steps) with >=0.50..1.50 beat gaps between hits
+# plus full half-bar+ dropouts on Bars 3 & 7 (steps 8..15 / 7..15) before the 4-bar turnarounds:
+# (bar_in_8, step_16, note_name, dur_steps, gain)
+ACT1_DIRTY_BASS_EVENTS_8BAR: tuple[tuple[int, int, str, float, float], ...] = (
+    # Bar 0 (Dm9): 2.50-beat D1 sustain -> 1.50-beat empty space
+    (0, 0, "D1", 10.0, 1.00),
+    # Bar 1 (Bbmaj7): 1.50-beat Bb1 -> 0.50-beat gap -> 1.50-beat D2 -> 0.50-beat gap
+    (1, 0, "Bb1", 6.0, 0.96),
+    (1, 8, "D2", 6.0, 0.90),
+    # Bar 2 (Fmaj9 — global Bar 3 drop entry): 2.75-beat F1 sustain -> 1.25-beat empty space
+    (2, 0, "F1", 11.0, 1.00),
+    # Bar 3 (Csus4): 2.00-beat C2 sustain -> full half-bar (2.00-beat) turnaround dropout
+    (3, 0, "C2", 8.0, 0.95),
+    # Bar 4 (Dm9): 3.00-beat D1 sustain -> 1.00-beat empty space
+    (4, 0, "D1", 12.0, 1.00),
+    # Bar 5 (Bbmaj7): 2.50-beat Bb1 sustain -> 1.50-beat empty space
+    (5, 0, "Bb1", 10.0, 0.96),
+    # Bar 6 (Fmaj9): 1.50-beat F1 -> 0.50-beat gap -> 1.50-beat F2 -> 0.50-beat gap
+    (6, 0, "F1", 6.0, 0.98),
+    (6, 8, "F2", 6.0, 0.90),
+    # Bar 7 (Csus4): 1.75-beat G1 sustain -> 2.25-beat turnaround dropout back into D1
+    (7, 0, "G1", 7.0, 0.94),
 )
 
 # Sunset-style groovy D-Minor split-band 808 (Act VIII finale, rich grit 4.0..5.0):
@@ -262,6 +262,121 @@ def _tile_aligned_from(loop: np.ndarray, total_samples: int, start_sample: int) 
     return out
 
 
+def render_act1_dirty_reese_8bar(  # pylint: disable=too-many-locals
+    spb: int,
+    events: tuple[tuple[int, int, str, float, float], ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Render Act I split-band heavy sustained dirty Reese bass across an 8-bar loop.
+
+    Returns ``(sub_8b, mid_8b)`` stereo float32 buffers:
+    - ``sub_8b``: strictly mono clean sine/triangle fundamental low-passed below 120 Hz.
+    - ``mid_8b``: dirty 120–2200 Hz detuned sawtooth pair + ``synth_agro_reese_bass`` core
+      driven through asymmetric ``np.tanh`` / ``soft_clip`` saturation with subtle stereo spread
+      and clean silence in every inter-note gap.
+    """
+    total_8b = 8 * spb
+    sub_8b = make_stereo_buffer(total_8b)
+    saw_8b = make_stereo_buffer(total_8b)
+    gate_mask = np.zeros(total_8b, dtype=np.float32)
+    gain_mask = np.zeros(total_8b, dtype=np.float32)
+    reese_events: list[tuple[int, int, float]] = []
+
+    atk_n = max(1, int(round(0.008 * SAMPLE_RATE)))
+    rel_n = max(1, int(round(0.024 * SAMPLE_RATE)))
+    punch_n = max(1, int(round(0.024 * SAMPLE_RATE)))
+
+    for bar_idx, step_16, note_name, dur_steps, gain in events:
+        s0 = bar_idx * spb + (step_16 * spb) // 16
+        seg_len = max(16, int(round((dur_steps * spb) / 16.0)))
+        s1 = min(total_8b, s0 + seg_len)
+        seg_len = s1 - s0
+        if seg_len <= 16:
+            continue
+
+        f_hz = freq_of(note_name)
+        reese_events.append((s0, s1, f_hz))
+        t = np.arange(seg_len, dtype=np.float64) / float(SAMPLE_RATE)
+
+        # Clean cosine attack/release envelope guaranteeing zero-click dead-silent rest gaps
+        env = np.ones(seg_len, dtype=np.float32)
+        a = min(atk_n, seg_len // 3)
+        r = min(rel_n, seg_len // 3)
+        if a >= 2:
+            env[:a] = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, a, dtype=np.float32)))
+        if r >= 2:
+            env[-r:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, r, dtype=np.float32)))
+
+        # 1) Sub band (<120 Hz): strictly mono clean sine + warm triangle fundamental
+        sub_phase = (f_hz * t) % 1.0
+        sub_sine = np.sin(2.0 * np.pi * sub_phase)
+        sub_tri = 2.0 * np.abs(2.0 * sub_phase - 1.0) - 1.0
+        sub_raw = (0.84 * sub_sine + 0.16 * sub_tri).astype(np.float32)
+        # Subtle initial weight bloom on attack without clicking
+        p_n = min(punch_n, seg_len)
+        sub_punch = np.ones(seg_len, dtype=np.float32)
+        sub_punch[:p_n] = np.linspace(1.06, 1.00, p_n, dtype=np.float32)
+        sub_filt = lowpass_filter(sub_raw, cutoff_hz=120.0, order=4, sample_rate=SAMPLE_RATE)
+        sub_note = (sub_filt * env * sub_punch * np.float32(0.92 * gain)).astype(np.float32)
+        sub_8b[s0:s1, 0] += sub_note
+        sub_8b[s0:s1, 1] += sub_note
+
+        # 2) Dirty upper band (120–2200 Hz): detuned sawtooth pair + octave harmonic bite.
+        #    High-pass BEFORE asymmetric tanh saturation so 120–2200 Hz saturates densely
+        #    without sub-fundamental dominance, then low-pass at 2150 Hz to prevent >2.5 kHz fizz.
+        f_l = f_hz * (2.0 ** (-14.5 / 1200.0))
+        f_r = f_hz * (2.0 ** (15.5 / 1200.0))
+        f_hi_l = (f_hz * 2.0) * (2.0 ** (-9.0 / 1200.0))
+        f_hi_r = (f_hz * 2.0) * (2.0 ** (9.5 / 1200.0))
+
+        saw_l = (2.0 * ((f_l * t + 0.19) % 1.0) - 1.0) + 0.34 * (2.0 * ((f_hi_l * t + 0.43) % 1.0) - 1.0)
+        saw_r = (2.0 * ((f_r * t + 0.61) % 1.0) - 1.0) + 0.34 * (2.0 * ((f_hi_r * t + 0.79) % 1.0) - 1.0)
+        saw_c = 2.0 * ((f_hz * t + 0.31) % 1.0) - 1.0
+
+        pair_l = (0.46 * saw_l + 0.24 * saw_r + 0.30 * saw_c).astype(np.float32)
+        pair_r = (0.24 * saw_l + 0.46 * saw_r + 0.30 * saw_c).astype(np.float32)
+        pair_st = np.column_stack((pair_l, pair_r))
+
+        pair_hp = highpass_filter(pair_st, cutoff_hz=120.0, order=3, sample_rate=SAMPLE_RATE)
+        lfo = (0.88 + 0.12 * np.sin(2.0 * np.pi * 0.58 * t)).astype(np.float32)[:, np.newaxis]
+        dirty = np.tanh(pair_hp * np.float32(4.2) * lfo + np.float32(0.16)) - np.float32(0.158)
+        dirty = soft_clip(dirty, drive=1.55)
+        dirty = lowpass_filter(dirty, cutoff_hz=2100.0, order=4, sample_rate=SAMPLE_RATE)
+        dirty = highpass_filter(dirty, cutoff_hz=120.0, order=2, sample_rate=SAMPLE_RATE)
+
+        saw_8b[s0:s1] += dirty * (env * np.float32(gain))[:, np.newaxis]
+        gate_mask[s0:s1] = np.maximum(gate_mask[s0:s1], env)
+        gain_mask[s0:s1] = np.maximum(gain_mask[s0:s1], env * np.float32(gain))
+
+    # Layer synth_agro_reese_bass upper growl core (120–2100 Hz) masked strictly to note spans
+    reese_core = synth_agro_reese_bass(
+        reese_events,
+        total_8b,
+        drive=4.4,
+        glide_ms=26.0,
+        sample_rate=SAMPLE_RATE,
+    )
+    reese_upper = highpass_filter(reese_core, cutoff_hz=120.0, order=3, sample_rate=SAMPLE_RATE)
+    reese_upper = soft_clip(reese_upper * np.float32(1.8), drive=1.5)
+    reese_upper = lowpass_filter(reese_upper, cutoff_hz=2100.0, order=4, sample_rate=SAMPLE_RATE)
+    reese_upper *= gain_mask[:, np.newaxis]
+
+    mid_raw = (saw_8b * np.float32(0.80) + reese_upper * np.float32(0.36)).astype(np.float32)
+    # Second-stage dirty midrange saturation (650-1950 Hz presence bite -> tanh) w/ clean 120-2150 Hz band
+    mid_pres = bandpass_filter(mid_raw, low_hz=650.0, high_hz=1950.0, order=2, sample_rate=SAMPLE_RATE)
+    mid_raw = np.tanh((mid_raw + mid_pres * np.float32(0.85)) * np.float32(4.2)).astype(np.float32)
+    mid_raw = highpass_filter(mid_raw, cutoff_hz=120.0, order=2, sample_rate=SAMPLE_RATE)
+    mid_raw = lowpass_filter(mid_raw, cutoff_hz=2150.0, order=4, sample_rate=SAMPLE_RATE)
+    mid_raw *= gate_mask[:, np.newaxis]
+    mid_peak = float(np.max(np.abs(mid_raw)))
+    if mid_peak > 1e-6:
+        mid_raw *= np.float32(1.08 / mid_peak)
+    mid_8b = stereo_width_sculpt(mid_raw, sub_mono_hz=120.0, mid_width=1.08, high_width=1.16)
+    # Re-apply smooth unity gate mask so filter tails never bleed into deliberate empty bass pauses
+    mid_8b *= gate_mask[:, np.newaxis]
+
+    return sub_8b.astype(np.float32), mid_8b.astype(np.float32)
+
+
 def render_dminor_grungy_808_4bar(
     spb: int,
     events: tuple[tuple[int, int, str, Optional[str], float, float, float], ...],
@@ -322,13 +437,13 @@ def _apply_fade_edges(buf: np.ndarray, fade_in_s: float = 0.015, fade_out_s: flo
 
 
 def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-many-locals
-    """Act I: 116 BPM groove, D-Minor sunset 808 bass, clean OPL bell lead & phase-locked chords."""
+    """Act I: 116 BPM groove, heavy sustained dirty Reese bass, OPL bell lead & phase-locked chords."""
     act = ACTS[0]
     total_n = act.end_sample - act.start_sample
     spb = samples_per_bar_for_bpm(act.bpm)
     stems = _empty_act_stems(total_n)
 
-    # 1) Punchy rhythmic drum foundation locked 1:1 to the 3-3-2 / tamborzao 808 grid
+    # 1) Punchy 116 BPM rhythmic drum foundation carrying momentum through sustained bass & rests
     k_tight = synth_kick(duration=0.25, start_freq=156.0, end_freq=45.0, drive=2.2)
     k_body = synth_dusty_kick(duration=0.26, start_freq=124.0, end_freq=44.0)
     k_combo = (k_tight * np.float32(0.72) + k_body[: k_tight.shape[0]] * np.float32(0.36)).astype(np.float32)
@@ -350,7 +465,7 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     hat_events: list[tuple[int, np.ndarray, float, float]] = []
     for b_i in range(4):
         b0 = b_i * spb
-        # Syncopated 3-3-2 / tamborzao kick matching ACT1_808_EVENTS_4BAR
+        # Syncopated 3-3-2 / tamborzao kick pocket driving forward across sustained Reese & pauses
         if b_i == 2:
             kick_steps = ((0, 1.00), (3, 0.84), (6, 0.86), (10, 0.94))
         elif b_i % 2 == 1:
@@ -382,40 +497,19 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     drums_4b = parallel_drum_glue(drums_4b, threshold_db=-17.0, ratio=4.2, wet=0.34)
     drums_full = _tile_to_length(drums_4b, total_n)
 
-    # Bars 1-2 brisk pickup opening cleanly into the Bar 3 808 drop
+    # Bars 1-2 brisk pickup opening cleanly into the Bar 3 heavy dirty Reese drop
     bass_enter = min(total_n, 2 * spb)
     if bass_enter > 0:
         drums_full[:bass_enter] = lowpass_sweep(drums_full[:bass_enter], start_hz=1100.0, end_hz=14000.0, order=2)
 
-    # 2) Groovy D-Minor sunset-style synth_grungy_808 (moderate grit 2.6..3.6) as main low-end showcase,
-    #    phase-aligned to global bar 0 so Bar 3 locks cleanly to Fmaj9 -> Csus4 -> Dm9 -> Bbmaj7.
-    bass808_4b = render_dminor_grungy_808_4bar(spb, ACT1_808_EVENTS_4BAR)
-    sub_full = _tile_aligned_from(bass808_4b, total_n, bass_enter)
+    # 2) Heavy, sustained, split-band dirty Reese bass (strictly mono <120 Hz sub + 120-2200 Hz
+    #    saturated detuned saw growl) with deliberate empty pauses and turnaround dropouts,
+    #    phase-aligned to global bar 0 so Bar 3 enters cleanly on Fmaj9 -> Csus4 -> Dm9 -> Bbmaj7.
+    sub_8b, mid_8b = render_act1_dirty_reese_8bar(spb, ACT1_DIRTY_BASS_EVENTS_8BAR)
+    sub_full = _tile_aligned_from(sub_8b, total_n, bass_enter)
+    mid_full = _tile_aligned_from(mid_8b, total_n, bass_enter)
 
-    # Subtle high-passed (>260 Hz) FM bass offbeat ghost accents tucked well under the 808
-    fm_4b = make_stereo_buffer(4 * spb)
-    for b_i in range(4):
-        root_midi = note_to_midi(CORE_BASS_ROOTS[b_i]) + 24
-        for idx_f, (st, semi_off, d_st, vel) in enumerate(((4, 7, 1.2, 0.72), (12, 0, 1.2, 0.76))):
-            s0 = b_i * spb + (st * spb) // 16
-            dur_s = max(0.12, (d_st * spb) / (16.0 * SAMPLE_RATE))
-            cand_m = root_midi + semi_off
-            if cand_m % 12 not in (0, 2, 4, 5, 7, 9, 10):
-                cand_m -= 1
-            fm_sig = synth_fm_bass(
-                midi_to_freq(cand_m),
-                duration=dur_s,
-                mod_index=2.4,
-                cutoff_hz=1900.0,
-                sub_mix=0.0,
-                velocity=vel,
-                seed=11200 + b_i * 19 + idx_f,
-            )
-            fm_sig = highpass_filter(fm_sig, cutoff_hz=260.0, order=2)
-            mix_into(fm_4b, fm_sig, s0, gain=0.26, pan=0.0)
-    fm_full = _tile_aligned_from(fm_4b, total_n, bass_enter)
-
-    # 3) Single clean, expressive synth lead (synth_opl_fm_bell + light dotted delay, zero upright piano)
+    # 3) Single clean, expressive synth lead (synth_opl_fm_bell + light dotted delay, carved >200 Hz)
     bell_4b = make_stereo_buffer(4 * spb)
     for idx_h, (b_off, st, n_name, d_st, vel) in enumerate(ACT1_HOOK_4BAR):
         s0 = b_off * spb + (st * spb) // 16
@@ -431,18 +525,20 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
         )
         mix_into(bell_4b, b_hook, s0, gain=0.68, pan=-0.12 if idx_h % 2 == 0 else 0.12)
     bell_4b = effect_dotted_delay(bell_4b, bpm=float(act.bpm), mix=0.22, feedback=0.30, cutoff_hz=3200.0)
+    bell_4b = highpass_filter(bell_4b, cutoff_hz=240.0, order=2)
     lead_full = _tile_to_length(bell_4b, total_n)
     if bass_enter > 0:
         lead_full[:bass_enter] = lowpass_sweep(lead_full[:bass_enter], start_hz=2400.0, end_hz=12500.0, order=2)
 
-    # Sparse airy kalimba ghost shimmer only on Bars 1-2 offbeat step 14 (pre-echoing Act II, zero clutter)
+    # Sparse airy kalimba ghost shimmer only on Bars 1-2 offbeat step 14 (pre-echoing Act II, >200 Hz)
     pluck_4b = make_stereo_buffer(4 * spb)
     for b_i, n_name, pan_p in ((1, "A4", -0.28), (2, "G4", 0.28)):
         k_sh = synth_kalimba_tine(freq_of(n_name), duration=0.42, velocity=0.62, brightness=0.45, seed=11600 + b_i)
         mix_into(pluck_4b, k_sh, b_i * spb + (14 * spb) // 16, gain=0.26, pan=pan_p)
+    pluck_4b = highpass_filter(pluck_4b, cutoff_hz=240.0, order=2)
     keys_full = _tile_aligned_from(pluck_4b, total_n, bass_enter)
 
-    # 4) Backing chords (choir_pads): synth_supersaw_pad stabs on steps (0, 10), softer/wider w/ HPF & mid-carve
+    # 4) Backing chords (choir_pads): synth_supersaw_pad stabs on steps (0, 10), softer/wider w/ HPF >200 Hz & mid-carve
     stab_4b = make_stereo_buffer(4 * spb)
     for b_i in range(4):
         for st, d_beats, vel in ((0, 0.95, 0.80), (10, 0.70, 0.72)):
@@ -472,8 +568,8 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     if bass_enter > 0:
         stabs_full[:bass_enter] = lowpass_sweep(stabs_full[:bass_enter], start_hz=1200.0, end_hz=4200.0, order=2)
 
-    # 5) De-cluttered turnaround accents strictly inside Bar 4/8/12... lead rests (steps 6..15):
-    #    - Cello turnarounds ONLY on Bars 4, 12, 20, 28 (F3..A3 warm low-mid, zero choir overlap)
+    # 5) De-cluttered turnaround accents strictly inside Bar 4/8/12... lead & bass dropout rests:
+    #    - Cello turnarounds ONLY on Bars 4, 12, 20, 28 (carved >200 Hz, zero choir/bass overlap)
     #    - Vocal choir swells ONLY on Bars 8, 16, 24, 32 (HPF 380 Hz airy C4..D5 band, zero cello overlap)
     cello_full = make_stereo_buffer(total_n)
     for b_turn in (3, 11, 19, 27):
@@ -493,7 +589,7 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
                 velocity=0.82,
                 seed=11700 + b_turn * 11 + idx_c,
             )
-            c_acc = highpass_filter(c_acc, cutoff_hz=135.0, order=2)
+            c_acc = highpass_filter(c_acc, cutoff_hz=210.0, order=2)
             mix_into(cello_full, c_acc, s0, gain=0.52, pan=-0.16)
 
     for b_sw in (7, 15, 23, 31):
@@ -517,7 +613,7 @@ def render_act1_mist_piano() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
 
     stems["drums_hybrid"] = drums_full
     stems["sub_bass"] = sub_full
-    stems["mid_bass"] = fm_full
+    stems["mid_bass"] = mid_full
     stems["keys_plucks"] = keys_full
     stems["strings_cello"] = cello_full
     stems["lead_hooks"] = lead_full
@@ -2134,7 +2230,7 @@ def apply_master_bus(
 
 
 __all__ = [
-    "ACT1_808_EVENTS_4BAR",
+    "ACT1_DIRTY_BASS_EVENTS_8BAR",
     "ACT1_HOOK_4BAR",
     "ACT3_LEAD_MELODY_8BAR",
     "ACT8_808_EVENTS_4BAR",
@@ -2142,6 +2238,7 @@ __all__ = [
     "MERIDIAN_MOTIF_EVENTS",
     "apply_master_bus",
     "combine_bass_bus",
+    "render_act1_dirty_reese_8bar",
     "render_act1_mist_piano",
     "render_act2_desert_pulse",
     "render_act3_kinetic_house",
