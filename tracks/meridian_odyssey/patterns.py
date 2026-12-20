@@ -1650,6 +1650,96 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
 # ---------------------------------------------------------------------------
 
 
+# Act VII dedicated hi-hat filter-lift windows (0-based bar_start, bar_peak, bar_end_excl, peak_hz):
+# Resting LPF stays warm at 5.2 kHz (3rd order); opens briefly toward 9.0-9.6 kHz on turnarounds/climax.
+ACT7_HIHAT_LIFT_WINDOWS: tuple[tuple[int, int, int, float], ...] = (
+    (6, 7, 8, 9000.0),    # Bars 7-8 turnaround lift
+    (14, 15, 16, 9200.0),  # Bars 15-16 turnaround lift
+    (20, 22, 24, 9600.0),  # Bars 21-24 climax peak build before Bar 25 twilight pull-back
+)
+
+
+def smooth_act7_hihat_hit(
+    hat_sig: np.ndarray,
+    *,
+    desizzle_db: float = -3.5,
+    attack_trim_ms: float = 1.5,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """De-sizzle Act VII hi-hat hit: mild 6.5-9.0 kHz dip, soft top shelf & gentle attack trim."""
+    arr = np.asarray(hat_sig, dtype=np.float32).copy()
+    n = arr.shape[0]
+    if n < 8:
+        return arr
+
+    # Gentle attack transient softening to tame initial metallic click
+    atk_n = min(n // 4, max(2, int(round(attack_trim_ms * 0.001 * sample_rate))))
+    ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, atk_n, dtype=np.float32)))
+    arr[:atk_n] *= ramp[:, np.newaxis] if arr.ndim == 2 else ramp
+
+    # Zero-phase spectral de-sizzler: -3.5 dB bell dip around 6.5-9.0 kHz + soft >10.5 kHz roll-off
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sample_rate))
+    dip_db = float(desizzle_db) * np.exp(-0.5 * (np.log2(np.maximum(freqs, 1.0) / 7750.0) / 0.35) ** 2)
+    shelf_db = -3.0 * (np.clip((freqs - 10500.0) / 4500.0, 0.0, 1.0) ** 1.5)
+    eq_gain = (10.0 ** ((dip_db + shelf_db) / 20.0)).astype(np.float32)
+
+    if arr.ndim == 2:
+        return np.column_stack(
+            [np.fft.irfft(np.fft.rfft(arr[:, ch]) * eq_gain, n=n) for ch in range(arr.shape[1])]
+        ).astype(np.float32)
+    return np.fft.irfft(np.fft.rfft(arr) * eq_gain, n=n).astype(np.float32)
+
+
+def process_act7_hihat_bus(  # pylint: disable=too-many-locals,too-many-arguments
+    hats_audio: np.ndarray,
+    spb: int,
+    *,
+    rest_lpf_hz: float = 5400.0,
+    lpf_order: int = 2,
+    level_trim_db: float = -2.0,
+    lift_windows: tuple[tuple[int, int, int, float], ...] = ACT7_HIHAT_LIFT_WINDOWS,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply Act VII dedicated resting LPF (5.4 kHz), brief phrase-lift sweeps & -2.0 dB trim."""
+    arr = to_stereo(hats_audio).astype(np.float32)
+    n = arr.shape[0]
+    if n <= 0 or spb <= 0:
+        return arr
+
+    # Start with warm resting 3rd-order low-pass filter across the full bus
+    out = lowpass_filter(arr, cutoff_hz=rest_lpf_hz, order=lpf_order, sample_rate=sample_rate)
+
+    # Open the LPF briefly on phrase turnarounds / climax build, then glide smoothly back to rest
+    for b_start, b_peak, b_end, peak_hz in lift_windows:
+        s_start = min(n, max(0, b_start * spb))
+        s_peak = min(n, max(s_start, b_peak * spb))
+        s_end = min(n, max(s_peak, b_end * spb))
+        if s_peak > s_start:
+            up_seg = lowpass_sweep(
+                arr[s_start:s_peak],
+                start_hz=rest_lpf_hz,
+                end_hz=peak_hz,
+                order=lpf_order,
+                sample_rate=sample_rate,
+            )
+            # Gentle bandwidth-level compensation (~-2.2 dB at peak open) prevents volume spikes
+            comp_up = np.linspace(1.00, 0.78, s_peak - s_start, dtype=np.float32)[:, np.newaxis]
+            out[s_start:s_peak] = (up_seg * comp_up).astype(np.float32)
+        if s_end > s_peak:
+            dn_seg = lowpass_sweep(
+                arr[s_peak:s_end],
+                start_hz=peak_hz,
+                end_hz=rest_lpf_hz,
+                order=lpf_order,
+                sample_rate=sample_rate,
+            )
+            comp_dn = np.linspace(0.78, 1.00, s_end - s_peak, dtype=np.float32)[:, np.newaxis]
+            out[s_peak:s_end] = (dn_seg * comp_dn).astype(np.float32)
+
+    trim_lin = np.float32(10.0 ** (float(level_trim_db) / 20.0))
+    return (out * trim_lin).astype(np.float32)
+
+
 def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too-many-locals
     """Act VII: supersaw + trance gate, cello, octave pulse lead, gated snare & LockState mute-out."""
     act = ACTS[6]
@@ -1660,13 +1750,14 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
     bar_s = spb / float(SAMPLE_RATE)
     stems = _empty_act_stems(total_n)
 
-    # 1) Triumphant 112 BPM Synthwave drums w/ synth_gated_snare
+    # 1) Triumphant 112 BPM Synthwave drums w/ synth_gated_snare + dedicated smoothed hi-hat bus
     k_sw = synth_kick(duration=0.30, start_freq=152.0, end_freq=45.0, drive=2.4)
     sn_gated = synth_gated_snare(duration=0.30, body_hz=195.0, gate_ms=190.0, seed=17101)
-    hat_c = synth_hihat(duration=0.055, is_open=False, velocity=0.78, seed=17102)
+    hat_c_raw = synth_hihat(duration=0.055, is_open=False, velocity=0.78, seed=17102)
+    hat_c = smooth_act7_hihat_hit(hat_c_raw, desizzle_db=-3.5, attack_trim_ms=1.5)
     shk = synth_shaker(duration=0.065, velocity=0.75, seed=17103)
 
-    sw_drum_ev = [
+    sw_core_ev = [
         StepEvent(0, k_sw, velocity=1.0),
         StepEvent(4, sn_gated, velocity=0.96),
         StepEvent(7, k_sw, velocity=0.74, condition="2:2"),
@@ -1674,12 +1765,27 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
         StepEvent(10, k_sw, velocity=0.80),
         StepEvent(12, sn_gated, velocity=0.98),
     ] + [
-        StepEvent(st, hat_c if st % 2 == 0 else shk, velocity=0.58 if st % 2 == 0 else 0.44, pan=(-0.20 if st % 2 == 0 else 0.20))
-        for st in range(16)
+        StepEvent(st, shk, velocity=0.44, pan=0.20)
+        for st in range(1, 16, 2)
     ]
-    drums_4b = render_step_sequence(sw_drum_ev, spb, bars=4, swing=0.52, jitter_ms=1.5, seed=17110)
+    drums_4b = render_step_sequence(sw_core_ev, spb, bars=4, swing=0.52, jitter_ms=1.5, seed=17110)
     drums_4b = parallel_drum_glue(drums_4b, threshold_db=-16.0, ratio=4.2, wet=0.34)
     drums_const = _tile_to_length(drums_4b, const_n)
+
+    # Dedicated Act VII hi-hat bus: resting 5.4 kHz 2nd-order LPF + phrase-lift sweeps to 9.0-9.6 kHz + -2.0 dB trim
+    sw_hat_ev = [
+        StepEvent(st, hat_c, velocity=0.58, pan=-0.20)
+        for st in range(0, 16, 2)
+    ]
+    hats_4b = render_step_sequence(sw_hat_ev, spb, bars=4, swing=0.52, jitter_ms=1.5, seed=17110)
+    hats_const = process_act7_hihat_bus(
+        _tile_to_length(hats_4b, const_n),
+        spb,
+        rest_lpf_hz=5400.0,
+        lpf_order=2,
+        level_trim_db=-2.0,
+    )
+    drums_const = (drums_const + hats_const).astype(np.float32)
 
     # 2) Pure mono sub_bass + driving PWM synthwave octave mid_bass
     sub_4b = make_stereo_buffer(4 * spb)
@@ -1870,6 +1976,10 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
 
     # Filtered drum bridge + rising drum pickup/fill across the final 2 bars straight into Act VIII Bar 1
     sn_fill = synth_snare_rim(duration=0.19, tone_freq=212.0, rim_freq=900.0, seed=17690)
+    hat_ramp = (
+        lowpass_filter(hat_c, cutoff_hz=5400.0, order=2, sample_rate=SAMPLE_RATE)
+        * np.float32(10.0 ** (-2.0 / 20.0))
+    ).astype(np.float32)
     ramp_drum_ev = [
         StepEvent(0, k_sw, velocity=0.88),
         StepEvent(4, sn_gated, velocity=0.72),
@@ -1885,7 +1995,7 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
         StepEvent(14, sn_fill, velocity=0.90, condition="4:4", pan=-0.05),
         StepEvent(15, sn_fill, velocity=0.98, condition="4:4", pan=0.05),
     ] + [
-        StepEvent(st, hat_c, velocity=0.52 if st % 2 == 0 else 0.36, pan=(-0.18 if st % 2 == 0 else 0.18))
+        StepEvent(st, hat_ramp, velocity=0.52 if st % 2 == 0 else 0.36, pan=(-0.18 if st % 2 == 0 else 0.18))
         for st in range(0, 16, 2)
     ]
     ramp_drums = _fit_buffer(ramp.render_events(ramp_drum_ev, steps_per_bar=16, seed=17680), ramp_n)
@@ -2233,11 +2343,13 @@ __all__ = [
     "ACT1_DIRTY_BASS_EVENTS_8BAR",
     "ACT1_HOOK_4BAR",
     "ACT3_LEAD_MELODY_8BAR",
+    "ACT7_HIHAT_LIFT_WINDOWS",
     "ACT8_808_EVENTS_4BAR",
     "ACT8_COUNTER_BELL_4BAR",
     "MERIDIAN_MOTIF_EVENTS",
     "apply_master_bus",
     "combine_bass_bus",
+    "process_act7_hihat_bus",
     "render_act1_dirty_reese_8bar",
     "render_act1_mist_piano",
     "render_act2_desert_pulse",
@@ -2248,4 +2360,5 @@ __all__ = [
     "render_act7_golden_climax",
     "render_act8_earth_return",
     "render_dminor_grungy_808_4bar",
+    "smooth_act7_hihat_hit",
 ]

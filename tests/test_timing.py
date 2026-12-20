@@ -6596,6 +6596,36 @@ def test_meridian_odyssey_timing_harmony_and_map():
     assert test_808.shape == (4 * spb_116, 2)
     assert float(np.max(np.abs(test_808[:, 0] - test_808[:, 1]))) < 1e-6
 
+    # Act 7 dedicated smoothed hi-hat bus: de-sizzler EQ + 5.4 kHz resting LPF + lift sweeps + -2 dB trim
+    spb_112 = meridian_cfg.samples_per_bar_for_bpm(112)
+    hat_raw = synth.synth_hihat(duration=0.055, is_open=False, velocity=0.78, seed=17102)
+    hat_eq = meridian_patterns.smooth_act7_hihat_hit(hat_raw, desizzle_db=-3.5, attack_trim_ms=1.5)
+    assert hat_eq.shape == hat_raw.shape and np.isfinite(hat_eq).all()
+    f_hat = np.fft.rfftfreq(len(hat_raw), d=1.0 / float(sr))
+    raw_siz = float(np.sum(np.abs(np.fft.rfft(hat_raw))[(f_hat >= 6500.0) & (f_hat <= 9000.0)] ** 2))
+    eq_siz = float(np.sum(np.abs(np.fft.rfft(hat_eq))[(f_hat >= 6500.0) & (f_hat <= 9000.0)] ** 2))
+    assert eq_siz < raw_siz * 0.65  # >= ~2 dB average reduction across 6.5-9.0 kHz harshness band
+    assert len(meridian_patterns.ACT7_HIHAT_LIFT_WINDOWS) >= 3
+    hat_seq_4b = groovebox.render_step_sequence(
+        [groovebox.StepEvent(st, hat_eq, velocity=0.58, pan=-0.20) for st in range(0, 16, 2)],
+        spb_112,
+        bars=4,
+        swing=0.52,
+        jitter_ms=1.5,
+        seed=17110,
+    )
+    hat_bus_28b = meridian_patterns.process_act7_hihat_bus(
+        np.tile(hat_seq_4b, (7, 1)), spb_112, rest_lpf_hz=5400.0, lpf_order=2, level_trim_db=-2.0
+    )
+    rest_rms = float(np.sqrt(np.mean(hat_bus_28b[spb_112 : 2 * spb_112] ** 2)))
+    peak_rms = float(np.sqrt(np.mean(hat_bus_28b[21 * spb_112 : 23 * spb_112] ** 2)))
+    assert peak_rms > rest_rms * 1.15  # Dynamic LPF lift opens noticeably on climax peak bars
+    # Resting bar shaves >9 kHz fizz dramatically compared to unfiltered raw hat (~73% -> <28%)
+    rest_mono = 0.5 * (hat_bus_28b[spb_112 : 2 * spb_112, 0] + hat_bus_28b[spb_112 : 2 * spb_112, 1])
+    rest_spec = np.abs(np.fft.rfft(rest_mono)) ** 2
+    rest_freqs = np.fft.rfftfreq(len(rest_mono), d=1.0 / float(sr))
+    assert float(np.sum(rest_spec[rest_freqs > 9000.0])) / (float(np.sum(rest_spec)) + 1e-12) < 0.28
+
     # Act 7->8 smooth 112->116 BPM handoff (zero whiplash)
     act7 = meridian_cfg.ACTS[6]
     act8 = meridian_cfg.ACTS[7]
