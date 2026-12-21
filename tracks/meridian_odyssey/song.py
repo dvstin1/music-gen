@@ -85,7 +85,7 @@ ACT_BASS_DRIVE: tuple[float, ...] = (
 # Active stem declarations per act for arrangement_map.json telemetry
 ACT_ACTIVE_TRACKS: tuple[tuple[str, ...], ...] = (
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
-    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "choir_pads"),
+    ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "strings_cello", "lead_hooks", "choir_pads"),
     ("drums_hybrid", "keys_plucks", "strings_cello", "choir_pads"),
     ("drums_hybrid", "sub_bass", "mid_bass", "keys_plucks", "lead_hooks", "choir_pads"),
@@ -155,12 +155,12 @@ PORTAL_TRANSITIONS: tuple[dict[str, object], ...] = (
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
     {
-        "name": "Act I Groove, Dirty Reese Bass & 8-Bar CrossfadeStemBus Bridge into Act II",
+        "name": "Act I 8-Bar Evolution & Staggered Act I->II Handoff",
         "effect": "lowpass_sweep + synth_agro_reese_bass + CrossfadeStemBus + LockState + effect_dotted_delay",
         "target": "drums_hybrid, sub_bass, mid_bass, keys_plucks, lead_hooks, choir_pads",
         "start_bar": ACTS[0].start_bar,
         "end_bar": ACTS[0].end_bar,
-        "range": "116 BPM launch -> Bars 25-32 equal-power CrossfadeStemBus/LockState handoff into Act II didgeridoo, FM bass, kalimba & IDM pocket",
+        "range": "Bars 9-24 counter-arp, stab swell & B-hook -> Bars 25-28 melody/pad fade over steady beat -> Bars 29-32 didge/kalimba + Bar 32 pickup cutover",
     },
     {
         "name": "Act II Reverse Swell + LockState HPF + CrossfadeStemBus",
@@ -222,19 +222,24 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
 
 CUTOUT_EVENTS: tuple[dict[str, object], ...] = (
     {
+        "kind": "Act II isolated 1/2-bar & 1/4-bar percussion/FM-bass beat gates (Bars 48 & 56)",
+        "start_bar": ACTS[1].start_bar + 15,
+        "end_bar": ACTS[1].start_bar + 23,
+    },
+    {
         "kind": "Act III tape-stop silence drop before Glass Cathedral Breakdown",
         "start_bar": ACTS[2].end_bar,
         "end_bar": ACTS[2].end_bar,
     },
     {
-        "kind": "Act V 180 ms pre-impact Reese & sub bass micro-cutouts",
+        "kind": "Act V 180 ms pre-impact cutouts & 3 strategic micro-breakdowns (Bars 12, 20, 28)",
         "start_bar": ACTS[4].start_bar,
         "end_bar": ACTS[4].start_bar + ACTS[4].const_bars - 1,
     },
 )
 
 TURNAROUND_EVENTS: tuple[dict[str, object], ...] = (
-    {"bar": ACTS[0].end_bar, "kind": "8-bar 116 BPM CrossfadeStemBus + LockState bridge into Act II"},
+    {"bar": ACTS[0].end_bar, "kind": "Staggered Bars 25-32 Act I->II handoff + crisp Bar 32 half-bar pickup cutover"},
     {"bar": ACTS[1].end_bar, "kind": "4-bar effect_reverse_swell + CrossfadeStemBus snap"},
     {"bar": ACTS[2].end_bar - 1, "kind": "effect_beat_repeat stutter turnaround"},
     {"bar": ACTS[2].end_bar, "kind": "effect_tape_stop halt into silence"},

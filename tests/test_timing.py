@@ -90,6 +90,7 @@ from tracks.motifs import (  # noqa: E402
     meridian_odyssey_v2_patterns,
     meridian_odyssey_v3_patterns,
     meridian_odyssey_v4_patterns,
+    meridian_odyssey_v5_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6529,9 +6530,14 @@ def test_meridian_odyssey_timing_harmony_and_map():
     assert meridian_odyssey_v3_patterns.ACT7_BRIDGE_V3_META["ramp_end_bpm"] == 96
     assert len(meridian_odyssey_v4_patterns.ACT1_808_EVENTS_V4_4BAR) == 16
     assert meridian_odyssey_v4_patterns.ACT1_BASS_V4_META["voice"] == "synth_grungy_808"
+    assert len(meridian_odyssey_v5_patterns.ACT1_HOOK_V5_4BAR) == 15
+    assert len(meridian_odyssey_v5_patterns.ACT3_LEAD_MELODY_V5_8BAR) == 21
     assert len(meridian_patterns.ACT1_HOOK_4BAR) >= 15
+    assert len(meridian_patterns.ACT1_HOOK_B_4BAR) == 15
+    assert len(meridian_patterns.ACT1_COUNTER_ARP_4BAR) >= 12
     # Act 1 Bar 3 lead rests on steps 6..15 so cello/choir turnarounds sit strictly in the gap
     assert all(st < 6 for b_o, st, _, _, _ in meridian_patterns.ACT1_HOOK_4BAR if b_o == 3)
+    assert all(st < 6 for b_o, st, _, _, _ in meridian_patterns.ACT1_HOOK_B_4BAR if b_o == 3)
 
     # Verify Act 1 heavy sustained dirty Reese bass (1.5-3.0 beat notes, >=0.5 beat gaps, half-bar dropouts)
     d_minor_pcs = {0, 2, 4, 5, 7, 9, 10}
@@ -6658,13 +6664,28 @@ def test_meridian_odyssey_timing_harmony_and_map():
         assert config.note_to_midi(n_name) < config.note_to_midi("C5")
         assert all(not (a <= st < b) for a, b in motif_occupied[b_o])
 
-    # Strict D Natural Minor {D=2, E=4, F=5, G=7, A=9, Bb=10, C=0} + negative space on Act 3 lead
+    # Strict D Natural Minor {D=2, E=4, F=5, G=7, A=9, Bb=10, C=0} + negative space on Act 3 lead A & B
     act3_lead = meridian_patterns.ACT3_LEAD_MELODY_8BAR
+    act3_lead_b = meridian_patterns.ACT3_LEAD_MELODY_B_8BAR
     assert 16 <= len(act3_lead) <= 22  # ~35-50% sparser than v2's 28-note nonstop lead
+    assert 16 <= len(act3_lead_b) <= 22
+    assert act3_lead_b != act3_lead
     assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in act3_lead)
+    assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in act3_lead_b)
     # Strong chord tones {D, F, A, C} on beat-1 downbeats
     downbeat_pcs = {0, 2, 5, 9}
     assert all((config.note_to_midi(n) % 12) in downbeat_pcs for _, st, n, _, _ in act3_lead if st == 0)
+    assert all((config.note_to_midi(n) % 12) in downbeat_pcs for _, st, n, _, _ in act3_lead_b if st == 0)
+
+    # Confirm Act 2, 5, 6, 7 evolution constants stay within D Minor / Dorian / Lydian pitch sets
+    d_dorian_minor_pcs = d_minor_pcs | {11}  # Allow Dorian/Lydian B natural
+    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT2_KALIMBA_B_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _, _ in meridian_patterns.ACT2_CELLO_COUNTER_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_BELL_COUNTER_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_LIQUID_TOPLINE_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT7_MELODY_B_8BAR)
+    assert len(meridian_patterns.ACT5_MICRO_BREAKDOWNS) == 3
+    assert meridian_patterns.ACT7_SNARE_SWAP_BARS == (8, 16)
 
     # Confirm Act 1 & Act 8 run full active groove (beat + sub/FM bass + keys/lead)
     act1_tracks = set(meridian_song.ACT_ACTIVE_TRACKS[0])
@@ -6734,8 +6755,82 @@ def test_meridian_odyssey_act1_to_act2_bridge():
     for fading_stem in ("lead_hooks", "choir_pads", "strings_cello"):
         assert float(np.max(np.abs(a1[fading_stem][-tail_n:]))) < 1e-3
 
-    # 5) Drums maintain continuous energy through the CrossfadeStemBus handoff (no gap/cut)
+    # 5) Staggered percussion handoff: Act 1 groove stays steady through Bar 31 (high correlation w/ core
+    #    beat, zero muddy Act 2 IDM wash) and executes a distinct half-bar pickup fill on Bar 32 beats 3-4.
     assert _bar_rms(a1["drums_hybrid"], 31) > 0.12
+    bar5_d = a1["drums_hybrid"][4 * spb_116 : 5 * spb_116].ravel()
+    bar29_d = a1["drums_hybrid"][28 * spb_116 : 29 * spb_116].ravel()
+    corr_steady = float(np.corrcoef(bar5_d, bar29_d)[0, 1])
+    assert corr_steady > 0.90  # Steady Act 1 core groove preserved underneath Bars 29-31
+    # Bar 32 second half is a distinct pickup fill rather than a verbatim loop of Bar 28 second half
+    b28_h2 = a1["drums_hybrid"][27 * spb_116 + spb_116 // 2 : 28 * spb_116].ravel()
+    b32_h2 = a1["drums_hybrid"][31 * spb_116 + spb_116 // 2 : 32 * spb_116].ravel()
+    assert float(np.corrcoef(b28_h2, b32_h2)[0, 1]) < 0.70
+
+    # 6) Act 1 8-bar evolution: Bars 9-16 counter-arp & Bars 17-24 B-hook differ cleanly from Bars 1-8
+    assert _bar_rms(a1["keys_plucks"], 10) > _bar_rms(a1["keys_plucks"], 5) * 1.6
+    lead_b5 = a1["lead_hooks"][4 * spb_116 : 8 * spb_116]
+    lead_b17 = a1["lead_hooks"][16 * spb_116 : 20 * spb_116]
+    assert float(np.mean(np.abs(lead_b17 - lead_b5))) > 0.015
+
+
+def test_meridian_odyssey_act_evolutions_and_polish():
+    """Verify Act 2 evolution, Act 3 B-section, Act 5 micro-breakdowns, Act 6 lifts & Act 7 snare swap."""
+    sr = config.SAMPLE_RATE
+
+    def _bar_rms(buf: np.ndarray, spb: int, bar_idx: int) -> float:
+        seg = buf[bar_idx * spb : (bar_idx + 1) * spb]
+        return float(np.sqrt(np.mean(seg.astype(np.float64) ** 2)))
+
+    # Act 2: Bars 33-40 (local 0..7) untouched (silent cello/echo), Bars 41-48 add cello/echo,
+    # Bars 49-56 vary kalimba motif & apply isolated beat gates (local bars 15 & 23)
+    spb_116 = meridian_cfg.samples_per_bar_for_bpm(116)
+    a2 = meridian_patterns.render_act2_desert_pulse()
+    assert _bar_rms(a2["strings_cello"], spb_116, 4) < 1e-6
+    assert _bar_rms(a2["lead_hooks"], spb_116, 4) < 1e-6
+    assert _bar_rms(a2["strings_cello"], spb_116, 10) > 0.02
+    assert _bar_rms(a2["lead_hooks"], spb_116, 10) > 0.01
+    # Kalimba B-section (local bars 16..19) differs clearly from A-section (local bars 0..3)
+    assert float(np.mean(np.abs(a2["keys_plucks"][16 * spb_116 : 20 * spb_116] - a2["keys_plucks"][: 4 * spb_116]))) > 0.01
+    # Local bar 23 final quarter-bar (steps 12..15) is a clean beat gate on drums & FM bass
+    g2_s0 = 23 * spb_116 + (12 * spb_116) // 16 + int(0.01 * sr)
+    g2_s1 = 24 * spb_116 - int(0.01 * sr)
+    assert float(np.max(np.abs(a2["drums_hybrid"][g2_s0:g2_s1]))) < 1e-4
+    assert float(np.max(np.abs(a2["mid_bass"][g2_s0:g2_s1]))) < 1e-4
+
+    # Act 3: Bars 9-16 B-section lead differs from Bars 1-8 and adds harmonic response stabs
+    spb_128 = meridian_cfg.samples_per_bar_for_bpm(128)
+    a3 = meridian_patterns.render_act3_kinetic_house()
+    assert float(np.mean(np.abs(a3["lead_hooks"][8 * spb_128 : 16 * spb_128] - a3["lead_hooks"][: 8 * spb_128]))) > 0.015
+    assert _bar_rms(a3["keys_plucks"], spb_128, 9) > 0.01
+
+    # Act 5: 3 strategic micro-breakdowns carve razor-sharp silence windows before Bars 13, 21 & 29
+    spb_140 = meridian_cfg.samples_per_bar_for_bpm(140)
+    a5 = meridian_patterns.render_act5_abyssal_phonk()
+    for mb_bar, _mb_step, sil_ms, _mb_style in meridian_patterns.ACT5_MICRO_BREAKDOWNS:
+        sil_n = int(round(sil_ms * 0.001 * sr))
+        s1 = (mb_bar + 1) * spb_140
+        s0 = s1 - sil_n + int(0.008 * sr)
+        for st_name in ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"):
+            assert float(np.max(np.abs(a5[st_name][s0:s1]))) < 1e-4
+
+    # Act 6: Bars 9-36 layer extra choir/bell/piano-octave/topline depth vs Bars 1-8 (same chord bars)
+    spb_172 = meridian_cfg.samples_per_bar_for_bpm(172)
+    a6 = meridian_patterns.render_act6_liquid_dnb()
+    assert _bar_rms(a6["lead_hooks"], spb_172, 29) > _bar_rms(a6["lead_hooks"], spb_172, 1) * 1.15
+    assert float(np.mean(np.abs(a6["keys_plucks"][16 * spb_172 : 20 * spb_172] - a6["keys_plucks"][: 4 * spb_172]))) > 0.02
+    assert _bar_rms(a6["keys_plucks"], spb_172, 20) > _bar_rms(a6["keys_plucks"], spb_172, 4) * 1.03
+    assert _bar_rms(a6["choir_pads"], spb_172, 13) > _bar_rms(a6["choir_pads"], spb_172, 1) * 1.05
+
+    # Act 7: Bars 9-16 evolve melody & swap snare voice; Bar 17 brings smoothed gated snare back
+    spb_112 = meridian_cfg.samples_per_bar_for_bpm(112)
+    a7 = meridian_patterns.render_act7_golden_climax()
+    assert float(np.mean(np.abs(a7["lead_hooks"][8 * spb_112 : 12 * spb_112] - a7["lead_hooks"][: 4 * spb_112]))) > 0.02
+    assert float(np.mean(np.abs(a7["drums_hybrid"][8 * spb_112 : 12 * spb_112] - a7["drums_hybrid"][: 4 * spb_112]))) > 0.015
+    # Bar 18 (index 17) returns to the smoothed gated snare closely matching Bar 2 (index 1)
+    d_b2 = a7["drums_hybrid"][spb_112 : 2 * spb_112].ravel()
+    d_b18 = a7["drums_hybrid"][17 * spb_112 : 18 * spb_112].ravel()
+    assert float(np.corrcoef(d_b2, d_b18)[0, 1]) > 0.96
 
 
 def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):

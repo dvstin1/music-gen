@@ -139,7 +139,7 @@ _ACT_BLUEPRINTS: tuple[tuple[str, str, str, int, int, int, int, int, str], ...] 
         0,
         116,
         116,
-        "Immediate 116 BPM groove & dirty Reese bass -> 8-bar CrossfadeStemBus + LockState bridge into Act II",
+        "Immediate 116 BPM groove & 8-bar evolution -> staggered Bars 25-32 handoff (melody/pads out, didge/kalimba over beat, Bar 32 pickup cutover)",
     ),
     (
         "Act II: Deep Desert Pulse",
