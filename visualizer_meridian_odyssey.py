@@ -1138,6 +1138,7 @@ def _add_organic_pine(
     foliage_rgb: tuple[float, float, float],
     *,
     n_tiers: int = 5,
+    add_lichen: bool = False,
 ) -> None:
     """Append a higher-poly conifer with welded curved trunk, root flare & multi-layered boughs."""
     lean_x = float(rng.uniform(-0.52, 0.52))
@@ -1217,7 +1218,77 @@ def _add_organic_pine(
                 droop=0.32,
                 color_jitter=7.0,
             )
+        # Subtle hanging pale-sage lichen/moss strands draping beneath lower pine boughs
+        if add_lichen and tier < 2:
+            n_strands = 3 if tier == 0 else 2
+            for l_i in range(n_strands):
+                la = float(rng.uniform(0.0, 2.0 * math.pi))
+                lr = base_rad * float(rng.uniform(0.66, 0.90))
+                lx = p0[0] + math.cos(la) * lr
+                lz = p0[2] + math.sin(la) * lr
+                ly = p0[1] + 0.04
+                llen = float(rng.uniform(0.55, 1.18)) * (1.0 if tier == 0 else 0.78)
+                sw = 0.055 + 0.025 * (l_i % 2)
+                px_l, pz_l = -math.sin(la), math.cos(la)
+                drift_x = math.cos(la) * 0.08
+                drift_z = math.sin(la) * 0.08
+                p_top = np.array([lx, ly, lz], dtype=np.float32)
+                p_mid = np.array([lx + drift_x * 0.5, ly - llen * 0.52, lz + drift_z * 0.5], dtype=np.float32)
+                p_tip = np.array([lx + drift_x, ly - llen, lz + drift_z], dtype=np.float32)
+                sv = np.array([px_l, 0.0, pz_l], dtype=np.float32)
+                lv = np.vstack(
+                    (
+                        p_top - sv * sw,
+                        p_top + sv * sw,
+                        p_mid - sv * (sw * 0.55),
+                        p_mid + sv * (sw * 0.55),
+                        p_tip,
+                    )
+                ).astype(np.float32)
+                lcol = (
+                    float(112 + rng.uniform(-8, 12)),
+                    float(144 + rng.uniform(-10, 14)),
+                    float(108 + rng.uniform(-8, 10)),
+                )
+                mb.add_triangles(
+                    lv,
+                    np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32),
+                    lcol,
+                    double_sided=True,
+                )
         y_cur += step_h
+
+
+def _add_shelf_fungi_bracket(
+    mb: MeshBuilder,
+    cx: float,
+    cy: float,
+    cz: float,
+    out_ang: float,
+    radius: float,
+    thickness: float,
+    top_rgb: tuple[float, float, float] = (206, 184, 142),
+    side_rgb: tuple[float, float, float] = (158, 134, 102),
+) -> None:
+    """Append a flat semicircular shelf-fungus bracket embedded snugly into a mossy log."""
+    n_arc = 6
+    angs = np.linspace(out_ang - math.pi * 0.58, out_ang + math.pi * 0.58, n_arc, dtype=np.float32)
+    # Anchor back vertex slightly inside the bark center so bracket never floats
+    back_x = cx - math.cos(out_ang) * (radius * 0.35)
+    back_z = cz - math.sin(out_ang) * (radius * 0.35)
+    rim_x = cx + np.cos(angs) * radius
+    rim_z = cz + np.sin(angs) * radius
+    pts = np.vstack((np.array([[back_x, back_z]], dtype=np.float32), np.stack((rim_x, rim_z), axis=1)))
+    mb.add_polygon_prism(
+        pts,
+        cy - thickness * 0.5,
+        cy + thickness * 0.5,
+        side_rgb,
+        top_rgb,
+        top_scale=0.92,
+        cap_top=True,
+        bias=-0.08,
+    )
 
 
 def _add_hero_fissure_cedar(
@@ -1400,6 +1471,99 @@ def _add_forest_fern_clump(
             float(52 + rng.uniform(-6, 8)),
         )
         mb.add_triangles(verts, faces, col, double_sided=True)
+
+
+def _add_sandstone_arch(mb: MeshBuilder, rng: np.random.Generator) -> None:
+    """Append a distant sculpted sandstone natural arch spanning the midground canyon gap."""
+    n_pts = 13
+    arch_pts: list[tuple[float, float, float]] = []
+    arch_rads: list[float] = []
+    arch_cols: list[tuple[float, float, float]] = []
+    # Smooth sandstone arch rising from buried canyon-floor abutments across x=-10.8..+10.8
+    span_profile = (
+        (-10.8, -1.2, 2.55, (166, 76, 48)),
+        (-10.2, 2.2, 2.15, (182, 88, 52)),
+        (-9.1, 5.2, 1.72, (198, 102, 58)),
+        (-7.4, 7.3, 1.38, (212, 122, 70)),
+        (-5.2, 8.6, 1.18, (224, 138, 82)),
+        (-2.6, 9.3, 1.02, (220, 132, 78)),
+        (0.0, 9.5, 0.96, (226, 142, 86)),
+        (2.6, 9.2, 1.04, (218, 130, 76)),
+        (5.2, 8.4, 1.22, (208, 114, 66)),
+        (7.5, 7.0, 1.44, (198, 102, 58)),
+        (9.2, 4.9, 1.78, (186, 90, 54)),
+        (10.3, 2.0, 2.18, (172, 80, 48)),
+        (10.9, -1.2, 2.58, (162, 74, 46)),
+    )
+    for i, (ax, ay, ar, acol) in enumerate(span_profile):
+        u = i / float(n_pts - 1)
+        az = 19.2 - 1.05 * math.sin(u * math.pi) + 0.18 * math.sin(u * math.pi * 3.0)
+        if i in (0, n_pts - 1):
+            ay = float(_red_canyon_height(ax, az)) - 1.15
+        arch_pts.append((ax, ay, az))
+        arch_rads.append(ar)
+        if i < n_pts - 1:
+            arch_cols.append(acol)
+    mb.add_tube(
+        arch_pts,
+        arch_rads,
+        10,
+        arch_cols,
+        cap_top=False,
+        cap_bottom=False,
+        rng=rng,
+        radial_jitter=0.09,
+        color_jitter=7.0,
+    )
+
+
+def _add_canyon_talus_fan(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    cz: float,
+    rx: float,
+    rz: float,
+    peak_h: float,
+    yaw: float = 0.0,
+) -> None:
+    """Append a wind-drifted talus rubble fan & embedded stones banking against a canyon wall."""
+    sides = 10
+    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32) + yaw
+    rj = (1.0 + 0.14 * np.cos(ang * 2.0) + rng.uniform(-0.08, 0.08, size=sides)).astype(np.float32)
+    base_rel = np.stack((rx * rj * np.cos(ang), -rz * rj * np.sin(ang)), axis=1).astype(np.float32)
+    c_xz = np.array([[cx, cz]], dtype=np.float32)
+    r0 = c_xz + base_rel * 1.18
+    r1 = c_xz + base_rel * 0.72
+    r2 = c_xz + base_rel * 0.34
+    y0 = np.asarray(_red_canyon_height(r0[:, 0], r0[:, 1]), dtype=np.float32) - 0.36
+    y_c = float(_red_canyon_height(cx, cz))
+    mb.add_welded_strata(
+        [r0, r1, r2],
+        [y0, y_c + peak_h * 0.56, y_c + peak_h],
+        [(188, 102, 60), (172, 84, 50)],
+        top_rgb=(168, 82, 48),
+        rng=rng,
+        color_jitter=6.5,
+        cap_top=True,
+    )
+    # 3 small embedded talus rubble stones scattered down the fan apron
+    for s_i in range(3):
+        sa = yaw + (s_i - 1) * 0.75 + float(rng.uniform(-0.25, 0.25))
+        sr = float(rng.uniform(0.55, 0.92))
+        sx = cx + math.cos(sa) * rx * sr
+        sz = cz + math.sin(sa) * rz * sr
+        sy = float(_red_canyon_height(sx, sz))
+        sc = float(rng.uniform(0.22, 0.44))
+        mb.add_subdivided_icosa(
+            (sx, sy + sc * 0.08, sz),
+            (sc * 1.32, sc * 0.56, sc * 1.05),
+            (158, 76, 48),
+            subdivisions=1,
+            rng=rng,
+            jitter=0.22,
+            color_jitter=9.0,
+        )
 
 
 def _add_sandstone_mesa(
@@ -1774,37 +1938,57 @@ def _build_biome_misty_forest() -> BiomeScene:
             (76, 52, 38),
             (28, 68, 48),
             n_tiers=6 if th > 13.6 else 5,
+            add_lichen=True,
         )
 
     # Single watertight foreground ancient cedar trunk at (0.0, y, 5.5) with recessed bark fissure
     _add_hero_fissure_cedar(mb, rng, 0.0, 5.5)
 
-    # Fallen mossy nurse logs anchored cleanly into the undulating forest floor
+    # Fallen mossy nurse logs anchored deeply into the undulating forest floor w/ shelf-fungi brackets
     nurse_logs = (
-        ((-6.2, 2.2), (-4.0, 4.4), 0.34),
-        ((4.2, 7.8), (6.8, 6.6), 0.30),
-        ((-5.0, 12.2), (-2.4, 11.4), 0.32),
+        ((-6.2, 2.2), (-4.0, 4.4), 0.34, True),
+        ((2.3, 4.0), (5.1, 5.2), 0.38, True),
+        ((-4.9, 7.8), (-2.6, 6.6), 0.35, True),
+        ((4.2, 7.8), (6.8, 6.6), 0.30, False),
+        ((-5.0, 12.2), (-2.4, 11.4), 0.32, False),
     )
-    for (x0, z0), (x1, z1), lr in nurse_logs:
+    for (x0, z0), (x1, z1), lr, has_fungi in nurse_logs:
         pts_log: list[tuple[float, float, float]] = []
         rads_log: list[float] = []
         cols_log: list[tuple[float, float, float]] = []
         for si in range(5):
             u = si / 4.0
             lx = _lerp(x0, x1, u)
-            lz = _lerp(z0, z1, u) + 0.16 * math.sin(u * math.pi)
-            ly = float(_misty_forest_height(lx, lz)) + lr * 0.42
+            lz = _lerp(z0, z1, u) + 0.14 * math.sin(u * math.pi)
+            # Seat log deeper so bottom cylinder edge sinks cleanly below terrain (y_ground - epsilon)
+            ly = float(_misty_forest_height(lx, lz)) + lr * 0.28
             pts_log.append((lx, ly, lz))
             rads_log.append(lr * _lerp(1.12, 0.72, u))
             if si < 4:
-                cols_log.append((54, 68, 44) if si in (1, 2) else (70, 54, 38))
+                cols_log.append((50, 74, 46) if si in (1, 2) else (70, 54, 38))
         mb.add_tube(pts_log, rads_log, 8, cols_log, cap_top=True, cap_bottom=True, rng=rng, color_jitter=6.0)
+        if has_fungi:
+            # Attach 4 small flat shelf-fungi brackets protruding from the camera-facing flank
+            dx_l = x1 - x0
+            dz_l = z1 - z0
+            perp_ang = math.atan2(-dx_l, dz_l)
+            if math.sin(perp_ang) > 0.0:
+                perp_ang += math.pi
+            for f_u, f_rad, f_dy in ((0.22, 0.22, 0.14), (0.34, 0.17, 0.02), (0.56, 0.24, 0.16), (0.72, 0.18, 0.06)):
+                fx_b = _lerp(x0, x1, f_u) + math.cos(perp_ang) * (lr * 0.74)
+                fz_b = _lerp(z0, z1, f_u) + 0.14 * math.sin(f_u * math.pi) + math.sin(perp_ang) * (lr * 0.74)
+                fy_b = float(_misty_forest_height(fx_b, fz_b)) + lr * 0.30 + f_dy
+                _add_shelf_fungi_bracket(mb, fx_b, fy_b, fz_b, perp_ang, f_rad, 0.065)
 
-    # Forest floor fern clumps sunk cleanly below terrain
+    # Forest floor fern & low sword-fern clusters sunk cleanly below terrain (breaking up grassy patches)
     fern_coords = (
-        (-3.0, 2.4, 1.05), (2.9, 2.2, 0.95), (-4.6, 5.6, 1.15), (4.4, 4.2, 1.0),
+        (-3.0, 2.4, 1.05), (2.9, 2.2, 0.95), (-4.6, 5.6, 1.15), (4.4, 4.2, 1.00),
         (-2.6, 7.6, 0.95), (2.8, 8.2, 1.10), (-1.9, 3.8, 0.85), (2.1, 3.9, 0.88),
         (-5.6, 8.2, 1.12), (5.8, 8.8, 1.05),
+        # Extra low sword-fern clusters around nurse logs & open mossy patches
+        (-3.6, 4.7, 0.82), (3.3, 3.5, 0.86), (3.8, 5.7, 0.92), (-2.1, 6.4, 0.78),
+        (2.3, 6.4, 0.84), (-4.0, 9.6, 0.90), (4.1, 9.8, 0.88), (-1.3, 9.1, 0.80),
+        (1.5, 9.3, 0.82), (-3.7, 1.3, 0.76), (3.5, 1.5, 0.78),
     )
     for fx, fz, fsc in fern_coords:
         _add_forest_fern_clump(mb, rng, fx, float(_misty_forest_height(fx, fz)), fz, scale=fsc)
@@ -1892,6 +2076,21 @@ def _build_biome_red_canyon() -> BiomeScene:
     )
     for mx, mz, mrx, mrz, mh, myaw in mesa_specs:
         _add_sandstone_mesa(mb, rng, mx, mz, mrx, mrz, mh, yaw=myaw, sides=14)
+
+    # Distant sculpted sandstone natural arch spanning the midground canyon gap
+    _add_sandstone_arch(mb, rng)
+
+    # Talus rubble fans & wind-drifted sand piles banking smoothly against the canyon wall bases
+    talus_fans = (
+        (-7.8, 6.2, 2.8, 3.2, 1.15, 0.15),
+        (8.0, 7.6, 3.0, 3.4, 1.25, -0.20),
+        (-8.6, 14.8, 3.4, 3.6, 1.45, 0.30),
+        (8.4, 15.8, 3.2, 3.5, 1.38, -0.25),
+        (-7.6, 19.2, 2.6, 2.4, 1.10, 0.40),
+        (7.8, 19.6, 2.6, 2.5, 1.12, -0.35),
+    )
+    for tx, tz, trx, trz, tph, tyaw in talus_fans:
+        _add_canyon_talus_fan(mb, rng, tx, tz, trx, trz, tph, yaw=tyaw)
 
     # Welded stratified sandstone rock outcrops flanking the canyon floor (zero seams)
     outcrops = (
@@ -2100,9 +2299,9 @@ def _build_biome_glacial_peak() -> BiomeScene:
     for i in range(len(z_w) - 1):
         r0 = i * 4
         r1 = (i + 1) * 4
-        # Left cyan fringe, deep dark core, right cyan fringe — side-by-side non-overlapping!
+        # Left luminous cyan ice fringe, glowing teal shelf, deep dark core, right fringe
         w_quads.extend(((r0 + 0, r1 + 0, r1 + 1, r0 + 1), (r0 + 1, r1 + 1, r1 + 2, r0 + 2), (r0 + 2, r1 + 2, r1 + 3, r0 + 3)))
-        w_cols.extend(((20.0, 78.0, 118.0), (8.0, 30.0, 56.0), (20.0, 78.0, 118.0)))
+        w_cols.extend(((36.0, 128.0, 168.0), (14.0, 56.0, 92.0), (36.0, 128.0, 168.0)))
     mb.add_quads(wv_all, np.array(w_quads, dtype=np.int32), np.array(w_cols, dtype=np.float32), emissive=True, bias=-0.06)
 
     # Sleek sculpted low-poly glacial ice shards embedded cleanly inside the blue-ice crevasse walls
@@ -2195,30 +2394,55 @@ def _build_biome_glacial_peak() -> BiomeScene:
             sub_ridges=msubs,
         )
 
-    # Varied granite & frost-dusted boulder outcrops anchored cleanly across the glacier floor
+    # Varied granite & frost-dusted boulder outcrops deeply seated w/ sculpted hugging snowdrift mounds
     floor_rocks = (
-        (-3.2, 3.2, 0.48, (148, 206, 234)),
-        (3.1, 3.1, 0.44, (144, 204, 232)),
-        (-5.4, 6.4, 0.78, (96, 112, 134)),
-        (5.6, 6.8, 0.84, (92, 108, 130)),
-        (-6.8, 12.2, 1.15, (86, 102, 126)),
-        (6.4, 12.8, 1.05, (88, 104, 128)),
-        (-3.6, 14.4, 0.92, (108, 124, 146)),
-        (3.8, 15.2, 0.88, (102, 118, 142)),
-        (-1.6, 2.6, 0.34, (156, 212, 236)),
-        (1.8, 2.8, 0.38, (152, 210, 236)),
+        (-3.2, 3.2, 0.48, (148, 206, 234), False),
+        (3.1, 3.1, 0.44, (144, 204, 232), False),
+        (-5.4, 6.4, 0.80, (92, 108, 130), True),
+        (5.6, 6.8, 0.86, (88, 104, 126), True),
+        (-6.8, 12.2, 1.18, (82, 98, 122), True),
+        (6.4, 12.8, 1.08, (84, 100, 124), True),
+        (-3.6, 14.4, 0.94, (104, 120, 142), True),
+        (3.8, 15.2, 0.90, (98, 114, 138), True),
+        (-1.6, 2.6, 0.34, (156, 212, 236), False),
+        (1.8, 2.8, 0.38, (152, 210, 236), False),
     )
-    for rx, rz, rsc, rcol in floor_rocks:
+    for rx, rz, rsc, rcol, is_dark in floor_rocks:
         ry = float(_glacial_height(rx, rz))
+        # Seat dark snowfield boulders deeper so their lower half feels half-buried in the glacier
+        y_center = ry + (rsc * 0.08 if is_dark else rsc * 0.14)
         mb.add_subdivided_icosa(
-            (rx, ry + rsc * 0.22, rz),
-            (rsc * 1.25, rsc * 0.50, rsc * 1.02),
+            (rx, y_center, rz),
+            (rsc * 1.22, rsc * (0.64 if is_dark else 0.48), rsc * 1.00),
             rcol,
             subdivisions=1,
             rng=rng,
             jitter=0.18,
             color_jitter=10.0,
-            bias=-0.24,
+            bias=-0.34,
+        )
+        # Gentle, low-profile wind-swept snowdrift collar hugging the boulder base cleanly
+        d_sides = 12
+        d_ang = np.linspace(0.0, 2.0 * math.pi, d_sides, endpoint=False, dtype=np.float32)
+        tail_stretch = 1.0 + 0.36 * np.maximum(0.0, np.cos(d_ang - 0.35))
+        d_rj = tail_stretch * (1.0 + rng.uniform(-0.05, 0.05, size=d_sides)).astype(np.float32)
+        d_rel = np.stack((rsc * 1.85 * d_rj * np.cos(d_ang), -rsc * 1.55 * d_rj * np.sin(d_ang)), axis=1).astype(np.float32)
+        d_c = np.array([[rx + rsc * 0.24, rz - rsc * 0.14]], dtype=np.float32)
+        dr0 = d_c + d_rel * 1.16
+        dr1 = d_c + d_rel * 0.78
+        dr2 = d_c + d_rel * 0.44
+        dy0 = np.asarray(_glacial_height(dr0[:, 0], dr0[:, 1]), dtype=np.float32) - 0.12
+        dy1 = np.asarray(_glacial_height(dr1[:, 0], dr1[:, 1]), dtype=np.float32) + rsc * (0.10 if is_dark else 0.06)
+        dy2 = np.asarray(_glacial_height(dr2[:, 0], dr2[:, 1]), dtype=np.float32) + rsc * (0.19 if is_dark else 0.12)
+        mb.add_welded_strata(
+            [dr0, dr1, dr2],
+            [dy0, dy1, dy2],
+            [(220, 232, 244), (228, 238, 248)],
+            top_rgb=(234, 242, 250),
+            rng=rng,
+            color_jitter=3.0,
+            cap_top=True,
+            bias=0.04,
         )
 
     return BiomeScene(
@@ -2246,6 +2470,67 @@ def _build_biome_glacial_peak() -> BiomeScene:
         wipe_ring_rgb=(82, 204, 224),
         wipe_style="crack",
     )
+
+
+def _add_sea_star(
+    mb: MeshBuilder,
+    cx: float,
+    cz: float,
+    radius: float,
+    yaw: float,
+    rgb: tuple[float, float, float],
+) -> None:
+    """Append a compact 5-armed low-poly starfish resting snugly on the seabed."""
+    pts: list[tuple[float, float]] = []
+    for k in range(10):
+        ang = yaw + k * (math.pi / 5.0)
+        r = radius if k % 2 == 0 else radius * 0.42
+        pts.append((cx + math.cos(ang) * r, cz + math.sin(ang) * r))
+    pts_arr = np.array(pts, dtype=np.float32)
+    y0 = float(_kelp_seabed_height(cx, cz)) - 0.04
+    mb.add_polygon_prism(
+        pts_arr,
+        y0,
+        y0 + radius * 0.24,
+        (rgb[0] * 0.82, rgb[1] * 0.82, rgb[2] * 0.82),
+        rgb,
+        top_scale=0.58,
+        cap_top=True,
+        bias=-0.10,
+    )
+
+
+def _add_sea_anemone(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    cz: float,
+    scale: float,
+    base_rgb: tuple[float, float, float],
+    tip_rgb: tuple[float, float, float],
+) -> None:
+    """Append a clustered sea anemone w/ squat buried column and radiating soft tentacles."""
+    gy = float(_kelp_seabed_height(cx, cz))
+    mb.add_cylinder(
+        (cx, gy - 0.14, cz),
+        (cx, gy + 0.18 * scale, cz),
+        0.24 * scale,
+        0.20 * scale,
+        7,
+        base_rgb,
+        cap_top=True,
+    )
+    n_tent = 8
+    yaw0 = float(rng.uniform(0.0, 2.0 * math.pi))
+    for i in range(n_tent):
+        ang = yaw0 + i * (2.0 * math.pi / n_tent) + float(rng.uniform(-0.18, 0.18))
+        reach = float(rng.uniform(0.24, 0.42)) * scale
+        th = float(rng.uniform(0.32, 0.50)) * scale
+        ca, sa = math.cos(ang), math.sin(ang)
+        p0 = (cx + ca * 0.10 * scale, gy + 0.14 * scale, cz + sa * 0.10 * scale)
+        p1 = (cx + ca * reach * 0.65, gy + th * 0.72, cz + sa * reach * 0.65)
+        p2 = (cx + ca * reach, gy + th, cz + sa * reach)
+        mb.add_tube([p0, p1, p2], [0.048 * scale, 0.036 * scale, 0.020 * scale], 5, [base_rgb, tip_rgb])
 
 
 def _add_coral_tuft(
@@ -2332,6 +2617,29 @@ def _build_biome_kelp_ocean() -> BiomeScene:
     )
     for cx, cz, ccol, csc in corals:
         _add_coral_tuft(mb, rng, cx, float(_kelp_seabed_height(cx, cz)), cz, ccol, scale=csc)
+
+    # Small starfish & sea-anemone accents clustered snugly around foreground & midground reef rocks
+    starfish_specs = (
+        (-2.9, 3.1, 0.34, 0.4, (214, 96, 68)),
+        (3.4, 3.6, 0.30, 1.3, (202, 82, 108)),
+        (-5.2, 5.2, 0.36, 2.1, (218, 114, 72)),
+        (5.5, 6.6, 0.32, 0.9, (208, 88, 96)),
+        (-1.6, 4.4, 0.28, 1.8, (222, 108, 70)),
+        (2.4, 5.9, 0.30, 2.6, (196, 78, 112)),
+    )
+    for sx, sz, srad, syaw, scol in starfish_specs:
+        _add_sea_star(mb, sx, sz, srad, syaw, scol)
+
+    anemone_specs = (
+        (-3.2, 3.6, 0.85, (148, 68, 118), (218, 132, 188)),
+        (3.7, 4.1, 0.92, (162, 84, 74), (232, 152, 112)),
+        (-5.4, 4.0, 0.95, (142, 74, 128), (206, 136, 198)),
+        (5.6, 5.4, 0.88, (156, 78, 92), (226, 138, 146)),
+        (-4.1, 8.6, 0.96, (138, 76, 126), (198, 138, 196)),
+        (4.3, 9.6, 0.90, (164, 88, 76), (228, 154, 114)),
+    )
+    for ax, az, asc, abcol, atcol in anemone_specs:
+        _add_sea_anemone(mb, rng, ax, az, asc, abcol, atcol)
 
     # Welded multi-ring hydrothermal reef vent chimney at (0.0, y, 6.8)
     vy = float(_kelp_seabed_height(0.0, 6.8))
@@ -2457,6 +2765,99 @@ def _add_lava_stream_strip(
     mb.add_quads(verts, np.array(quads, dtype=np.int32), np.array(cols, dtype=np.float32), emissive=True, double_sided=True, bias=bias)
 
 
+def _add_magma_vein_filament(
+    mb: MeshBuilder,
+    pts_xz: tuple[tuple[float, float], ...],
+    w0: float,
+    w1: float,
+    *,
+    y_offset: float = 0.055,
+    sub_steps: int = 3,
+    bias: float = -0.34,
+) -> None:
+    """Append a thin cooling magma vein filament offset cleanly above dark shoreline rocks."""
+    if len(pts_xz) < 2:
+        return
+    dense: list[tuple[float, float, float]] = []
+    n_seg = len(pts_xz) - 1
+    for i in range(n_seg):
+        x0, z0 = pts_xz[i]
+        x1, z1 = pts_xz[i + 1]
+        for s in range(sub_steps):
+            u_loc = s / float(sub_steps)
+            u_tot = (i + u_loc) / float(n_seg)
+            dense.append((_lerp(x0, x1, u_loc), _lerp(z0, z1, u_loc), _lerp(w0, w1, u_tot)))
+    dense.append((pts_xz[-1][0], pts_xz[-1][1], w1))
+
+    n = len(dense)
+    left_v: list[np.ndarray] = []
+    right_v: list[np.ndarray] = []
+    for i, (cx, cz, hw) in enumerate(dense):
+        if i == 0:
+            tx, tz = dense[1][0] - cx, dense[1][1] - cz
+        elif i == n - 1:
+            tx, tz = cx - dense[n - 2][0], cz - dense[n - 2][1]
+        else:
+            tx, tz = dense[i + 1][0] - dense[i - 1][0], dense[i + 1][1] - dense[i - 1][1]
+        t_len = max(1e-5, math.hypot(tx, tz))
+        nx, nz = -tz / t_len, tx / t_len
+        lx, lz = cx - nx * hw, cz - nz * hw
+        rx, rz = cx + nx * hw, cz + nz * hw
+        ly = float(_volcanic_height(lx, lz)) + y_offset
+        ry = float(_volcanic_height(rx, rz)) + y_offset
+        left_v.append(np.array([lx, ly, lz], dtype=np.float32))
+        right_v.append(np.array([rx, ry, rz], dtype=np.float32))
+
+    verts = np.vstack(left_v + right_v).astype(np.float32)
+    quads: list[tuple[int, int, int, int]] = []
+    cols: list[tuple[float, float, float]] = []
+    for i in range(n - 1):
+        u = i / float(max(1, n - 2))
+        quads.append((i, i + 1, n + i + 1, n + i))
+        cols.append((_lerp(236.0, 146.0, u), _lerp(106.0, 38.0, u), _lerp(30.0, 18.0, u)))
+    mb.add_quads(verts, np.array(quads, dtype=np.int32), np.array(cols, dtype=np.float32), emissive=True, double_sided=True, bias=bias)
+
+
+def _add_lava_lit_rock(
+    mb: MeshBuilder,
+    rng: np.random.Generator,
+    cx: float,
+    cy: float,
+    cz: float,
+    scale: tuple[float, float, float],
+    base_rgb: tuple[float, float, float],
+) -> None:
+    """Append a subdivided volcanic rock w/ warm orange lava under-lighting on lower lava-facing faces."""
+    unit_v, faces_arr = _subdivide_icosa_unit(1)
+    ax1 = _unit(rng.normal(size=3).astype(np.float32))
+    ax2 = _unit(rng.normal(size=3).astype(np.float32))
+    lump = 0.12 * np.sin(unit_v @ ax1 * 3.1) + 0.10 * np.cos(unit_v @ ax2 * 3.7)
+    noise = rng.uniform(-0.08, 0.08, size=unit_v.shape[0]).astype(np.float32)
+    unit_v = unit_v * (1.0 + lump + noise)[:, None]
+    verts = unit_v * np.array(scale, dtype=np.float32)[None, :] + np.array([cx, cy, cz], dtype=np.float32)[None, :]
+
+    v0 = verts[faces_arr[:, 0]]
+    v1 = verts[faces_arr[:, 1]]
+    v2 = verts[faces_arr[:, 2]]
+    cents = (v0 + v1 + v2) / 3.0
+    norms = np.cross(v1 - v0, v2 - v0)
+    norms /= np.maximum(1e-6, np.linalg.norm(norms, axis=1, keepdims=True))
+
+    # Proximity to the glowing lava channel + facing toward center magma stream & downward bounce
+    d_ch = np.asarray(_volcanic_channel_dist(cents[:, 0], cents[:, 2]), dtype=np.float32)
+    prox = np.exp(-np.maximum(0.0, d_ch) / 3.6)
+    to_lava = np.stack((-cents[:, 0], np.full_like(cents[:, 1], -0.35), 5.8 - cents[:, 2]), axis=1)
+    to_lava /= np.maximum(1e-6, np.linalg.norm(to_lava, axis=1, keepdims=True))
+    face_w = np.clip(np.sum(norms * to_lava, axis=1) * 0.72 + (0.42 - norms[:, 1]) * 0.55, 0.0, 1.0)
+    low_w = np.clip((cy + scale[1] * 0.35 - cents[:, 1]) / max(0.25, scale[1] * 1.1), 0.0, 1.0)
+    glow = np.clip(prox * face_w * (0.45 + 0.55 * low_w), 0.0, 0.85)[:, None]
+
+    base_arr = np.array(base_rgb, dtype=np.float32)[None, :] + rng.uniform(-7.0, 7.0, size=(faces_arr.shape[0], 3)).astype(np.float32)
+    lava_rim = np.array([196.0, 82.0, 28.0], dtype=np.float32)[None, :]
+    cols = np.clip(base_arr * (1.0 - glow) + lava_rim * glow, 16.0, 232.0)
+    mb.add_triangles(verts, faces_arr, cols)
+
+
 def _add_basalt_column_cluster(
     mb: MeshBuilder,
     rng: np.random.Generator,
@@ -2464,7 +2865,7 @@ def _add_basalt_column_cluster(
     cz: float,
     base_h: float,
 ) -> None:
-    """Append a stepped hexagonal/polygonal columnar basalt sea stack with beveled column tops."""
+    """Append a stepped hexagonal/polygonal columnar basalt sea stack w/ warm lava under-lighting."""
     col_specs = (
         (0.0, 0.0, 1.00, 0.78, 6),
         (-1.15, 0.62, 0.76, 0.70, 6),
@@ -2481,25 +2882,42 @@ def _add_basalt_column_cluster(
         rj = rad * rng.uniform(0.93, 1.07, size=sides).astype(np.float32)
         base_rel = np.stack((rj * np.cos(ang), -rj * np.sin(ang)), axis=1).astype(np.float32)
         c_xz = np.array([[px, pz]], dtype=np.float32)
-        # Welded 4-ring stepped hexagonal column: buried footing -> main shaft -> bevel chamfer -> flat weathered cap
-        bevel_y = max(0.2, ch - 0.24)
-        mid_y = ch * 0.48
+        # Welded 5-ring stepped hexagonal column: buried footing -> lava-lit lower base -> mid shaft -> bevel -> cap
+        low_y = min(ch * 0.24, 1.85)
+        bevel_y = max(low_y + 0.35, ch - 0.24)
+        mid_y = max(low_y + 0.20, ch * 0.52)
         tilt_x = float(rng.uniform(-0.08, 0.08))
         tilt_z = float(rng.uniform(-0.08, 0.08))
-        off_mid = np.array([[tilt_x * 0.5, tilt_z * 0.5]], dtype=np.float32)
+        off_low = np.array([[tilt_x * 0.22, tilt_z * 0.22]], dtype=np.float32)
+        off_mid = np.array([[tilt_x * 0.52, tilt_z * 0.52]], dtype=np.float32)
         off_top = np.array([[tilt_x, tilt_z]], dtype=np.float32)
         top_dy = rng.uniform(-0.06, 0.06, size=sides).astype(np.float32)
         shade = float(rng.uniform(-4.0, 8.0))
+        # Warm orange rim/under-lighting tint on lower faces closest to the glowing magma stream
+        d_col = float(_volcanic_channel_dist(px, pz))
+        lava_prox = math.exp(-max(0.0, d_col - 1.0) / 7.5)
+        low_col = (
+            _clamp(38.0 + shade + 112.0 * lava_prox, 22.0, 198.0),
+            _clamp(34.0 + shade + 36.0 * lava_prox, 20.0, 110.0),
+            _clamp(44.0 + shade - 14.0 * lava_prox, 18.0, 72.0),
+        )
+        mid_col = (
+            _clamp(42.0 + shade + 44.0 * lava_prox, 24.0, 148.0),
+            _clamp(38.0 + shade + 14.0 * lava_prox, 22.0, 88.0),
+            _clamp(50.0 + shade - 6.0 * lava_prox, 24.0, 78.0),
+        )
         mb.add_welded_strata(
             [
                 c_xz + base_rel * 1.08,
+                c_xz + off_low + base_rel * 1.03,
                 c_xz + off_mid + base_rel * 1.00,
                 c_xz + off_top + base_rel * 0.96,
                 c_xz + off_top + base_rel * 0.80,
             ],
-            [-0.85, mid_y, bevel_y, ch + top_dy],
+            [-0.85, low_y, mid_y, bevel_y, ch + top_dy],
             [
-                (36.0 + shade, 34.0 + shade, 44.0 + shade),
+                low_col,
+                mid_col,
                 (44.0 + shade, 40.0 + shade, 52.0 + shade),
                 (58.0 + shade, 50.0 + shade, 60.0 + shade),
             ],
@@ -2873,10 +3291,12 @@ def _build_biome_volcanic_coast() -> BiomeScene:
     )
     gx, gz = np.meshgrid(xs, zs, indexing="ij")
     h = _volcanic_height(gx, gz).astype(np.float32)
+    d_ch_g = np.asarray(_volcanic_channel_dist(gx, gz), dtype=np.float32)
+    lava_bank_glow = np.exp(-np.maximum(0.0, d_ch_g) ** 2 / 2.2)
     rgb_g = np.zeros((len(xs), len(zs), 3), dtype=np.float32)
-    rgb_g[:, :, 0] = 36.0 + 10.0 * np.sin(gz * 0.3)
-    rgb_g[:, :, 1] = 28.0 + 7.0 * np.cos(gx * 0.3)
-    rgb_g[:, :, 2] = 44.0 + 10.0 * np.sin(gx * 0.35)
+    rgb_g[:, :, 0] = np.clip(36.0 + 10.0 * np.sin(gz * 0.3) + 84.0 * lava_bank_glow, 20.0, 178.0)
+    rgb_g[:, :, 1] = np.clip(28.0 + 7.0 * np.cos(gx * 0.3) + 26.0 * lava_bank_glow, 18.0, 92.0)
+    rgb_g[:, :, 2] = np.clip(44.0 + 10.0 * np.sin(gx * 0.35) - 16.0 * lava_bank_glow, 18.0, 74.0)
     mb.add_terrain_grid(xs, zs, h, rgb_g, bias=0.28)
 
     # Stepped hexagonal/polygonal basalt sea stacks with beveled tops
@@ -2902,7 +3322,20 @@ def _build_biome_volcanic_coast() -> BiomeScene:
     for trib in (trib_left, trib_right, trib_rear, trib_spur):
         _add_lava_stream_strip(mb, trib, -0.245, has_core=False, sub_steps=2, bias=-0.14)
 
-    # Raised 3D extruded cooled basalt crust islands with beveled/sloped sides (well above y_lava=-0.22!)
+    # Thin cooling magma vein filaments branching delicately along open dark shoreline rock faces
+    magma_veins = (
+        ((-1.05, 3.35), (-1.78, 3.68), (-2.42, 4.10), (-2.88, 4.48)),
+        ((-1.78, 3.68), (-2.05, 3.22), (-2.28, 2.86)),
+        ((0.95, 4.42), (1.72, 4.18), (2.34, 3.85), (2.78, 3.62)),
+        ((1.72, 4.18), (2.26, 4.55), (2.74, 4.86)),
+        ((-1.55, 6.72), (-2.28, 7.10), (-2.88, 7.42)),
+        ((1.62, 7.35), (2.34, 7.62), (2.92, 7.85)),
+    )
+    for v_i, v_pts in enumerate(magma_veins):
+        w_start = 0.072 if v_i % 2 == 0 else 0.050
+        _add_magma_vein_filament(mb, v_pts, w_start, 0.020, y_offset=0.052, sub_steps=3, bias=-0.06)
+
+    # Raised 3D extruded cooled basalt crust islands w/ glowing orange lava under-lit rims
     crust_islands = (
         (np.array([[-0.56, 5.32], [0.08, 5.22], [0.26, 5.74], [-0.34, 5.94], [-0.70, 5.64]], dtype=np.float32), 0.12, 0.22),
         (np.array([[0.22, 6.36], [0.78, 6.28], [0.88, 6.78], [0.38, 6.96], [0.08, 6.66]], dtype=np.float32), 0.14, 0.24),
@@ -2913,11 +3346,11 @@ def _build_biome_volcanic_coast() -> BiomeScene:
     for c_pts, y_rim, y_cap in crust_islands:
         c_mean = np.mean(c_pts, axis=0, keepdims=True)
         rel = c_pts - c_mean
-        # 3 welded rings: submerged wide base (-0.50) -> sloped basalt flank -> beveled top cap
+        # 3 welded rings: submerged wide base (-0.50) -> lava-lit warm orange flank -> beveled cooled top cap
         mb.add_welded_strata(
             [c_mean + rel * 1.16, c_mean + rel * 0.94, c_mean + rel * 0.72],
             [-0.50, y_rim, y_cap],
-            [(34, 28, 34), (48, 40, 46)],
+            [(156, 64, 24), (72, 42, 42)],
             top_rgb=(42, 36, 44),
             rng=rng,
             color_jitter=5.0,
@@ -2925,36 +3358,37 @@ def _build_biome_volcanic_coast() -> BiomeScene:
             bias=-0.42,
         )
 
-    # Low stepped hexagonal basalt shore boulders & broken columns framing the banks
+    # Low stepped hexagonal basalt shore boulders & broken columns w/ warm lava rim lighting
     for bx, bz, bh in ((-3.5, 5.8, 1.15), (-2.8, 6.2, 0.76), (3.4, 6.6, 1.28), (2.7, 7.0, 0.84), (-2.4, 8.9, 0.98)):
         ang = np.linspace(0.0, 2.0 * math.pi, 6, endpoint=False, dtype=np.float32) + float(rng.uniform(0.0, 1.0))
         rel_h = np.stack((0.56 * np.cos(ang), -0.56 * np.sin(ang)), axis=1).astype(np.float32)
         c_h = np.array([[bx, bz]], dtype=np.float32)
+        low_band_y = min(bh * 0.46, 0.34)
         mb.add_welded_strata(
-            [c_h + rel_h * 1.10, c_h + rel_h * 0.96, c_h + rel_h * 0.78],
-            [-0.65, bh - 0.14, bh],
-            [(38, 34, 44), (54, 46, 56)],
+            [c_h + rel_h * 1.10, c_h + rel_h * 1.03, c_h + rel_h * 0.96, c_h + rel_h * 0.78],
+            [-0.65, low_band_y, bh - 0.14, bh],
+            [(146, 60, 26), (76, 44, 44), (54, 46, 56)],
             top_rgb=(48, 42, 52),
             rng=rng,
             color_jitter=5.0,
             bias=-0.34,
         )
 
-    # Higher-poly volcanic shore rocks anchored cleanly into the basalt shore
+    # Higher-poly volcanic shore rocks anchored cleanly into the basalt shore w/ orange lava rim-light
     volc_rocks = (
         (-3.2, 2.5, 0.62), (2.8, 3.2, 0.68), (-4.4, 5.2, 0.82), (4.2, 5.8, 0.88),
         (-3.8, 7.8, 0.74), (3.6, 8.2, 0.78), (-1.8, 10.6, 0.86), (1.9, 10.8, 0.72),
     )
     for rx, rz, rsc in volc_rocks:
         ry = float(_volcanic_height(rx, rz))
-        mb.add_subdivided_icosa(
-            (rx, ry + rsc * 0.18, rz),
+        _add_lava_lit_rock(
+            mb,
+            rng,
+            rx,
+            ry + rsc * 0.14,
+            rz,
             (rsc * 1.28, rsc * 0.62, rsc * 1.04),
             (42, 36, 46),
-            subdivisions=1,
-            rng=rng,
-            jitter=0.22,
-            color_jitter=8.0,
         )
 
     # Hero floating glowing volcanic ember at (0.0, 2.6, 6.2) — single watertight 320-tri faceted ember
@@ -3214,18 +3648,62 @@ def _build_biome_highland_savanna() -> BiomeScene:
     for ax, az, ah, asc in acacias:
         _add_acacia_tree(mb, rng, ax, float(_savanna_height(ax, az)), az, ah, scale=asc)
 
-    # Sun-baked steppe rock outcrops seated cleanly below the rolling terrain
+    # Sun-baked steppe rock outcrops deeply seated w/ nestled scattered base stones
     for rx, rz, rsc in ((-6.8, 7.6, 0.68), (7.2, 8.2, 0.74), (-3.8, 14.5, 0.85), (4.4, 15.8, 0.78)):
         ry = float(_savanna_height(rx, rz))
         mb.add_subdivided_icosa(
-            (rx, ry + rsc * 0.14, rz),
-            (rsc * 1.35, rsc * 0.52, rsc * 1.05),
+            (rx, ry + rsc * 0.08, rz),
+            (rsc * 1.35, rsc * 0.54, rsc * 1.05),
             (152, 114, 68),
             subdivisions=1,
             rng=rng,
             jitter=0.18,
             color_jitter=8.0,
         )
+        # Cluster 4 small scattered stones snugly around the boulder perimeter
+        for st_i in range(4):
+            sa = st_i * (0.5 * math.pi) + float(rng.uniform(-0.35, 0.35))
+            sr = rsc * float(rng.uniform(0.95, 1.55))
+            sx = rx + math.cos(sa) * sr
+            sz = rz + math.sin(sa) * sr * 0.85
+            sy = float(_savanna_height(sx, sz))
+            ssc = float(rng.uniform(0.14, 0.28))
+            mb.add_subdivided_icosa(
+                (sx, sy + ssc * 0.04, sz),
+                (ssc * 1.32, ssc * 0.50, ssc * 1.04),
+                (144, 106, 62),
+                subdivisions=1,
+                rng=rng,
+                jitter=0.20,
+                color_jitter=9.0,
+            )
+
+    # Low, hazy distant kopje & highland mountain range silhouette along the far savanna horizon
+    ridge_profile = (
+        (-28.5, 3.8), (-24.0, 5.2), (-19.2, 5.5), (-15.0, 4.9), (-11.6, 3.6),
+        (-8.4, 4.1), (-5.5, 3.2), (-2.6, 2.2), (0.0, 1.9), (2.8, 2.2),
+        (5.8, 3.1), (9.2, 4.2), (12.8, 4.6), (16.4, 3.9), (20.5, 5.1),
+        (24.6, 4.8), (28.5, 3.4),
+    )
+    n_rp = len(ridge_profile)
+    r_front_bot: list[np.ndarray] = []
+    r_front_top: list[np.ndarray] = []
+    r_back_top: list[np.ndarray] = []
+    for rx_h, ry_h in ridge_profile:
+        rz_f = 28.8 + 0.8 * math.sin(rx_h * 0.14)
+        r_front_bot.append(np.array([rx_h, -0.8, rz_f - 1.1], dtype=np.float32))
+        r_front_top.append(np.array([rx_h, ry_h, rz_f], dtype=np.float32))
+        r_back_top.append(np.array([rx_h, ry_h * 0.94, rz_f + 2.2], dtype=np.float32))
+    ridge_verts = np.vstack(r_front_bot + r_front_top + r_back_top).astype(np.float32)
+    ridge_quads: list[tuple[int, int, int, int]] = []
+    ridge_cols: list[tuple[float, float, float]] = []
+    for i in range(n_rp - 1):
+        # Front slope facing -Z toward camera + flat kopje mesa cap
+        ridge_quads.append((i, i + 1, n_rp + i + 1, n_rp + i))
+        ridge_cols.append((164.0 + float(rng.uniform(-6, 6)), 118.0 + float(rng.uniform(-5, 5)), 92.0))
+        ridge_quads.append((n_rp + i, n_rp + i + 1, 2 * n_rp + i + 1, 2 * n_rp + i))
+        ridge_cols.append((182.0, 134.0, 98.0))
+    mb.add_quads(ridge_verts, np.array(ridge_quads, dtype=np.int32), np.array(ridge_cols, dtype=np.float32), double_sided=True)
 
     # Smooth 32-sided 3-ring golden sunrise sun disc at (0.0, 4.2, 21.5) (smooth radial halo on sky layer)
     mb.add_faceted_disc(
@@ -3355,6 +3833,78 @@ def _build_biome_pacific_coast_return() -> BiomeScene:
                 (26 + (b_i % 3) * 3, 52 + (b_i % 3) * 4, 54 + (b_i % 3) * 3),
                 double_sided=True,
             )
+
+    # Weathered silver-grey driftwood log seated along the grassy/rocky foreground shoreline bank
+    drift_pts: list[tuple[float, float, float]] = []
+    drift_rads: list[float] = []
+    drift_cols: list[tuple[float, float, float]] = []
+    for di in range(6):
+        u = di / 5.0
+        dx_d = _lerp(-1.95, 1.45, u)
+        dz_d = _lerp(6.85, 8.05, u) + 0.24 * math.sin(u * math.pi)
+        dr = _lerp(0.27, 0.15, u) * (1.24 if di == 0 else 1.0)
+        dy_d = float(_coast_return_height(dx_d, dz_d)) + dr * 0.26
+        drift_pts.append((dx_d, dy_d, dz_d))
+        drift_rads.append(dr)
+        if di < 5:
+            drift_cols.append((96, 108, 124) if di % 2 == 0 else (78, 90, 106))
+    mb.add_tube(drift_pts, drift_rads, 8, drift_cols, cap_top=True, cap_bottom=True, rng=rng, radial_jitter=0.06, color_jitter=5.0)
+    # Short weathered broken branch stub curving gently upward from the driftwood log
+    stub_base = drift_pts[4]
+    mb.add_tube(
+        [
+            stub_base,
+            (stub_base[0] + 0.36, stub_base[1] + 0.26, stub_base[2] - 0.14),
+            (stub_base[0] + 0.66, stub_base[1] + 0.44, stub_base[2] - 0.26),
+        ],
+        [0.11, 0.08, 0.04],
+        6,
+        (92, 104, 120),
+        cap_top=True,
+    )
+
+    # Distant dark forested islands / coastal headlands across the moonlit water (leaving moon channel open)
+    island_specs = (
+        (
+            (-21.0, -1.0), (-17.8, 1.8), (-14.2, 2.5), (-10.6, 2.3), (-7.2, 1.7), (-4.8, 0.9), (-3.1, -0.9),
+        ),
+        (
+            (5.4, -0.9), (7.6, 0.8), (10.8, 1.5), (14.4, 1.8), (18.0, 1.3), (21.4, -1.0),
+        ),
+    )
+    for idx_is, prof in enumerate(island_specs):
+        z_is = 26.8 if idx_is == 0 else 27.6
+        np_i = len(prof)
+        ib_v = [np.array([px_i, -1.2, z_is - 0.9], dtype=np.float32) for px_i, _ in prof]
+        it_v = [np.array([px_i, py_i, z_is], dtype=np.float32) for px_i, py_i in prof]
+        ir_v = [np.array([px_i, py_i * 0.92, z_is + 1.8], dtype=np.float32) for px_i, py_i in prof]
+        iv_all = np.vstack(ib_v + it_v + ir_v).astype(np.float32)
+        iqs: list[tuple[int, int, int, int]] = []
+        ics: list[tuple[float, float, float]] = []
+        for k in range(np_i - 1):
+            iqs.append((k, k + 1, np_i + k + 1, np_i + k))
+            ics.append((18.0, 28.0, 46.0))
+            iqs.append((np_i + k, np_i + k + 1, 2 * np_i + k + 1, 2 * np_i + k))
+            ics.append((14.0, 24.0, 40.0))
+        mb.add_quads(iv_all, np.array(iqs, dtype=np.int32), np.array(ics, dtype=np.float32), double_sided=True)
+        # Subtle dark coastal spruce crown silhouettes dotting the island ridgeline
+        for k in range(1, np_i - 1):
+            px_i, py_i = prof[k]
+            if py_i > 0.7:
+                for t_off in (-0.9, 0.1, 1.1):
+                    tx_i = px_i + t_off
+                    th_i = float(rng.uniform(0.95, 1.65))
+                    mb.add_organic_cone(
+                        (tx_i, py_i - 0.35, z_is + 0.15),
+                        (tx_i, py_i + th_i, z_is + 0.15),
+                        0.68,
+                        0.06,
+                        6,
+                        (14, 24, 40),
+                        rng=rng,
+                        radial_jitter=0.16,
+                        color_jitter=4.0,
+                    )
 
     # Smooth 32-sided 3-ring silver full moon disc over the Pacific horizon (smooth halo & stars on sky layer)
     mb.add_faceted_disc(
@@ -3488,6 +4038,62 @@ def _add_lowpoly_fish(
     mb.add_triangles(fin_v, fin_f, fin_rgb, double_sided=True)
 
 
+def _add_manta_ray(
+    mb: MeshBuilder,
+    pos: np.ndarray,
+    heading: np.ndarray,
+    wingspan: float,
+    wing_phase: float,
+    rgb: tuple[float, float, float],
+) -> None:
+    """Append a graceful low-poly manta ray silhouette w/ undulating pectoral wings & whip tail."""
+    fwd = _unit(heading)
+    world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    right = _unit(np.cross(fwd, world_up))
+    if float(np.linalg.norm(right)) < 0.2:
+        right = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    up = _unit(np.cross(right, fwd))
+
+    hw = wingspan * 0.5
+    bl = wingspan * 0.42
+    # Sinusoidal travelling wave from inner pectoral shoulder to swept outer wingtip
+    w_in = math.sin(wing_phase) * hw * 0.14
+    w_out = math.sin(wing_phase - 0.85) * hw * 0.30
+
+    nose = pos + fwd * (bl * 0.56)
+    ceph_l = pos + fwd * (bl * 0.72) - right * (hw * 0.14)
+    ceph_r = pos + fwd * (bl * 0.72) + right * (hw * 0.14)
+    spine_mid = pos + up * (bl * 0.06)
+    rump = pos - fwd * (bl * 0.58)
+    tail_mid = pos - fwd * (bl * 1.15) - up * (math.sin(wing_phase) * 0.08)
+    tail_tip = pos - fwd * (bl * 1.78) + up * (math.sin(wing_phase - 1.1) * 0.12)
+
+    mid_l = pos - right * (hw * 0.52) + fwd * (bl * 0.08) + up * w_in
+    mid_r = pos + right * (hw * 0.52) + fwd * (bl * 0.08) + up * w_in
+    trail_l = pos - right * (hw * 0.44) - fwd * (bl * 0.38) + up * (w_in * 0.75)
+    trail_r = pos + right * (hw * 0.44) - fwd * (bl * 0.38) + up * (w_in * 0.75)
+    tip_l = pos - right * hw - fwd * (bl * 0.24) + up * w_out
+    tip_r = pos + right * hw - fwd * (bl * 0.24) + up * w_out
+    tail_w = right * (hw * 0.035)
+
+    verts = np.vstack(
+        (
+            nose, ceph_l, ceph_r, spine_mid, rump,
+            mid_l, mid_r, trail_l, trail_r, tip_l, tip_r,
+            tail_mid - tail_w, tail_mid + tail_w, tail_tip,
+        )
+    ).astype(np.float32)
+    faces = np.array(
+        [
+            [0, 1, 5], [0, 5, 3], [3, 5, 7], [3, 7, 4], [5, 9, 7],   # Left cephalic lobe & wing
+            [0, 6, 2], [0, 3, 6], [3, 8, 6], [3, 4, 8], [6, 8, 10],  # Right cephalic lobe & wing
+            [4, 11, 12], [11, 13, 12],                                # Slender whip tail
+        ],
+        dtype=np.int32,
+    )
+    mb.add_triangles(verts, faces, rgb, double_sided=True)
+
+
 def _add_soaring_bird(
     mb: MeshBuilder,
     pos: np.ndarray,
@@ -3541,6 +4147,29 @@ _SAVANNA_TUFT_LAYOUT: tuple[tuple[float, float, int], ...] = (
     (-8.4, 8.5, 5), (-5.6, 9.0, 6), (-2.8, 8.3, 5), (-0.4, 8.8, 5), (2.2, 8.6, 6), (4.8, 9.1, 5), (7.4, 8.7, 5),
     (-6.4, 12.2, 4), (-3.2, 11.8, 5), (0.2, 12.4, 5), (3.4, 12.0, 4), (6.2, 12.5, 4),
     (-4.2, 15.2, 4), (-0.8, 15.6, 4), (2.8, 15.0, 4),
+    # Dry-grass tufts nestled tightly around the 4 midground boulders (-6.8,7.6), (7.2,8.2), (-3.8,14.5), (4.4,15.8)
+    (-7.6, 7.2, 5), (-6.0, 7.3, 5), (-6.7, 8.4, 4),
+    (6.4, 7.8, 5), (8.0, 7.9, 5), (7.1, 9.0, 4),
+    (-4.6, 14.1, 5), (-3.0, 14.2, 5), (-3.7, 15.4, 4),
+    (3.6, 15.4, 5), (5.2, 15.5, 5), (4.5, 16.6, 4),
+)
+
+# Sparse seabed seagrass tuft placements for Act 4 (avoiding hydrothermal vent at 0, 6.8)
+_KELP_SEAGRASS_LAYOUT: tuple[tuple[float, float, int], ...] = (
+    (-4.8, 3.2, 4), (-2.4, 2.9, 4), (2.6, 3.0, 4), (5.2, 3.8, 4),
+    (-5.6, 5.8, 4), (-3.1, 5.2, 4), (3.2, 5.0, 4), (5.8, 6.4, 4),
+    (-4.6, 8.2, 4), (-2.3, 9.4, 4), (2.8, 9.0, 4), (4.8, 8.6, 4),
+    (-3.6, 11.8, 4), (3.6, 12.4, 4),
+)
+
+# Hanging bioluminescent canopy vines for Act 6: (vx, vz, top_y, length, color_idx)
+_RAINFOREST_VINE_LAYOUT: tuple[tuple[float, float, float, float, int], ...] = (
+    (-5.4, 2.5, 8.8, 4.1, 0), (-3.6, 3.5, 8.4, 3.6, 1),
+    (5.2, 2.8, 9.0, 4.3, 2), (3.6, 3.8, 8.2, 3.4, 0),
+    (-6.6, 7.4, 10.2, 4.7, 2), (6.4, 7.6, 10.0, 4.5, 1),
+    (-4.3, 9.6, 9.8, 4.2, 0), (4.4, 10.0, 10.0, 4.4, 2),
+    (-2.3, 12.8, 10.4, 4.5, 1), (2.5, 13.2, 10.2, 4.3, 0),
+    (-7.2, 13.6, 10.8, 4.9, 1), (7.0, 13.8, 10.6, 4.7, 2),
 )
 
 
@@ -3666,37 +4295,86 @@ def _build_dynamic_biome_mesh(
             wag = math.sin(t_sec * 6.8 + fi * 1.4 + beat_2x * 0.35) * (0.75 + 0.25 * bass_rms)
             _add_lowpoly_fish(mb, f_pos, s1_v, flen, (214, 198, 128), (236, 224, 166), wag)
 
-        # School 2: 4 silvery-aqua fish drifting deeper in the opposite direction through the kelp
-        s2_t = -t_sec * 0.19 + 2.2
+        # School 2: 5 bright silvery-aqua reef fish moving diagonally opposite at upper-mid depth
+        s2_t = -t_sec * 0.21 + 1.85
         s2_c = np.array(
             [
-                4.9 * math.sin(s2_t),
-                2.05 + 0.35 * math.cos(s2_t * 1.5 + beat_1x * 0.2),
-                9.6 + 2.2 * math.cos(s2_t),
+                4.8 * math.sin(s2_t) + 0.8,
+                4.15 + 0.36 * math.cos(s2_t * 1.4 + beat_1x * 0.22),
+                8.8 + 2.1 * math.cos(s2_t),
             ],
             dtype=np.float32,
         )
         s2_v = np.array(
             [
-                -4.9 * 0.19 * math.cos(s2_t),
-                0.14 * math.sin(s2_t * 1.5),
-                2.2 * 0.19 * math.sin(s2_t),
+                -4.8 * 0.21 * math.cos(s2_t),
+                0.15 * math.sin(s2_t * 1.4),
+                2.1 * 0.21 * math.sin(s2_t),
             ],
             dtype=np.float32,
         )
         s2_offsets = (
-            (0.0, 0.0, 0.0, 0.66),
-            (-0.58, 0.24, 0.42, 0.58),
-            (0.55, -0.20, 0.52, 0.60),
-            (-0.22, -0.32, 0.96, 0.52),
+            (0.0, 0.0, 0.0, 0.74),
+            (-0.66, 0.26, 0.44, 0.66),
+            (0.60, -0.22, 0.54, 0.68),
+            (-0.34, -0.34, 0.96, 0.60),
+            (0.42, 0.32, 0.92, 0.62),
         )
         for fi, (ox, oy, oz, flen) in enumerate(s2_offsets):
             f_pos = s2_c + np.array(
-                [ox + 0.12 * math.cos(t_sec * 1.1 + fi), oy + 0.08 * math.sin(beat_1x * 0.5 + fi), oz],
+                [ox + 0.13 * math.cos(t_sec * 1.1 + fi), oy + 0.09 * math.sin(beat_1x * 0.5 + fi), oz],
                 dtype=np.float32,
             )
-            wag = math.sin(t_sec * 6.2 + fi * 1.7 + beat_2x * 0.3) * (0.75 + 0.25 * bass_rms)
-            _add_lowpoly_fish(mb, f_pos, s2_v, flen, (144, 224, 232), (196, 242, 244), wag)
+            wag = math.sin(t_sec * 6.4 + fi * 1.7 + beat_2x * 0.3) * (0.75 + 0.25 * bass_rms)
+            _add_lowpoly_fish(mb, f_pos, s2_v, flen, (154, 232, 238), (210, 246, 248), wag)
+
+        # Distant slow-moving manta ray silhouette gliding quietly through the background turquoise haze
+        m_u = (t_sec * 0.045 + 0.32) % 1.0
+        m_x = _lerp(-10.5, 10.5, m_u)
+        m_z = 14.2 + 1.4 * math.sin(m_u * math.pi * 2.0)
+        m_y = 4.95 + 0.42 * math.sin(t_sec * 0.38 + beat_1x * 0.15)
+        m_head = np.array(
+            [1.0, 0.06 * math.cos(t_sec * 0.38), 0.22 * math.cos(m_u * math.pi * 2.0)],
+            dtype=np.float32,
+        )
+        _add_manta_ray(
+            mb,
+            np.array([m_x, m_y, m_z], dtype=np.float32),
+            m_head,
+            wingspan=3.9,
+            wing_phase=t_sec * 1.45 + beat_1x * 0.25,
+            rgb=(12, 46, 66),
+        )
+
+        # Sparse waving seabed seagrass tufts anchored cleanly below terrain
+        sg_cols = ((34, 128, 92), (46, 146, 104), (28, 116, 86))
+        for sg_i, (gx, gz, n_bl) in enumerate(_KELP_SEAGRASS_LAYOUT):
+            curr = math.sin(t_sec * 1.25 + gx * 0.45 + gz * 0.32 + sg_i * 0.8)
+            for bi in range(n_bl):
+                ba = bi * (2.0 * math.pi / n_bl) + sg_i * 0.9
+                bx = gx + math.cos(ba) * 0.14
+                bz = gz + math.sin(ba) * 0.14
+                gy = float(_kelp_seabed_height(bx, bz)) - 0.12
+                bh = 0.58 + 0.16 * ((sg_i + bi) % 3) + 0.08 * bass_rms
+                sw_x = 0.20 * curr + sway_1x * 0.24 + math.cos(ba) * 0.16
+                sw_z = 0.08 * curr + math.sin(ba) * 0.16
+                px_s, pz_s = -math.sin(ba), math.cos(ba)
+                verts_sg = np.array(
+                    [
+                        [bx - px_s * 0.055, gy, bz - pz_s * 0.055],
+                        [bx + px_s * 0.055, gy, bz + pz_s * 0.055],
+                        [bx + sw_x * 0.45 - px_s * 0.032, gy + bh * 0.56, bz + sw_z * 0.45 - pz_s * 0.032],
+                        [bx + sw_x * 0.45 + px_s * 0.032, gy + bh * 0.56, bz + sw_z * 0.45 + pz_s * 0.032],
+                        [bx + sw_x, gy + bh, bz + sw_z],
+                    ],
+                    dtype=np.float32,
+                )
+                mb.add_triangles(
+                    verts_sg,
+                    np.array([[0, 1, 3], [0, 3, 2], [2, 3, 4]], dtype=np.int32),
+                    sg_cols[(sg_i + bi) % len(sg_cols)],
+                    double_sided=True,
+                )
         return mb.compile()
 
     if biome_idx == 4:
@@ -3722,7 +4400,64 @@ def _build_dynamic_biome_mesh(
         return mb.compile()
 
     if biome_idx == 5:
-        # Bioluminescent rainforest fireflies pulsing with 2x high_flux
+        # Bioluminescent rainforest: hanging glowing canopy vines + orbiting mushroom moths + fireflies
+        spore_pal = ((78, 240, 218), (108, 244, 192), (168, 136, 246))
+        for v_i, (vx, vz, top_y, vlen, c_idx) in enumerate(_RAINFOREST_VINE_LAYOUT):
+            v_pts: list[tuple[float, float, float]] = []
+            v_rads: list[float] = []
+            for s_i in range(4):
+                u = s_i / 3.0
+                ph = t_sec * 0.85 + v_i * 1.15 - u * 1.4
+                dx_v = (u ** 1.3) * (math.sin(ph) * 0.22 + sway_1x * 0.18)
+                dz_v = (u ** 1.3) * math.cos(ph * 0.8) * 0.12
+                v_pts.append((vx + dx_v, top_y - vlen * u, vz + dz_v))
+                v_rads.append(_lerp(0.044, 0.015, u))
+            mb.add_tube(v_pts, v_rads, 4, (24, 78, 72), cap_top=False)
+            # Glowing luminous spore beads along the lower hanging tendril
+            sp_col = spore_pal[c_idx]
+            for s_u in (0.42, 0.72, 0.98):
+                idx_f = s_u * 3.0
+                i0 = min(2, int(idx_f))
+                f_loc = idx_f - i0
+                p0_v, p1_v = v_pts[i0], v_pts[i0 + 1]
+                bx = _lerp(p0_v[0], p1_v[0], f_loc)
+                by = _lerp(p0_v[1], p1_v[1], f_loc)
+                bz = _lerp(p0_v[2], p1_v[2], f_loc)
+                bsz = (0.075 + 0.045 * high_flux * (0.45 + 0.55 * shimmer_2x)) * (1.25 if s_u > 0.9 else 0.92)
+                mb.add_box((bx, by, bz), (bsz, bsz * 1.35, bsz), sp_col, emissive=True)
+
+        # Subtle clusters of tiny fluttering glowing moths orbiting the foreground glowing mushrooms
+        moth_anchors = (
+            (-3.7, 4.3, (124, 248, 226)),
+            (3.8, 4.8, (212, 178, 250)),
+            (-5.1, 7.9, (132, 248, 206)),
+            (4.8, 8.2, (216, 186, 248)),
+        )
+        for c_i, (mx_c, mz_c, mcol) in enumerate(moth_anchors):
+            base_my = float(_rainforest_height(mx_c, mz_c))
+            for m_i in range(3):
+                orb_a = t_sec * (1.05 + 0.25 * m_i) * (1.0 if (c_i + m_i) % 2 == 0 else -1.0) + c_i * 1.8 + m_i * 2.1
+                orb_r = 0.56 + 0.24 * m_i + 0.14 * math.sin(t_sec * 1.6 + m_i)
+                mx = mx_c + math.cos(orb_a) * orb_r
+                mz = mz_c + math.sin(orb_a) * orb_r
+                my = base_my + 1.18 + 0.28 * m_i + 0.20 * math.sin(t_sec * 2.4 + c_i + m_i * 1.7)
+                # Tiny 2-triangle fluttering V-wings pulsing rapidly on 2x double-time
+                fw = 0.095 + 0.025 * high_flux
+                flap_y = math.sin(t_sec * 15.0 + beat_2x * 1.5 + c_i * 2.3 + m_i * 1.9) * fw * 0.72
+                tan_x, tan_z = -math.sin(orb_a), math.cos(orb_a)
+                side_x, side_z = math.cos(orb_a), math.sin(orb_a)
+                mv = np.array(
+                    [
+                        [mx + tan_x * fw * 0.65, my, mz + tan_z * fw * 0.65],
+                        [mx - tan_x * fw * 0.65, my, mz - tan_z * fw * 0.65],
+                        [mx - side_x * fw, my + flap_y, mz - side_z * fw],
+                        [mx + side_x * fw, my + flap_y, mz + side_z * fw],
+                    ],
+                    dtype=np.float32,
+                )
+                mb.add_triangles(mv, np.array([[0, 1, 2], [0, 3, 1]], dtype=np.int32), mcol, emissive=True, double_sided=True)
+
+        # Ambient rainforest fireflies pulsing with 2x high_flux
         for f_i in range(22):
             ang = t_sec * 0.55 + f_i * 1.45
             fx = math.sin(ang) * (2.0 + (f_i % 5) * 1.4)
@@ -3817,7 +4552,7 @@ def _build_dynamic_biome_mesh(
             back_v = np.stack((wx + xs_w * ww, np.full(7, -0.40, dtype=np.float32), wz + bow_z + thick * 0.5), axis=1)
             w_verts = np.vstack((front_v, back_v)).astype(np.float32)
             w_quads = np.array([[k, 7 + k, 7 + k + 1, k + 1] for k in range(6)], dtype=np.int32)
-            fade_c = math.sin(drift * math.pi) ** 0.7
+            fade_c = max(0.0, math.sin(drift * math.pi)) ** 0.7
             f_rgb = (
                 _clamp(86.0 * fade_c + 44.0, 50.0, 198.0),
                 _clamp(112.0 * fade_c + 56.0, 68.0, 214.0),
@@ -3854,7 +4589,18 @@ def _build_dynamic_biome_mesh(
             mb.add_quads(r_verts, np.array([[0, 1, 2, 3]], dtype=np.int32), col_r, emissive=True, double_sided=True, bias=-0.34)
         return mb.compile()
 
-    # Biomes 1 & 2: desert sand/quartz glints or alpine snow crystals
+    # Biomes 1 & 2: desert sand/quartz glints + distant circling hawk OR alpine snow & spindrift motes
+    if biome_idx == 1:
+        # Single distant soaring hawk silhouette circling lazily high in the blue canyon sky gap
+        h_ang = t_sec * 0.24 + 0.75
+        hx = 3.6 * math.sin(h_ang)
+        hz = 16.4 + 2.2 * math.cos(h_ang)
+        hy = 7.5 + 0.42 * math.sin(h_ang * 1.8)
+        h_dir = np.array([3.6 * 0.24 * math.cos(h_ang), 0.10 * math.cos(h_ang * 1.8), -2.2 * 0.24 * math.sin(h_ang)], dtype=np.float32)
+        # Predominantly steady thermal soaring glide with occasional subtle wingtip adjust
+        hawk_flap = 0.24 + 0.16 * math.sin(t_sec * 1.25)
+        _add_soaring_bird(mb, np.array([hx, hy, hz], dtype=np.float32), h_dir, wingspan=1.22, flap=hawk_flap, rgb=(48, 30, 28))
+
     col_p = (242, 206, 146) if biome_idx == 1 else (228, 240, 250)
     for p_i in range(14):
         px = ((p_i % 7) - 3) * 2.4 + math.sin(t_sec * 0.8 + p_i) * 0.8
@@ -3862,6 +4608,14 @@ def _build_dynamic_biome_mesh(
         pz = 2.5 + (p_i % 5) * 2.4
         sz = 0.07 + 0.04 * high_flux
         mb.add_box((px, py, pz), (sz, sz, sz), col_p, emissive=True)
+    if biome_idx == 2:
+        # Low wind-driven spindrift ice motes skimming across the glacier snowfield surface
+        for sp_i in range(12):
+            sx = (((sp_i * 2.1 + t_sec * (2.6 + 0.6 * bass_rms)) % 16.0) - 8.0)
+            sz_p = 2.2 + (sp_i % 6) * 2.0 + math.sin(t_sec * 0.9 + sp_i) * 0.35
+            sy = float(_glacial_height(sx, sz_p)) + 0.18 + 0.14 * ((sp_i % 3) * 0.5)
+            ssz = 0.045 + 0.025 * high_flux * shimmer_2x
+            mb.add_box((sx, sy, sz_p), (ssz * 2.4, ssz * 0.6, ssz * 0.7), (232, 242, 250), emissive=True)
     return mb.compile()
 
 
@@ -4016,11 +4770,18 @@ class MeridianOdysseyRenderer:
             )
             for i in range(56)
         )
-        # Pre-baked smooth radial gradient halo surfaces (zero concentric banding!)
+        # Pre-baked smooth radial gradient halo & atmospheric wisp sprites (zero concentric banding!)
         self._sun_halo_surf = self._bake_radial_halo(120, (248, 198, 108), (242, 162, 74), max_alpha=96.0, power=2.1)
+        self._horizon_haze_surf = self._bake_radial_halo(96, (250, 208, 118), (240, 162, 76), max_alpha=54.0, power=1.9)
         self._moon_halo_surf = self._bake_radial_halo(96, (206, 224, 248), (156, 186, 228), max_alpha=84.0, power=2.2)
         self._ember_halo_surf = self._bake_radial_halo(76, (250, 188, 76), (226, 86, 30), max_alpha=110.0, power=2.3)
-        self._steam_puff_surf = self._bake_radial_halo(64, (190, 132, 118), (144, 88, 86), max_alpha=36.0, power=1.9)
+        self._steam_puff_surf = self._bake_radial_halo(64, (190, 132, 118), (144, 88, 86), max_alpha=34.0, power=1.9)
+        self._fumarole_wisp_surf = self._bake_radial_halo(68, (206, 148, 152), (124, 86, 126), max_alpha=56.0, power=1.9)
+        self._dust_wisp_surf = self._bake_radial_halo(64, (226, 156, 102), (206, 128, 78), max_alpha=24.0, power=2.0)
+        self._spindrift_surf = self._bake_radial_halo(64, (232, 242, 250), (196, 220, 240), max_alpha=28.0, power=2.1)
+        self._crevasse_glow_surf = self._bake_radial_halo(72, (74, 232, 244), (24, 138, 194), max_alpha=54.0, power=2.1)
+        self._emerald_mist_surf = self._bake_radial_halo(64, (58, 192, 164), (24, 96, 94), max_alpha=26.0, power=2.0)
+        self._coast_mist_surf = self._bake_radial_halo(64, (124, 152, 186), (72, 98, 134), max_alpha=24.0, power=2.0)
         self.last_triangle_count: int = 0
         self.last_biome_id: str = self.biomes[0].biome_id
 
@@ -4059,6 +4820,15 @@ class MeridianOdysseyRenderer:
         diam = rad * 2
         scaled = self.pg.transform.smoothscale(halo_surf, (diam, diam))
         dest.blit(scaled, (int(round(cx)) - rad, int(round(cy)) - rad))
+
+    def _blit_stretched_halo(
+        self, dest: Any, halo_surf: Any, cx: float, cy: float, rx: float, ry: float
+    ) -> None:
+        """Blit a pre-baked smooth radial sprite stretched into an elliptical wisp/band."""
+        rad_x = max(6, int(round(rx)))
+        rad_y = max(4, int(round(ry)))
+        scaled = self.pg.transform.smoothscale(halo_surf, (rad_x * 2, rad_y * 2))
+        dest.blit(scaled, (int(round(cx)) - rad_x, int(round(cy)) - rad_y))
 
     def _bake_sky(self, biome: BiomeScene) -> Any:
         """Pre-render a 4x4 Bayer-dithered sky gradient surface at native resolution."""
@@ -4237,8 +5007,40 @@ class MeridianOdysseyRenderer:
         surf = self._native_surf
         w, h = self.native_w, self.native_h
 
-        if biome_idx == 6:
-            # Highland Savanna: feathered wispy sunset clouds + smooth radial sun glow halo
+        if biome_idx == 4:
+            # Volcanic Coast: translucent fumarole steam plumes rising behind dark basalt sea stacks into dusk sky
+            fx = self._fx_surf
+            fx.fill((0, 0, 0, 0))
+            stack_vents = (
+                (-7.6, 8.8, 0.0),
+                (-4.2, 14.2, 0.23),
+                (5.6, 9.8, 0.47),
+                (9.0, 15.6, 0.68),
+                (0.8, 19.2, 0.84),
+            )
+            for v_i, (vx, vz, ph0) in enumerate(stack_vents):
+                for p_j in range(4):
+                    u_rise = (t_sec * (0.068 + 0.014 * (v_i % 2)) + ph0 + p_j * 0.25) % 1.0
+                    wy = 5.8 + u_rise * 14.5
+                    wx = vx + math.sin(u_rise * math.pi * 2.0 + v_i * 1.4 + t_sec * 0.35) * (1.3 + u_rise * 1.6) + u_rise * 1.6
+                    proj = self._project_point((wx, wy, vz), cam_pos, right, up, fwd, focal)
+                    if proj is not None:
+                        px, py, depth = proj
+                        vis = max(0.0, math.sin(u_rise * math.pi)) ** 0.65
+                        base_r = max(14.0, ((2.8 + u_rise * 3.0) * focal) / max(1.5, depth))
+                        if vis > 0.10:
+                            self._blit_stretched_halo(
+                                fx,
+                                self._fumarole_wisp_surf,
+                                px,
+                                py,
+                                base_r * (1.22 + 0.16 * bass_rms),
+                                base_r * (1.02 + 0.26 * u_rise),
+                            )
+            surf.blit(fx, (0, 0))
+
+        elif biome_idx == 6:
+            # Highland Savanna: feathered wispy sunset clouds, smooth sun glow & warm golden horizon haze band
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
             for ci in range(5):
@@ -4261,10 +5063,20 @@ class MeridianOdysseyRenderer:
                 base_r = max(14.0, (3.05 * focal) / max(1.0, depth))
                 pulse = 1.0 + 0.045 * bass_rms
                 self._blit_scaled_halo(fx, self._sun_halo_surf, sx, sy, base_r * 2.85 * pulse)
+                # Soft warm golden horizon haze band sitting just under the sun's lower arc
+                haze_y = sy + base_r * 0.94
+                self._blit_stretched_halo(
+                    fx,
+                    self._horizon_haze_surf,
+                    sx,
+                    haze_y,
+                    w * 0.54 * (0.96 + 0.06 * bass_rms),
+                    max(18.0, base_r * 0.72),
+                )
             surf.blit(fx, (0, 0))
 
         elif biome_idx == 7:
-            # Pacific Coast Return: crisp multi-magnitude twinkling starfield, horizon mist & smooth moon halo
+            # Pacific Coast Return: twinkling starfield, 2 closing shooting stars, horizon mist & moon halo
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
             shimmer = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
@@ -4282,6 +5094,35 @@ class MeridianOdysseyRenderer:
                         nx_s, ny_s = sx + dx_s, sy + dy_s
                         if 0 <= nx_s < w and 0 <= ny_s < h:
                             fx.set_at((nx_s, ny_s), (206, 222, 246, glint_a))
+            # 2 slow, subtle shooting stars streaking briefly across the upper night sky in the closing bars
+            shooting_stars = (
+                (508.0, 2.8, 0.13 * w, 0.08 * h, 0.37 * w, 0.22 * h),
+                (524.2, 2.8, 0.86 * w, 0.07 * h, 0.61 * w, 0.21 * h),
+            )
+            for t0_st, dur_st, x0_st, y0_st, x1_st, y1_st in shooting_stars:
+                if t0_st <= t_sec <= t0_st + dur_st:
+                    u_st = _clamp((t_sec - t0_st) / dur_st, 0.0, 1.0)
+                    env_st = max(0.0, math.sin(u_st * math.pi)) ** 0.85
+                    tail_span = 0.20
+                    n_segs = 10
+                    for seg_k in range(n_segs):
+                        ua = max(0.0, u_st - tail_span * (1.0 - seg_k / float(n_segs)))
+                        ub = max(0.0, u_st - tail_span * (1.0 - (seg_k + 1) / float(n_segs)))
+                        if ub <= ua:
+                            continue
+                        seg_f = ((seg_k + 1) / float(n_segs)) ** 1.6
+                        sa = int(_clamp(195.0 * env_st * seg_f, 0.0, 215.0))
+                        if sa > 3:
+                            pa = (int(round(_lerp(x0_st, x1_st, ua))), int(round(_lerp(y0_st, y1_st, ua))))
+                            pb = (int(round(_lerp(x0_st, x1_st, ub))), int(round(_lerp(y0_st, y1_st, ub))))
+                            self.pg.draw.line(fx, (216, 232, 252, sa), pa, pb, 1)
+                    hx_s = int(round(_lerp(x0_st, x1_st, u_st)))
+                    hy_s = int(round(_lerp(y0_st, y1_st, u_st)))
+                    if 0 <= hx_s < w and 0 <= hy_s < h:
+                        head_a = int(_clamp(232.0 * env_st, 0.0, 238.0))
+                        fx.set_at((hx_s, hy_s), (242, 248, 255, head_a))
+                        if 0 <= hx_s + 1 < w:
+                            fx.set_at((hx_s + 1, hy_s), (216, 232, 252, int(head_a * 0.55)))
             # Smooth Bayer-dithered moonlight halo behind the 32-sided silver moon disc
             proj_moon = self._project_point((0.0, 7.6, 24.0), cam_pos, right, up, fwd, focal)
             if proj_moon is not None:
@@ -4309,11 +5150,85 @@ class MeridianOdysseyRenderer:
         up: np.ndarray,
         fwd: np.ndarray,
         focal: float,
+        beat_1x: float = 0.0,
     ) -> None:
-        """Draw biome-specific foreground volumetric overlays (sunbeams, feathered steam, glow)."""
+        """Draw biome-specific foreground volumetric overlays (light shafts, mist, glow, spindrift)."""
         surf = self._native_surf
         w, h = self.native_w, self.native_h
-        if biome_idx == 3:
+        if biome_idx == 0:
+            # Pacific Northwest Misty Forest: 3 soft angled volumetric mist/light shafts filtering down
+            beam = self._fx_surf
+            beam.fill((0, 0, 0, 0))
+            shaft_specs = (
+                (0.14, 34.0, 108.0, 0.0),
+                (0.46, 42.0, 122.0, 1.8),
+                (0.74, 30.0, 96.0, 3.5),
+            )
+            for s_frac, bw_base, slant, ph in shaft_specs:
+                drift = math.sin(t_sec * 0.28 + ph + beat_1x * 0.14) * 14.0
+                x0 = w * s_frac + drift
+                bw = bw_base + 8.0 * bass_rms
+                # Multi-layer feathered sheath + gentle core so shaft edges read soft and volumetric
+                for pad, alpha_m in ((18.0, 7.0 + 4.0 * bass_rms), (6.0, 9.0 + 5.0 * bass_rms + 3.0 * high_flux), (0.0, 7.0 + 4.0 * high_flux)):
+                    a_int = int(_clamp(alpha_m, 4.0, 24.0))
+                    pts_s = [
+                        (int(round(x0 - pad)), 0),
+                        (int(round(x0 + bw + pad)), 0),
+                        (int(round(x0 + bw + slant + pad * 1.4)), int(h * 0.94)),
+                        (int(round(x0 + slant * 0.72 - pad * 1.4)), int(h * 0.94)),
+                    ]
+                    self.pg.draw.polygon(beam, (196, 224, 212, a_int), pts_s)
+            surf.blit(beam, (0, 0))
+        elif biome_idx == 1:
+            # Red Canyon Desert: faint low drifting terracotta dust wisps sweeping across the sand
+            veil = self._fx_surf
+            veil.fill((0, 0, 0, 0))
+            for i in range(4):
+                dx_w = ((t_sec * (16.0 + 4.5 * i) + i * 142.0) % (w + 260.0)) - 130.0
+                dy_w = h * (0.67 + 0.055 * i) + math.sin(t_sec * 0.55 + i * 1.7) * 5.0
+                self._blit_stretched_halo(
+                    veil,
+                    self._dust_wisp_surf,
+                    dx_w,
+                    dy_w,
+                    118.0 + 28.0 * (i % 2) + 12.0 * bass_rms,
+                    13.0 + 4.0 * (i % 3),
+                )
+            surf.blit(veil, (0, 0))
+        elif biome_idx == 2:
+            # Alpine Glacial Peak: soft internal cyan crevasse glow + low wind-driven spindrift snow streaks
+            veil = self._fx_surf
+            veil.fill((0, 0, 0, 0))
+            # Soft internal cyan glow / depth fog radiating slightly up from the meltwater crevasse
+            for cz_g in (4.5, 5.7, 6.9, 8.1):
+                cx_g = float(0.36 * math.sin((cz_g - 6.5) * 0.68) + 0.16 * math.cos((cz_g - 5.2) * 1.15))
+                proj_c = self._project_point((cx_g, -0.10, cz_g), cam_pos, right, up, fwd, focal)
+                if proj_c is not None:
+                    gx_p, gy_p, depth = proj_c
+                    r_base = max(14.0, (1.45 * focal) / max(1.0, depth))
+                    glow_pulse = 1.0 + 0.10 * bass_rms + 0.08 * high_flux
+                    self._blit_stretched_halo(
+                        veil,
+                        self._crevasse_glow_surf,
+                        gx_p,
+                        gy_p - r_base * 0.24,
+                        r_base * 1.25 * glow_pulse,
+                        r_base * 0.88 * glow_pulse,
+                    )
+            # Low wind-driven spindrift snow streaks skimming slowly across the snowfield surface
+            for i in range(5):
+                sx_d = ((t_sec * (24.0 + 6.0 * (i % 3)) + i * 124.0) % (w + 260.0)) - 130.0
+                sy_d = h * (0.58 + 0.068 * i) + math.sin(t_sec * 0.7 + i * 1.3) * 4.0
+                self._blit_stretched_halo(
+                    veil,
+                    self._spindrift_surf,
+                    sx_d,
+                    sy_d,
+                    112.0 + 34.0 * (i % 2) + 14.0 * bass_rms,
+                    8.0 + 3.0 * (i % 3),
+                )
+            surf.blit(veil, (0, 0))
+        elif biome_idx == 3:
             # Turquoise underwater sunbeams slicing down from surface
             beam = self._fx_surf
             beam.fill((0, 0, 0, 0))
@@ -4328,13 +5243,13 @@ class MeridianOdysseyRenderer:
                 )
             surf.blit(beam, (0, 0))
         elif biome_idx == 4:
-            # Smooth feathered fumarole steam wisps + smooth warm portal ember halo
+            # Smooth feathered low shoreline steam wisps + smooth warm portal ember halo
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(4):
                 cx = w * (0.20 + 0.20 * i) + math.sin(t_sec * 0.72 + i * 1.3) * 18.0
-                cy = h * 0.74 - ((t_sec * (18.0 + 4.0 * (i % 2)) + i * 28.0) % 98.0)
-                rad = 44.0 + 14.0 * bass_rms
+                cy = h * 0.76 - ((t_sec * (16.0 + 4.0 * (i % 2)) + i * 28.0) % 92.0)
+                rad = 42.0 + 14.0 * bass_rms
                 self._blit_scaled_halo(veil, self._steam_puff_surf, cx, cy, rad)
             # Smooth radial amber halo centered on the floating portal ember at (0.0, 2.6, 6.2)
             proj_ember = self._project_point((0.0, 2.6, 6.2), cam_pos, right, up, fwd, focal)
@@ -4344,14 +5259,54 @@ class MeridianOdysseyRenderer:
                 flicker = 1.0 + 0.14 * high_flux + 0.08 * bass_rms
                 self._blit_scaled_halo(veil, self._ember_halo_surf, ex, ey, er * 3.2 * flicker)
             surf.blit(veil, (0, 0))
-        elif biome_idx == 7:
-            # Faint drifting low coastal shoreline mist
+        elif biome_idx == 5:
+            # Bioluminescent Rainforest: faint low emerald mist wisps skimming across damp floor
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
-            for i in range(3):
-                mx = int(((t_sec * (6.5 + i * 2.0) + i * 170.0) % (w + 180.0)) - 90.0)
-                my = int(h * (0.57 + 0.03 * i))
-                self.pg.draw.ellipse(veil, (96, 124, 158, 14), (mx - 95, my - 12, 190, 24))
+            for i in range(5):
+                mx_e = ((t_sec * (7.5 + 2.2 * (i % 3)) + i * 136.0) % (w + 260.0)) - 130.0
+                my_e = h * (0.58 + 0.042 * i) + math.sin(t_sec * 0.45 + i * 1.5) * 4.5
+                self._blit_stretched_halo(
+                    veil,
+                    self._emerald_mist_surf,
+                    mx_e,
+                    my_e,
+                    126.0 + 28.0 * (i % 2) + 12.0 * bass_rms,
+                    18.0 + 5.0 * (i % 3),
+                )
+            surf.blit(veil, (0, 0))
+        elif biome_idx == 6:
+            # Highland Savanna: subtle backlit golden horizon sheen softening distant kopjes & steppe
+            proj_sun = self._project_point((0.0, 4.2, 21.5), cam_pos, right, up, fwd, focal)
+            if proj_sun is not None:
+                sx, sy, depth = proj_sun
+                base_r = max(14.0, (3.05 * focal) / max(1.0, depth))
+                veil = self._fx_surf
+                veil.fill((0, 0, 0, 0))
+                self._blit_stretched_halo(
+                    veil,
+                    self._horizon_haze_surf,
+                    sx,
+                    sy + base_r * 1.05,
+                    w * 0.48,
+                    max(12.0, base_r * 0.42),
+                )
+                surf.blit(veil, (0, 0))
+        elif biome_idx == 7:
+            # Pacific Coast Return: faint drifting coastal mist ribbons low over the moonlit water surface
+            veil = self._fx_surf
+            veil.fill((0, 0, 0, 0))
+            for i in range(5):
+                mx = ((t_sec * (5.5 + i * 1.6) + i * 144.0) % (w + 280.0)) - 140.0
+                my = h * (0.535 + 0.024 * i) + math.sin(t_sec * 0.35 + i * 1.4) * 3.5
+                self._blit_stretched_halo(
+                    veil,
+                    self._coast_mist_surf,
+                    mx,
+                    my,
+                    128.0 + 34.0 * (i % 2),
+                    11.0 + 4.0 * (i % 3),
+                )
             surf.blit(veil, (0, 0))
 
     def _draw_portal_wipe(self, cam: CameraState) -> None:
@@ -4441,7 +5396,7 @@ class MeridianOdysseyRenderer:
 
         # 4) Biome volumetric atmosphere + foreground-object portal wipe + outro fade
         self._draw_biome_atmosphere(
-            cam.biome_idx, t_sec, bass, hflux, cam.cam_pos, right, up, fwd, focal
+            cam.biome_idx, t_sec, bass, hflux, cam.cam_pos, right, up, fwd, focal, beat_1x=b1
         )
         self._draw_portal_wipe(cam)
 
