@@ -70,6 +70,13 @@ behavior, **always read**:
    - Keep `synth.py` working both with and without SciPy (preserve NumPy fallbacks).
    - Run `pytest -v tests` and `pylint` before reporting completion, and commit changes cleanly.
 
+### Audio & Visualizer Engineering Invariants (New Work Only)
+
+- **Never retroactively alter existing tracks** unless explicitly asked to edit that track.
+- **Dry First, Effects Last (Default):** Render continuous dry buffers before applying time-based or stateful FX (`effect_dotted_delay`, `stereo_reverb_swell`, legato pitch glides). Do not slice/splice post-FX buffers mid-phrase unless a deliberate glitch/stutter/chop effect is requested.
+- **Loop Phase Alignment:** When a layer enters mid-section (e.g., Bar 3), offset its loop index to stay locked to the master chord progression (`enter_sample % loop_len` or leading silence) so harmonies do not drift out of phase.
+- **Visualizer Geometry:** Seat ground-anchored props slightly below terrain height (`y_ground - epsilon`), weld connected extruded segments with shared vertex rings, and offset layered planes (lava islands, water reflections) to avoid z-fighting and light leaks.
+
 ---
 
 ## 3. Mandatory Skill Sync Rule (Anti-Drift)
