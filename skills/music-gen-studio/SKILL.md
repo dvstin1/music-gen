@@ -111,6 +111,12 @@ Load these detailed references as needed before authoring code or prompts:
     `# SPDX-License-Identifier: CC-BY-SA-4.0` and `# Copyright 2026 Dustin Massop` at the top
     of every new track or motif `.py` file.
 
+### Musical Craft Defaults (Override When Genre/Prompt Calls For It)
+
+- **Scale & Tension:** For melodic electronic sections, default to keeping leads and counter-melodies inside the declared key/mode, watching for accidental minor-2nd rubs in the same register (including the lower octave of octave-doubled leads) and checking how delay/reverb tails carry into the next chord. Chromatic passing tones, modal lifts, and dissonant intervals are fine when intentional (e.g., dark phonk, metal, horror/boss cues).
+- **Boundary-Safe Drum Swaps:** When swapping drum voices mid-track, generally match their tone/LPF cutoff and avoid leaving late pickup/ghost hits (e.g., step 15) exposed to boundary fades.
+- **Existing Track Safety:** Do not impose diatonic or smoothing constraints onto existing tracks during unrelated edits or refactors.
+
 ---
 
 ## Workflow Protocol: Writing Prompts for `agy` & Scoping Changes
