@@ -350,39 +350,51 @@ ACT3_LEAD_MELODY_B_8BAR: tuple[tuple[int, int, str, float, float], ...] = (
     (7, 14, "F5", 1.8, 0.90),
 )
 
-# Act V strategic micro-breakdowns: (0-based bar_idx, start_step, silence_ms, style)
+# Act V single tight pre-peak cutout (final 1/8 bar = 214 ms of Bar 16 right before Bar 17 peak):
+# (0-based bar_idx, start_step, silence_ms, style)
 ACT5_MICRO_BREAKDOWNS: tuple[tuple[int, int, float, str], ...] = (
-    (11, 8, 260.0, "dry_cowbell_vocal_chop_cutout"),
-    (19, 0, 320.0, "lpf_kick_tail_to_dry_chop_silence"),
-    (27, 8, 240.0, "dry_cowbell_snap_cutout"),
+    (15, 14, 214.0, "pre_peak_snap_cutout"),
 )
 
-# Act VI Bars 9-36 shimmering OPL FM bell counter-line (D Minor / Dorian, >540 Hz):
+# Act V Bars 9-16 & 25-32 alternate D Phrygian cowbell + vocal chop response riff:
+# (bar_in_4, step_16, note_name, velocity)
+ACT5_COWBELL_B_4BAR: tuple[tuple[int, int, str, float], ...] = (
+    (0, 8, "F5", 0.94),
+    (0, 10, "Eb5", 0.88),
+    (0, 12, "D5", 0.92),
+    (0, 14, "A4", 0.86),
+    (1, 8, "G5", 0.94),
+    (1, 10, "F5", 0.88),
+    (1, 12, "Eb5", 0.92),
+    (1, 14, "D5", 0.86),
+    (2, 8, "A5", 0.96),
+    (2, 11, "G5", 0.88),
+    (2, 13, "F5", 0.90),
+    (2, 15, "Eb5", 0.84),
+    (3, 8, "Bb5", 0.96),
+    (3, 10, "A5", 0.90),
+    (3, 12, "G5", 0.88),
+    (3, 14, "Eb5", 0.86),
+)
+
+# Act VI Bars 9-36 sparse high-register OPL FM bell chimes answering strictly in open topline rests
+# (100% pure D Natural Minor chord tones of Dm9 / Bbmaj7 / Fmaj9 / Csus4; zero E-over-Csus4 or F-over-Fmaj9 clashes):
 ACT6_BELL_COUNTER_4BAR: tuple[tuple[int, int, str, float, float], ...] = (
-    (0, 3, "A5", 1.5, 0.72),
-    (0, 11, "E6", 2.0, 0.78),
-    (1, 5, "D6", 2.0, 0.76),
-    (1, 13, "C6", 1.5, 0.72),
-    (2, 3, "C6", 1.5, 0.74),
-    (2, 11, "F6", 2.0, 0.80),
-    (3, 5, "E6", 2.0, 0.76),
-    (3, 13, "D6", 1.8, 0.74),
+    (0, 12, "D6", 2.0, 0.72),
+    (1, 10, "D6", 2.5, 0.74),
+    (2, 12, "A5", 2.0, 0.74),
+    (3, 10, "D6", 2.5, 0.74),
 )
 
-# Act VI Bars 17-36 soaring liquid DnB topline (octave-doubled in Bars 29-36, D Minor / Dorian):
+# Act VI Bars 17-36 spacious liquid DnB topline strictly locked to triad chord tones of
+# Dm9 / Bbmaj7 / Fmaj9 / Csus4 with generous 2-beat rests for ACT6_BELL_COUNTER_4BAR to answer:
 ACT6_LIQUID_TOPLINE_4BAR: tuple[tuple[int, int, str, float, float], ...] = (
-    (0, 0, "A5", 3.5, 0.86),
-    (0, 6, "G5", 2.0, 0.78),
-    (0, 10, "F5", 3.5, 0.84),
-    (1, 0, "D5", 4.0, 0.82),
-    (1, 8, "F5", 3.0, 0.84),
-    (1, 12, "G5", 3.0, 0.80),
-    (2, 0, "A5", 3.5, 0.88),
-    (2, 6, "C6", 3.0, 0.90),
-    (2, 12, "A5", 3.0, 0.84),
-    (3, 0, "G5", 4.0, 0.86),
-    (3, 8, "F5", 3.0, 0.82),
-    (3, 12, "E5", 3.0, 0.78),
+    (0, 0, "A5", 4.0, 0.86),
+    (0, 6, "F5", 3.5, 0.82),
+    (1, 0, "F5", 5.5, 0.84),
+    (2, 0, "A5", 4.0, 0.88),
+    (2, 6, "C6", 3.5, 0.90),
+    (3, 0, "G5", 5.5, 0.86),
 )
 
 # Act VII Bars 9-16 soaring alternate B-phrase in D Minor / Dorian (w/ F Lydian lift on bars 4..7):
@@ -2148,6 +2160,30 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
     drums_4b = transient_shaper(drums_4b, attack_boost=0.40, sustain_cut=0.26)
     drums_4b = parallel_drum_glue(drums_4b, threshold_db=-16.0, ratio=5.0, wet=0.38)
     drums_const = _tile_to_length(drums_4b, const_n)
+
+    # Bars 9-36 (local 8..35): crisp high-passed (>5.5 kHz) double-time hi-hat & transient lift
+    # layered cleanly above the sub & mid-bass (Bars 1-8 kept 100% as-is)
+    a5_b8 = min(const_n, 8 * spb)
+    a5_b16 = min(const_n, 16 * spb)
+    a5_b24 = min(const_n, 24 * spb)
+    a5_b32 = min(const_n, 32 * spb)
+    hat_lift_4b = make_stereo_buffer(4 * spb)
+    hat_dt = synth_trap_hihat(duration=0.038, pitch_scale=1.18, open_hat=False, seed=15155)
+    hat_open_hi = synth_trap_hihat(duration=0.11, pitch_scale=1.12, open_hat=True, seed=15156)
+    for b_i in range(4):
+        b0 = b_i * spb
+        # Double-time 32nd-note hat bursts on off-beat energy pockets (steps 6..7 & 14..15)
+        for st_base in (6, 14) if b_i % 2 == 1 else (14,):
+            for sub_i in range(4):
+                s0 = b0 + (st_base * spb) // 16 + (sub_i * spb) // 32
+                mix_into(hat_lift_4b, hat_dt, s0, gain=0.28 + 0.04 * sub_i, pan=-0.26 if sub_i % 2 == 0 else 0.26)
+        # Subtle crisp open-hat shimmer accent on step 10 (beat 3-and)
+        mix_into(hat_lift_4b, hat_open_hi, b0 + (10 * spb) // 16, gain=0.22, pan=0.24 if b_i % 2 == 0 else -0.24)
+    hat_lift_4b = highpass_filter(hat_lift_4b, cutoff_hz=5600.0, order=2)
+    if const_n > a5_b8:
+        drums_const[a5_b8:const_n] = (
+            drums_const[a5_b8:const_n] + _tile_to_length(hat_lift_4b, const_n - a5_b8)
+        ).astype(np.float32)
     stems["drums_hybrid"][:const_n] = drums_const
 
     # 2) ChopBassSequencer (strict mono < 115 Hz sub + choppy mid stabs)
@@ -2235,8 +2271,61 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
     )
     _, wobble_alt_4b, resp_alt_4b = call_resp.render_alternation(wobble_4b, response_4b, bars=4)
 
+    # Bars 9-16 & 25-32 B-section evolution: grittier octave-jump Reese glide wobble +
+    # alternate D Phrygian cowbell/vocal-chop response pattern (Bars 1-8 kept 100% as-is)
+    reese_b_events: list[tuple[int, int, float]] = []
+    for b_i in range(4):
+        b0 = b_i * spb
+        f_root = freq_of(PHRYGIAN_BASS_ROOTS[b_i])
+        if b_i in (1, 3):
+            # Octave-jump glide on beat 2 for aggressive phonk growl lift
+            reese_b_events.append((b0, b0 + spb // 4, f_root))
+            reese_b_events.append((b0 + spb // 4, b0 + spb // 2, f_root * 2.0))
+            reese_b_events.append((b0 + spb // 2, b0 + spb, f_root))
+        else:
+            reese_b_events.append((b0, b0 + spb, f_root))
+    reese_b_4b = synth_agro_reese_bass(
+        reese_b_events, total_samples=4 * spb, cutouts_samples=reese_cutouts, drive=5.2, glide_ms=26.0
+    )
+    reese_b_mid_4b = highpass_filter(reese_b_4b, cutoff_hz=122.0, order=3)
+    reese_b_mid_4b = lowpass_filter(reese_b_mid_4b, cutoff_hz=2600.0, order=2)
+    lfo_wobble_b = sync_lfo(
+        4 * spb,
+        spb,
+        rate_schedule=((0.0, "1/16"), (1.0, "1/8T"), (2.0, "1/8"), (3.0, "1/16")),
+        shape="sine",
+        seed=15351,
+    )
+    wobble_b_4b = (
+        reese_b_mid_4b * (0.26 + 0.74 * lfo_wobble_b)[:, np.newaxis]
+        + chop_mid_4b * np.float32(0.55)
+    ).astype(np.float32)
+
+    response_b_4b = make_stereo_buffer(4 * spb)
+    for idx, (b_i, st, n_name, vel) in enumerate(ACT5_COWBELL_B_4BAR):
+        s0 = b_i * spb + (st * spb) // 16
+        cb = synth_grungy_cowbell_saw(freq_of(n_name), duration=0.21, drive=5.0)
+        vc = synth_baile_vocal_chop(
+            freq_of(n_name) * 0.5,
+            duration=0.19,
+            vowel=vowels[(idx + 1) % len(vowels)],
+            pitch_scoop_st=-3.5,
+            drive=1.9,
+            seed=15460 + idx,
+        )
+        mix_into(response_b_4b, cb, s0, gain=0.66 * vel, pan=-0.18 if idx % 2 == 0 else 0.18)
+        mix_into(response_b_4b, vc, s0, gain=0.58 * vel, pan=0.22 if idx % 2 == 0 else -0.22)
+
+    _, wobble_b_alt_4b, resp_b_alt_4b = call_resp.render_alternation(wobble_b_4b, response_b_4b, bars=4)
+
     mid_const = _tile_to_length(wobble_alt_4b, const_n)
     lead_const = _tile_to_length(resp_alt_4b, const_n)
+    if a5_b16 > a5_b8:
+        mid_const[a5_b8:a5_b16] = _tile_to_length(wobble_b_alt_4b, a5_b16 - a5_b8)
+        lead_const[a5_b8:a5_b16] = _tile_to_length(resp_b_alt_4b, a5_b16 - a5_b8)
+    if a5_b32 > a5_b24:
+        mid_const[a5_b24:a5_b32] = _tile_to_length(wobble_b_alt_4b, a5_b32 - a5_b24)
+        lead_const[a5_b24:a5_b32] = _tile_to_length(resp_b_alt_4b, a5_b32 - a5_b24)
 
     # Apply AccentFlangerDriveMacro across the climactic second half (Bars 17..32 of Act V)
     macro_s0 = min(const_n, 16 * spb)
@@ -2280,62 +2369,22 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
         mix_into(dark_pad, p, b_i * spb, gain=0.34)
     stems["choir_pads"][:const_n] = _tile_to_length(dark_pad, const_n)
 
-    # 4B) Strategic Act V micro-breakdowns (ZERO extra voices stacked; purely carving space
-    #     before heavy downbeats at Bars 13, 21 & 29 so the beat slams back in harder):
+    # 4B) Single tight pre-peak pause (final 1/8 bar = ~214 ms of Bar 16 right before Bar 17
+    #     climax downbeat) so the groove stays uninterrupted and snaps back hard into Bar 17:
     mb_fade = int(round(0.004 * SAMPLE_RATE))
-
-    def _carve_window(s0: int, s1: int) -> None:
-        for t_name in ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"):
-            buf = stems[t_name]
-            if s0 >= mb_fade:
-                buf[s0 - mb_fade : s0] *= np.linspace(1.0, 0.0, mb_fade, dtype=np.float32)[:, np.newaxis]
-            buf[s0:s1] = 0.0
-            if s1 + mb_fade <= const_n:
-                buf[s1 : s1 + mb_fade] *= np.linspace(0.0, 1.0, mb_fade, dtype=np.float32)[:, np.newaxis]
-
-    for mb_bar, mb_step, sil_ms, mb_style in ACT5_MICRO_BREAKDOWNS:
-        mb_s0 = mb_bar * spb + (mb_step * spb) // 16
+    for mb_bar, _mb_step, sil_ms, _mb_style in ACT5_MICRO_BREAKDOWNS:
         mb_s1 = min(const_n, (mb_bar + 1) * spb)
         sil_n = int(round(sil_ms * 0.001 * SAMPLE_RATE))
-        if mb_s1 - mb_s0 <= sil_n + 2 * mb_fade:
+        sil_s0 = max(mb_bar * spb, mb_s1 - sil_n)
+        if mb_s1 - sil_s0 <= 2 * mb_fade:
             continue
-        _carve_window(mb_s0, mb_s1)
-        if mb_style == "dry_cowbell_vocal_chop_cutout":
-            # Exposed single dry cowbell + vocal chop on beat 3, then 260 ms pure silence before Bar 13
-            cb_dry = synth_grungy_cowbell_saw(freq_of("D5"), duration=0.22, drive=5.0)
-            vc_dry = synth_baile_vocal_chop(
-                freq_of("D4"), duration=0.20, vowel="ah", pitch_scoop_st=-3.0, drive=1.9, seed=15680
-            )
-            mix_into(stems["lead_hooks"], cb_dry, mb_s0, gain=0.72, pan=0.0)
-            mix_into(stems["lead_hooks"], vc_dry, mb_s0, gain=0.60, pan=0.0)
-        elif mb_style == "lpf_kick_tail_to_dry_chop_silence":
-            # Beats 1-2: tight low-passed kick tail; Beat 3: single dry vocal chop/cowbell; final 320 ms silence
-            lp_k_len = spb // 2
-            k_tail_buf = make_stereo_buffer(lp_k_len)
-            mix_into(k_tail_buf, k_agro, 0, gain=0.95)
-            mix_into(k_tail_buf, k_agro, lp_k_len // 2, gain=0.82)
-            k_tail_buf = lowpass_sweep(k_tail_buf, start_hz=480.0, end_hz=150.0, order=3)
-            stems["drums_hybrid"][mb_s0 : mb_s0 + lp_k_len] = k_tail_buf
-            b3_s0 = mb_s0 + lp_k_len
-            vc_dry = synth_baile_vocal_chop(
-                freq_of("F4"), duration=0.20, vowel="eh", pitch_scoop_st=-3.5, drive=1.9, seed=15685
-            )
-            cb_dry = synth_grungy_cowbell_saw(freq_of("F5"), duration=0.18, drive=4.8)
-            mix_into(stems["lead_hooks"], vc_dry, b3_s0, gain=0.66, pan=0.0)
-            mix_into(stems["lead_hooks"], cb_dry, b3_s0, gain=0.58, pan=0.0)
-        elif mb_style == "dry_cowbell_snap_cutout":
-            # Single dry cowbell on beat 3 + crisp snare snap, then 240 ms pure silence before Bar 29
-            cb_dry = synth_grungy_cowbell_saw(freq_of("A5"), duration=0.20, drive=5.0)
-            mix_into(stems["lead_hooks"], cb_dry, mb_s0, gain=0.74, pan=0.0)
-            mix_into(stems["drums_hybrid"], sn_agro, mb_s0 + spb // 8, gain=0.68, pan=0.0)
-
-        # Enforce exact razor-sharp silence window immediately before the heavy downbeat
-        sil_s0 = max(mb_s0, mb_s1 - sil_n)
         for t_name in ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"):
             buf = stems[t_name]
             if sil_s0 >= mb_fade:
                 buf[sil_s0 - mb_fade : sil_s0] *= np.linspace(1.0, 0.0, mb_fade, dtype=np.float32)[:, np.newaxis]
             buf[sil_s0:mb_s1] = 0.0
+            if mb_s1 + mb_fade <= const_n:
+                buf[mb_s1 : mb_s1 + mb_fade] *= np.linspace(0.0, 1.0, mb_fade, dtype=np.float32)[:, np.newaxis]
 
     # 5) Final 8-bar Transition (140 -> 172 BPM): layered continuous bridge into Act VI Liquid Sky DnB
     #    Filtered Reese bass drone + atmospheric choir "oo" + CrossfadeStemBus drum morph
@@ -2549,9 +2598,14 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
         mix_into(sub_4b, s_sig, b_i * spb, gain=0.94, pan=0.0)
     stems["sub_bass"][:const_n] = _tile_to_length(sub_4b, const_n)
 
-    # 3) Sparkling synth_opl_fm_bell arps + warm synth_upright_piano chords w/ effect_dotted_delay
-    keys_4b = make_stereo_buffer(4 * spb)
-    arp_4b = make_stereo_buffer(4 * spb)
+    # 3) Sparkling synth_opl_fm_bell arps + warm synth_upright_piano chords rendered DRY FIRST
+    #    continuously across all 44 constant bars before applying delay/chorus once (zero FX splices):
+    a6_b8 = min(split_s, 8 * spb)
+    a6_b16 = min(split_s, 16 * spb)
+    a6_b28 = min(split_s, 28 * spb)
+
+    keys_base_4b = make_stereo_buffer(4 * spb)
+    arp_base_4b = make_stereo_buffer(4 * spb)
     for b_i in range(4):
         _, c_notes = CORE_CHORD_VOICINGS[b_i]
         # Upright piano liquid chord hits on beats 1 and 2-and
@@ -2565,7 +2619,7 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
                     felt_softness=0.45,
                     seed=16300 + b_i * 23 + st + n_idx,
                 )
-                mix_into(keys_4b, p_sig, s0, gain=0.34, pan=-0.22 + 0.15 * n_idx)
+                mix_into(keys_base_4b, p_sig, s0, gain=0.34, pan=-0.22 + 0.15 * n_idx)
         # OPL FM bell 8th-note liquid sky arpeggios
         for st_i in range(8):
             s0 = b_i * spb + (st_i * spb) // 8
@@ -2577,103 +2631,110 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
                 velocity=0.74 if st_i % 2 == 0 else 0.56,
                 seed=16400 + b_i * 19 + st_i,
             )
-            mix_into(arp_4b, b_sig, s0, gain=0.42, pan=-0.34 + 0.09 * st_i)
+            mix_into(arp_base_4b, b_sig, s0, gain=0.42, pan=-0.34 + 0.09 * st_i)
 
-    keys_4b = effect_dotted_delay(keys_4b, bpm=float(act.bpm), mix=0.34, feedback=0.44, cutoff_hz=2800.0)
-    arp_4b = effect_stereo_chorus(arp_4b, rate=0.55, depth_ms=3.2, mix=0.38)
-    keys_const = _tile_to_length(keys_4b, const_n)
-    arp_const = _tile_to_length(arp_4b, const_n)
+    # Clean open root+5th octave piano accent on step 0 only (Bars 17-36, zero minor-2nd rubs)
+    piano_oct_dyads: tuple[tuple[str, str], ...] = (
+        ("D5", "A5"),   # Dm9: open 1 + 5
+        ("Bb4", "F5"),  # Bbmaj7: open 1 + 5
+        ("F5", "C6"),   # Fmaj9: open 1 + 5
+        ("C5", "G5"),   # Csus4: open 1 + 5
+    )
+    piano_oct_4b = make_stereo_buffer(4 * spb)
+    for b_i, dyad in enumerate(piano_oct_dyads):
+        s0 = b_i * spb
+        for n_idx, n_name in enumerate(dyad):
+            p_hi = synth_upright_piano(
+                freq_of(n_name),
+                duration=0.68,
+                velocity=0.72,
+                felt_softness=0.44,
+                seed=16480 + b_i * 19 + n_idx,
+            )
+            mix_into(piano_oct_4b, p_hi, s0, gain=0.30, pan=-0.24 if n_idx == 0 else 0.24)
+    piano_oct_4b = highpass_filter(piano_oct_4b, cutoff_hz=420.0, order=2)
 
-    # 3B) Bars 9-36 Liquid Sky DnB melodic depth & octave lifts (Bars 1-8 kept 100% as-is):
-    a6_b8 = min(split_s, 8 * spb)
-    a6_b16 = min(split_s, 16 * spb)
-    a6_b28 = min(split_s, 28 * spb)
+    keys_dry = _tile_to_length(keys_base_4b, const_n)
+    if split_s > a6_b16:
+        keys_dry[a6_b16:split_s] = (
+            keys_dry[a6_b16:split_s] + _tile_to_length(piano_oct_4b, split_s - a6_b16)
+        ).astype(np.float32)
+    keys_const = effect_dotted_delay(keys_dry, bpm=float(act.bpm), mix=0.34, feedback=0.44, cutoff_hz=2800.0)
 
-    # Shimmering upper-register synth_opl_fm_bell counter-line entering Bar 9 (Bars 9-36)
+    # 3B) Bars 9-36 uncluttered Liquid Sky melodic layers (Bars 1-8 kept pure):
+    #     - Bars 9-36: sparse 4-note high bell chimes strictly inside open beat 3-4 rests
+    #     - Bars 17-36: spacious 6-note triad-locked liquid topline (base arp tucks to 0.72 so it breathes)
+    #     - Bars 29-36: warm lower-octave pulse doubling underneath topline (zero shrillness/clashes)
     bell_cnt_4b = make_stereo_buffer(4 * spb)
     for idx_bc, (b_off, st, n_name, d_st, vel) in enumerate(ACT6_BELL_COUNTER_4BAR):
         s0 = b_off * spb + (st * spb) // 16
-        dur_s = max(0.20, (d_st * spb) / (16.0 * SAMPLE_RATE))
+        dur_s = max(0.22, (d_st * spb) / (16.0 * SAMPLE_RATE))
         b_c = synth_opl_fm_bell(
             freq_of(n_name),
-            duration=min(0.36, dur_s),
-            mod_index=3.2,
-            brightness_hz=10800.0,
+            duration=min(0.40, dur_s),
+            mod_index=2.8,
+            brightness_hz=9600.0,
             velocity=vel,
             seed=16460 + idx_bc,
         )
-        mix_into(bell_cnt_4b, b_c, s0, gain=0.36, pan=-0.36 if idx_bc % 2 == 0 else 0.36)
-    bell_cnt_4b = effect_dotted_delay(bell_cnt_4b, bpm=float(act.bpm), mix=0.30, feedback=0.40, cutoff_hz=3800.0)
-    bell_cnt_4b = highpass_filter(bell_cnt_4b, cutoff_hz=540.0, order=2)
-    if split_s > a6_b8:
-        arp_const[a6_b8:split_s] = (
-            arp_const[a6_b8:split_s] + _tile_to_length(bell_cnt_4b, split_s - a6_b8)
-        ).astype(np.float32)
+        mix_into(bell_cnt_4b, b_c, s0, gain=0.34, pan=-0.34 if idx_bc % 2 == 0 else 0.34)
+    bell_cnt_4b = highpass_filter(bell_cnt_4b, cutoff_hz=580.0, order=2)
 
-    # Octave-lifted upright piano chord accents entering Bar 17 (Bars 17-36)
-    piano_oct_4b = make_stereo_buffer(4 * spb)
-    for b_i in range(4):
-        _, c_notes = CORE_CHORD_VOICINGS[b_i]
-        for st, vel_o in ((0, 0.72), (10, 0.66)):
-            s0 = b_i * spb + (st * spb) // 16
-            for n_idx, n_name in enumerate(c_notes[2:5]):
-                p_hi = synth_upright_piano(
-                    freq_of(n_name) * 2.0,
-                    duration=0.58,
-                    velocity=vel_o,
-                    felt_softness=0.40,
-                    seed=16480 + b_i * 19 + st + n_idx,
-                )
-                mix_into(piano_oct_4b, p_hi, s0, gain=0.26, pan=-0.26 + 0.26 * n_idx)
-    piano_oct_4b = effect_dotted_delay(piano_oct_4b, bpm=float(act.bpm), mix=0.28, feedback=0.38, cutoff_hz=3600.0)
-    piano_oct_4b = highpass_filter(piano_oct_4b, cutoff_hz=420.0, order=2)
-    if split_s > a6_b16:
-        keys_const[a6_b16:split_s] = (
-            keys_const[a6_b16:split_s] + _tile_to_length(piano_oct_4b, split_s - a6_b16)
-        ).astype(np.float32)
-
-    # Soaring octave-doubled liquid DnB topline entering Bar 17 (full octave lift in Bars 29-36)
-    def _render_act6_topline_4b(include_high_octave: bool) -> np.ndarray:
+    def _render_act6_topline_dry_4b(include_warm_octave: bool) -> np.ndarray:
         buf = make_stereo_buffer(4 * spb)
         for idx_t, (b_off, st, n_name, d_st, vel) in enumerate(ACT6_LIQUID_TOPLINE_4BAR):
             s0 = b_off * spb + (st * spb) // 16
-            dur_s = max(0.24, (d_st * spb) / (16.0 * SAMPLE_RATE))
+            dur_s = max(0.28, (d_st * spb) / (16.0 * SAMPLE_RATE))
             f_n = freq_of(n_name)
             l_main = synth_opl_fm_bell(
                 f_n,
-                duration=min(0.46, dur_s),
-                mod_index=2.8,
-                brightness_hz=9600.0,
-                vibrato_depth=0.0048,
+                duration=min(0.56, dur_s),
+                mod_index=2.5,
+                brightness_hz=8800.0,
+                vibrato_depth=0.0045,
                 velocity=vel,
                 seed=16520 + idx_t,
             )
-            mix_into(buf, l_main, s0, gain=0.42, pan=-0.16 if idx_t % 2 == 0 else 0.16)
-            if include_high_octave:
-                l_oct = synth_pulse_duty_lead(
-                    f_n * 2.0,
-                    duration=min(0.42, dur_s * 0.92),
-                    duty=0.125,
-                    duty_end=0.25,
+            mix_into(buf, l_main, s0, gain=0.44, pan=-0.16 if idx_t % 2 == 0 else 0.16)
+            if include_warm_octave:
+                # Warm lower-octave doubling (A4/F4/C5/G4) avoiding shrill octave-6/7 pulse rub
+                l_lo = synth_pulse_duty_lead(
+                    f_n * 0.5,
+                    duration=min(0.50, dur_s * 0.94),
+                    duty=0.25,
+                    duty_end=0.50,
                     vibrato_depth=0.0045,
-                    brightness_hz=8200.0,
-                    velocity=vel * 0.72,
+                    brightness_hz=4200.0,
+                    velocity=vel * 0.78,
                     seed=16560 + idx_t,
                 )
-                l_oct = highpass_filter(l_oct, cutoff_hz=760.0, order=2)
-                mix_into(buf, l_oct, s0, gain=0.22, pan=0.22 if idx_t % 2 == 0 else -0.22)
-        return effect_dotted_delay(buf, bpm=float(act.bpm), mix=0.30, feedback=0.40, cutoff_hz=3600.0)
+                l_lo = lowpass_filter(highpass_filter(l_lo, cutoff_hz=320.0, order=2), cutoff_hz=4200.0, order=2)
+                mix_into(buf, l_lo, s0, gain=0.28, pan=0.18 if idx_t % 2 == 0 else -0.18)
+        return buf
 
+    arp_dry = _tile_to_length(arp_base_4b, const_n)
+    # Gently step the 8th-note arp back when the topline enters (Bars 17-36) for wide-open clarity
+    if split_s > a6_b16:
+        arp_tuck = np.full(split_s - a6_b16, 0.72, dtype=np.float32)
+        t_fade = min(spb, arp_tuck.shape[0] // 4)
+        if t_fade >= 4:
+            arp_tuck[:t_fade] = np.linspace(1.0, 0.72, t_fade, dtype=np.float32)
+            arp_tuck[-t_fade:] = np.linspace(0.72, 1.0, t_fade, dtype=np.float32)
+        arp_dry[a6_b16:split_s] *= arp_tuck[:, np.newaxis]
+    arp_wet = effect_stereo_chorus(arp_dry, rate=0.55, depth_ms=3.2, mix=0.38)
+
+    topline_dry = make_stereo_buffer(const_n)
+    if split_s > a6_b8:
+        topline_dry[a6_b8:split_s] += _tile_to_length(bell_cnt_4b, split_s - a6_b8)
     if a6_b28 > a6_b16:
-        top_mid_4b = _render_act6_topline_4b(include_high_octave=False)
-        arp_const[a6_b16:a6_b28] = (
-            arp_const[a6_b16:a6_b28] + _tile_to_length(top_mid_4b, a6_b28 - a6_b16)
-        ).astype(np.float32)
+        top_mid_4b = _render_act6_topline_dry_4b(include_warm_octave=False)
+        topline_dry[a6_b16:a6_b28] += _tile_to_length(top_mid_4b, a6_b28 - a6_b16)
     if split_s > a6_b28:
-        top_hi_4b = _render_act6_topline_4b(include_high_octave=True)
-        arp_const[a6_b28:split_s] = (
-            arp_const[a6_b28:split_s] + _tile_to_length(top_hi_4b, split_s - a6_b28)
-        ).astype(np.float32)
+        top_hi_4b = _render_act6_topline_dry_4b(include_warm_octave=True)
+        topline_dry[a6_b28:split_s] += _tile_to_length(top_hi_4b, split_s - a6_b28)
+    # Apply dotted delay ONCE across continuous 44-bar topline buffer so tails ring naturally into Bar 37
+    topline_wet = effect_dotted_delay(topline_dry, bpm=float(act.bpm), mix=0.30, feedback=0.40, cutoff_hz=3400.0)
+    arp_const = (arp_wet + topline_wet).astype(np.float32)
 
     # Apply lowpass_sweep over final 8 constant bars (half-time transition)
     keys_const[split_s:] = lowpass_sweep(keys_const[split_s:], start_hz=11500.0, end_hz=920.0, order=3)
@@ -2681,7 +2742,7 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     stems["keys_plucks"][:const_n] = keys_const
     stems["lead_hooks"][:const_n] = arp_const
 
-    # Airy choir pad floating over Liquid Sky DnB + upper-octave choir swells from Bar 9 onward
+    # Airy choir pad floating over Liquid Sky DnB + pure open-5th high choir swells from Bar 9 onward
     pad_4b = make_stereo_buffer(4 * spb)
     for b_i in range(4):
         p = synth_vocal_pad_choir(
@@ -2696,10 +2757,9 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
     pad_const = _tile_to_length(pad_4b, const_n)
 
     choir_hi_4b = make_stereo_buffer(4 * spb)
-    for b_i in (1, 3):
-        hi_freqs = [f * 2.0 for f in _chord_freqs(CORE_CHORD_VOICINGS, b_i)[:3]]
+    for b_i, hi_dyad in ((1, ("Bb4", "F5")), (3, ("C5", "G5"))):
         p_hi = synth_vocal_pad_choir(
-            hi_freqs,
+            [freq_of(n) for n in hi_dyad],
             duration=bar_s + 0.14,
             vowel="ah",
             end_vowel="ee",
@@ -2710,7 +2770,7 @@ def render_act6_liquid_dnb() -> dict[str, np.ndarray]:  # pylint: disable=too-ma
             seed=16590 + b_i,
         )
         p_hi = highpass_filter(p_hi, cutoff_hz=480.0, order=2)
-        mix_into(choir_hi_4b, p_hi, b_i * spb, gain=0.34)
+        mix_into(choir_hi_4b, p_hi, b_i * spb, gain=0.36)
     if split_s > a6_b8:
         hi_seg = _tile_to_length(choir_hi_4b, split_s - a6_b8)
         hi_seg *= np.linspace(0.65, 1.15, hi_seg.shape[0], dtype=np.float32)[:, np.newaxis]
@@ -3495,6 +3555,7 @@ __all__ = [
     "ACT2_KALIMBA_ECHO_4BAR",
     "ACT3_LEAD_MELODY_8BAR",
     "ACT3_LEAD_MELODY_B_8BAR",
+    "ACT5_COWBELL_B_4BAR",
     "ACT5_MICRO_BREAKDOWNS",
     "ACT6_BELL_COUNTER_4BAR",
     "ACT6_LIQUID_TOPLINE_4BAR",

@@ -6681,11 +6681,25 @@ def test_meridian_odyssey_timing_harmony_and_map():
     d_dorian_minor_pcs = d_minor_pcs | {11}  # Allow Dorian/Lydian B natural
     assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT2_KALIMBA_B_4BAR)
     assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _, _ in meridian_patterns.ACT2_CELLO_COUNTER_4BAR)
-    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_BELL_COUNTER_4BAR)
-    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_LIQUID_TOPLINE_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_BELL_COUNTER_4BAR)
+    assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_LIQUID_TOPLINE_4BAR)
+    # Act 6 bell chimes answer strictly inside topline open rests (zero overlap, zero E-over-Csus4 clash)
+    a6_top_spans: dict[int, list[tuple[float, float]]] = {b: [] for b in range(4)}
+    for b_o, st, n_name, d_st, _v in meridian_patterns.ACT6_LIQUID_TOPLINE_4BAR:
+        a6_top_spans[b_o].append((float(st), float(st) + float(d_st)))
+        if b_o == 3:
+            assert (config.note_to_midi(n_name) % 12) != 4  # Never play E over Csus4 (F)
+    for b_o, st, n_name, _d_st, _v in meridian_patterns.ACT6_BELL_COUNTER_4BAR:
+        assert all(not (a <= st < b) for a, b in a6_top_spans[b_o])
+        if b_o == 3:
+            assert (config.note_to_midi(n_name) % 12) != 4
     # ACT7_MELODY_B_8BAR stays strictly in pure D Natural Minor {D,E,F,G,A,Bb,C} (no B-natural tritone clash)
     assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT7_MELODY_B_8BAR)
-    assert len(meridian_patterns.ACT5_MICRO_BREAKDOWNS) == 3
+    # Act 5 keeps a single tight pre-peak cutout (180..250 ms) & D Phrygian B-section cowbell riff
+    d_phrygian_pcs = {0, 2, 3, 5, 7, 9, 10}
+    assert len(meridian_patterns.ACT5_MICRO_BREAKDOWNS) == 1
+    assert 180.0 <= meridian_patterns.ACT5_MICRO_BREAKDOWNS[0][2] <= 250.0
+    assert all((config.note_to_midi(n) % 12) in d_phrygian_pcs for _, _, n, _ in meridian_patterns.ACT5_COWBELL_B_4BAR)
     assert meridian_patterns.ACT7_SNARE_SWAP_BARS == (8, 16)
 
     # Confirm Act 1 & Act 8 run full active groove (beat + sub/FM bass + keys/lead)
@@ -6805,7 +6819,7 @@ def test_meridian_odyssey_act_evolutions_and_polish():
     assert float(np.mean(np.abs(a3["lead_hooks"][8 * spb_128 : 16 * spb_128] - a3["lead_hooks"][: 8 * spb_128]))) > 0.015
     assert _bar_rms(a3["keys_plucks"], spb_128, 9) > 0.01
 
-    # Act 5: 3 strategic micro-breakdowns carve razor-sharp silence windows before Bars 13, 21 & 29
+    # Act 5: single tight ~214 ms pre-peak silence cutout (Bar 16 -> Bar 17) & Bars 9-16 evolution
     spb_140 = meridian_cfg.samples_per_bar_for_bpm(140)
     a5 = meridian_patterns.render_act5_abyssal_phonk()
     for mb_bar, _mb_step, sil_ms, _mb_style in meridian_patterns.ACT5_MICRO_BREAKDOWNS:
@@ -6814,13 +6828,18 @@ def test_meridian_odyssey_act_evolutions_and_polish():
         s0 = s1 - sil_n + int(0.008 * sr)
         for st_name in ("drums_hybrid", "sub_bass", "mid_bass", "lead_hooks", "choir_pads"):
             assert float(np.max(np.abs(a5[st_name][s0:s1]))) < 1e-4
+    # Act 5 Bars 9-12 evolve wobble bass, cowbell response & hi-hat energy vs Bars 1-4 (groove uninterrupted)
+    assert float(np.mean(np.abs(a5["mid_bass"][8 * spb_140 : 12 * spb_140] - a5["mid_bass"][: 4 * spb_140]))) > 0.015
+    assert float(np.mean(np.abs(a5["lead_hooks"][8 * spb_140 : 12 * spb_140] - a5["lead_hooks"][: 4 * spb_140]))) > 0.015
+    assert _bar_rms(a5["drums_hybrid"], spb_140, 11) > 0.15  # Bar 12 uninterrupted (old breakdown removed)
 
-    # Act 6: Bars 9-36 layer extra choir/bell/piano-octave/topline depth vs Bars 1-8 (same chord bars)
+    # Act 6: Bars 9-36 layer uncluttered choir/bell/piano-octave/topline depth vs Bars 1-8 (same chord bars)
     spb_172 = meridian_cfg.samples_per_bar_for_bpm(172)
     a6 = meridian_patterns.render_act6_liquid_dnb()
-    assert _bar_rms(a6["lead_hooks"], spb_172, 29) > _bar_rms(a6["lead_hooks"], spb_172, 1) * 1.15
-    assert float(np.mean(np.abs(a6["keys_plucks"][16 * spb_172 : 20 * spb_172] - a6["keys_plucks"][: 4 * spb_172]))) > 0.02
-    assert _bar_rms(a6["keys_plucks"], spb_172, 20) > _bar_rms(a6["keys_plucks"], spb_172, 4) * 1.03
+    assert float(np.mean(np.abs(a6["lead_hooks"][16 * spb_172 : 20 * spb_172] - a6["lead_hooks"][: 4 * spb_172]))) > 0.02
+    assert _bar_rms(a6["lead_hooks"], spb_172, 28) > _bar_rms(a6["lead_hooks"], spb_172, 0) * 1.05
+    assert float(np.mean(np.abs(a6["keys_plucks"][16 * spb_172 : 20 * spb_172] - a6["keys_plucks"][: 4 * spb_172]))) > 0.015
+    assert _bar_rms(a6["keys_plucks"], spb_172, 20) > _bar_rms(a6["keys_plucks"], spb_172, 4) * 1.02
     assert _bar_rms(a6["choir_pads"], spb_172, 13) > _bar_rms(a6["choir_pads"], spb_172, 1) * 1.05
 
     # Act 7: Bars 9-16 evolve melody & swap snare voice; Bar 17 brings smoothed gated snare back

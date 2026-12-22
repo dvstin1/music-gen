@@ -232,7 +232,7 @@ CUTOUT_EVENTS: tuple[dict[str, object], ...] = (
         "end_bar": ACTS[2].end_bar,
     },
     {
-        "kind": "Act V 180 ms pre-impact cutouts & 3 strategic micro-breakdowns (Bars 12, 20, 28)",
+        "kind": "Act V 180 ms pre-impact bass cutouts & single tight 1/8-bar (214 ms) pre-peak snap cutout (Bar 16)",
         "start_bar": ACTS[4].start_bar,
         "end_bar": ACTS[4].start_bar + ACTS[4].const_bars - 1,
     },
