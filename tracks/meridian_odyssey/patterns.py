@@ -356,25 +356,31 @@ ACT5_MICRO_BREAKDOWNS: tuple[tuple[int, int, float, str], ...] = (
     (15, 14, 214.0, "pre_peak_snap_cutout"),
 )
 
-# Act V Bars 9-16 & 25-32 alternate D Phrygian cowbell + vocal chop response riff:
+# Act V Bars 9-16 & 25-32 chord-locked D Phrygian cowbell + vocal chop response riff:
+# Strictly consonant against Dm(b9) -> Ebmaj7 -> Bbmaj7 -> Asus4 (zero Bb5/Eb5 tritone or
+# minor-2nd clashes over Bbmaj7/Asus4 and zero step-15 barline bleed into the next chord):
 # (bar_in_4, step_16, note_name, velocity)
 ACT5_COWBELL_B_4BAR: tuple[tuple[int, int, str, float], ...] = (
+    # Bar 0 (Dm(b9): D, Eb, F, A, C)
     (0, 8, "F5", 0.94),
-    (0, 10, "Eb5", 0.88),
-    (0, 12, "D5", 0.92),
-    (0, 14, "A4", 0.86),
+    (0, 10, "D5", 0.88),
+    (0, 12, "Eb5", 0.90),
+    (0, 14, "D5", 0.86),
+    # Bar 1 (Ebmaj7: Eb, G, Bb, D, F)
     (1, 8, "G5", 0.94),
     (1, 10, "F5", 0.88),
     (1, 12, "Eb5", 0.92),
     (1, 14, "D5", 0.86),
-    (2, 8, "A5", 0.96),
-    (2, 11, "G5", 0.88),
-    (2, 13, "F5", 0.90),
-    (2, 15, "Eb5", 0.84),
-    (3, 8, "Bb5", 0.96),
-    (3, 10, "A5", 0.90),
-    (3, 12, "G5", 0.88),
-    (3, 14, "Eb5", 0.86),
+    # Bar 2 (Bbmaj7: Bb, D, F, A, C)
+    (2, 8, "F5", 0.94),
+    (2, 10, "G5", 0.88),
+    (2, 12, "F5", 0.92),
+    (2, 14, "D5", 0.86),
+    # Bar 3 (Asus4: A, D, E, G, A — strictly D Phrygian A5->G5->F5->D5 resolving to Dm downbeat)
+    (3, 8, "A5", 0.92),
+    (3, 10, "G5", 0.90),
+    (3, 12, "F5", 0.88),
+    (3, 14, "D5", 0.86),
 )
 
 # Act VI Bars 9-36 sparse high-register OPL FM bell chimes answering strictly in open topline rests
@@ -2271,24 +2277,24 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
     )
     _, wobble_alt_4b, resp_alt_4b = call_resp.render_alternation(wobble_4b, response_4b, bars=4)
 
-    # Bars 9-16 & 25-32 B-section evolution: grittier octave-jump Reese glide wobble +
-    # alternate D Phrygian cowbell/vocal-chop response pattern (Bars 1-8 kept 100% as-is)
+    # Bars 9-16 & 25-32 B-section evolution: chord-locked power-fifth/fourth Reese glides in the
+    # dark bass register (D1->A1, Eb1->Bb1, Bb1->F1, A1->D2) + consonant D Phrygian cowbell/vocal
+    # response (Bars 1-8 kept 100% as-is)
+    reese_b_glide_targets = ("A1", "Bb1", "F1", "D2")
     reese_b_events: list[tuple[int, int, float]] = []
     for b_i in range(4):
         b0 = b_i * spb
         f_root = freq_of(PHRYGIAN_BASS_ROOTS[b_i])
-        if b_i in (1, 3):
-            # Octave-jump glide on beat 2 for aggressive phonk growl lift
-            reese_b_events.append((b0, b0 + spb // 4, f_root))
-            reese_b_events.append((b0 + spb // 4, b0 + spb // 2, f_root * 2.0))
-            reese_b_events.append((b0 + spb // 2, b0 + spb, f_root))
-        else:
-            reese_b_events.append((b0, b0 + spb, f_root))
+        f_glide = freq_of(reese_b_glide_targets[b_i])
+        # Smooth chord-tone 5th/4th growl glide on beat 2 staying solidly below competing vocal mids
+        reese_b_events.append((b0, b0 + spb // 4, f_root))
+        reese_b_events.append((b0 + spb // 4, b0 + spb // 2, f_glide))
+        reese_b_events.append((b0 + spb // 2, b0 + spb, f_root))
     reese_b_4b = synth_agro_reese_bass(
-        reese_b_events, total_samples=4 * spb, cutouts_samples=reese_cutouts, drive=5.2, glide_ms=26.0
+        reese_b_events, total_samples=4 * spb, cutouts_samples=reese_cutouts, drive=4.9, glide_ms=42.0
     )
-    reese_b_mid_4b = highpass_filter(reese_b_4b, cutoff_hz=122.0, order=3)
-    reese_b_mid_4b = lowpass_filter(reese_b_mid_4b, cutoff_hz=2600.0, order=2)
+    reese_b_mid_4b = highpass_filter(reese_b_4b, cutoff_hz=120.0, order=3)
+    reese_b_mid_4b = lowpass_filter(reese_b_mid_4b, cutoff_hz=1550.0, order=2)
     lfo_wobble_b = sync_lfo(
         4 * spb,
         spb,
@@ -2297,24 +2303,25 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
         seed=15351,
     )
     wobble_b_4b = (
-        reese_b_mid_4b * (0.26 + 0.74 * lfo_wobble_b)[:, np.newaxis]
-        + chop_mid_4b * np.float32(0.55)
+        reese_b_mid_4b * (0.28 + 0.72 * lfo_wobble_b)[:, np.newaxis]
+        + chop_mid_4b * np.float32(0.44)
     ).astype(np.float32)
 
     response_b_4b = make_stereo_buffer(4 * spb)
     for idx, (b_i, st, n_name, vel) in enumerate(ACT5_COWBELL_B_4BAR):
         s0 = b_i * spb + (st * spb) // 16
-        cb = synth_grungy_cowbell_saw(freq_of(n_name), duration=0.21, drive=5.0)
+        cb = synth_grungy_cowbell_saw(freq_of(n_name), duration=0.20, drive=4.6)
         vc = synth_baile_vocal_chop(
             freq_of(n_name) * 0.5,
             duration=0.19,
             vowel=vowels[(idx + 1) % len(vowels)],
-            pitch_scoop_st=-3.5,
-            drive=1.9,
+            pitch_scoop_st=-2.0,
+            drive=1.65,
             seed=15460 + idx,
         )
-        mix_into(response_b_4b, cb, s0, gain=0.66 * vel, pan=-0.18 if idx % 2 == 0 else 0.18)
-        mix_into(response_b_4b, vc, s0, gain=0.58 * vel, pan=0.22 if idx % 2 == 0 else -0.22)
+        mix_into(response_b_4b, cb, s0, gain=0.64 * vel, pan=-0.18 if idx % 2 == 0 else 0.18)
+        mix_into(response_b_4b, vc, s0, gain=0.56 * vel, pan=0.22 if idx % 2 == 0 else -0.22)
+    response_b_4b = lowpass_filter(response_b_4b, cutoff_hz=3600.0, order=2)
 
     _, wobble_b_alt_4b, resp_b_alt_4b = call_resp.render_alternation(wobble_b_4b, response_b_4b, bars=4)
 
@@ -2334,15 +2341,15 @@ def render_act5_abyssal_phonk() -> dict[str, np.ndarray]:  # pylint: disable=too
         flanger_macro = AccentFlangerDriveMacro(
             spb,
             rate_schedule=((0.0, "1/8"), (8.0, "1/16")),
-            flanger_depth_ms=4.2,
-            flanger_mix=0.46,
+            flanger_depth_ms=3.6,
+            flanger_mix=0.40,
             drive_start=1.5,
-            drive_end=3.4,
+            drive_end=3.0,
             stutter_division="1/16",
             stutter_bars=(7, 15),
             seed=15501,
         )
-        lead_const[macro_s0:macro_s1] = flanger_macro.apply(lead_const[macro_s0:macro_s1], wet=0.68)
+        lead_const[macro_s0:macro_s1] = flanger_macro.apply(lead_const[macro_s0:macro_s1], wet=0.60)
 
     # Enforce strict 180 ms pre-impact cutouts on sub_bass as well
     for b_i in range(4, act.const_bars, 8):

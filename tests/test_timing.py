@@ -91,6 +91,7 @@ from tracks.motifs import (  # noqa: E402
     meridian_odyssey_v3_patterns,
     meridian_odyssey_v4_patterns,
     meridian_odyssey_v5_patterns,
+    meridian_odyssey_v6_patterns,
     sunlit_cruise_v1_melody,
     sunset_remastered_v1_cowbell,
     thunder_surge_v1_patterns,
@@ -6532,6 +6533,8 @@ def test_meridian_odyssey_timing_harmony_and_map():
     assert meridian_odyssey_v4_patterns.ACT1_BASS_V4_META["voice"] == "synth_grungy_808"
     assert len(meridian_odyssey_v5_patterns.ACT1_HOOK_V5_4BAR) == 15
     assert len(meridian_odyssey_v5_patterns.ACT3_LEAD_MELODY_V5_8BAR) == 21
+    assert len(meridian_odyssey_v6_patterns.ACT5_COWBELL_B_V6_4BAR) == 16
+    assert meridian_odyssey_v6_patterns.ACT5_B_SECTION_V6_META["vocal_chop_scoop_st"] == -3.5
     assert len(meridian_patterns.ACT1_HOOK_4BAR) >= 15
     assert len(meridian_patterns.ACT1_HOOK_B_4BAR) == 15
     assert len(meridian_patterns.ACT1_COUNTER_ARP_4BAR) >= 12
@@ -6832,6 +6835,13 @@ def test_meridian_odyssey_act_evolutions_and_polish():
     assert float(np.mean(np.abs(a5["mid_bass"][8 * spb_140 : 12 * spb_140] - a5["mid_bass"][: 4 * spb_140]))) > 0.015
     assert float(np.mean(np.abs(a5["lead_hooks"][8 * spb_140 : 12 * spb_140] - a5["lead_hooks"][: 4 * spb_140]))) > 0.015
     assert _bar_rms(a5["drums_hybrid"], spb_140, 11) > 0.15  # Bar 12 uninterrupted (old breakdown removed)
+    # Act 5 B-section cowbell riff is strictly consonant over Bbmaj7 (bar 2) & Asus4 (bar 3), no step-15 bleed
+    for b_i, st, n_name, _vel in meridian_patterns.ACT5_COWBELL_B_4BAR:
+        assert st <= 14
+        if b_i == 2:
+            assert n_name not in ("Eb5", "E5")
+        if b_i == 3:
+            assert n_name not in ("Bb5", "Eb5")
 
     # Act 6: Bars 9-36 layer uncluttered choir/bell/piano-octave/topline depth vs Bars 1-8 (same chord bars)
     spb_172 = meridian_cfg.samples_per_bar_for_bpm(172)
@@ -6872,13 +6882,19 @@ def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):
     assert all(b.static_mesh.tri_count > 200 for b in biomes)
 
     amap = meridian_song.build_arrangement_map()
+    bridge_by_act = {int(tb["act_index"]) - 1: float(tb["start_sec"]) for tb in amap.get("tempo_bridges", [])}
     secs = tuple(
-        meridian_vis.BiomeSectionSpan(i, s["name"], s["biome"], s["bpm"], s["start_sec"], s["end_sec"])
+        meridian_vis.BiomeSectionSpan(
+            i, s["name"], s["biome"], s["bpm"], s["start_sec"], s["end_sec"], ramp_start_sec=bridge_by_act.get(i, -1.0)
+        )
         for i, s in enumerate(amap["sections"])
     )
 
-    # Verify every portal boundary triggers a high-opacity wipe right at the seam and clears after exit hold
+    # Verify every portal stops cleanly before near-clip plane, triggers high-opacity wipe, and clears after exit hold
     for i in range(7):
+        assert biomes[i].portal_stop_pos is not None
+        stop_dist = float(np.linalg.norm(biomes[i].portal_target_pos - biomes[i].portal_stop_pos))
+        assert stop_dist >= 0.95
         seam_t = secs[i].end_sec
         cam_pre = meridian_vis.compute_camera_and_portal(seam_t - 0.05, secs, biomes, 10.0, 0.7, 540.0)
         cam_post = meridian_vis.compute_camera_and_portal(seam_t + 0.05, secs, biomes, 10.2, 0.7, 540.0)
@@ -6886,6 +6902,17 @@ def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):
         assert cam_pre.biome_idx == i and cam_pre.wipe_alpha > 0.7
         assert cam_post.biome_idx == i + 1 and cam_post.wipe_alpha > 0.7
         assert cam_hold.biome_idx == i + 1 and cam_hold.wipe_alpha == 0.0
+
+    # Verify Act 2 crystal wipe & reduced parallax, Act 3 curved J-crevasse & reduced parallax,
+    # Act 4 shark cue, Act 5 high-to-low opening glide, and Act 6 close-up yellow droplet pull-back
+    assert biomes[1].wipe_rgb[2] > 200 and biomes[1].wipe_rgb[2] > biomes[1].wipe_rgb[0]
+    assert biomes[1].pan_scale <= 0.5 and biomes[2].pan_scale <= 0.5
+    crev_x_span = float(meridian_vis._CREVASSE_PTS_XZ[:, 0].max() - meridian_vis._CREVASSE_PTS_XZ[:, 0].min())
+    assert crev_x_span > 4.0
+    shark_mesh = meridian_vis._build_dynamic_biome_mesh(3, secs[3].ramp_start_sec + 4.5, 400.0, 800.0, 0.7, 0.5, section=secs[3])
+    assert shark_mesh is not None and shark_mesh.tri_count > 100
+    assert float(biomes[4].exit_start_pos[1]) > float(biomes[4].exit_hold_pos[1]) + 1.5
+    assert float(biomes[5].exit_start_pos[2]) > 4.5 and biomes[5].exit_start_fov < 35.0
 
     # Outro fade reaches full darkness at 9:00.0
     cam_end = meridian_vis.compute_camera_and_portal(539.95, secs, biomes, 900.0, 0.0, 540.0)
