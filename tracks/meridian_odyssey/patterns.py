@@ -401,21 +401,22 @@ ACT7_MELODY_B_8BAR: tuple[tuple[int, int, str, float, float], ...] = (
     (3, 0, "G5", 3.5, 0.90),
     (3, 6, "A5", 3.0, 0.88),
     (3, 10, "G5", 4.0, 0.84),
-    # Bars 4-7 (LYDIAN_CHORD_VOICINGS golden shimmer)
+    # Bars 4-7 (Global Bars 235-238 & 243-246): strictly pure D Natural Minor chord tones,
+    # zero B-natural tritone/minor-2nd clashes, resolving G5 -> F5 -> E5 cleanly back into D5
     (4, 0, "A5", 3.0, 0.94),
     (4, 4, "C6", 3.0, 0.96),
-    (4, 8, "D6", 4.0, 1.00),
+    (4, 8, "D6", 3.5, 0.96),
     (4, 14, "C6", 2.0, 0.88),
-    (5, 0, "A5", 4.0, 0.94),
-    (5, 6, "G5", 3.0, 0.88),
+    (5, 0, "Bb5", 4.0, 0.94),
+    (5, 6, "A5", 3.0, 0.88),
     (5, 10, "F5", 4.0, 0.90),
-    (6, 0, "G5", 3.0, 0.90),
-    (6, 4, "A5", 3.0, 0.92),
-    (6, 8, "B5", 4.0, 0.96),
-    (6, 14, "A5", 2.0, 0.86),
-    (7, 0, "C6", 3.5, 0.96),
-    (7, 6, "A5", 3.0, 0.90),
-    (7, 10, "G5", 4.0, 0.86),
+    (6, 0, "F5", 3.0, 0.90),
+    (6, 4, "A5", 3.0, 0.94),
+    (6, 8, "G5", 3.5, 0.94),
+    (6, 14, "A5", 2.0, 0.88),
+    (7, 0, "G5", 3.5, 0.92),
+    (7, 6, "F5", 3.0, 0.88),
+    (7, 10, "E5", 4.0, 0.86),
 )
 
 # Act VII Bars 9-16 (0-based 8..16 excl.) dry acoustic/clap-rim snare contrast window
@@ -2873,8 +2874,9 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
         level_trim_db=-2.0,
     )
 
-    # Snare voice swap across Bars 9-16 (ACT7_SNARE_SWAP_BARS = (8, 16)): tighter dry acoustic/rim snare
-    # for crisp rhythmic contrast, then bring the smoothed synth_gated_snare roaring back at Bar 17!
+    # Snare voice swap across Bars 9-16 (ACT7_SNARE_SWAP_BARS = (8, 16), Global Bars 231-238):
+    # tighter warm dry acoustic/rim snare matched in level/LPF to the gated snare, with no
+    # step-15 ghost on Bar 238 so its tail decays cleanly into Bar 239 Beat 1 before gated snare returns.
     swap_s0 = min(const_n, ACT7_SNARE_SWAP_BARS[0] * spb)
     swap_s1 = min(const_n, ACT7_SNARE_SWAP_BARS[1] * spb)
     if swap_s1 > swap_s0:
@@ -2882,22 +2884,20 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
         sn_dry_rim = to_stereo(synth_snare_rim(duration=0.16, tone_freq=224.0, rim_freq=940.0, seed=17141))
         sn_len = min(sn_room.shape[0], sn_dry_rim.shape[0])
         sn_tight = (
-            sn_room[:sn_len] * np.float32(0.56) + sn_dry_rim[:sn_len] * np.float32(0.58)
+            sn_room[:sn_len] * np.float32(0.60) + sn_dry_rim[:sn_len] * np.float32(0.62)
         ).astype(np.float32)
-        sn_tight = transient_shaper(sn_tight, attack_boost=0.34, sustain_cut=0.36)
-        sn_tight = lowpass_filter(highpass_filter(sn_tight, cutoff_hz=150.0, order=2), cutoff_hz=6800.0, order=2)
+        sn_tight = transient_shaper(sn_tight, attack_boost=0.30, sustain_cut=0.34)
+        sn_tight = lowpass_filter(highpass_filter(sn_tight, cutoff_hz=150.0, order=2), cutoff_hz=5000.0, order=2)
         tight_sn_ev = [
             StepEvent(4, sn_tight, velocity=0.94, pan=-0.04),
             StepEvent(12, sn_tight, velocity=0.98, pan=0.04),
-            StepEvent(15, sn_tight, velocity=0.46, condition="2:2", pan=0.10),
+            # Ghost only on Bar 2 of each 4-bar cycle (Bars 232 & 236), never on boundary Bar 238
+            StepEvent(15, sn_tight, velocity=0.44, condition="2:4", pan=0.10),
         ]
         tight_sn_4b = render_step_sequence(tight_sn_ev, spb, bars=4, swing=0.52, jitter_ms=1.5, seed=17142)
         tight_seg = _tile_to_length(tight_sn_4b, swap_s1 - swap_s0)
-        xf_n = min((swap_s1 - swap_s0) // 16, int(round(0.010 * SAMPLE_RATE)))
+        # Cleanly clear gated snare in the swap window (Beat 1 is snare-silent so zero boundary chop)
         snare_const[swap_s0:swap_s1] = tight_seg
-        if xf_n >= 2:
-            snare_const[swap_s0 : swap_s0 + xf_n] *= np.linspace(0.2, 1.0, xf_n, dtype=np.float32)[:, np.newaxis]
-            snare_const[swap_s1 - xf_n : swap_s1] *= np.linspace(1.0, 0.2, xf_n, dtype=np.float32)[:, np.newaxis]
 
     drums_const = (drums_const + snare_const).astype(np.float32)
 
@@ -2952,70 +2952,58 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
     pad_const = _tile_to_length(pad_8b, const_n)
 
     # 4) Soaring synth_cello_legato + octave-doubled synth_pulse_duty_lead Meridian Anthem
-    #    evolving after Bar 8:
-    #    - Bars 1-8: MERIDIAN_MOTIF_EVENTS (kept as-is)
-    #    - Bars 9-16: ACT7_MELODY_B_8BAR soaring alternate B-phrase + climbing cello counter-line
-    #    - Bars 17-24: triumphant peak combining Meridian motif call + elevated Bars 21-24 climax
-    cello_4b = make_stereo_buffer(4 * spb)
-    cello_hi = ((0, "D4", None), (1, "F4", "D4"), (2, "A4", "F4"), (3, "G4", "A4"))
-    for b_i, n_name, prev_n in cello_hi:
+    #    rendered continuously across all 28 constant bars (zero hard delay or glide splices):
+    #    - Bars 1-8 (local 0..7): MERIDIAN_MOTIF_EVENTS + warm D4/F4/A4/G4 cello (kept as-is)
+    #    - Bars 9-16 (local 8..15): ACT7_MELODY_B_8BAR + consonant D-Minor cello counter-line
+    #    - Bars 17-20 (local 16..19): MERIDIAN_MOTIF_EVENTS + D4/F4/A4/G4 cello
+    #    - Bars 21-24 (local 20..23): ACT7_MELODY_B_8BAR bars 4..7 + consonant F4/D4/F4/G4 cello
+    #    - Bars 25-28 (local 24..27): MERIDIAN_MOTIF_EVENTS + D4/F4/A4/G4 cello (twilight pull-back)
+    cello_bar_notes: list[str] = []
+    cello_a_cycle = ("D4", "F4", "A4", "G4")
+    cello_b_cycle = ("F4", "G4", "A4", "C5", "F4", "D4", "F4", "G4")
+    for b_loc in range(act.const_bars):
+        if 8 <= b_loc < 16:
+            cello_bar_notes.append(cello_b_cycle[b_loc - 8])
+        elif 20 <= b_loc < 24:
+            cello_bar_notes.append(cello_b_cycle[4 + (b_loc - 20)])
+        else:
+            cello_bar_notes.append(cello_a_cycle[b_loc % 4])
+
+    cello_const = make_stereo_buffer(const_n)
+    for b_loc, n_name in enumerate(cello_bar_notes):
+        prev_n = cello_bar_notes[b_loc - 1] if b_loc > 0 else None
+        is_b = (8 <= b_loc < 16) or (20 <= b_loc < 24)
         c_sig = synth_cello_legato(
             freq_of(n_name),
             duration=bar_s + 0.14,
-            bow_pressure=0.68,
+            bow_pressure=0.70 if is_b else 0.68,
             slide_from_freq=freq_of(prev_n) if prev_n else None,
             glide_ms=80.0,
             attack_s=0.16,
             release_s=0.22,
             velocity=0.90,
-            seed=17300 + b_i,
+            seed=(17340 + (b_loc - 8)) if 8 <= b_loc < 16 else (17344 + (b_loc - 20) if 20 <= b_loc < 24 else 17300 + (b_loc % 4)),
         )
-        mix_into(cello_4b, c_sig, b_i * spb, gain=0.64, pan=-0.18)
+        mix_into(cello_const, c_sig, b_loc * spb, gain=0.64, pan=-0.18)
 
-    cello_b_8b = make_stereo_buffer(8 * spb)
-    cello_b_notes = (
-        (0, "F4", None),
-        (1, "G4", "F4"),
-        (2, "A4", "G4"),
-        (3, "C5", "A4"),
-        (4, "D5", "C5"),
-        (5, "Bb4", "D5"),
-        (6, "B4", "Bb4"),
-        (7, "A4", "B4"),
+    # Render dry lead continuously across all 28 constant bars, then apply dotted delay ONCE
+    # so delay tails flow seamlessly across Bars 231, 239, 243 & 247 with zero splice discontinuities.
+    lead_dry = make_stereo_buffer(const_n)
+    b_second_half = tuple((b_o - 4, st, nn, d_st, v) for b_o, st, nn, d_st, v in ACT7_MELODY_B_8BAR if b_o >= 4)
+    lead_sections: tuple[tuple[int, tuple[tuple[int, int, str, float, float], ...], int], ...] = (
+        (0, MERIDIAN_MOTIF_EVENTS, 17400),
+        (4, MERIDIAN_MOTIF_EVENTS, 17400),
+        (8, ACT7_MELODY_B_8BAR, 17500),
+        (16, MERIDIAN_MOTIF_EVENTS, 17400),
+        (20, b_second_half, 17568),
+        (24, MERIDIAN_MOTIF_EVENTS, 17400),
     )
-    for b_i, n_name, prev_n in cello_b_notes:
-        c_sig = synth_cello_legato(
-            freq_of(n_name),
-            duration=bar_s + 0.14,
-            bow_pressure=0.70,
-            slide_from_freq=freq_of(prev_n) if prev_n else None,
-            glide_ms=80.0,
-            attack_s=0.16,
-            release_s=0.22,
-            velocity=0.90,
-            seed=17340 + b_i,
-        )
-        mix_into(cello_b_8b, c_sig, b_i * spb, gain=0.64, pan=-0.18)
-
-    cello_const = _tile_to_length(cello_4b, const_n)
-    a7_b8 = min(const_n, 8 * spb)
-    a7_b16 = min(const_n, 16 * spb)
-    a7_b20 = min(const_n, 20 * spb)
-    a7_b24 = min(const_n, 24 * spb)
-    if a7_b16 > a7_b8:
-        cello_const[a7_b8:a7_b16] = cello_b_8b[: a7_b16 - a7_b8]
-    if a7_b24 > a7_b20:
-        cello_const[a7_b20:a7_b24] = cello_b_8b[4 * spb : 4 * spb + (a7_b24 - a7_b20)]
-
-    def _render_act7_lead_block(
-        events: tuple[tuple[int, int, str, float, float], ...],
-        num_bars: int,
-        *,
-        seed_base: int,
-    ) -> np.ndarray:
-        buf = make_stereo_buffer(num_bars * spb)
-        for b_off, st, n_name, d_st, vel in events:
-            s0 = b_off * spb + (st * spb) // 16
+    for start_bar_loc, ev_block, seed_base in lead_sections:
+        for b_off, st, n_name, d_st, vel in ev_block:
+            b_abs = start_bar_loc + b_off
+            if b_abs >= act.const_bars:
+                continue
+            s0 = b_abs * spb + (st * spb) // 16
             dur_s = max(0.22, (d_st * spb) / (16.0 * SAMPLE_RATE))
             f_hi = freq_of(n_name)
             l_lo = synth_pulse_duty_lead(
@@ -3038,18 +3026,9 @@ def render_act7_golden_climax() -> dict[str, np.ndarray]:  # pylint: disable=too
                 velocity=vel * 0.78,
                 seed=seed_base + 60 + b_off * 17 + st,
             )
-            mix_into(buf, l_lo, s0, gain=0.52, pan=-0.14)
-            mix_into(buf, l_hi, s0, gain=0.44, pan=0.16)
-        return effect_dotted_delay(buf, bpm=float(act.bpm), mix=0.28, feedback=0.40, cutoff_hz=3200.0)
-
-    lead_4b = _render_act7_lead_block(MERIDIAN_MOTIF_EVENTS, 4, seed_base=17400)
-    lead_b_8b = _render_act7_lead_block(ACT7_MELODY_B_8BAR, 8, seed_base=17500)
-    lead_const = _tile_to_length(lead_4b, const_n)
-    if a7_b16 > a7_b8:
-        lead_const[a7_b8:a7_b16] = lead_b_8b[: a7_b16 - a7_b8]
-    if a7_b24 > a7_b20:
-        # Bars 21-24 final peak lift: soaring Lydian crest from the second half of ACT7_MELODY_B_8BAR
-        lead_const[a7_b20:a7_b24] = lead_b_8b[4 * spb : 4 * spb + (a7_b24 - a7_b20)]
+            mix_into(lead_dry, l_lo, s0, gain=0.52, pan=-0.14)
+            mix_into(lead_dry, l_hi, s0, gain=0.44, pan=0.16)
+    lead_const = effect_dotted_delay(lead_dry, bpm=float(act.bpm), mix=0.28, feedback=0.40, cutoff_hz=3200.0)
 
     # 5) Subtle LockState twilight pull-back over Bars 25..28 + TempoBridgeRamp 112->116 BPM w/ drum pickup
     stems["drums_hybrid"][:const_n] = drums_const

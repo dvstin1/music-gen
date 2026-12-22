@@ -6683,7 +6683,8 @@ def test_meridian_odyssey_timing_harmony_and_map():
     assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _, _ in meridian_patterns.ACT2_CELLO_COUNTER_4BAR)
     assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_BELL_COUNTER_4BAR)
     assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT6_LIQUID_TOPLINE_4BAR)
-    assert all((config.note_to_midi(n) % 12) in d_dorian_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT7_MELODY_B_8BAR)
+    # ACT7_MELODY_B_8BAR stays strictly in pure D Natural Minor {D,E,F,G,A,Bb,C} (no B-natural tritone clash)
+    assert all((config.note_to_midi(n) % 12) in d_minor_pcs for _, _, n, _, _ in meridian_patterns.ACT7_MELODY_B_8BAR)
     assert len(meridian_patterns.ACT5_MICRO_BREAKDOWNS) == 3
     assert meridian_patterns.ACT7_SNARE_SWAP_BARS == (8, 16)
 
@@ -6827,6 +6828,12 @@ def test_meridian_odyssey_act_evolutions_and_polish():
     a7 = meridian_patterns.render_act7_golden_climax()
     assert float(np.mean(np.abs(a7["lead_hooks"][8 * spb_112 : 12 * spb_112] - a7["lead_hooks"][: 4 * spb_112]))) > 0.02
     assert float(np.mean(np.abs(a7["drums_hybrid"][8 * spb_112 : 12 * spb_112] - a7["drums_hybrid"][: 4 * spb_112]))) > 0.015
+    # Global Bars 236-238 (local 13-15) & 243-245 (local 20-22) stay smooth across boundaries (no splice clicks)
+    for b_seam in (13, 16, 20, 24):
+        s_seam = b_seam * spb_112
+        for st_name in ("lead_hooks", "strings_cello", "drums_hybrid"):
+            jump = float(np.max(np.abs(a7[st_name][s_seam] - a7[st_name][s_seam - 1])))
+            assert jump < 0.25
     # Bar 18 (index 17) returns to the smoothed gated snare closely matching Bar 2 (index 1)
     d_b2 = a7["drums_hybrid"][spb_112 : 2 * spb_112].ravel()
     d_b18 = a7["drums_hybrid"][17 * spb_112 : 18 * spb_112].ravel()
