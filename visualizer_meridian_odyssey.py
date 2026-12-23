@@ -1039,6 +1039,8 @@ class BiomeScene:
     portal_end_fov: float = 34.0
     exit_start_fov: float = 76.0
     pan_scale: float = 1.0
+    bob_scale: float = 1.0
+    yaw_pan_scale: float = 0.0
 
 
 def _misty_forest_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
@@ -1151,7 +1153,7 @@ def _glacial_crevasse_metrics(
 
 def _glacial_height(x: np.ndarray | float, z: np.ndarray | float) -> np.ndarray | float:
     """Analytical continuous snowfield height with smooth sculpted curved J/C meltwater crevasse."""
-    base = 0.34 * np.sin(x * 0.22) * np.cos(z * 0.14) + 0.045 * np.maximum(0.0, z - 12.0)
+    base = 0.24 * np.sin(x * 0.10) * np.cos(z * 0.08) + 0.028 * np.maximum(0.0, z - 16.0)
     dist, half_w, c_env = _glacial_crevasse_metrics(x, z)
     # Smooth wind-packed snowbank rims flanking the curved crevasse edge
     rim_dist = dist - (half_w + 1.05)
@@ -1896,117 +1898,164 @@ def _add_saguaro(
         mb.add_tube(arm2_pts, [r * 0.60, r * 0.62, r * 0.58, r * 0.52, r * 0.34], 8, col, rib_amp=0.07, rng=rng, color_jitter=5.0)
 
 
-def _add_alpine_mountain(
+def _add_alpine_ridge_massif(
     mb: MeshBuilder,
     rng: np.random.Generator,
-    cx: float,
-    cz: float,
-    rx: float,
-    rz: float,
-    height: float,
     *,
-    ridge_angle: float,
-    peak_offset: tuple[float, float],
-    snow_frac: float,
-    sub_ridges: tuple[tuple[float, float, float, float], ...] = (),
+    x_min: float,
+    x_max: float,
+    z_front: float,
+    z_crest: float,
+    z_back: float,
+    nx: int,
+    nz_front: int,
+    nz_back: int,
+    crest_profile: list[tuple[float, float]],
+    buttresses: tuple[tuple[float, float, float, float], ...] = (),
+    snowline_base: float = 0.38,
+    base_y: float = -2.2,
+    bias: float = -0.44,
 ) -> None:
-    """Append a high-detail welded alpine mountain with craggy mid-cliffs, snow cornices & sub-peaks."""
-    sides = 14
-    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False, dtype=np.float32)
-    ang += rng.uniform(-0.10, 0.10, size=sides).astype(np.float32)
-    # Multi-harmonic ridge star profile for sharp alpine arêtes & gullies
-    rad_j = (
+    """Append a continuous, connected sweeping diagonal low-poly alpine ridge massif.
+
+    Builds a watertight faceted mountain range spanning ``x_min..x_max`` with sharp
+    diagonal arêtes, sunlit upper snow slopes, and cool slate-blue rock ribs — avoiding
+    disconnected chunky column peaks while leaving generous open alpine sky above.
+    """
+    ctrl_x = np.array([p[0] for p in crest_profile], dtype=np.float32)
+    ctrl_h = np.array([p[1] for p in crest_profile], dtype=np.float32)
+
+    xs_base = np.linspace(x_min, x_max, nx, dtype=np.float32)
+    # Row parameters from front snow-apron toe (0.0) -> main knife-edge crest (1.0) -> back slope (2.0)
+    u_front = np.linspace(0.0, 1.0, nz_front, dtype=np.float32)
+    u_back = np.linspace(0.0, 1.0, nz_back + 1, dtype=np.float32)[1:]
+    n_rows = nz_front + nz_back
+
+    verts_grid = np.zeros((nx, n_rows, 3), dtype=np.float32)
+    crest_h_row = np.interp(xs_base, ctrl_x, ctrl_h).astype(np.float32)
+    # Subtle natural serration along the sweeping diagonal crest (zero blocky columns)
+    crest_serration = (
         1.0
-        + 0.22 * np.cos(ang * 3.0 + float(rng.uniform(0.0, 6.2)))
-        + 0.14 * np.sin(ang * 4.0 + float(rng.uniform(0.0, 6.2)))
-        + rng.uniform(-0.08, 0.08, size=sides)
-    ).astype(np.float32)
-    ca, sa = math.cos(ridge_angle), math.sin(ridge_angle)
-    lx = rx * rad_j * np.cos(ang)
-    lz = rz * rad_j * np.sin(ang)
-    base_xz = np.stack((cx + lx * ca - lz * sa, cz + lx * sa + lz * ca), axis=1).astype(np.float32)
-
-    px = cx + peak_offset[0]
-    pz = cz + peak_offset[1]
-    peak_xz = np.array([px, pz], dtype=np.float32)[None, :]
-
-    # Irregular per-vertex snowline height (dips in couloirs, climbs on steep rock faces)
-    snow_f = np.clip(snow_frac + rng.uniform(-0.11, 0.10, size=sides), 0.34, 0.74).astype(np.float32)
-    low_f = snow_f * 0.48
-    cornice_f = np.clip(snow_f + (1.0 - snow_f) * 0.56, 0.62, 0.88).astype(np.float32)
-
-    # Welded 4-ring strata from buried base -> steep craggy rock -> irregular snowline -> wind-sculpted cornice -> summit
-    crag_j1 = 0.042 * rx
-    crag_j2 = 0.050 * rx
-    ring0 = base_xz
-    ring1 = base_xz * (1.0 - low_f[:, None] * 0.86) + peak_xz * (low_f[:, None] * 0.86) + rng.uniform(-crag_j1, crag_j1, size=(sides, 2)).astype(np.float32)
-    ring2 = base_xz * (1.0 - snow_f[:, None] * 0.94) + peak_xz * (snow_f[:, None] * 0.94) + rng.uniform(-crag_j2, crag_j2, size=(sides, 2)).astype(np.float32)
-    # Ridgeline snow cornice: proportional windward overhang flare along +X ridge direction
-    cornice_push = np.array([0.055 * rx * ca, 0.055 * rx * sa], dtype=np.float32)[None, :]
-    ring3 = base_xz * (1.0 - cornice_f[:, None] * 0.92) + peak_xz * (cornice_f[:, None] * 0.92) + cornice_push * (0.4 + 0.6 * np.maximum(0.0, np.cos(ang))[:, None])
-    ring4 = peak_xz + (base_xz - peak_xz) * 0.03
-
-    rock_base = (
-        float(76.0 + rng.uniform(-10, 10)),
-        float(90.0 + rng.uniform(-8, 10)),
-        float(114.0 + rng.uniform(-8, 10)),
+        + 0.065 * np.sin(xs_base * 0.13 + 0.5)
+        + 0.040 * np.cos(xs_base * 0.27 - 0.9)
+        + rng.uniform(-0.035, 0.035, size=nx).astype(np.float32)
     )
-    rock_mid = (rock_base[0] + 10.0, rock_base[1] + 12.0, rock_base[2] + 14.0)
-    # Seat distant alpine massifs deeply below the horizon snowfield (zero floating base gaps)
-    if cz > 34.0:
-        base_y = np.full(sides, -2.6, dtype=np.float32)
-    else:
-        base_y = np.asarray(_glacial_height(ring0[:, 0], ring0[:, 1]), dtype=np.float32) - 0.14
-    mb.add_welded_strata(
-        [ring0, ring1, ring2, ring3, ring4],
-        [
-            base_y,
-            np.maximum(base_y + 1.5, height * low_f),
-            height * snow_f,
-            height * cornice_f,
-            height,
-        ],
-        [
-            rock_base,           # Lower granite talus cliffs
-            rock_mid,            # Upper craggy slate arêtes
-            (204.0, 218.0, 234.0),  # Lower snowfield / firn transition
-            (224.0, 234.0, 244.0),  # Bright sunlit snow cornice & summit
-        ],
-        top_rgb=(230.0, 238.0, 246.0),
-        rng=rng,
-        color_jitter=11.0,
-        cap_top=True,
-        bias=-0.42,
+    crest_h_arr = np.maximum(2.2, crest_h_row * crest_serration)
+    # Gentle organic plan-view curve of the ridgeline (sweeps forward slightly on high left flank)
+    crest_z_arr = (
+        z_crest
+        - 7.0 * np.sin((xs_base - x_min) / max(1.0, x_max - x_min) * math.pi * 1.15)
+        + 4.5 * np.cos(xs_base * 0.045)
+        + rng.uniform(-2.6, 2.6, size=nx).astype(np.float32)
     )
 
-    # Secondary craggy sub-peaks / shoulder spires welded cleanly onto the flanks (8 sides, 3 tiers)
-    for sdx, sdz, s_rad, s_h in sub_ridges:
-        s_sides = 8
-        s_ang = np.linspace(0.0, 2.0 * math.pi, s_sides, endpoint=False, dtype=np.float32) + rng.uniform(-0.15, 0.15, size=s_sides).astype(np.float32)
-        s_rj = s_rad * (1.0 + 0.20 * np.cos(s_ang * 3.0) + rng.uniform(-0.10, 0.10, size=s_sides)).astype(np.float32)
-        scx, scz = cx + sdx, cz + sdz
-        s_base = np.stack((scx + s_rj * np.cos(s_ang), scz - s_rj * np.sin(s_ang)), axis=1).astype(np.float32)
-        sf = np.clip(snow_frac + 0.06 + rng.uniform(-0.08, 0.08, size=s_sides), 0.42, 0.78).astype(np.float32)
-        spx = scx + float(rng.uniform(-0.14, 0.14)) * s_rad
-        spz = scz + float(rng.uniform(-0.12, 0.12)) * s_rad
-        sp_xz = np.array([[spx, spz]], dtype=np.float32)
-        s_low = s_base * 0.62 + sp_xz * 0.38
-        s_mid = s_base * (1.0 - sf[:, None]) + sp_xz * sf[:, None]
-        s_top = sp_xz + (s_base - sp_xz) * 0.04
-        if scz > 34.0:
-            s_base_y = np.full(s_sides, -2.6, dtype=np.float32)
-        else:
-            s_base_y = np.asarray(_glacial_height(s_base[:, 0], s_base[:, 1]), dtype=np.float32) - 0.14
-        mb.add_welded_strata(
-            [s_base, s_low, s_mid, s_top],
-            [s_base_y, np.maximum(s_base_y + 1.0, s_h * sf * 0.52), s_h * sf, s_h],
-            [rock_base, rock_mid, (216.0, 228.0, 240.0)],
-            top_rgb=(226.0, 236.0, 244.0),
-            rng=rng,
-            color_jitter=10.0,
-            cap_top=True,
-            bias=-0.42,
-        )
+    dx_step = (x_max - x_min) / max(1.0, float(nx - 1))
+    for i in range(nx):
+        x0 = float(xs_base[i])
+        ch = float(crest_h_arr[i])
+        cz = float(crest_z_arr[i])
+        # Front slope rows (toe -> crest)
+        for j, uf in enumerate(u_front):
+            uf_f = float(uf)
+            # Slight irregular horizontal & depth perturbation for crisp triangular alpine facets
+            edge_mask = 0.0 if (i in (0, nx - 1) or j == 0) else 1.0
+            jx = float(rng.uniform(-0.34, 0.34)) * dx_step * edge_mask
+            jz = float(rng.uniform(-2.2, 2.2)) * edge_mask * (1.0 - 0.35 * uf_f)
+            vx = x0 + jx
+            vz = _lerp(z_front, cz, uf_f ** 0.94) + jz
+            # Concave glacial valley profile rising smoothly from snowfield apron up to sharp arête
+            slope_f = (uf_f ** 1.32) if uf_f < 1.0 else 1.0
+            vy = _lerp(base_y, ch, slope_f)
+            if j > 0:
+                # Forward-jutting sculpted diagonal arête buttresses for dramatic light/shadow facets
+                for bx, b_width, b_amp, b_skew in buttresses:
+                    bx_at_u = bx + b_skew * (1.0 - uf_f)
+                    db = (vx - bx_at_u) / max(1.0, b_width)
+                    if abs(db) < 2.6:
+                        rib = math.exp(-(db * db)) * math.sin(uf_f * math.pi * 0.92)
+                        vy += b_amp * rib
+                        vz -= b_amp * 0.48 * rib
+                # Subtle micro-crag facet relief (damped near snow apron)
+                vy += float(rng.uniform(-0.65, 0.65)) * (0.25 + 0.75 * uf_f) * edge_mask
+            if j == 0:
+                vy = base_y
+            verts_grid[i, j] = (vx, vy, vz)
+
+        # Back slope rows (crest -> far base, keeps solid silhouette with zero backface gaps)
+        for jb, ub in enumerate(u_back):
+            ub_f = float(ub)
+            j = nz_front + jb
+            vx = x0 + float(rng.uniform(-0.22, 0.22)) * dx_step * (0.0 if i in (0, nx - 1) else 1.0)
+            vz = _lerp(cz, z_back, ub_f)
+            vy = _lerp(ch, base_y - 1.5, ub_f ** 1.15)
+            verts_grid[i, j] = (vx, vy, vz)
+
+    verts = verts_grid.reshape(-1, 3)
+    tris: list[tuple[int, int, int]] = []
+    cols: list[tuple[float, float, float]] = []
+
+    for i in range(nx - 1):
+        for j in range(n_rows - 1):
+            v00 = i * n_rows + j
+            v10 = (i + 1) * n_rows + j
+            v11 = (i + 1) * n_rows + (j + 1)
+            v01 = i * n_rows + (j + 1)
+            # Alternate diagonal orientation across cells so faceted slopes read as natural alpine triangles
+            if (i + j) % 2 == 0:
+                cell_tris = ((v00, v01, v11), (v00, v11, v10))
+            else:
+                cell_tris = ((v00, v01, v10), (v10, v01, v11))
+
+            for a_i, b_i, c_i in cell_tris:
+                pa, pb, pc = verts[a_i], verts[b_i], verts[c_i]
+                nrm = np.cross(pb - pa, pc - pa)
+                n_len = float(np.linalg.norm(nrm))
+                ny = float(nrm[1] / n_len) if n_len > 1e-6 else 1.0
+                avg_y = float((pa[1] + pb[1] + pc[1]) / 3.0)
+                avg_x = float((pa[0] + pb[0] + pc[0]) / 3.0)
+                local_ch = max(4.0, float(np.interp(avg_x, ctrl_x, ctrl_h)))
+                h_rel = avg_y / local_ch
+
+                # Lower snow apron blends seamlessly into snowfield; steep mid-faces expose cool slate rock;
+                # upper ridges, shoulders & couloirs carry clean snow catching subtle warm dawn alpenglow
+                snow_thresh = snowline_base + 0.13 * math.sin(avg_x * 0.09 + avg_y * 0.12)
+                if j == 0 or (avg_y < 2.2 and j <= 1):
+                    base_c = (218.0, 224.0, 236.0)
+                elif h_rel < snow_thresh and ny < 0.76:
+                    # Exposed alpine granite/slate face (cool blue-grey)
+                    rock_t = _clamp(h_rel / max(0.15, snow_thresh), 0.0, 1.0)
+                    base_c = (
+                        _lerp(98.0, 128.0, rock_t),
+                        _lerp(112.0, 140.0, rock_t),
+                        _lerp(138.0, 164.0, rock_t),
+                    )
+                elif h_rel < snow_thresh + 0.16 and ny < 0.56:
+                    # Frost-dusted steep granite ribs cutting through upper snowline
+                    base_c = (154.0, 168.0, 190.0)
+                else:
+                    # Clean alpine snow & sunlit summit firn (bright base -> warm dawn sun tints lit faces)
+                    crest_t = _clamp((h_rel - 0.30) / 0.70, 0.0, 1.0)
+                    base_c = (
+                        _lerp(222.0, 244.0, crest_t),
+                        _lerp(228.0, 242.0, crest_t),
+                        _lerp(240.0, 246.0, crest_t),
+                    )
+                cj = float(rng.uniform(-6.5, 6.5))
+                tris.append((a_i, b_i, c_i))
+                cols.append(
+                    (
+                        _clamp(base_c[0] + cj, 40.0, 244.0),
+                        _clamp(base_c[1] + cj, 48.0, 244.0),
+                        _clamp(base_c[2] + cj * 0.8, 64.0, 248.0),
+                    )
+                )
+
+    mb.add_triangles(
+        verts,
+        np.array(tris, dtype=np.int32),
+        np.array(cols, dtype=np.float32),
+        bias=bias,
+    )
 
 
 def _build_biome_misty_forest() -> BiomeScene:
@@ -2192,15 +2241,15 @@ def _build_biome_red_canyon() -> BiomeScene:
     )
     mb.add_polygon_prism(arch_pts, 7.2, 9.8, (186, 92, 56), (212, 122, 74), top_scale=0.86, rng=rng, bias=-0.16)
 
-    # Monumental distant canyon cliff walls, towering mesas & cathedral horizon buttes (pushed far back & scaled up)
+    # Balanced canyon cliff walls & distant wide-set mesas leaving generous blue sky above & through the arch
     mesa_specs = (
-        (-34.0, 22.0, 12.5, 14.5, 38.0, 0.20),
-        (35.5, 24.5, 13.2, 15.0, 42.0, -0.18),
-        (-42.0, 48.0, 16.5, 18.0, 48.0, 0.32),
-        (43.0, 52.0, 17.0, 18.5, 46.0, -0.26),
-        (-21.0, 74.0, 18.5, 12.5, 52.0, 0.14),
-        (23.5, 78.0, 20.0, 13.5, 56.0, -0.16),
-        (0.5, 92.0, 24.0, 14.0, 44.0, 0.06),
+        (-28.5, 20.5, 9.6, 11.2, 15.2, 0.20),
+        (30.0, 22.5, 10.0, 11.8, 16.0, -0.18),
+        (-38.5, 48.0, 13.5, 14.0, 19.5, 0.30),
+        (40.5, 50.5, 14.0, 14.5, 18.8, -0.25),
+        (-27.5, 78.0, 13.5, 10.0, 14.8, 0.14),
+        (29.5, 82.0, 14.5, 10.5, 15.6, -0.16),
+        (2.5, 96.0, 11.0, 7.5, 8.8, 0.08),
     )
     for mx, mz, mrx, mrz, mh, myaw in mesa_specs:
         _add_sandstone_mesa(mb, rng, mx, mz, mrx, mrz, mh, yaw=myaw, sides=14, bias=-0.22)
@@ -2324,17 +2373,19 @@ def _build_biome_red_canyon() -> BiomeScene:
         fog_span=88.0,
         exit_start_pos=np.array([0.0, 2.2, -5.2], dtype=np.float32),
         exit_hold_pos=np.array([0.0, 2.4, -0.5], dtype=np.float32),
-        exit_look=np.array([0.0, 2.4, 14.0], dtype=np.float32),
+        exit_look=np.array([0.0, 3.2, 14.0], dtype=np.float32),
         cam_angles=(
-            (np.array([-2.6, 3.0, 0.2], dtype=np.float32), np.array([0.2, 2.3, 12.0], dtype=np.float32)),
-            (np.array([2.8, 2.7, 0.8], dtype=np.float32), np.array([-0.2, 2.5, 11.5], dtype=np.float32)),
-            (np.array([0.0, 4.0, -1.2], dtype=np.float32), np.array([0.0, 2.1, 10.0], dtype=np.float32)),
+            (np.array([-2.1, 2.75, 0.2], dtype=np.float32), np.array([0.2, 3.35, 12.5], dtype=np.float32)),
+            (np.array([2.2, 2.65, 0.6], dtype=np.float32), np.array([-0.2, 3.35, 12.0], dtype=np.float32)),
+            (np.array([0.0, 3.35, -1.0], dtype=np.float32), np.array([0.0, 3.10, 11.5], dtype=np.float32)),
         ),
         portal_approach_pos=np.array([0.12, b_ground + 1.65, 1.8], dtype=np.float32),
         portal_target_pos=np.array([0.10, b_ground + 1.48, 5.65], dtype=np.float32),
         portal_stop_pos=np.array([0.16, b_ground + 1.66, 4.18], dtype=np.float32),
         portal_end_fov=26.0,
-        pan_scale=0.40,
+        pan_scale=0.14,
+        bob_scale=0.06,
+        yaw_pan_scale=0.55,
         wipe_rgb=(138, 202, 236),
         wipe_ring_rgb=(196, 234, 248),
         wipe_style="facet",
@@ -2342,17 +2393,19 @@ def _build_biome_red_canyon() -> BiomeScene:
 
 
 def _build_biome_glacial_peak() -> BiomeScene:
-    """Biome 2: Alpine Glacial Peak w/ 600m+ distant peaks & organic curved J/C meltwater crevasse."""
+    """Biome 2: Alpine Glacial Peak w/ sweeping diagonal ridge, warm dawn alpenglow & clean curved crevasse."""
     mb = MeshBuilder()
     rng = np.random.default_rng(20303)
 
-    # Non-uniformly refined continuous snowfield (dense 38x38 around curved J/C crevasse for smooth walls)
+    # Clean, wide, gently undulating snowfield (smooth graded spacing -> zero grid-band seams)
     xs = np.unique(
         np.concatenate(
             (
-                np.linspace(-64.0, -5.6, 10, dtype=np.float32),
-                np.linspace(-5.6, 3.6, 38, dtype=np.float32),
-                np.linspace(3.6, 64.0, 10, dtype=np.float32),
+                np.linspace(-98.0, -14.0, 14, dtype=np.float32),
+                np.linspace(-14.0, -5.8, 10, dtype=np.float32),
+                np.linspace(-5.8, 3.8, 44, dtype=np.float32),
+                np.linspace(3.8, 14.0, 10, dtype=np.float32),
+                np.linspace(14.0, 98.0, 14, dtype=np.float32),
             )
         )
     )
@@ -2360,8 +2413,9 @@ def _build_biome_glacial_peak() -> BiomeScene:
         np.concatenate(
             (
                 np.linspace(-16.0, 2.2, 8, dtype=np.float32),
-                np.linspace(2.2, 9.8, 38, dtype=np.float32),
-                np.linspace(9.8, 74.0, 12, dtype=np.float32),
+                np.linspace(2.2, 9.8, 44, dtype=np.float32),
+                np.linspace(9.8, 26.0, 10, dtype=np.float32),
+                np.linspace(26.0, 92.0, 14, dtype=np.float32),
             )
         )
     )
@@ -2376,10 +2430,10 @@ def _build_biome_glacial_peak() -> BiomeScene:
 
     nx, nz = h.shape
     rgb_g = np.zeros((nx, nz, 3), dtype=np.float32)
-    # Default outer sunlit snowfield
-    snow_r = 204.0 + 18.0 * np.cos(cx_cell * 0.24)
-    snow_g = 218.0 + 14.0 * np.sin(cz_cell * 0.24)
-    snow_b = np.full_like(cx_cell, 236.0)
+    # Clean sunlit snowfield (warm dawn sun tints lit swells gently; ambient keeps shadows cool cyan-blue)
+    snow_r = 224.0 + 8.0 * np.cos(cx_cell * 0.11)
+    snow_g = 230.0 + 6.0 * np.sin(cz_cell * 0.10)
+    snow_b = np.full_like(cx_cell, 240.0)
 
     # Blend smoothly: outer snow -> cyan ice lip -> deep sapphire crevasse walls -> dark meltwater floor
     in_crevasse = zenv_c > 0.08
@@ -2389,17 +2443,17 @@ def _build_biome_glacial_peak() -> BiomeScene:
     deep_w = np.where(in_crevasse, np.clip((-0.34 - ch_cell) / 0.42, 0.0, 1.0) * zenv_c, 0.0)
 
     # Mix snow -> cyan glacial ice -> deep sapphire wall -> dark meltwater
-    r_c = snow_r * (1.0 - lip_w) + 146.0 * lip_w
+    r_c = snow_r * (1.0 - lip_w) + 142.0 * lip_w
     g_c = snow_g * (1.0 - lip_w) + 210.0 * lip_w
-    b_c = snow_b * (1.0 - lip_w) + 238.0 * lip_w
+    b_c = snow_b * (1.0 - lip_w) + 240.0 * lip_w
 
-    r_c = r_c * (1.0 - wall_w) + 64.0 * wall_w
+    r_c = r_c * (1.0 - wall_w) + 56.0 * wall_w
     g_c = g_c * (1.0 - wall_w) + 136.0 * wall_w
-    b_c = b_c * (1.0 - wall_w) + 190.0 * wall_w
+    b_c = b_c * (1.0 - wall_w) + 196.0 * wall_w
 
     r_c = r_c * (1.0 - deep_w) + 10.0 * deep_w
-    g_c = g_c * (1.0 - deep_w) + 38.0 * deep_w
-    b_c = b_c * (1.0 - deep_w) + 64.0 * deep_w
+    g_c = g_c * (1.0 - deep_w) + 40.0 * deep_w
+    b_c = b_c * (1.0 - deep_w) + 68.0 * deep_w
 
     rgb_g[:-1, :-1, 0] = np.clip(r_c, 8.0, 240.0)
     rgb_g[:-1, :-1, 1] = np.clip(g_c, 28.0, 244.0)
@@ -2430,49 +2484,6 @@ def _build_biome_glacial_peak() -> BiomeScene:
         w_cols.extend(((36.0, 128.0, 168.0), (14.0, 56.0, 92.0), (36.0, 128.0, 168.0)))
     mb.add_quads(wv_all, np.array(w_quads, dtype=np.int32), np.array(w_cols, dtype=np.float32), emissive=True, double_sided=True, bias=-0.06)
 
-    # Sleek sculpted low-poly glacial ice shards embedded cleanly along both sides of the curved J/C walls
-    for k_i in (7, 13, 19, 25, 31):
-        pt = _CREVASSE_PTS_XZ[k_i]
-        nrm = _CREVASSE_NORMS_XZ[k_i]
-        for side_s in (-1.0, 1.0):
-            x0 = float(pt[0] + nrm[0] * side_s * 1.08)
-            z0 = float(pt[1] + nrm[1] * side_s * 1.08)
-            x1 = float(pt[0] + nrm[0] * side_s * 0.36)
-            z1 = float(pt[1] + nrm[1] * side_s * 0.36)
-            y_wall = float(_glacial_height(x0, z0))
-            sr = 0.14 if k_i in (13, 19, 25) else 0.12
-            pts_sh = [
-                (x0, y_wall - 0.14, z0),
-                (_lerp(x0, x1, 0.45), y_wall - 0.18, _lerp(z0, z1, 0.45)),
-                (x1, -0.18, z1),
-            ]
-            mb.add_tube(pts_sh, [sr * 0.92, sr * 0.56, 0.018], 6, (162, 220, 242), rng=rng, color_jitter=8.0, bias=-0.16)
-
-    # Upward crystalline serac spires anchored firmly along outer shoulders of the curved J/C crevasse
-    for k_i, side_s, sh, sr in (
-        (6, -1.0, 0.72, 0.24),
-        (12, 1.0, 0.96, 0.28),
-        (18, -1.0, 0.92, 0.28),
-        (24, 1.0, 0.88, 0.26),
-        (30, -1.0, 0.80, 0.25),
-        (34, 1.0, 0.74, 0.24),
-    ):
-        pt = _CREVASSE_PTS_XZ[k_i]
-        nrm = _CREVASSE_NORMS_XZ[k_i]
-        sx0 = float(pt[0] + nrm[0] * side_s * 2.05)
-        sz0 = float(pt[1] + nrm[1] * side_s * 2.05)
-        sx1 = float(pt[0] + nrm[0] * side_s * 1.65)
-        sz1 = float(pt[1] + nrm[1] * side_s * 1.65)
-        sy0 = float(_glacial_height(sx0, sz0)) - 0.30
-        mb.add_tube(
-            [(sx0, sy0, sz0), (_lerp(sx0, sx1, 0.55), sy0 + sh * 0.62, _lerp(sz0, sz1, 0.55)), (sx1, sy0 + sh, sz1)],
-            [sr, sr * 0.58, 0.03],
-            6,
-            (172, 224, 244),
-            rng=rng,
-            color_jitter=8.0,
-        )
-
     # Jagged crystalline ice cave exit arch at z=-3.2 (welded faceted pillars + arch keystone)
     mb.add_tube(
         [(-3.3, -0.8, -3.2), (-2.9, 2.6, -3.2), (-2.1, 6.4, -3.2)],
@@ -2498,108 +2509,101 @@ def _build_biome_glacial_peak() -> BiomeScene:
     )
     mb.add_polygon_prism(arch_ice, 5.4, 7.6, (120, 192, 232), (212, 228, 240), top_scale=0.84, rng=rng)
 
-    # Monumental 600m+ alpine mountain range pushed far back & scaled dramatically up
-    mountain_specs = (
-        (-86.0, 82.0, 34.0, 26.0, 84.0, 0.35, (-7.5, 4.0), 0.54, ((21.0, -7.5, 18.0, 56.0), (-18.0, -11.0, 16.0, 50.0))),
-        (-34.0, 112.0, 48.0, 34.0, 124.0, -0.26, (6.5, -5.0), 0.44, ((-24.0, -12.0, 23.0, 82.0), (24.0, -9.0, 21.0, 74.0))),
-        (32.0, 102.0, 40.0, 30.0, 98.0, 0.48, (-5.5, 4.5), 0.56, ((22.0, -10.0, 19.0, 64.0), (-17.0, -12.0, 16.0, 58.0))),
-        (84.0, 78.0, 32.0, 24.0, 76.0, -0.44, (7.0, -3.5), 0.60, ((-18.0, -8.0, 16.0, 52.0), (15.0, -10.0, 14.0, 46.0))),
-        (-56.0, 56.0, 24.0, 19.0, 56.0, 0.68, (-4.5, 2.5), 0.52, ((12.0, 6.0, 13.0, 38.0),)),
-        (58.0, 58.0, 26.0, 20.0, 62.0, -0.58, (4.0, 3.5), 0.54, ((-13.0, 5.5, 13.0, 42.0),)),
-        (2.0, 134.0, 44.0, 30.0, 108.0, 0.14, (-4.0, 2.5), 0.40, ((-22.0, -9.0, 18.0, 68.0), (22.0, -8.0, 19.0, 72.0))),
+    # Connected, sweeping diagonal alpine massif pushed far back (leaving ~45% open dawn sky above)
+    _add_alpine_ridge_massif(
+        mb,
+        rng,
+        x_min=-170.0,
+        x_max=170.0,
+        z_front=86.0,
+        z_crest=126.0,
+        z_back=158.0,
+        nx=45,
+        nz_front=6,
+        nz_back=2,
+        crest_profile=[
+            (-170.0, 24.0),
+            (-134.0, 32.0),
+            (-104.0, 41.0),
+            (-82.0, 36.5),
+            (-56.0, 49.5),
+            (-36.0, 35.0),
+            (-18.0, 29.0),
+            (4.0, 21.0),
+            (26.0, 13.0),
+            (50.0, 6.0),
+            (74.0, 4.4),
+            (102.0, 9.0),
+            (136.0, 15.5),
+            (170.0, 17.5),
+        ],
+        buttresses=(
+            (-96.0, 15.0, 6.0, 7.0),
+            (-56.0, 14.5, 8.6, 10.5),
+            (-22.0, 14.0, 5.8, 8.5),
+            (6.0, 12.5, 4.0, 7.0),
+            (122.0, 18.0, 3.2, -6.0),
+        ),
+        snowline_base=0.30,
+        base_y=-2.4,
+        bias=-0.42,
     )
-    for mx, mz, mrx, mrz, mh, mang, moff, msnow, msubs in mountain_specs:
-        _add_alpine_mountain(
-            mb,
-            rng,
-            mx,
-            mz,
-            mrx,
-            mrz,
-            mh,
-            ridge_angle=mang,
-            peak_offset=moff,
-            snow_frac=msnow,
-            sub_ridges=msubs,
-        )
 
-    # Varied granite & frost-dusted boulder outcrops deeply seated w/ sculpted hugging snowdrift mounds
-    floor_rocks = (
-        (-5.2, 3.2, 0.54, (148, 206, 234), False),
-        (4.2, 3.1, 0.48, (144, 204, 232), False),
-        (-6.8, 6.4, 0.84, (92, 108, 130), True),
-        (5.6, 6.8, 0.86, (88, 104, 126), True),
-        (-7.4, 13.0, 1.18, (82, 98, 122), True),
-        (6.4, 13.2, 1.08, (84, 100, 124), True),
-        (-3.6, 15.6, 0.94, (104, 120, 142), True),
-        (3.8, 16.0, 0.90, (98, 114, 138), True),
-        (-2.6, 2.5, 0.36, (156, 212, 236), False),
-        (3.1, 2.8, 0.38, (152, 210, 236), False),
+    # Subtle distant misty horizon ridge visible gently through the low dawn saddle
+    _add_alpine_ridge_massif(
+        mb,
+        rng,
+        x_min=-150.0,
+        x_max=190.0,
+        z_front=148.0,
+        z_crest=178.0,
+        z_back=205.0,
+        nx=25,
+        nz_front=4,
+        nz_back=1,
+        crest_profile=[
+            (-150.0, 22.0),
+            (-40.0, 18.0),
+            (26.0, 13.0),
+            (68.0, 8.5),
+            (108.0, 13.5),
+            (152.0, 19.5),
+            (190.0, 16.0),
+        ],
+        buttresses=((74.0, 22.0, 2.4, 5.0),),
+        snowline_base=0.25,
+        base_y=-2.8,
+        bias=-0.46,
     )
-    for rx, rz, rsc, rcol, is_dark in floor_rocks:
-        ry = float(_glacial_height(rx, rz))
-        # Seat dark snowfield boulders deeper so their lower half feels half-buried in the glacier
-        y_center = ry + (rsc * 0.08 if is_dark else rsc * 0.14)
-        mb.add_subdivided_icosa(
-            (rx, y_center, rz),
-            (rsc * 1.22, rsc * (0.64 if is_dark else 0.48), rsc * 1.00),
-            rcol,
-            subdivisions=1,
-            rng=rng,
-            jitter=0.18,
-            color_jitter=10.0,
-            bias=-0.34,
-        )
-        # Gentle, low-profile wind-swept snowdrift collar hugging the boulder base cleanly
-        d_sides = 12
-        d_ang = np.linspace(0.0, 2.0 * math.pi, d_sides, endpoint=False, dtype=np.float32)
-        tail_stretch = 1.0 + 0.36 * np.maximum(0.0, np.cos(d_ang - 0.35))
-        d_rj = tail_stretch * (1.0 + rng.uniform(-0.05, 0.05, size=d_sides)).astype(np.float32)
-        d_rel = np.stack((rsc * 1.85 * d_rj * np.cos(d_ang), -rsc * 1.55 * d_rj * np.sin(d_ang)), axis=1).astype(np.float32)
-        d_c = np.array([[rx + rsc * 0.24, rz - rsc * 0.14]], dtype=np.float32)
-        dr0 = d_c + d_rel * 1.16
-        dr1 = d_c + d_rel * 0.78
-        dr2 = d_c + d_rel * 0.44
-        dy0 = np.asarray(_glacial_height(dr0[:, 0], dr0[:, 1]), dtype=np.float32) - 0.12
-        dy1 = np.asarray(_glacial_height(dr1[:, 0], dr1[:, 1]), dtype=np.float32) + rsc * (0.10 if is_dark else 0.06)
-        dy2 = np.asarray(_glacial_height(dr2[:, 0], dr2[:, 1]), dtype=np.float32) + rsc * (0.19 if is_dark else 0.12)
-        mb.add_welded_strata(
-            [dr0, dr1, dr2],
-            [dy0, dy1, dy2],
-            [(220, 232, 244), (228, 238, 248)],
-            top_rgb=(234, 242, 250),
-            rng=rng,
-            color_jitter=3.0,
-            cap_top=True,
-            bias=0.04,
-        )
 
     # Aim portal cleanly into the widest central curve of the J/C crevasse
     p_mid = _CREVASSE_PTS_XZ[17]
     return BiomeScene(
         biome_id="glacial_peak",
         static_mesh=mb.compile(),
-        sky_top=(28, 62, 118),
-        sky_horizon=(188, 216, 236),
-        fog_rgb=(176, 206, 228),
-        sun_dir=_unit(np.array([-0.5, 0.78, 0.38], dtype=np.float32)),
-        sun_color=np.array([0.96, 1.00, 1.05], dtype=np.float32),
-        ambient_color=np.array([0.54, 0.64, 0.74], dtype=np.float32),
-        fog_start=28.0,
-        fog_span=155.0,
+        sky_top=(82, 128, 192),
+        sky_horizon=(238, 196, 162),
+        fog_rgb=(208, 194, 206),
+        sun_dir=_unit(np.array([0.70, 0.50, 0.51], dtype=np.float32)),
+        sun_color=np.array([1.14, 1.00, 0.86], dtype=np.float32),
+        ambient_color=np.array([0.48, 0.62, 0.80], dtype=np.float32),
+        fog_start=46.0,
+        fog_span=195.0,
         exit_start_pos=np.array([0.0, 2.3, -4.8], dtype=np.float32),
-        exit_hold_pos=np.array([0.0, 2.7, 0.0], dtype=np.float32),
-        exit_look=np.array([0.0, 6.2, 28.0], dtype=np.float32),
+        exit_hold_pos=np.array([0.0, 2.8, -0.2], dtype=np.float32),
+        exit_look=np.array([-0.3, 3.0, 24.0], dtype=np.float32),
         cam_angles=(
-            (np.array([-2.2, 3.6, 0.6], dtype=np.float32), np.array([0.2, 5.4, 26.0], dtype=np.float32)),
-            (np.array([2.2, 4.0, 1.2], dtype=np.float32), np.array([-0.3, 4.8, 24.0], dtype=np.float32)),
-            (np.array([-0.4, 3.4, -0.4], dtype=np.float32), np.array([-0.4, 2.0, 10.5], dtype=np.float32)),
+            (np.array([-1.6, 3.05, -0.4], dtype=np.float32), np.array([-0.2, 3.15, 24.0], dtype=np.float32)),
+            (np.array([1.5, 3.25, 0.0], dtype=np.float32), np.array([-0.5, 3.00, 24.0], dtype=np.float32)),
+            (np.array([-0.4, 3.15, -0.8], dtype=np.float32), np.array([-0.5, 2.45, 16.0], dtype=np.float32)),
         ),
         portal_approach_pos=np.array([float(p_mid[0]) + 0.1, 2.8, float(p_mid[1]) - 3.2], dtype=np.float32),
         portal_target_pos=np.array([float(p_mid[0]), -0.30, float(p_mid[1])], dtype=np.float32),
         portal_stop_pos=np.array([float(p_mid[0]) + 0.05, 0.65, float(p_mid[1]) - 1.15], dtype=np.float32),
         portal_end_fov=38.0,
-        pan_scale=0.30,
+        pan_scale=0.10,
+        bob_scale=0.04,
+        yaw_pan_scale=0.75,
         wipe_rgb=(10, 34, 58),
         wipe_ring_rgb=(82, 204, 224),
         wipe_style="crack",
@@ -4965,8 +4969,8 @@ def compute_camera_and_portal(
     t_in_sec = max(0.0, t_sec - sec.start_sec)
     t_to_end = max(0.0, sec.end_sec - t_sec)
 
-    # Subtle 1x beat/bass breathing on camera
-    breath_y = 0.08 * math.sin(beat_1x * math.pi * 0.5) * (0.4 + 0.6 * bass_rms)
+    # Subtle 1x beat/bass breathing on camera (calm/flattened in Acts 2 & 3 via bob_scale)
+    breath_y = 0.08 * biome.bob_scale * math.sin(beat_1x * math.pi * 0.5) * (0.4 + 0.6 * bass_rms)
     fov_deg = 62.0
 
     # Check portal wipe overlap with previous boundary (exiting portal) or next boundary (entering portal)
@@ -5007,9 +5011,14 @@ def compute_camera_and_portal(
         local_u = (t_in_sec % cut_period) / cut_period
         base_pos, base_look = biome.cam_angles[angle_i]
         orbit_pan = math.sin((local_u - 0.5) * math.pi) * (1.45 * biome.pan_scale)
-        orbit_z = (local_u - 0.5) * (1.1 * (0.65 + 0.35 * biome.pan_scale))
+        orbit_z = (
+            (local_u - 0.5) * (0.45 * biome.pan_scale)
+            if biome.yaw_pan_scale > 0.0
+            else (local_u - 0.5) * (1.1 * (0.65 + 0.35 * biome.pan_scale))
+        )
         cam_pos = (base_pos + np.array([orbit_pan, breath_y, orbit_z], dtype=np.float32)).astype(np.float32)
-        look_at = (base_look + np.array([orbit_pan * 0.25, 0.0, 0.0], dtype=np.float32)).astype(np.float32)
+        yaw_shift = math.sin((local_u - 0.5) * math.pi) * biome.yaw_pan_scale
+        look_at = (base_look + np.array([orbit_pan * 0.25 + yaw_shift, 0.0, 0.0], dtype=np.float32)).astype(np.float32)
 
     # Gentle fade-to-black over final 4.5 seconds at 9:00.0
     outro_fade = 0.0
@@ -5139,10 +5148,40 @@ class MeridianOdysseyRenderer:
     def _bake_sky(self, biome: BiomeScene) -> Any:
         """Pre-render a 4x4 Bayer-dithered sky gradient surface at native resolution."""
         y_frac = np.linspace(0.0, 1.0, self.native_h, dtype=np.float32)[:, None, None]
-        top = np.array(biome.sky_top, dtype=np.float32)[None, None, :]
-        hor = np.array(biome.sky_horizon, dtype=np.float32)[None, None, :]
-        # Smooth sky -> horizon curve
-        grad = top * (1.0 - y_frac ** 0.78) + hor * (y_frac ** 0.78)
+        if biome.biome_id == "red_canyon":
+            # Clear Southwest blue desert sky above & through the arch, warming smoothly near the low horizon
+            top_c = np.array((42.0, 96.0, 174.0), dtype=np.float32)[None, None, :]
+            mid_c = np.array((104.0, 164.0, 224.0), dtype=np.float32)[None, None, :]
+            hor_c = np.array((232.0, 174.0, 118.0), dtype=np.float32)[None, None, :]
+            t_up = np.clip(y_frac / 0.44, 0.0, 1.0)
+            t_up = t_up * t_up * (3.0 - 2.0 * t_up)
+            t_lo = np.clip((y_frac - 0.44) / 0.24, 0.0, 1.0)
+            t_lo = t_lo * t_lo * (3.0 - 2.0 * t_lo)
+            grad = top_c * (1.0 - t_up) + mid_c * t_up
+            grad = grad * (1.0 - t_lo) + hor_c * t_lo
+        elif biome.biome_id == "glacial_peak":
+            # Warm dawn/alpenglow sky: pale alpine blue -> soft lavender mid-sky -> warm peach/gold horizon glow
+            x_frac = np.linspace(0.0, 1.0, self.native_w, dtype=np.float32)[None, :, None]
+            top_c = np.array(biome.sky_top, dtype=np.float32)[None, None, :]
+            mid_c = np.array((158.0, 168.0, 210.0), dtype=np.float32)[None, None, :]
+            hor_c = np.array(biome.sky_horizon, dtype=np.float32)[None, None, :]
+            t_up = np.clip(y_frac / 0.34, 0.0, 1.0)
+            t_up = t_up * t_up * (3.0 - 2.0 * t_up)
+            t_lo = np.clip((y_frac - 0.26) / 0.32, 0.0, 1.0)
+            t_lo = t_lo * t_lo * (3.0 - 2.0 * t_lo)
+            grad_y = top_c * (1.0 - t_up) + mid_c * t_up
+            grad_y = grad_y * (1.0 - t_lo) + hor_c * t_lo
+            # Subtle warm peach/gold sunrise glow concentrated cleanly over the low left-side horizon saddle
+            dx_s = (x_frac - 0.22) / 0.44
+            dy_s = (y_frac - 0.48) / 0.20
+            sun_w = np.exp(-(dx_s * dx_s + dy_s * dy_s)) * 0.54
+            gold_c = np.array((248.0, 206.0, 152.0), dtype=np.float32)[None, None, :]
+            grad = grad_y * (1.0 - sun_w) + gold_c * sun_w
+        else:
+            top = np.array(biome.sky_top, dtype=np.float32)[None, None, :]
+            hor = np.array(biome.sky_horizon, dtype=np.float32)[None, None, :]
+            # Smooth sky -> horizon curve
+            grad = top * (1.0 - y_frac ** 0.78) + hor * (y_frac ** 0.78)
         dithered = np.clip(grad + self._bayer[:, :, None], 0.0, 236.0).astype(np.uint8)
         # Pygame surfarray expects (W, H, 3)
         surf = self.pg.surfarray.make_surface(np.transpose(dithered, (1, 0, 2)))
