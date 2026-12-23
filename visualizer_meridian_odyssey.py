@@ -5062,10 +5062,12 @@ class MeridianOdysseyRenderer:
         self.height = int(height)
         self.native_w = int(native_w)
         self.native_h = int(native_h)
+        self._scale_x: float = self.native_w / float(NATIVE_W)
+        self._scale_y: float = self.native_h / float(NATIVE_H)
 
         self.biomes: tuple[BiomeScene, ...] = build_all_biomes()
-        self._bayer = build_bayer_dither_map(self.native_h, self.native_w)
-        self._sky_surfaces: list[Any] = [self._bake_sky(b) for b in self.biomes]
+        self._bayer: np.ndarray | None = None
+        self._sky_surfaces: list[Any | None] = [None] * len(self.biomes)
         self._native_surf = self.pg.Surface((self.native_w, self.native_h))
         self._fx_surf = self.pg.Surface((self.native_w, self.native_h), self.pg.SRCALPHA)
         self._out_surf = (
@@ -5075,10 +5077,12 @@ class MeridianOdysseyRenderer:
         )
         # Precomputed deterministic upper-sky starfield for Biome 7 (Pacific Coast Return)
         star_rng = np.random.default_rng(20888)
+        mx_s = max(6, int(round(6.0 * self._scale_x)))
+        my_s = max(5, int(round(5.0 * self._scale_y)))
         self._night_stars: tuple[tuple[int, int, float, float, int], ...] = tuple(
             (
-                int(star_rng.integers(6, max(7, self.native_w - 6))),
-                int(star_rng.integers(5, max(6, int(self.native_h * 0.46)))),
+                int(star_rng.integers(mx_s, max(mx_s + 1, self.native_w - mx_s))),
+                int(star_rng.integers(my_s, max(my_s + 1, int(self.native_h * 0.46)))),
                 float(star_rng.uniform(0.0, 2.0 * math.pi)),
                 float(star_rng.uniform(0.9, 2.6)),
                 2 if i < 10 else (1 if float(star_rng.random()) > 0.25 else 0),
@@ -5145,8 +5149,18 @@ class MeridianOdysseyRenderer:
         scaled = self.pg.transform.smoothscale(halo_surf, (rad_x * 2, rad_y * 2))
         dest.blit(scaled, (int(round(cx)) - rad_x, int(round(cy)) - rad_y))
 
+    def _get_sky_surface(self, biome_idx: int) -> Any:
+        """Return (and lazily bake) the Bayer-dithered sky surface for ``biome_idx``."""
+        surf = self._sky_surfaces[biome_idx]
+        if surf is None:
+            surf = self._bake_sky(self.biomes[biome_idx])
+            self._sky_surfaces[biome_idx] = surf
+        return surf
+
     def _bake_sky(self, biome: BiomeScene) -> Any:
         """Pre-render a 4x4 Bayer-dithered sky gradient surface at native resolution."""
+        if self._bayer is None:
+            self._bayer = build_bayer_dither_map(self.native_h, self.native_w)
         y_frac = np.linspace(0.0, 1.0, self.native_h, dtype=np.float32)[:, None, None]
         if biome.biome_id == "red_canyon":
             # Clear Southwest blue desert sky above & through the arch, warming smoothly near the low horizon
@@ -5335,6 +5349,51 @@ class MeridianOdysseyRenderer:
         inv_z = focal / cz
         return (self.native_w * 0.5 + cx * inv_z, self.native_h * 0.5 - cy * inv_z, cz)
 
+    def _draw_night_stars(
+        self,
+        fx: Any,
+        t_sec: float,
+        shimmer: float,
+        high_flux: float,
+        sy_u: float,
+    ) -> None:
+        """Render twinkling Biome 7 night-sky stars scaled cleanly for 480x360 or 4K."""
+        w, h = self.native_w, self.native_h
+        if sy_u <= 1.25:
+            for sx, sy, phase, freq, tier in self._night_stars:
+                tw = 0.42 + 0.58 * (0.5 + 0.5 * math.sin(t_sec * freq + phase))
+                alpha = int(_clamp((68.0 + 132.0 * tw + 26.0 * high_flux * shimmer), 40.0, 228.0))
+                if tier == 0:
+                    fx.set_at((sx, sy), (194, 210, 236, int(alpha * 0.72)))
+                elif tier == 1:
+                    fx.set_at((sx, sy), (218, 230, 248, alpha))
+                else:
+                    fx.set_at((sx, sy), (236, 242, 252, alpha))
+                    glint_a = int(alpha * 0.46)
+                    for dx_s, dy_s in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nx_s, ny_s = sx + dx_s, sy + dy_s
+                        if 0 <= nx_s < w and 0 <= ny_s < h:
+                            fx.set_at((nx_s, ny_s), (206, 222, 246, glint_a))
+            return
+
+        r0 = max(1, int(round(0.30 * sy_u)))
+        r1 = max(2, int(round(0.42 * sy_u)))
+        r2 = max(2, int(round(0.56 * sy_u)))
+        glint_len = max(3, int(round(1.55 * sy_u)))
+        glint_w = max(1, int(round(0.32 * sy_u)))
+        for sx, sy, phase, freq, tier in self._night_stars:
+            tw = 0.42 + 0.58 * (0.5 + 0.5 * math.sin(t_sec * freq + phase))
+            alpha = int(_clamp((68.0 + 132.0 * tw + 26.0 * high_flux * shimmer), 40.0, 228.0))
+            if tier == 0:
+                self.pg.draw.circle(fx, (194, 210, 236, int(alpha * 0.78)), (sx, sy), r0)
+            elif tier == 1:
+                self.pg.draw.circle(fx, (218, 230, 248, alpha), (sx, sy), r1)
+            else:
+                glint_a = int(alpha * 0.46)
+                self.pg.draw.line(fx, (206, 222, 246, glint_a), (sx - glint_len, sy), (sx + glint_len, sy), glint_w)
+                self.pg.draw.line(fx, (206, 222, 246, glint_a), (sx, sy - glint_len), (sx, sy + glint_len), glint_w)
+                self.pg.draw.circle(fx, (236, 242, 252, alpha), (sx, sy), r2)
+
     def _draw_sky_atmosphere(
         self,
         biome_idx: int,
@@ -5351,6 +5410,7 @@ class MeridianOdysseyRenderer:
         """Draw sky-layer atmospheric details behind 3D silhouettes (sun/moon halos, clouds, stars)."""
         surf = self._native_surf
         w, h = self.native_w, self.native_h
+        sx_u, sy_u = self._scale_x, self._scale_y
 
         if biome_idx == 4:
             # Volcanic Coast: translucent fumarole steam plumes rising behind dark basalt sea stacks into dusk sky
@@ -5372,7 +5432,7 @@ class MeridianOdysseyRenderer:
                     if proj is not None:
                         px, py, depth = proj
                         vis = max(0.0, math.sin(u_rise * math.pi)) ** 0.65
-                        base_r = max(14.0, ((2.8 + u_rise * 3.0) * focal) / max(1.5, depth))
+                        base_r = max(14.0 * sy_u, ((2.8 + u_rise * 3.0) * focal) / max(1.5, depth))
                         if vis > 0.10:
                             self._blit_stretched_halo(
                                 fx,
@@ -5389,10 +5449,10 @@ class MeridianOdysseyRenderer:
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
             for ci in range(5):
-                drift = ((t_sec * (2.2 + 0.55 * ci) + ci * 106.0) % (w + 200.0)) - 100.0
-                cy = int(h * (0.12 + 0.055 * ci) + math.sin(t_sec * 0.25 + ci) * 3.0)
-                cw = int(104 + 36 * (ci % 2))
-                ch = int(11 + 4 * (ci % 3))
+                drift = (((t_sec * (2.2 + 0.55 * ci) + ci * 106.0) * sx_u) % (w + 200.0 * sx_u)) - 100.0 * sx_u
+                cy = int(h * (0.12 + 0.055 * ci) + math.sin(t_sec * 0.25 + ci) * (3.0 * sy_u))
+                cw = int((104 + 36 * (ci % 2)) * sy_u)
+                ch = int((11 + 4 * (ci % 3)) * sy_u)
                 # Multi-pass soft cloud wisp
                 for scale_m, alpha_c, col_c in (
                     (1.22, 10, (232, 158, 100)),
@@ -5405,7 +5465,7 @@ class MeridianOdysseyRenderer:
             proj_sun = self._project_point((0.0, 4.2, 21.5), cam_pos, right, up, fwd, focal)
             if proj_sun is not None:
                 sx, sy, depth = proj_sun
-                base_r = max(14.0, (3.05 * focal) / max(1.0, depth))
+                base_r = max(14.0 * sy_u, (3.05 * focal) / max(1.0, depth))
                 pulse = 1.0 + 0.045 * bass_rms
                 self._blit_scaled_halo(fx, self._sun_halo_surf, sx, sy, base_r * 2.85 * pulse)
                 # Soft warm golden horizon haze band sitting just under the sun's lower arc
@@ -5416,7 +5476,7 @@ class MeridianOdysseyRenderer:
                     sx,
                     haze_y,
                     w * 0.54 * (0.96 + 0.06 * bass_rms),
-                    max(18.0, base_r * 0.72),
+                    max(18.0 * sy_u, base_r * 0.72),
                 )
             surf.blit(fx, (0, 0))
 
@@ -5425,25 +5485,13 @@ class MeridianOdysseyRenderer:
             fx = self._fx_surf
             fx.fill((0, 0, 0, 0))
             shimmer = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
-            for sx, sy, phase, freq, tier in self._night_stars:
-                tw = 0.42 + 0.58 * (0.5 + 0.5 * math.sin(t_sec * freq + phase))
-                alpha = int(_clamp((68.0 + 132.0 * tw + 26.0 * high_flux * shimmer), 40.0, 228.0))
-                if tier == 0:
-                    fx.set_at((sx, sy), (194, 210, 236, int(alpha * 0.72)))
-                elif tier == 1:
-                    fx.set_at((sx, sy), (218, 230, 248, alpha))
-                else:
-                    fx.set_at((sx, sy), (236, 242, 252, alpha))
-                    glint_a = int(alpha * 0.46)
-                    for dx_s, dy_s in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                        nx_s, ny_s = sx + dx_s, sy + dy_s
-                        if 0 <= nx_s < w and 0 <= ny_s < h:
-                            fx.set_at((nx_s, ny_s), (206, 222, 246, glint_a))
+            self._draw_night_stars(fx, t_sec, shimmer, high_flux, sy_u)
             # 2 slow, subtle shooting stars streaking briefly across the upper night sky in the closing bars
             shooting_stars = (
                 (508.0, 2.8, 0.13 * w, 0.08 * h, 0.37 * w, 0.22 * h),
                 (524.2, 2.8, 0.86 * w, 0.07 * h, 0.61 * w, 0.21 * h),
             )
+            st_line_w = max(1, int(round(0.45 * sy_u))) if sy_u > 1.25 else 1
             for t0_st, dur_st, x0_st, y0_st, x1_st, y1_st in shooting_stars:
                 if t0_st <= t_sec <= t0_st + dur_st:
                     u_st = _clamp((t_sec - t0_st) / dur_st, 0.0, 1.0)
@@ -5460,25 +5508,28 @@ class MeridianOdysseyRenderer:
                         if sa > 3:
                             pa = (int(round(_lerp(x0_st, x1_st, ua))), int(round(_lerp(y0_st, y1_st, ua))))
                             pb = (int(round(_lerp(x0_st, x1_st, ub))), int(round(_lerp(y0_st, y1_st, ub))))
-                            self.pg.draw.line(fx, (216, 232, 252, sa), pa, pb, 1)
+                            self.pg.draw.line(fx, (216, 232, 252, sa), pa, pb, st_line_w)
                     hx_s = int(round(_lerp(x0_st, x1_st, u_st)))
                     hy_s = int(round(_lerp(y0_st, y1_st, u_st)))
-                    if 0 <= hx_s < w and 0 <= hy_s < h:
-                        head_a = int(_clamp(232.0 * env_st, 0.0, 238.0))
+                    head_a = int(_clamp(232.0 * env_st, 0.0, 238.0))
+                    if 0 <= hx_s < w and 0 <= hy_s < h and sy_u <= 1.25:
                         fx.set_at((hx_s, hy_s), (242, 248, 255, head_a))
                         if 0 <= hx_s + 1 < w:
                             fx.set_at((hx_s + 1, hy_s), (216, 232, 252, int(head_a * 0.55)))
+                    elif 0 <= hx_s < w and 0 <= hy_s < h:
+                        self.pg.draw.circle(fx, (242, 248, 255, head_a), (hx_s, hy_s), max(2, int(round(0.65 * sy_u))))
             # Smooth Bayer-dithered moonlight halo behind the 32-sided silver moon disc
             proj_moon = self._project_point((0.0, 7.6, 24.0), cam_pos, right, up, fwd, focal)
             if proj_moon is not None:
                 mx, my, depth = proj_moon
-                base_r = max(10.0, (2.15 * focal) / max(1.0, depth))
+                base_r = max(10.0 * sy_u, (2.15 * focal) / max(1.0, depth))
                 pulse = 1.0 + 0.035 * bass_rms
                 self._blit_scaled_halo(fx, self._moon_halo_surf, mx, my, base_r * 2.95 * pulse)
             # Soft multi-strip horizon mist gradient softening the night ocean/sky seam
             mist_y = int(h * 0.49)
-            for row in range(36):
-                mf = math.sin((row / 35.0) * math.pi)
+            n_mist_rows = max(36, int(round(36.0 * sy_u)))
+            for row in range(n_mist_rows):
+                mf = math.sin((row / float(max(1, n_mist_rows - 1))) * math.pi)
                 ma = int(20.0 * mf)
                 if ma > 0:
                     self.pg.draw.line(fx, (86, 112, 148, ma), (0, mist_y + row), (w - 1, mist_y + row))
@@ -5500,6 +5551,7 @@ class MeridianOdysseyRenderer:
         """Draw biome-specific foreground volumetric overlays (light shafts, mist, glow, spindrift)."""
         surf = self._native_surf
         w, h = self.native_w, self.native_h
+        sx_u, sy_u = self._scale_x, self._scale_y
         if biome_idx == 0:
             # Pacific Northwest Misty Forest: 3 soft angled volumetric mist/light shafts filtering down
             beam = self._fx_surf
@@ -5510,17 +5562,19 @@ class MeridianOdysseyRenderer:
                 (0.74, 30.0, 96.0, 3.5),
             )
             for s_frac, bw_base, slant, ph in shaft_specs:
-                drift = math.sin(t_sec * 0.28 + ph + beat_1x * 0.14) * 14.0
+                drift = math.sin(t_sec * 0.28 + ph + beat_1x * 0.14) * (14.0 * sx_u)
                 x0 = w * s_frac + drift
-                bw = bw_base + 8.0 * bass_rms
+                bw = (bw_base + 8.0 * bass_rms) * sy_u
+                slant_s = slant * sy_u
                 # Multi-layer feathered sheath + gentle core so shaft edges read soft and volumetric
                 for pad, alpha_m in ((18.0, 7.0 + 4.0 * bass_rms), (6.0, 9.0 + 5.0 * bass_rms + 3.0 * high_flux), (0.0, 7.0 + 4.0 * high_flux)):
+                    pad_s = pad * sy_u
                     a_int = int(_clamp(alpha_m, 4.0, 24.0))
                     pts_s = [
-                        (int(round(x0 - pad)), 0),
-                        (int(round(x0 + bw + pad)), 0),
-                        (int(round(x0 + bw + slant + pad * 1.4)), int(h * 0.94)),
-                        (int(round(x0 + slant * 0.72 - pad * 1.4)), int(h * 0.94)),
+                        (int(round(x0 - pad_s)), 0),
+                        (int(round(x0 + bw + pad_s)), 0),
+                        (int(round(x0 + bw + slant_s + pad_s * 1.4)), int(h * 0.94)),
+                        (int(round(x0 + slant_s * 0.72 - pad_s * 1.4)), int(h * 0.94)),
                     ]
                     self.pg.draw.polygon(beam, (196, 224, 212, a_int), pts_s)
             surf.blit(beam, (0, 0))
@@ -5529,15 +5583,15 @@ class MeridianOdysseyRenderer:
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(4):
-                dx_w = ((t_sec * (16.0 + 4.5 * i) + i * 142.0) % (w + 260.0)) - 130.0
-                dy_w = h * (0.67 + 0.055 * i) + math.sin(t_sec * 0.55 + i * 1.7) * 5.0
+                dx_w = (((t_sec * (16.0 + 4.5 * i) + i * 142.0) * sx_u) % (w + 260.0 * sx_u)) - 130.0 * sx_u
+                dy_w = h * (0.67 + 0.055 * i) + math.sin(t_sec * 0.55 + i * 1.7) * (5.0 * sy_u)
                 self._blit_stretched_halo(
                     veil,
                     self._dust_wisp_surf,
                     dx_w,
                     dy_w,
-                    118.0 + 28.0 * (i % 2) + 12.0 * bass_rms,
-                    13.0 + 4.0 * (i % 3),
+                    (118.0 + 28.0 * (i % 2) + 12.0 * bass_rms) * sy_u,
+                    (13.0 + 4.0 * (i % 3)) * sy_u,
                 )
             surf.blit(veil, (0, 0))
         elif biome_idx == 2:
@@ -5551,7 +5605,7 @@ class MeridianOdysseyRenderer:
                 proj_c = self._project_point((cx_g, -0.10, cz_g), cam_pos, right, up, fwd, focal)
                 if proj_c is not None:
                     gx_p, gy_p, depth = proj_c
-                    r_base = max(14.0, (1.45 * focal) / max(1.0, depth))
+                    r_base = max(14.0 * sy_u, (1.45 * focal) / max(1.0, depth))
                     glow_pulse = 1.0 + 0.10 * bass_rms + 0.08 * high_flux
                     self._blit_stretched_halo(
                         veil,
@@ -5563,15 +5617,15 @@ class MeridianOdysseyRenderer:
                     )
             # Low wind-driven spindrift snow streaks skimming slowly across the snowfield surface
             for i in range(5):
-                sx_d = ((t_sec * (24.0 + 6.0 * (i % 3)) + i * 124.0) % (w + 260.0)) - 130.0
-                sy_d = h * (0.58 + 0.068 * i) + math.sin(t_sec * 0.7 + i * 1.3) * 4.0
+                sx_d = (((t_sec * (24.0 + 6.0 * (i % 3)) + i * 124.0) * sx_u) % (w + 260.0 * sx_u)) - 130.0 * sx_u
+                sy_d = h * (0.58 + 0.068 * i) + math.sin(t_sec * 0.7 + i * 1.3) * (4.0 * sy_u)
                 self._blit_stretched_halo(
                     veil,
                     self._spindrift_surf,
                     sx_d,
                     sy_d,
-                    112.0 + 34.0 * (i % 2) + 14.0 * bass_rms,
-                    8.0 + 3.0 * (i % 3),
+                    (112.0 + 34.0 * (i % 2) + 14.0 * bass_rms) * sy_u,
+                    (8.0 + 3.0 * (i % 3)) * sy_u,
                 )
             surf.blit(veil, (0, 0))
         elif biome_idx == 3:
@@ -5579,13 +5633,18 @@ class MeridianOdysseyRenderer:
             beam = self._fx_surf
             beam.fill((0, 0, 0, 0))
             for i in range(4):
-                x0 = int(w * (0.16 + 0.22 * i) + math.sin(t_sec * 0.6 + i) * 18)
-                bw = int(34 + 14 * bass_rms)
+                x0 = int(w * (0.16 + 0.22 * i) + math.sin(t_sec * 0.6 + i) * (18.0 * sx_u))
+                bw = int((34 + 14 * bass_rms) * sy_u)
                 alpha = int(28 + 20 * high_flux)
                 self.pg.draw.polygon(
                     beam,
                     (118, 232, 236, alpha),
-                    [(x0, 0), (x0 + bw, 0), (x0 + bw + 48, h), (x0 + 26, h)],
+                    [
+                        (x0, 0),
+                        (x0 + bw, 0),
+                        (x0 + bw + int(round(48.0 * sy_u)), h),
+                        (x0 + int(round(26.0 * sy_u)), h),
+                    ],
                 )
             surf.blit(beam, (0, 0))
         elif biome_idx == 4:
@@ -5593,15 +5652,15 @@ class MeridianOdysseyRenderer:
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(4):
-                cx = w * (0.20 + 0.20 * i) + math.sin(t_sec * 0.72 + i * 1.3) * 18.0
-                cy = h * 0.76 - ((t_sec * (16.0 + 4.0 * (i % 2)) + i * 28.0) % 92.0)
-                rad = 42.0 + 14.0 * bass_rms
+                cx = w * (0.20 + 0.20 * i) + math.sin(t_sec * 0.72 + i * 1.3) * (18.0 * sx_u)
+                cy = h * 0.76 - (((t_sec * (16.0 + 4.0 * (i % 2)) + i * 28.0) % 92.0) * sy_u)
+                rad = (42.0 + 14.0 * bass_rms) * sy_u
                 self._blit_scaled_halo(veil, self._steam_puff_surf, cx, cy, rad)
             # Smooth radial amber halo centered on the floating portal ember at (0.0, 2.6, 6.2)
             proj_ember = self._project_point((0.0, 2.6, 6.2), cam_pos, right, up, fwd, focal)
             if proj_ember is not None:
                 ex, ey, depth = proj_ember
-                er = max(8.0, (0.60 * focal) / max(0.8, depth))
+                er = max(8.0 * sy_u, (0.60 * focal) / max(0.8, depth))
                 flicker = 1.0 + 0.14 * high_flux + 0.08 * bass_rms
                 self._blit_scaled_halo(veil, self._ember_halo_surf, ex, ey, er * 3.2 * flicker)
             surf.blit(veil, (0, 0))
@@ -5610,15 +5669,15 @@ class MeridianOdysseyRenderer:
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(5):
-                mx_e = ((t_sec * (7.5 + 2.2 * (i % 3)) + i * 136.0) % (w + 260.0)) - 130.0
-                my_e = h * (0.58 + 0.042 * i) + math.sin(t_sec * 0.45 + i * 1.5) * 4.5
+                mx_e = (((t_sec * (7.5 + 2.2 * (i % 3)) + i * 136.0) * sx_u) % (w + 260.0 * sx_u)) - 130.0 * sx_u
+                my_e = h * (0.58 + 0.042 * i) + math.sin(t_sec * 0.45 + i * 1.5) * (4.5 * sy_u)
                 self._blit_stretched_halo(
                     veil,
                     self._emerald_mist_surf,
                     mx_e,
                     my_e,
-                    126.0 + 28.0 * (i % 2) + 12.0 * bass_rms,
-                    18.0 + 5.0 * (i % 3),
+                    (126.0 + 28.0 * (i % 2) + 12.0 * bass_rms) * sy_u,
+                    (18.0 + 5.0 * (i % 3)) * sy_u,
                 )
             surf.blit(veil, (0, 0))
         elif biome_idx == 6:
@@ -5626,7 +5685,7 @@ class MeridianOdysseyRenderer:
             proj_sun = self._project_point((0.0, 4.2, 21.5), cam_pos, right, up, fwd, focal)
             if proj_sun is not None:
                 sx, sy, depth = proj_sun
-                base_r = max(14.0, (3.05 * focal) / max(1.0, depth))
+                base_r = max(14.0 * sy_u, (3.05 * focal) / max(1.0, depth))
                 veil = self._fx_surf
                 veil.fill((0, 0, 0, 0))
                 self._blit_stretched_halo(
@@ -5635,7 +5694,7 @@ class MeridianOdysseyRenderer:
                     sx,
                     sy + base_r * 1.05,
                     w * 0.48,
-                    max(12.0, base_r * 0.42),
+                    max(12.0 * sy_u, base_r * 0.42),
                 )
                 surf.blit(veil, (0, 0))
         elif biome_idx == 7:
@@ -5643,15 +5702,15 @@ class MeridianOdysseyRenderer:
             veil = self._fx_surf
             veil.fill((0, 0, 0, 0))
             for i in range(5):
-                mx = ((t_sec * (5.5 + i * 1.6) + i * 144.0) % (w + 280.0)) - 140.0
-                my = h * (0.535 + 0.024 * i) + math.sin(t_sec * 0.35 + i * 1.4) * 3.5
+                mx = (((t_sec * (5.5 + i * 1.6) + i * 144.0) * sx_u) % (w + 280.0 * sx_u)) - 140.0 * sx_u
+                my = h * (0.535 + 0.024 * i) + math.sin(t_sec * 0.35 + i * 1.4) * (3.5 * sy_u)
                 self._blit_stretched_halo(
                     veil,
                     self._coast_mist_surf,
                     mx,
                     my,
-                    128.0 + 34.0 * (i % 2),
-                    11.0 + 4.0 * (i % 3),
+                    (128.0 + 34.0 * (i % 2)) * sy_u,
+                    (11.0 + 4.0 * (i % 3)) * sy_u,
                 )
             surf.blit(veil, (0, 0))
 
@@ -5661,6 +5720,7 @@ class MeridianOdysseyRenderer:
         if alpha <= 0.005:
             return
         w, h = self.native_w, self.native_h
+        stroke_w = max(4, int(round(4.0 * self._scale_y)))
         cx, cy = w // 2, h // 2
         overlay = self._fx_surf
         overlay.fill((0, 0, 0, 0))
@@ -5679,7 +5739,7 @@ class MeridianOdysseyRenderer:
                 rx = max(4, int(w * 0.24 * open_frac))
                 ry = max(8, int(h * 0.56 * open_frac))
                 pts = [(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)]
-                self.pg.draw.polygon(overlay, (*ring_rgb, int(180 * alpha)), pts, 4)
+                self.pg.draw.polygon(overlay, (*ring_rgb, int(180 * alpha)), pts, stroke_w)
             elif cam.wipe_style == "facet":
                 # Hexagonal crystalline quartz/obsidian facet aperture
                 rad = int(min(w, h) * 0.52 * open_frac)
@@ -5687,38 +5747,44 @@ class MeridianOdysseyRenderer:
                     (cx + int(rad * math.cos(k * math.pi / 3.0)), cy + int(rad * math.sin(k * math.pi / 3.0)))
                     for k in range(6)
                 ]
-                self.pg.draw.polygon(overlay, (*ring_rgb, int(210 * alpha)), pts, 4)
+                self.pg.draw.polygon(overlay, (*ring_rgb, int(210 * alpha)), pts, stroke_w)
             elif cam.wipe_style == "crack":
                 # Jagged diagonal meltwater ice lens crack
                 rw = int(w * 0.55 * open_frac)
                 rh = int(h * 0.26 * open_frac)
                 pts = [(cx - rw, cy - rh // 2), (cx, cy - rh), (cx + rw, cy + rh // 2), (cx, cy + rh)]
-                self.pg.draw.polygon(overlay, (*ring_rgb, int(200 * alpha)), pts, 4)
+                self.pg.draw.polygon(overlay, (*ring_rgb, int(200 * alpha)), pts, stroke_w)
             else:
                 # Shimmering bubble / glowing ember / golden droplet / solar horizon ring
                 rad = max(4, int(min(w, h) * 0.54 * open_frac))
-                self.pg.draw.circle(overlay, (*ring_rgb, int(210 * alpha)), (cx, cy), rad, 5)
+                self.pg.draw.circle(overlay, (*ring_rgb, int(210 * alpha)), (cx, cy), rad, max(5, int(round(5.0 * self._scale_y))))
         self._native_surf.blit(overlay, (0, 0))
 
-    def render_frame(self, frame_idx: int) -> Any:
-        """Render frame ``frame_idx`` at 480x360 native and scale to target output surface."""
-        idx = int(_clamp(frame_idx, 0, self.audio.total_frames - 1))
-        t_sec = idx / float(self.audio.fps)
-        b1 = float(self.audio.beat_1x[idx])
-        b2 = float(self.audio.beat_2x[idx])
-        bass = float(self.audio.bass_rms[idx])
-        hflux = float(self.audio.high_flux[idx])
-
-        cam = compute_camera_and_portal(
-            t_sec, self.audio.sections, self.biomes, b1, bass, self.audio.duration_sec
+    def render_at_time(
+        self,
+        t_sec: float,
+        *,
+        beat_1x: float = 0.0,
+        beat_2x: float = 0.0,
+        bass_rms: float = 0.55,
+        high_flux: float = 0.45,
+        cam_override: CameraState | None = None,
+    ) -> Any:
+        """Render a single frame at arbitrary time ``t_sec`` using the renderer's native resolution."""
+        cam = (
+            cam_override
+            if cam_override is not None
+            else compute_camera_and_portal(
+                t_sec, self.audio.sections, self.biomes, beat_1x, bass_rms, self.audio.duration_sec
+            )
         )
         biome = self.biomes[cam.biome_idx]
         self.last_biome_id = biome.biome_id
 
         # 1) Blit pre-baked 4x4 Bayer-dithered sky gradient
-        self._native_surf.blit(self._sky_surfaces[cam.biome_idx], (0, 0))
+        self._native_surf.blit(self._get_sky_surface(cam.biome_idx), (0, 0))
 
-        # 2) Build camera basis
+        # 2) Build camera basis (projection aspect ratio derives cleanly from native_w / native_h)
         fwd = _unit(cam.look_at - cam.cam_pos)
         world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         if abs(float(np.dot(fwd, world_up))) > 0.96:
@@ -5729,21 +5795,21 @@ class MeridianOdysseyRenderer:
 
         # 2.5) Sky-layer atmospheric details (stars, clouds, sun/moon halos behind 3D silhouettes)
         self._draw_sky_atmosphere(
-            cam.biome_idx, t_sec, b2, bass, hflux, cam.cam_pos, right, up, fwd, focal
+            cam.biome_idx, t_sec, beat_2x, bass_rms, high_flux, cam.cam_pos, right, up, fwd, focal
         )
 
         # 3) Render pre-compiled static biome + dynamic audio-reactive props in ONE unified depth sort
         sec_cur = self.audio.sections[cam.biome_idx] if cam.biome_idx < len(self.audio.sections) else None
-        dyn_mesh = _build_dynamic_biome_mesh(cam.biome_idx, t_sec, b1, b2, bass, hflux, section=sec_cur)
+        dyn_mesh = _build_dynamic_biome_mesh(cam.biome_idx, t_sec, beat_1x, beat_2x, bass_rms, high_flux, section=sec_cur)
         meshes = (biome.static_mesh, dyn_mesh) if dyn_mesh is not None else (biome.static_mesh,)
         tri_count = self._project_and_draw_meshes(
-            meshes, biome, cam.cam_pos, right, up, fwd, focal, bass
+            meshes, biome, cam.cam_pos, right, up, fwd, focal, bass_rms
         )
         self.last_triangle_count = tri_count
 
         # 4) Biome volumetric atmosphere + foreground-object portal wipe + outro fade
         self._draw_biome_atmosphere(
-            cam.biome_idx, t_sec, bass, hflux, cam.cam_pos, right, up, fwd, focal, beat_1x=b1
+            cam.biome_idx, t_sec, bass_rms, high_flux, cam.cam_pos, right, up, fwd, focal, beat_1x=beat_1x
         )
         self._draw_portal_wipe(cam)
 
@@ -5756,6 +5822,18 @@ class MeridianOdysseyRenderer:
             return self._native_surf
         self.pg.transform.scale(self._native_surf, (self.width, self.height), self._out_surf)
         return self._out_surf
+
+    def render_frame(self, frame_idx: int) -> Any:
+        """Render frame ``frame_idx`` at native resolution and scale to target output surface."""
+        idx = int(_clamp(frame_idx, 0, self.audio.total_frames - 1))
+        t_sec = idx / float(self.audio.fps)
+        return self.render_at_time(
+            t_sec,
+            beat_1x=float(self.audio.beat_1x[idx]),
+            beat_2x=float(self.audio.beat_2x[idx]),
+            bass_rms=float(self.audio.bass_rms[idx]),
+            high_flux=float(self.audio.high_flux[idx]),
+        )
 
 
 # ---------------------------------------------------------------------------

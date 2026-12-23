@@ -1328,11 +1328,13 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
         "visualizer_keygen_horizon.py",
+        "visualizer_meridian_odyssey.py",
         "visualizer_obsidian_dune.py",
         "visualizer_pacific_meadow.py",
         "visualizer_skeleton.py",
         "visualizer_thunder_surge.py",
         "tests/test_timing.py",
+        "tools/export_meridian_wallpapers.py",
         "tracks/__init__.py",
     }
 
@@ -6955,5 +6957,26 @@ def test_meridian_odyssey_visualizer_biomes_and_portals(monkeypatch):
         # Neighboring biomes are visually distinct
         for i in range(7):
             assert not np.array_equal(samples[i], samples[i + 1])
+
+        # Verify arbitrary native 16:9 resolution rendering (zero letterboxing / aspect-aware projection)
+        r_wide = meridian_vis.MeridianOdysseyRenderer(pygame, ad, width=640, height=360, native_w=640, native_h=360)
+        wide_surf = r_wide.render_at_time(secs[2].start_sec + 21.0, bass_rms=0.58, high_flux=0.50)
+        assert wide_surf.get_size() == (640, 360)
+        wide_arr = pygame.surfarray.array3d(wide_surf)
+        assert float(wide_arr[:16, :, :].mean()) > 4.0 and float(wide_arr[-16:, :, :].mean()) > 4.0
+        assert float(wide_arr[:, :16, :].mean()) > 4.0 and float(wide_arr[:, -16:, :].mean()) > 4.0
     finally:
         pygame.quit()
+
+
+def test_meridian_odyssey_wallpaper_exporter_cli(tmp_path):
+    """Verify headless 16:9 wallpaper CLI helpers & native-resolution PNG export."""
+    from tools import export_meridian_wallpapers as wp  # noqa: E402
+
+    assert wp.parse_acts_arg(None) == (1, 2, 3, 4, 5, 6, 7, 8)
+    assert wp.parse_acts_arg(["3", "1,8"]) == (1, 3, 8)
+    assert len(wp.HERO_SHOTS) == 24
+
+    written = wp.export_wallpapers(width=320, height=180, img_format="png", acts=[3, 8], out_dir=tmp_path)
+    assert len(written) == 6
+    assert all(p.exists() and p.suffix == ".png" and p.stat().st_size > 1000 for p in written)
