@@ -48,9 +48,12 @@ from synth import (
     synth_atabaque_tom,
     synth_baile_vocal_chop,
     synth_cello_legato,
+    synth_clarinet_chalumeau,
+    synth_close_guitar_note,
     synth_cuica_perc,
     synth_didgeridoo_drone,
     synth_fm_bass,
+    synth_guitar_finger_slide,
     synth_kalimba_tine,
     synth_metal_guitar,
     synth_nes_triangle_bass,
@@ -7080,6 +7083,172 @@ class VoronoiWarpSequencer:  # pylint: disable=too-many-instance-attributes
         return out.astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# Close-Miked Guitar Interlude Helper (Wound-String Slides + Pick Contact)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CloseGuitarEvent:  # pylint: disable=too-many-instance-attributes
+    """Single plucked event inside a close-miked dry acoustic guitar interlude."""
+
+    bar: int
+    step: float
+    note: str
+    duration_steps: float = 4.0
+    velocity: float = 0.80
+    pick_contact: float = 0.52
+    slide_in: Optional[bool] = None
+    slide_from_note: Optional[str] = None
+    pan: float = 0.0
+
+
+class CloseGuitarInterludeHelper:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
+    """Deterministic close-miked guitar interlude sequencer with finger slides & pick clicks.
+
+    Renders dry, intimate plucked phrases via :func:`synth_close_guitar_note` while
+    automatically inserting light wound-string finger-slide scrapes
+    (:func:`synth_guitar_finger_slide`) before fret position shifts and adding subtle
+    close-mic micro-timing humanization and pick-angle variation. Pure NumPy.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        slide_threshold_st: int = 2,
+        slide_gain: float = 0.42,
+        slide_dur_ms: float = 115.0,
+        pick_contact: float = 0.52,
+        warmth: float = 0.58,
+        body_resonance: float = 0.36,
+        jitter_ms: float = 3.2,
+        stereo_width: float = 0.24,
+        seed: int = 9971,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.steps_per_bar = max(4, int(steps_per_bar))
+        self.slide_threshold_st = max(1, int(slide_threshold_st))
+        self.slide_gain = float(np.clip(slide_gain, 0.0, 1.0))
+        self.slide_dur_ms = float(np.clip(slide_dur_ms, 45.0, 240.0))
+        self.pick_contact = float(np.clip(pick_contact, 0.0, 1.0))
+        self.warmth = float(np.clip(warmth, 0.0, 1.0))
+        self.body_resonance = float(np.clip(body_resonance, 0.0, 1.0))
+        self.jitter_ms = max(0.0, float(jitter_ms))
+        self.stereo_width = float(np.clip(stereo_width, 0.0, 0.65))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def render_interlude(  # pylint: disable=too-many-locals
+        self,
+        events: Sequence[CloseGuitarEvent],
+        bars: int,
+        *,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Render ``events`` over ``bars`` bars into a dry, intimate stereo float32 buffer."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        out = make_stereo_buffer(total_samples)
+        if not events:
+            return out
+
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        step_dur_s = float(self.samples_per_bar) / float(self.steps_per_bar * self.sample_rate)
+        ordered = sorted(events, key=lambda ev: (int(ev.bar), float(ev.step)))
+
+        prev_midi: Optional[int] = None
+        prev_sample: int = -self.samples_per_bar
+        for idx, ev in enumerate(ordered):
+            if ev.bar < 0 or ev.bar >= n_bars:
+                continue
+            midi_val = note_to_midi(ev.note)
+            freq_hz = midi_to_freq(midi_val)
+            base_s = (
+                int(ev.bar) * self.samples_per_bar
+                + int(round((float(ev.step) * self.samples_per_bar) / float(self.steps_per_bar)))
+            )
+            jitter_ms_val = float(rng.uniform(-self.jitter_ms, self.jitter_ms))
+            jitter_samp = (
+                int(round(jitter_ms_val * 0.001 * self.sample_rate))
+                if self.jitter_ms > 0.0
+                else 0
+            )
+            start_s = int(np.clip(base_s + jitter_samp, 0, max(0, total_samples - 1)))
+            note_dur_s = max(0.14, float(ev.duration_steps) * step_dur_s * 1.12)
+
+            # Subtle close-mic pan tilt: lower strings slightly left, upper strings slightly right
+            pitch_pan = float(np.clip((midi_val - 55.0) / 24.0, -1.0, 1.0)) * self.stereo_width
+            note_pan = float(np.clip(ev.pan + pitch_pan, -0.75, 0.75))
+
+            # Optional explicit fret-slide or automatic wound-string finger scrape before fret jump
+            do_slide = ev.slide_in
+            slide_from_hz: Optional[float] = None
+            if ev.slide_from_note is not None:
+                slide_from_hz = note_to_freq(ev.slide_from_note)
+                if do_slide is None:
+                    do_slide = True
+            elif prev_midi is not None:
+                gap_s = (start_s - prev_sample) / float(self.sample_rate)
+                jump_st = abs(midi_val - prev_midi)
+                if do_slide is None and jump_st >= self.slide_threshold_st and 0.14 <= gap_s <= 1.8:
+                    do_slide = True
+                if do_slide:
+                    slide_from_hz = midi_to_freq(prev_midi)
+
+            if do_slide and slide_from_hz is not None and self.slide_gain > 1e-4:
+                s_dur = (self.slide_dur_ms * float(rng.uniform(0.84, 1.16))) * 0.001
+                scrape = synth_guitar_finger_slide(
+                    slide_from_hz,
+                    freq_hz,
+                    duration=s_dur,
+                    velocity=float(np.clip(ev.velocity * 0.78, 0.20, 0.95)),
+                    wound_grit=float(rng.uniform(0.52, 0.74)),
+                    seed=self.seed + int(seed_offset) + idx * 29 + 7,
+                    sample_rate=self.sample_rate,
+                )
+                # Tuck finger-slide scrape right ahead of the plucked note onset
+                lead_in = int(round(scrape.shape[0] * 0.86))
+                scrape_pos = max(0, start_s - lead_in)
+                mix_into(
+                    out,
+                    scrape,
+                    scrape_pos,
+                    gain=self.slide_gain * float(rng.uniform(0.82, 1.12)),
+                    pan=note_pan * 0.85,
+                )
+
+            pick_pos = float(np.clip(0.21 + rng.uniform(-0.04, 0.04), 0.14, 0.30))
+            pick_c = float(np.clip(ev.pick_contact * (0.55 + 0.45 * self.pick_contact), 0.0, 1.0))
+            note_audio = synth_close_guitar_note(
+                freq_hz,
+                duration=note_dur_s,
+                velocity=float(np.clip(ev.velocity * rng.uniform(0.95, 1.05), 0.15, 1.15)),
+                pick_contact=pick_c,
+                pick_position=pick_pos,
+                slide_from_freq=note_to_freq(ev.slide_from_note) if ev.slide_from_note else None,
+                slide_ms=42.0,
+                fret_buzz=0.14,
+                warmth=self.warmth,
+                body_resonance=self.body_resonance,
+                seed=self.seed + int(seed_offset) + idx * 43 + 11,
+                sample_rate=self.sample_rate,
+            )
+            mix_into(out, note_audio, start_s, gain=0.92, pan=note_pan)
+
+            prev_midi = midi_val
+            prev_sample = start_s
+
+        # Gentle 12 ms tail fade at buffer boundary so interlude exits cleanly
+        fade_n = min(total_samples // 10, int(round(0.012 * float(self.sample_rate))))
+        if fade_n > 2:
+            ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, fade_n, dtype=np.float32)))
+            out[-fade_n:] *= ramp[:, np.newaxis]
+        return out.astype(np.float32)
+
+
 __all__ = [
     "AccentFlangerDriveMacro",
     "ArticulationVoice",
@@ -7093,6 +7262,8 @@ __all__ = [
     "ChopBassNote",
     "ChopBassSequencer",
     "ChordSpan",
+    "CloseGuitarEvent",
+    "CloseGuitarInterludeHelper",
     "CrossfadeStemBus",
     "DEFAULT_VELOCITY_ACCENTS",
     "DoubleKickEngine",
@@ -7151,9 +7322,12 @@ __all__ = [
     "sync_lfo",
     "synth_baile_vocal_chop",
     "synth_cello_legato",
+    "synth_clarinet_chalumeau",
+    "synth_close_guitar_note",
     "synth_cuica_perc",
     "synth_didgeridoo_drone",
     "synth_fm_bass",
+    "synth_guitar_finger_slide",
     "synth_kalimba_tine",
     "synth_metal_guitar",
     "synth_nes_triangle_bass",

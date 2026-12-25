@@ -401,6 +401,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "voronoi_prism" / "song.py",
         ),
     ),
+    "cobalt_atrium": TrackSpec(
+        name="cobalt_atrium",
+        title="Cobalt Atrium (124 BPM Industrial / Chalumeau & Guitar)",
+        module_path="tracks.cobalt_atrium.song",
+        source_files=(
+            _TRACKS_DIR / "cobalt_atrium" / "config.py",
+            _TRACKS_DIR / "cobalt_atrium" / "patterns.py",
+            _TRACKS_DIR / "cobalt_atrium" / "song.py",
+        ),
+    ),
 }
 
 

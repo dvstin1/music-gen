@@ -7307,3 +7307,401 @@ def voice_mutation_filter(  # pylint: disable=too-many-arguments
     return mutator.process(audio, wet_only=wet_only)
 
 
+# ---------------------------------------------------------------------------
+# Chalumeau Clarinet & Close-Miked Acoustic Guitar Interlude Voices
+# ---------------------------------------------------------------------------
+
+
+def synth_clarinet_chalumeau(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.85,
+    *,
+    reed_pressure: float = 0.58,
+    breathiness: float = 0.16,
+    chiff_amount: float = 0.22,
+    even_leak: float = 0.06,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 48.0,
+    vibrato_hz: float = 5.1,
+    vibrato_depth: float = 0.0045,
+    vibrato_delay_s: float = 0.14,
+    attack_s: float = 0.032,
+    release_s: float = 0.055,
+    formant_start: Optional[str | Sequence[float]] = None,
+    formant_end: Optional[str | Sequence[float]] = None,
+    formant_mix: float = 0.42,
+    velocity: float = 0.88,
+    seed: int = 9951,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Clarinet / chalumeau voice with odd-harmonic reed excitation & subtle breath noise.
+
+    Models a stopped cylindrical grenadilla wood bore whose reed nonlinearity produces
+    strongly dominant odd harmonics (1st, 3rd, 5th, 7th, 9th) with minimal even-partial
+    leakage, onset reed-chiff, airy breath turbulence, and woody bore formants. Returns
+    mono ``np.float32`` directly compatible with :func:`formant_filter_morph` and
+    :class:`FormantGrainMutator`. Pure NumPy (SciPy optional) & deterministic RNG.
+    """
+    dur = max(0.05, float(duration))
+    n = max(64, int(round(dur * float(sample_rate))))
+    f0 = max(95.0, float(freq))
+    vel = float(np.clip(velocity, 0.10, 1.30))
+    rp = float(np.clip(reed_pressure, 0.18, 1.0))
+    breath = float(np.clip(breathiness, 0.0, 0.65))
+    chiff = float(np.clip(chiff_amount, 0.0, 0.70))
+    e_leak = float(np.clip(even_leak, 0.0, 0.22))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Pitch contour: smooth optional portamento glide + subtle delayed vibrato
+    f_curve = np.full(n, f0, dtype=np.float64)
+    if slide_from_freq is not None and float(slide_from_freq) > 40.0:
+        g_n = max(8, min(n // 2, int(round(max(8.0, float(glide_ms)) * 0.001 * sample_rate))))
+        u = np.linspace(0.0, 1.0, g_n, dtype=np.float64)
+        w = 0.5 * (1.0 - np.cos(np.pi * u))
+        f_curve[:g_n] = float(slide_from_freq) * np.power(f0 / float(slide_from_freq), w)
+
+    vib_ramp = np.clip((t - float(vibrato_delay_s)) / max(0.10, dur * 0.25), 0.0, 1.0)
+    vib_ramp = 0.5 * (1.0 - np.cos(np.pi * vib_ramp))
+    vib_ph = float(rng.uniform(0.0, 2.0 * math.pi))
+    vib_lfo = np.sin(2.0 * math.pi * float(vibrato_hz) * t + vib_ph)
+    f_inst = f_curve * (1.0 + float(vibrato_depth) * vib_ramp * vib_lfo)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    # Breath-pressure contour swells softly after onset to open upper odd partials
+    att_s = min(float(attack_s), dur * 0.35)
+    rel_s = min(float(release_s), dur * 0.35)
+    env = adsr_envelope(
+        n,
+        attack_s=att_s,
+        decay_s=min(0.14, dur * 0.22),
+        sustain=0.84,
+        release_s=rel_s,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+    breath_contour = np.clip(0.68 + 0.32 * env, 0.25, 1.15)
+
+    # Odd-harmonic reed excitation: symmetric tanh(drive * sin(phase)) yields pure odd harmonics
+    reed_drive = (1.65 + 2.15 * rp * vel) * breath_contour
+    reed_core = np.tanh(reed_drive * np.sin(phase))
+
+    # Explicit chalumeau odd-harmonic additive reinforcement (1, 3, 5, 7, 9) + tiny even leak
+    nyq = float(sample_rate) * 0.44
+    odd_partials = (
+        (1.0, 0.92),
+        (3.0, 0.44 * (0.65 + 0.55 * rp)),
+        (5.0, 0.24 * (0.50 + 0.70 * rp)),
+        (7.0, 0.13 * rp),
+        (9.0, 0.065 * rp),
+    )
+    harmonic_sum = np.zeros(n, dtype=np.float64)
+    for k, amp in odd_partials:
+        if f0 * k < nyq:
+            harmonic_sum += amp * np.sin(k * phase)
+    if e_leak > 1e-4 and f0 * 2.0 < nyq:
+        harmonic_sum += e_leak * 0.35 * np.sin(2.0 * phase + 0.25)
+    if e_leak > 1e-4 and f0 * 4.0 < nyq:
+        harmonic_sum += e_leak * 0.14 * np.sin(4.0 * phase + 0.4)
+
+    bore_raw = (0.54 * reed_core + 0.46 * harmonic_sum) * env
+
+    # Subtle continuous mouthpiece air & short onset reed chiff
+    noise = rng.standard_normal(n).astype(np.float32)
+    air_band = bandpass_filter(noise, 1450.0, 5200.0, order=2, sample_rate=sample_rate)
+    chiff_band = bandpass_filter(noise, 2100.0, 6200.0, order=2, sample_rate=sample_rate)
+    chiff_env = np.exp(-t / 0.011) * np.minimum(1.0, t / 0.0015)
+    air_sig = (
+        air_band.astype(np.float64) * (breath * 0.14 * env)
+        + chiff_band.astype(np.float64) * (chiff * 0.18 * chiff_env)
+    )
+
+    sig = (bore_raw + air_sig).astype(np.float32)
+
+    # Grenadilla cylindrical wood-bore formant cavities (hollow 340 Hz, warm 1080 Hz, reed 2450 Hz)
+    hollow_mode = biquad_bandpass(sig, center_hz=340.0, q_factor=2.4, sample_rate=sample_rate)
+    wood_mode = biquad_bandpass(sig, center_hz=1080.0, q_factor=2.8, sample_rate=sample_rate)
+    reed_mode = biquad_bandpass(sig, center_hz=2450.0, q_factor=3.1, sample_rate=sample_rate)
+    bodied = (
+        sig * np.float32(0.76)
+        + hollow_mode * np.float32(0.24)
+        + wood_mode * np.float32(0.28)
+        + reed_mode * np.float32(0.14 * rp)
+    ).astype(np.float32)
+
+    # Optional built-in formant_filter_morph shaping (compatible with external morphs too)
+    if formant_start is not None:
+        f_end = formant_end if formant_end is not None else formant_start
+        morphed = formant_filter_morph(
+            bodied,
+            start_state=formant_start,
+            end_state=f_end,
+            q_factor=4.0,
+            mix=float(np.clip(formant_mix, 0.0, 1.0)),
+            curve="cosine",
+            dry_highpass_hz=110.0,
+            sample_rate=sample_rate,
+        )
+        if morphed.ndim == 2:
+            bodied = (0.5 * (morphed[:, 0] + morphed[:, 1])).astype(np.float32)
+        else:
+            bodied = morphed.astype(np.float32)
+
+    # Keep bore warm & free of sub rumble or harsh fizz
+    lp_hz = float(np.clip(2600.0 + 2800.0 * rp * vel, 1800.0, float(sample_rate) * 0.42))
+    shaped = lowpass_filter(
+        highpass_filter(bodied, cutoff_hz=110.0, order=2, sample_rate=sample_rate),
+        cutoff_hz=lp_hz,
+        order=3,
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(shaped * np.float32(0.88 * vel), drive=1.14)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_guitar_finger_slide(  # pylint: disable=too-many-arguments,too-many-locals
+    start_freq: float,
+    end_freq: float,
+    duration: float = 0.14,
+    *,
+    velocity: float = 0.48,
+    wound_grit: float = 0.62,
+    brightness_hz: float = 4600.0,
+    seed: int = 9967,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Synthesize a realistic light wound-string finger-slide scrape between guitar frets.
+
+    Models fingertip friction skimming across bronze/nickel string windings via a
+    velocity-coupled 3-band sweeping formant noise resonator, winding-ridge micro-modulation,
+    and a faint damped string-slide undertone. Pure NumPy (SciPy optional) & deterministic.
+    """
+    dur = max(0.035, float(duration))
+    n = max(48, int(round(dur * float(sample_rate))))
+    f_a = max(65.0, float(start_freq))
+    f_b = max(65.0, float(end_freq))
+    vel = float(np.clip(velocity, 0.08, 1.15))
+    grit = float(np.clip(wound_grit, 0.10, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+
+    # Smooth finger-slide velocity profile (rises gently, peaks mid-slide, lifts cleanly)
+    speed_env = np.power(np.sin(np.pi * u), 1.25)
+    # Direction-aware spectral sweep across winding ridges (1.6 kHz <-> 4.2 kHz)
+    upward = f_b >= f_a
+    sweep_u = u if upward else (1.0 - u)
+
+    noise = rng.standard_normal(n).astype(np.float32)
+    bp_lo = biquad_bandpass(noise, center_hz=1650.0, q_factor=4.8, sample_rate=sample_rate)
+    bp_md = biquad_bandpass(noise, center_hz=2850.0, q_factor=5.2, sample_rate=sample_rate)
+    bp_hi = biquad_bandpass(
+        noise,
+        center_hz=float(np.clip(brightness_hz, 3200.0, 6200.0)),
+        q_factor=4.6,
+        sample_rate=sample_rate,
+    )
+
+    w_lo = np.clip(1.0 - 2.0 * sweep_u, 0.0, 1.0)
+    w_md = np.clip(1.0 - np.abs(2.0 * sweep_u - 1.0), 0.0, 1.0)
+    w_hi = np.clip(2.0 * sweep_u - 1.0, 0.0, 1.0)
+    swept_noise = (
+        bp_lo.astype(np.float64) * w_lo
+        + bp_md.astype(np.float64) * w_md
+        + bp_hi.astype(np.float64) * w_hi
+    )
+
+    # Wound-string ridge periodicity modulation (~380-780 Hz scaled by fret jump speed)
+    semitone_span = abs(12.0 * math.log2(max(1e-3, f_b / f_a)))
+    ridge_hz = float(np.clip(360.0 + 34.0 * semitone_span / max(0.06, dur), 340.0, 920.0))
+    ridge_phase = 2.0 * np.pi * np.cumsum(ridge_hz * (0.45 + 0.85 * speed_env)) / float(sample_rate)
+    ridge_mod = (1.0 - 0.36 * grit) + (0.36 * grit) * (0.5 + 0.5 * np.sin(ridge_phase))
+
+    scrape = swept_noise * ridge_mod * speed_env * (0.52 + 0.48 * grit)
+
+    # Faint damped string-body glide undertone (so the slide feels anchored to the string)
+    glide_w = 0.5 * (1.0 - np.cos(np.pi * u))
+    f_inst = f_a * np.power(f_b / f_a, glide_w)
+    ph = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+    undertone = (0.72 * np.sin(ph) + 0.28 * np.sin(2.0 * ph)) * speed_env * 0.14
+
+    raw = (scrape + undertone).astype(np.float32)
+    shaped = highpass_filter(raw, cutoff_hz=320.0, order=2, sample_rate=sample_rate)
+    shaped = lowpass_filter(
+        shaped,
+        cutoff_hz=float(np.clip(brightness_hz * 1.25, 3800.0, 7400.0)),
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    # Soft click-free raised-cosine fade edges
+    edge = min(n // 4, int(round(0.008 * float(sample_rate))))
+    if edge > 1:
+        ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, edge, dtype=np.float32)))
+        shaped = shaped.copy()
+        shaped[:edge] *= ramp
+        shaped[-edge:] *= ramp[::-1]
+
+    peak = float(np.max(np.abs(shaped)))
+    if peak > 1e-6:
+        shaped = shaped * np.float32((0.46 * vel) / peak)
+    return shaped.astype(np.float32)
+
+
+def synth_close_guitar_note(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.90,
+    *,
+    velocity: float = 0.82,
+    pick_contact: float = 0.48,
+    pick_position: float = 0.22,
+    slide_from_freq: Optional[float] = None,
+    slide_ms: float = 46.0,
+    fret_buzz: float = 0.14,
+    warmth: float = 0.58,
+    body_resonance: float = 0.36,
+    seed: int = 9961,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Close-miked dry/intimate guitar note with faint pick-on-string contact & optional slide.
+
+    Combines a clean Karplus-Strong plucked bronze/steel string waveguide and inharmonic
+    modal partials with a realistic two-stage close-miked plectrum contact transient
+    (winding brush + soft celluloid click), subtle acoustic body cavity modes, and optional
+    coupled wound-string fret slide. Completely dry/clean (no heavy distortion). Pure NumPy.
+    """
+    dur = max(0.05, float(duration))
+    n = max(64, int(round(dur * float(sample_rate))))
+    f0 = max(65.0, float(freq))
+    vel = float(np.clip(velocity, 0.12, 1.25))
+    pick_amt = float(np.clip(pick_contact, 0.0, 1.0))
+    p_pos = float(np.clip(pick_position, 0.10, 0.42))
+    warm = float(np.clip(warmth, 0.0, 1.0))
+    body_amt = float(np.clip(body_resonance, 0.0, 1.0))
+    buzz = float(np.clip(fret_buzz, 0.0, 0.55))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # 1) Clean close-miked Karplus-Strong plucked string waveguide
+    tau_s = max(0.42, dur * (1.18 + 0.30 * warm))
+    ks_damp = 0.18 + 0.16 * warm
+    ks_bright = float(np.clip(0.64 - 0.18 * warm + 0.12 * min(1.0, vel), 0.28, 0.78))
+    ks_raw = _karplus_strong_string(
+        f0,
+        n,
+        tau_s=tau_s,
+        damping=ks_damp,
+        brightness=ks_bright,
+        pick_pos=p_pos,
+        rng=rng,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+
+    # 2) Modal bronze/steel string harmonics with slight pluck tension settle & optional fret slide
+    cents_settle = (3.8 + 2.2 * vel) * np.exp(-t / 0.013)
+    f_curve = np.full(n, f0, dtype=np.float64)
+    slide_scrape = np.zeros(n, dtype=np.float64)
+    if slide_from_freq is not None and abs(float(slide_from_freq) - f0) > 0.5:
+        s_len = max(24, min(n // 2, int(round(max(18.0, float(slide_ms)) * 0.001 * sample_rate))))
+        u_s = np.linspace(0.0, 1.0, s_len, dtype=np.float64)
+        w_s = 0.5 * (1.0 - np.cos(np.pi * u_s))
+        f_curve[:s_len] = float(slide_from_freq) * np.power(f0 / float(slide_from_freq), w_s)
+        scrape_buf = synth_guitar_finger_slide(
+            float(slide_from_freq),
+            f0,
+            duration=s_len / float(sample_rate),
+            velocity=0.52 * vel,
+            wound_grit=0.64,
+            seed=int(seed) + 19,
+            sample_rate=sample_rate,
+        )
+        copy_n = min(n, scrape_buf.shape[0])
+        slide_scrape[:copy_n] = scrape_buf[:copy_n].astype(np.float64) * 0.42
+
+    f_inst = f_curve * np.power(2.0, cents_settle / 1200.0)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    modal = np.zeros(n, dtype=np.float64)
+    nyq = float(sample_rate) * 0.44
+    harm_specs = (
+        (1.0, 1.00, tau_s * 1.05),
+        (2.0, 0.62 * abs(math.sin(math.pi * 2.0 * p_pos)), tau_s * 0.72),
+        (3.0, 0.40 * abs(math.sin(math.pi * 3.0 * p_pos)), tau_s * 0.48),
+        (4.0, 0.25 * abs(math.sin(math.pi * 4.0 * p_pos)), tau_s * 0.32),
+        (5.0, 0.16 * abs(math.sin(math.pi * 5.0 * p_pos)), tau_s * 0.22),
+        (6.0, 0.10 * abs(math.sin(math.pi * 6.0 * p_pos)), tau_s * 0.15),
+        (7.0, 0.06 * abs(math.sin(math.pi * 7.0 * p_pos)), tau_s * 0.10),
+    )
+    for k, amp, h_tau in harm_specs:
+        if f0 * k < nyq and amp > 1e-4:
+            inharm = math.sqrt(1.0 + 8.5e-5 * (k * k))
+            modal += amp * np.sin(phase * k * inharm) * np.exp(-t / max(0.04, h_tau))
+
+    # 3) Close-miked faint pick-on-string contact transient (winding brush + plectrum click)
+    noise = rng.standard_normal(n).astype(np.float32)
+    pick_brush = bandpass_filter(noise, 2900.0, 7200.0, order=2, sample_rate=sample_rate)
+    pick_click = bandpass_filter(noise, 1850.0, 4900.0, order=2, sample_rate=sample_rate)
+    brush_env = np.exp(-t / 0.0022) * np.minimum(1.0, t / 0.0004)
+    click_env = np.exp(-np.maximum(0.0, t - 0.0012) / 0.0030) * (t >= 0.0010)
+    saddle_thump = np.sin(2.0 * np.pi * 158.0 * t) * np.exp(-t / 0.009) * 0.11
+
+    pick_transient = (
+        pick_brush.astype(np.float64) * (0.34 * pick_amt) * brush_env
+        + pick_click.astype(np.float64) * (0.26 * pick_amt * vel) * click_env
+        + saddle_thump * (0.55 + 0.45 * pick_amt)
+    )
+
+    # Very subtle close-miked fret-wire micro-buzz on initial ring
+    if buzz > 1e-4:
+        buzz_noise = bandpass_filter(noise, 2400.0, 5600.0, order=2, sample_rate=sample_rate)
+        buzz_env = np.exp(-t / 0.022) * np.minimum(1.0, t / 0.003)
+        pick_transient += buzz_noise.astype(np.float64) * (buzz * 0.09 * vel) * buzz_env
+
+    # Blend string core + pick contact + optional finger slide
+    atk_env = np.minimum(1.0, t / 0.0024)
+    if slide_from_freq is not None:
+        raw = (0.36 * ks_raw + 0.64 * modal) * atk_env + pick_transient + slide_scrape
+    else:
+        raw = (0.52 * ks_raw + 0.48 * modal) * atk_env + pick_transient
+
+    raw_f32 = raw.astype(np.float32)
+
+    # 4) Intimate close-miked wood body resonance (no heavy distortion, clean acoustic bloom)
+    air_mode = biquad_bandpass(raw_f32, center_hz=108.0, q_factor=2.4, sample_rate=sample_rate)
+    top_mode = biquad_bandpass(raw_f32, center_hz=212.0, q_factor=2.8, sample_rate=sample_rate)
+    wood_mode = biquad_bandpass(raw_f32, center_hz=445.0, q_factor=2.1, sample_rate=sample_rate)
+    bodied = (
+        raw_f32
+        + np.float32(body_amt * 0.34) * air_mode
+        + np.float32(body_amt * 0.30) * top_mode
+        + np.float32(body_amt * 0.16) * wood_mode
+    ).astype(np.float32)
+
+    # Natural close-mic bandwidth (clear pick air up to ~6.6 kHz, clean low-cut at 72 Hz)
+    lp_hz = float(np.clip(6900.0 - 1850.0 * warm + 750.0 * vel, 3600.0, 8200.0))
+    shaped = lowpass_filter(
+        highpass_filter(bodied, cutoff_hz=72.0, order=2, sample_rate=sample_rate),
+        cutoff_hz=lp_hz,
+        order=2,
+        sample_rate=sample_rate,
+    )
+
+    rel_n = min(n // 3, int(round(0.040 * float(sample_rate))))
+    if rel_n > 1:
+        shaped = shaped.copy()
+        fade = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, rel_n, dtype=np.float32)))
+        shaped[-rel_n:] *= fade
+
+    peak = float(np.max(np.abs(shaped)))
+    if peak > 1e-6:
+        shaped = shaped * np.float32((0.86 * vel) / peak)
+    # Barely-there 1.03 headroom guard only (preserves 100% dry/clean acoustic transients)
+    return soft_clip(shaped, drive=1.03).astype(np.float32)
+
+
+

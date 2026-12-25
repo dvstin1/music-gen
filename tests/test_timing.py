@@ -39,6 +39,9 @@ from tracks.boreal_night_watch import song as boreal_song  # noqa: E402
 from tracks.canopy_glitch import config as canopy_cfg  # noqa: E402
 from tracks.canopy_glitch import patterns as canopy_patterns  # noqa: E402
 from tracks.canopy_glitch import song as canopy_song  # noqa: E402
+from tracks.cobalt_atrium import config as cobalt_cfg  # noqa: E402
+from tracks.cobalt_atrium import patterns as cobalt_patterns  # noqa: E402
+from tracks.cobalt_atrium import song as cobalt_song  # noqa: E402
 from tracks.cold_dominion import config as cold_cfg  # noqa: E402
 from tracks.cold_dominion import patterns as cold_patterns  # noqa: E402
 from tracks.cold_dominion import song as cold_song  # noqa: E402
@@ -134,6 +137,7 @@ from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_boreal_night_watch as boreal_vis  # noqa: E402
 import visualizer_canopy_glitch as canopy_vis  # noqa: E402
+import visualizer_cobalt_atrium as cobalt_vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -188,6 +192,7 @@ def test_registry_and_cli_defaults():
         "canopy_glitch",
         "meridian_odyssey",
         "voronoi_prism",
+        "cobalt_atrium",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1329,6 +1334,7 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_bird_bath.py",
         "visualizer_boreal_night_watch.py",
         "visualizer_canopy_glitch.py",
+        "visualizer_cobalt_atrium.py",
         "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
@@ -7112,5 +7118,215 @@ def test_voronoi_prism_visualizer_low_flash_and_headless(monkeypatch):
             prev_lum = r.last_mean_luminance
         # Ensure rendered frames have rich visual contrast (not blank)
         assert float(np.std(arr)) > 8.0
+    finally:
+        pygame.quit()
+
+
+def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
+    """Verify clarinet odd-harmonic reed voice, close-miked guitar slides/picks & NumPy fallback."""
+    sr = config.SAMPLE_RATE
+
+    # 1) Chalumeau clarinet: determinism, odd-harmonic dominance, breath noise & formant compatibility
+    f0 = 220.0  # A3 chalumeau register
+    cl_a = synth.synth_clarinet_chalumeau(f0, duration=0.85, reed_pressure=0.62, breathiness=0.18, seed=9951)
+    cl_b = synth.synth_clarinet_chalumeau(f0, duration=0.85, reed_pressure=0.62, breathiness=0.18, seed=9951)
+    assert cl_a.ndim == 1 and cl_a.dtype == np.float32
+    assert np.array_equal(cl_a, cl_b)
+    assert float(np.max(np.abs(cl_a))) > 0.20
+
+    # Steady-state middle slice: odd harmonics (1f, 3f, 5f) must strongly dominate even (2f, 4f)
+    mid = cl_a[int(0.20 * sr) : int(0.65 * sr)]
+    spec = np.abs(np.fft.rfft(mid * np.hanning(mid.shape[0]))) ** 2
+    freqs = np.fft.rfftfreq(mid.shape[0], d=1.0 / float(sr))
+
+    def _band_e(target_hz: float) -> float:
+        m = (freqs >= target_hz - 18.0) & (freqs <= target_hz + 18.0)
+        return float(np.sum(spec[m]))
+
+    odd_e = _band_e(f0) + _band_e(3.0 * f0) + _band_e(5.0 * f0)
+    even_e = _band_e(2.0 * f0) + _band_e(4.0 * f0)
+    assert odd_e > even_e * 6.0
+
+    # Compatibility with formant_filter_morph and FormantGrainMutator
+    morphed = synth.formant_filter_morph(cl_a, start_state="oo", end_state="hollow", sample_rate=sr)
+    mutated = synth.FormantGrainMutator(
+        samples_per_bar=cobalt_cfg.SAMPLES_PER_BAR, mutation_prob=0.8, seed=9953
+    ).process(cl_a)
+    assert morphed.shape == cl_a.shape and np.all(np.isfinite(morphed))
+    assert mutated.shape == (cl_a.shape[0], 2) and np.all(np.isfinite(mutated))
+
+    # 2) Close-miked guitar note, wound-string finger slide & CloseGuitarInterludeHelper
+    g_pick = synth.synth_close_guitar_note(146.83, duration=0.65, pick_contact=0.75, seed=9961)
+    g_nopick = synth.synth_close_guitar_note(146.83, duration=0.65, pick_contact=0.0, seed=9961)
+    assert g_pick.ndim == 1 and g_pick.dtype == np.float32
+    # Pick-on-string contact transient adds measurable crisp attack energy in first 8 ms
+    atk_n = int(0.008 * sr)
+    assert float(np.sqrt(np.mean((g_pick[:atk_n] - g_nopick[:atk_n]) ** 2))) > 0.01
+
+    slide_a = synth.synth_guitar_finger_slide(146.83, 220.0, duration=0.14, velocity=0.6, seed=9967)
+    slide_b = synth.synth_guitar_finger_slide(146.83, 220.0, duration=0.14, velocity=0.6, seed=9967)
+    assert np.array_equal(slide_a, slide_b)
+    assert float(np.max(np.abs(slide_a))) > 0.05
+
+    helper = groovebox.CloseGuitarInterludeHelper(cobalt_cfg.SAMPLES_PER_BAR, seed=9971)
+    ev_pair = (
+        groovebox.CloseGuitarEvent(0, 0.0, "D3", 4.0, 0.82),
+        groovebox.CloseGuitarEvent(0, 6.0, "A3", 5.0, 0.84, slide_in=True),
+    )
+    phrase_a = helper.render_interlude(ev_pair, bars=1)
+    phrase_b = helper.render_interlude(ev_pair, bars=1)
+    assert phrase_a.shape == (cobalt_cfg.SAMPLES_PER_BAR, 2)
+    assert np.array_equal(phrase_a, phrase_b)
+    assert float(np.sqrt(np.mean(phrase_a * phrase_a))) > 0.02
+
+    # 3) SciPy-absent pure-NumPy fallback executes cleanly without errors
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    cl_np = synth.synth_clarinet_chalumeau(220.0, duration=0.45, formant_start="oo", formant_end="eh", seed=9951)
+    g_np = synth.synth_close_guitar_note(196.0, duration=0.45, slide_from_freq=146.83, seed=9961)
+    assert np.all(np.isfinite(cl_np)) and float(np.max(np.abs(cl_np))) > 0.1
+    assert np.all(np.isfinite(g_np)) and float(np.max(np.abs(g_np))) > 0.1
+
+
+def test_cobalt_atrium_timing_breakdowns_and_stems():
+    """Verify cobalt_atrium 124 BPM/155-bar timing, strict 0.0 bass dropouts, guitar windows & stems."""
+    assert cobalt_cfg.BPM == 124
+    assert cobalt_cfg.BEATS_PER_BAR == 4
+    assert cobalt_cfg.SAMPLES_PER_BEAT == 21338
+    assert cobalt_cfg.SAMPLES_PER_BAR == 85352
+    assert cobalt_cfg.TOTAL_BARS == 155
+    assert cobalt_cfg.TOTAL_SAMPLES == 85352 * 155
+    assert abs(cobalt_cfg.TOTAL_DURATION_SECONDS - 300.0) < 0.05
+    assert cobalt_cfg.TRACK_NAMES == (
+        "drums_ind",
+        "bass_synth",
+        "clarinet_lead",
+        "guitar_interlude",
+        "harp_plucks",
+        "atrium_pads",
+        "fx_cuts",
+    )
+
+    # Registry, CLI visualizer mapping & distinct player.py colors
+    spec = get_track("cobalt_atrium")
+    assert spec.name == "cobalt_atrium"
+    assert cli_main.VISUALIZER_MODULES["cobalt_atrium"] == "visualizer_cobalt_atrium"
+    assert cli_main._load_visualizer("cobalt_atrium") is cobalt_vis
+    layer_colors = [player.TRACK_COLORS[layer] for layer in cobalt_cfg.TRACK_NAMES]
+    assert len(set(layer_colors)) == len(cobalt_cfg.TRACK_NAMES)
+
+    # Arrangement map integrity & strict 0.0 bass_synth gain metadata during dropouts
+    amap = cobalt_song.build_arrangement_map()
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 155
+    assert len(amap["bars"]) == 155
+    assert len(amap["sections"]) == 8
+    assert amap["sections"][0]["start_bar"] == 1
+    assert amap["sections"][-1]["end_bar"] == 155
+
+    for b0, b1 in ((45, 60), (97, 116), (149, 155)):
+        for bar_num in range(b0, b1 + 1):
+            b_meta = amap["bars"][bar_num - 1]
+            assert b_meta["tracks"]["bass_synth"]["active"] is False
+            assert b_meta["tracks"]["bass_synth"]["gain"] == 0.0
+
+    # Rendered bass_synth timeline: exact 0.0 in Bars 45-60, 97-116, 149-155 & strictly mono <120 Hz
+    bass_raw, macros = cobalt_patterns.render_bass_synth_timeline(seed=6451)
+    bass_clean = cobalt_song._enforce_zero_bass_windows(bass_raw)
+    assert len(macros) >= 4
+    assert bass_clean.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
+    for b0, b1 in ((45, 60), (97, 116), (149, 155)):
+        s0 = cobalt_cfg.bar_to_sample(b0 - 1)
+        s1 = cobalt_cfg.bar_to_sample(b1)
+        assert float(np.max(np.abs(bass_clean[s0:s1]))) == 0.0
+
+    # Active Drive I bass (Bars 17-20) has strong mono <120 Hz energy
+    drive_seg = bass_clean[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(20)]
+    assert float(np.sqrt(np.mean(drive_seg * drive_seg))) > 0.08
+    freqs = np.fft.rfftfreq(drive_seg.shape[0], d=1.0 / float(config.SAMPLE_RATE))
+    sub_mask = (freqs >= 25.0) & (freqs < 120.0)
+    mid_spec = np.abs(np.fft.rfft(0.5 * (drive_seg[:, 0] + drive_seg[:, 1])))
+    side_spec = np.abs(np.fft.rfft(0.5 * (drive_seg[:, 0] - drive_seg[:, 1])))
+    sub_side_ratio = float(np.sqrt(np.mean(side_spec[sub_mask] ** 2))) / max(
+        1e-9, float(np.sqrt(np.mean(mid_spec[sub_mask] ** 2)))
+    )
+    assert sub_side_ratio < 0.02
+
+    # Guitar interlude stem is active in Bars 53-60, 105-112 & 145-147 and silent elsewhere
+    guitar_stem = cobalt_patterns.render_guitar_interlude_timeline(seed=6611)
+    assert guitar_stem.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
+    for g0, g1 in ((53, 60), (105, 112), (145, 147)):
+        seg = guitar_stem[cobalt_cfg.bar_to_sample(g0 - 1) : cobalt_cfg.bar_to_sample(g1)]
+        assert float(np.sqrt(np.mean(seg * seg))) > 0.02
+    drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
+    assert float(np.max(np.abs(drive_g))) == 0.0
+
+
+def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
+    """Verify 4x4 Bayer dithering, breakdown cutaways, quieted bass & headless render."""
+    assert (cobalt_vis.EXPORT_W, cobalt_vis.EXPORT_H, cobalt_vis.FPS) == (1280, 960, 30)
+    bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=8.0)
+    assert bmap.shape == (16, 16)
+    assert np.allclose(bmap[:4, :4], bmap[4:8, 4:8])  # Exact 4x4 periodic Bayer tiling
+    grad = np.tile(np.linspace(20, 180, 16, dtype=np.uint8)[:, None, None], (1, 16, 3))
+    dith = cobalt_vis.apply_bayer_dither_rgb(grad, bmap, levels=16)
+    assert dith.shape == (16, 16, 3) and dith.dtype == np.uint8
+
+    # Ground-anchored static atrium geometry seats below floor level (y < 0)
+    mesh = cobalt_vis.build_static_atrium_mesh()
+    assert mesh.faces.shape[0] > 180
+    assert float(mesh.verts[:, 1].min()) < -0.2
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    amap = cobalt_song.build_arrangement_map()
+    fps = 30
+    total_frames = int(round(cobalt_cfg.TOTAL_DURATION_SECONDS * fps))
+    t_arr = np.arange(total_frames, dtype=np.float32) / float(fps)
+    beat_1x = (t_arr * (cobalt_cfg.BPM / 60.0)).astype(np.float32)
+    bar_f = (1.0 + beat_1x * 0.25).astype(np.float32)
+    ad = cobalt_vis.CobaltAtriumAudioData(
+        duration_sec=cobalt_cfg.TOTAL_DURATION_SECONDS,
+        total_frames=total_frames,
+        fps=fps,
+        bpm=float(cobalt_cfg.BPM),
+        total_bars=cobalt_cfg.TOTAL_BARS,
+        beat_1x=beat_1x,
+        beat_2x=(beat_1x * 2.0).astype(np.float32),
+        bar_float=bar_f,
+        bass_rms=np.full(total_frames, 0.85, dtype=np.float32),
+        drums_rms=np.full(total_frames, 0.72, dtype=np.float32),
+        drums_flux=np.full(total_frames, 0.45, dtype=np.float32),
+        clarinet_rms=np.full(total_frames, 0.65, dtype=np.float32),
+        guitar_rms=np.full(total_frames, 0.70, dtype=np.float32),
+        harp_rms=np.full(total_frames, 0.40, dtype=np.float32),
+        pads_rms=np.full(total_frames, 0.55, dtype=np.float32),
+        high_flux=np.full(total_frames, 0.50, dtype=np.float32),
+        sections=cobalt_vis._parse_sections(amap, cobalt_cfg.TOTAL_DURATION_SECONDS),
+    )
+
+    pygame.init()
+    try:
+        r = cobalt_vis.CobaltAtriumRenderer(pygame, ad, width=320, height=240)
+        f_drive = int(round(cobalt_cfg.bar_to_seconds(24) * fps))
+        f_reed = int(round(cobalt_cfg.bar_to_seconds(48) * fps))
+        f_guit = int(round(cobalt_cfg.bar_to_seconds(56) * fps))
+
+        s_drive = r.render_frame(f_drive)
+        assert s_drive.get_size() == (320, 240)
+        assert r.last_cutaway_mode == "none"
+        piston_drive = r.last_piston_lift
+        assert r.last_triangle_count > 100
+        arr_drive = pygame.surfarray.array3d(s_drive).copy()
+        assert float(np.std(arr_drive)) > 12.0
+
+        s_reed = r.render_frame(f_reed)
+        assert r.last_cutaway_mode == "reed" and r.last_cutaway_alpha > 0.8
+        assert r.last_piston_lift < piston_drive * 0.25  # Quieted structural piston in breakdown
+
+        s_guit = r.render_frame(f_guit)
+        assert r.last_cutaway_mode == "string" and r.last_cutaway_alpha > 0.8
+        assert not np.array_equal(arr_drive, pygame.surfarray.array3d(s_guit))
     finally:
         pygame.quit()
