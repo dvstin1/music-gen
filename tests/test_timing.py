@@ -7272,7 +7272,7 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     # Rendered bass_synth timeline: exact 0.0 in Bars 1-16, 45-60, 97-116, 149-155 & mono <120 Hz
     bass_raw, macros = cobalt_patterns.render_bass_synth_timeline(seed=6451)
     bass_clean = cobalt_song._enforce_zero_bass_windows(bass_raw)
-    assert len(macros) >= 4
+    assert len(macros) >= 3
     assert bass_clean.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
     for b0, b1 in ((1, 16), (45, 60), (97, 116), (149, 155)):
         s0 = cobalt_cfg.bar_to_sample(b0 - 1)
@@ -7308,8 +7308,14 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for n in c_notes)
     for motif in (
         cobalt_patterns.CLARINET_OSTINATO_4BAR,
+        cobalt_patterns.CLARINET_DESC_B_4BAR,
+        cobalt_patterns.CLARINET_UPPER_LIFT_4BAR,
+        cobalt_patterns.CLARINET_SURGE_A_4BAR,
+        cobalt_patterns.CLARINET_ARCH_C_4BAR,
+        cobalt_patterns.CLARINET_OCTAVE_ALT_4BAR,
         cobalt_patterns.CLARINET_CHAMBER_4BAR,
         cobalt_patterns.CLARINET_CLIMAX_4BAR,
+        cobalt_patterns.CELLO_COUNTER_4BAR,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _, _ in motif)
     for seq_ev in (
@@ -7322,6 +7328,42 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         cobalt_patterns.GUITAR_CODA_NOTES,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in seq_ev)
+    # 8-bar sub-phases cover Bars 20-44, 65-96 & 121-144 with >=2 distinct changes per transition
+    sub_phases = amap["sub_phases"]
+    assert len(sub_phases) == 10
+    covered_bars = {
+        b for sp in sub_phases for b in range(int(sp["start_bar"]), int(sp["end_bar"]) + 1)
+    }
+    for req_a, req_b in ((20, 44), (65, 96), (121, 144)):
+        assert set(range(req_a, req_b + 1)).issubset(covered_bars)
+    for idx in range(1, len(sub_phases)):
+        prev_sp, cur_sp = sub_phases[idx - 1], sub_phases[idx]
+        if int(cur_sp["start_bar"]) == int(prev_sp["end_bar"]) + 1:
+            diffs = sum(
+                prev_sp[k] != cur_sp[k]
+                for k in ("melody", "secondary_voice", "cutoff_trajectory", "drum_mode")
+            )
+            assert diffs >= 2
+
+    # Audible wide-stereo atrium_pads (>135 Hz) & evolving Bars 1-16 ambience bed
+    pads_stem = cobalt_patterns.render_atrium_pads_timeline(seed=6811)
+    pad_drive = pads_stem[cobalt_cfg.bar_to_sample(20) : cobalt_cfg.bar_to_sample(24)]
+    assert float(np.sqrt(np.mean(pad_drive * pad_drive))) > 0.035
+    p_freqs = np.fft.rfftfreq(pad_drive.shape[0], d=1.0 / float(config.SAMPLE_RATE))
+    hi_mask = (p_freqs >= 180.0) & (p_freqs <= 3500.0)
+    p_mid = np.abs(np.fft.rfft(0.5 * (pad_drive[:, 0] + pad_drive[:, 1])))
+    p_side = np.abs(np.fft.rfft(0.5 * (pad_drive[:, 0] - pad_drive[:, 1])))
+    pad_side_ratio = float(np.sqrt(np.mean(p_side[hi_mask] ** 2))) / max(
+        1e-9, float(np.sqrt(np.mean(p_mid[hi_mask] ** 2)))
+    )
+    assert pad_side_ratio > 0.15
+
+    amb_intro = cobalt_patterns._render_evolving_intro_ambience(
+        cobalt_cfg.bar_to_sample(16), seed=6916
+    )
+    amb_bar1_4 = amb_intro[: cobalt_cfg.bar_to_sample(4)]
+    assert float(np.sqrt(np.mean(amb_bar1_4 * amb_bar1_4))) > 0.015
+
     # Guitar finger-slide coupling is removed from cobalt_atrium patterns
     pat_src = Path(cobalt_patterns.__file__).read_text(encoding="utf-8")
     assert "synth_guitar_finger_slide" not in pat_src

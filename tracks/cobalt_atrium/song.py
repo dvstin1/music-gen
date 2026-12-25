@@ -50,6 +50,7 @@ from tracks.cobalt_atrium.config import (
     mode_for_bar,
 )
 from tracks.cobalt_atrium.patterns import (
+    SUB_PHASE_SPECS,
     build_industrial_drum_bank,
     render_atrium_pads_timeline,
     render_bass_synth_timeline,
@@ -93,17 +94,17 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Atrium Awakening (4-Stage Ramp)",
         1,
         16,
-        "1-4 Anchor/Flutter -> 5-8 Oboe Ramp -> 9-12 Guitar -> 13-16 Swell",
+        "1-4 Ambience/Flutter -> 5-8 Oboe/Pulse -> 9-12 Guitar -> 13-16 Swell",
         "atrium_awake -> cobalt_piston",
-        "Zero-bass 4-stage intro: Phrygian drone + flutters, oboe gate ramp, dry guitar & swell",
+        "Evolving filtered ambience bed, wide Phrygian pads, oboe ramp, guitar & pre-lock swell",
     ),
     SectionSpec(
-        "Cobalt Piston Groove (Drive I)",
+        "Cobalt Lattice (Drive I: 1A/1B/1C)",
         17,
         44,
-        "Straight-Grid Industrial + Disciplined Ostinato",
+        "8-Bar Phases: 1A IDM -> 1B Cello Half-Time -> 1C Oboe/HPF Lift",
         "cobalt_piston -> chamber_breakdown_1",
-        "Tight 124 BPM industrial drums, mono <120 Hz D-Eb-A bass & sparse Phrygian clarinet",
+        "Dark cinematic / IDM-hybrid 8-bar phases shifting contour, cello/oboe, LPF/HPF & drums",
     ),
     SectionSpec(
         "Breakdown I: Reed & String Chamber",
@@ -111,15 +112,15 @@ SECTIONS: tuple[SectionSpec, ...] = (
         60,
         "0.0 Bass Silence + Clarinet (45-52) -> Guitar (53-60)",
         "chamber_breakdown_1 -> turbine_surge",
-        "Strict zero-bass breakdown: sparse chalumeau reed into grid-locked dry guitar plucks",
+        "Strict zero-bass breakdown: sparse chalumeau reed & wide pads into dry grid guitar",
     ),
     SectionSpec(
-        "Turbine Surge (Drop II)",
+        "Turbine Surge (Drop II: 2A-2D)",
         61,
         96,
-        "Pure D Phrygian Surge + Restrained Flanger Lift",
+        "8-Bar Phases: 2A IDM -> 2B Cello -> 2C Oboe/7:8 -> 2D HPF Spiral",
         "turbine_surge -> suspended_vault",
-        "Tight straight-grid industrial drive, subtle mid-bass flanger & disciplined clarinet",
+        "Four 8-bar cinematic/IDM sub-phases evolving melody, cello/oboe, LPF/HPF & dropouts",
     ),
     SectionSpec(
         "Breakdown II: Suspended Vault",
@@ -127,15 +128,15 @@ SECTIONS: tuple[SectionSpec, ...] = (
         116,
         "0.0 Bass Silence + Guitar (105-112) + Riser (113-116)",
         "suspended_vault -> iron_climax",
-        "Sparse Phrygian chamber reed, grid-locked dry guitar & tight pre-climax build",
+        "Wide Phrygian hall pads, sparse reed, dry grid guitar & tight pre-climax build",
     ),
     SectionSpec(
-        "Iron Atrium Climax",
+        "Iron Atrium Climax (3A/3B/3C)",
         117,
         144,
-        "Controlled Drive Macro (129-144) + Firm Ostinato",
+        "8-Bar Phases: 3A Cello/IDM -> 3B Summit/Oboe -> 3C Taper Descent",
         "iron_climax -> guitar_coda",
-        "Full straight-grid industrial pocket, SidechainPumpMatrix & D-Eb-A Phrygian reed",
+        "Three 8-bar climax sub-phases peaking with octave reed + oboe then deconstructing",
     ),
     SectionSpec(
         "Guitar Coda: Final Echo",
@@ -230,13 +231,13 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
 }
 
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_ind": 1.06,
-    "bass_synth": 0.96,
-    "clarinet_lead": 0.88,
+    "drums_ind": 1.04,
+    "bass_synth": 0.94,
+    "clarinet_lead": 0.86,
     "guitar_interlude": 0.90,
-    "harp_plucks": 0.56,
-    "atrium_pads": 0.92,
-    "fx_cuts": 0.54,
+    "harp_plucks": 0.60,
+    "atrium_pads": 0.96,
+    "fx_cuts": 0.62,
 }
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
@@ -409,7 +410,7 @@ def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "BAR",
-        "bpm_display": f"{BPM} BPM (Pure D Phrygian Industrial)",
+        "bpm_display": f"{BPM} BPM (Pure D Phrygian Dark Cinematic / IDM-Hybrid)",
         "sample_rate": SAMPLE_RATE,
         "bpm": BPM,
         "beats_per_bar": BEATS_PER_BAR,
@@ -431,6 +432,7 @@ def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:
             {"start_bar": b0, "end_bar": b1} for b0, b1 in GUITAR_INTERLUDE_RANGES
         ],
         "sections": sections_meta,
+        "sub_phases": list(SUB_PHASE_SPECS),
         "knob_automations": list(KNOB_AUTOMATIONS),
         "flanger_macros": list(macro_telemetry or ()),
         "turnarounds": [{"bar": b, "kind": k} for b, k in TURNAROUND_BARS],
@@ -504,17 +506,17 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         tracks["clarinet_lead"], bpm=float(BPM), mix=0.12, feedback=0.22, cutoff_hz=2400.0
     )
 
-    # Subtle hall/room tail on Intro Stage 1-4 (Bars 1-4) + LockState filter open across 1-16
+    # Audible wide-stereo (>135 Hz) intro LockState swell + hall tail on Stage 1 ambience/flutters
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(16)
-    st_awake = LockState("atrium_awake", {"atrium_pads": 0.88}, lpf_hz=920.0, reverb_wet=0.34)
-    st_piston = LockState("cobalt_piston", {"atrium_pads": 1.00}, lpf_hz=4800.0, reverb_wet=0.16)
+    st_awake = LockState("atrium_awake", {"atrium_pads": 0.92}, lpf_hz=1250.0, reverb_wet=0.30)
+    st_piston = LockState("cobalt_piston", {"atrium_pads": 1.04}, lpf_hz=5600.0, reverb_wet=0.16)
     tracks["atrium_pads"][s_i0:s_i1] = apply_state_morph(
         tracks, st_awake, st_piston, s_i0, s_i1, curve="cosine", bus_tracks=("atrium_pads",)
     )
-    # Subtle room reverb tail on isolated Stage 1 flutter accents (Bars 1-4)
+    # Subtle room reverb tail on Stage 1 evolving ambience & flutter accents (Bars 1-4)
     s_fl0, s_fl1 = bar_to_sample(0), bar_to_sample(4)
     tracks["fx_cuts"][s_fl0:s_fl1] = stereo_reverb_swell(
-        tracks["fx_cuts"][s_fl0:s_fl1], wet_curve=0.32, feedback=0.72, damp=0.46
+        tracks["fx_cuts"][s_fl0:s_fl1], wet_curve=0.30, feedback=0.70, damp=0.46
     )
 
     # Restrained reverb swells during Breakdown I (45-60), Breakdown II (97-116), Outro (149-155)
