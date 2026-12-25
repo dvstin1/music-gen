@@ -7291,12 +7291,16 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     )
     assert sub_side_ratio < 0.02
 
-    # Guitar interlude stem is active in Bars 9-12, 53-60, 105-112 & 145-147 and silent in Drive I
+    # Guitar interlude stem is active in 9-12, 53-60, 105-112 (elaborate solo), 125-128, 137-143 & 145-147
     guitar_stem = cobalt_patterns.render_guitar_interlude_timeline(seed=6611)
     assert guitar_stem.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
-    for g0, g1 in ((9, 12), (53, 60), (105, 112), (145, 147)):
+    for g0, g1 in ((9, 12), (53, 60), (105, 112), (125, 128), (137, 143), (145, 147)):
         seg = guitar_stem[cobalt_cfg.bar_to_sample(g0 - 1) : cobalt_cfg.bar_to_sample(g1)]
         assert float(np.sqrt(np.mean(seg * seg))) > 0.02
+    # Elaborate multi-string Phrygian solo on Bars 105-112 is substantially denser than Interlude 1
+    assert len(cobalt_patterns.GUITAR_INTERLUDE_2_NOTES) >= 65
+    assert len(cobalt_patterns.GUITAR_SPOT_1_NOTES) >= 20
+    assert len(cobalt_patterns.GUITAR_SPOT_2_NOTES) >= 25
     drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
     assert float(np.max(np.abs(drive_g))) == 0.0
 
@@ -7325,6 +7329,8 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         cobalt_patterns.GUITAR_INTRO_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_1_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_2_NOTES,
+        cobalt_patterns.GUITAR_SPOT_1_NOTES,
+        cobalt_patterns.GUITAR_SPOT_2_NOTES,
         cobalt_patterns.GUITAR_CODA_NOTES,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in seq_ev)
@@ -7358,11 +7364,14 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     )
     assert pad_side_ratio > 0.15
 
-    amb_intro = cobalt_patterns._render_evolving_intro_ambience(
-        cobalt_cfg.bar_to_sample(16), seed=6916
+    # Wind-free Bars 1-16 fx_cuts: Bars 2-15 have zero continuous wind noise (only Bar 1 stab & Bar 16 swell)
+    bank = cobalt_patterns.build_industrial_drum_bank(seed=6411)
+    fx_stem = cobalt_patterns.render_fx_cuts_timeline(
+        bank, np.zeros((cobalt_cfg.TOTAL_SAMPLES, 2), dtype=np.float32), seed=6911
     )
-    amb_bar1_4 = amb_intro[: cobalt_cfg.bar_to_sample(4)]
-    assert float(np.sqrt(np.mean(amb_bar1_4 * amb_bar1_4))) > 0.015
+    intro_mid_fx = fx_stem[cobalt_cfg.bar_to_sample(2) : cobalt_cfg.bar_to_sample(15)]
+    assert float(np.max(np.abs(intro_mid_fx))) < 1e-4
+    assert not hasattr(cobalt_patterns, "_render_evolving_intro_ambience")
 
     # Guitar finger-slide coupling is removed from cobalt_atrium patterns
     pat_src = Path(cobalt_patterns.__file__).read_text(encoding="utf-8")
@@ -7372,7 +7381,7 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
 
 
 def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
-    """Verify dark flat-prop foundry sprites (zero head lamps), camera beats, dimming & headless render."""
+    """Verify articulated foundry bots, hoist lift/translate cycle, no HUD, dimming & headless render."""
     assert (cobalt_vis.EXPORT_W, cobalt_vis.EXPORT_H, cobalt_vis.FPS) == (1280, 960, 30)
     bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=6.5)
     assert bmap.shape == (16, 16)
@@ -7381,7 +7390,7 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     dith = cobalt_vis.apply_bayer_dither_rgb(grad, bmap, levels=24)
     assert dith.shape == (16, 16, 3) and dith.dtype == np.uint8
 
-    # Camera beats cover Bars 1-155 continuously with all 4 slow shot types (>=4 bars each)
+    # Camera beats cover Bars 1-155 continuously with all 6 shot types (>=4 bars each)
     covered = set()
     seen_modes = set()
     for cb in cobalt_vis.CAMERA_BEATS:
@@ -7390,7 +7399,33 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         seen_modes.add(cb.mode)
         covered.update(range(cb.start_bar, cb.end_bar + 1))
     assert covered == set(range(1, 156))
-    assert seen_modes == {"wide_hall", "furnace_closeup", "bot_task", "passby"}
+    assert seen_modes == {
+        "wide_hall",
+        "furnace_closeup",
+        "bot_task",
+        "workpiece_anvil",
+        "chain_hoist",
+        "passby",
+    }
+
+    # Overhead chain hoist executes full lower -> latch -> raise -> translate -> charge_lower -> return
+    hoist_phases = set()
+    carried_xs = []
+    for k in range(80):
+        bf = 17.0 + k * 0.1
+        hs = cobalt_vis.compute_hoist_cycle(
+            bf, k * 0.4, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
+        )
+        hoist_phases.add(hs.phase)
+        if hs.carrying_billet:
+            carried_xs.append(hs.trolley_x)
+    assert hoist_phases == {"lower", "latch", "raise", "translate", "charge_lower", "return"}
+    assert min(carried_xs) <= 130.0 and max(carried_xs) >= 340.0
+
+    # 2-bone arm IK aligns wrist accurately within reach
+    el, wr = cobalt_vis.solve_two_bone_ik((0.0, 0.0), (36.0, 12.0), 28.0, 26.0, bend_sign=-1.0)
+    assert abs(math.hypot(wr[0] - 36.0, wr[1] - 12.0)) < 1e-3
+    assert abs(math.hypot(el[0], el[1]) - 28.0) < 1e-3
 
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
@@ -7430,23 +7465,19 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
 
     pygame.init()
     try:
-        # Pre-rendered flat silhouette robot sprites must stay dark charcoal (strictly zero head lamps)
+        # Static silhouette props stay dark charcoal (strictly zero head lamps)
         bank = cobalt_vis.build_foundry_sprite_bank(pygame)
-        for prop in (
-            bank.bot_tongs_left,
-            bank.bot_haul_right,
-            bank.bot_inspect_right,
-            bank.bot_passby,
-        ):
+        for prop in (bank.bot_passby, bank.ingot_stack, bank.anvil_prop):
             px_rgb = pygame.surfarray.array3d(prop.base_surf)
             px_a = pygame.surfarray.array_alpha(prop.base_surf)
-            assert int(np.sum(px_a > 128)) > 500
+            assert int(np.sum(px_a > 128)) > 400
             assert int(px_rgb[px_a > 128].max()) <= 32
-            assert int(np.sum(prop.rim_mask_rgba[:, :, 3] > 64)) > 40
 
         r = cobalt_vis.CobaltAtriumRenderer(pygame, ad, width=320, height=240)
-        f_wide = int(round(cobalt_cfg.bar_to_seconds(22) * fps))
-        f_bot = int(round(cobalt_cfg.bar_to_seconds(31) * fps))
+        f_wide = int(round(cobalt_cfg.bar_to_seconds(20) * fps))
+        f_hoist = int(round(cobalt_cfg.bar_to_seconds(25) * fps))
+        f_bot = int(round(cobalt_cfg.bar_to_seconds(29) * fps))
+        f_anvil = int(round(cobalt_cfg.bar_to_seconds(32) * fps))
         f_furn = int(round(cobalt_cfg.bar_to_seconds(40) * fps))
         f_bd1 = int(round(cobalt_cfg.bar_to_seconds(48) * fps))
         f_bd2 = int(round(cobalt_cfg.bar_to_seconds(100) * fps))
@@ -7456,15 +7487,30 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         assert s_wide.get_size() == (320, 240)
         assert r.last_camera_beat == "wide_hall"
         assert r.last_in_breakdown is False
+        assert len(r.last_bot_poses) == 2
+        # Verify bottom HUD readout is removed (no bright HUD text along bottom-left strip)
+        arr_wide = pygame.surfarray.array3d(s_wide).copy()
+        bottom_left = arr_wide[:180, -24:, :]
+        assert int(bottom_left.max()) < 40
+        assert float(np.std(arr_wide)) > 12.0
+        assert float(np.mean(arr_wide)) < 72.0
         heat_drive = r.last_furnace_heat
         sparks_drive = r.last_active_sparks
-        arr_wide = pygame.surfarray.array3d(s_wide).copy()
-        assert float(np.std(arr_wide)) > 12.0
-        # Mostly dark foundry room (furnace is focal light, not washed-out bright frame)
-        assert float(np.mean(arr_wide)) < 68.0
+        pose_a = r.last_bot_poses[0]
+
+        r.render_frame(f_hoist)
+        assert r.last_camera_beat == "chain_hoist"
+        assert r.last_hoist_state is not None
 
         r.render_frame(f_bot)
         assert r.last_camera_beat == "bot_task"
+        pose_b = r.last_bot_poses[0]
+        assert pose_a.tread_phase != pose_b.tread_phase
+
+        # At exact downbeat on workpiece_anvil shot, forging hammer contacts glowing workpiece cleanly
+        r.render_frame(f_anvil)
+        assert r.last_camera_beat == "workpiece_anvil"
+        assert r.last_bot_poses[0].contact_dist_px < 10.0
 
         s_furn = r.render_frame(f_furn)
         assert r.last_camera_beat == "furnace_closeup"
@@ -7476,7 +7522,7 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
             assert r.last_in_breakdown is True
             assert r.last_camera_beat == "passby"
             assert r.last_furnace_heat < heat_drive * 0.50
-            assert float(np.mean(pygame.surfarray.array3d(s_dim))) < float(np.mean(arr_wide)) * 0.65
+            assert float(np.mean(pygame.surfarray.array3d(s_dim))) < float(np.mean(arr_wide)) * 0.70
             assert r.last_active_sparks < sparks_drive
     finally:
         pygame.quit()

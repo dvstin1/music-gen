@@ -94,9 +94,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Atrium Awakening (4-Stage Ramp)",
         1,
         16,
-        "1-4 Ambience/Flutter -> 5-8 Oboe/Pulse -> 9-12 Guitar -> 13-16 Swell",
+        "1-4 Pad/Harp Anchor -> 5-8 Oboe/Pulse -> 9-12 Guitar -> 13-16 Swell",
         "atrium_awake -> cobalt_piston",
-        "Evolving filtered ambience bed, wide Phrygian pads, oboe ramp, guitar & pre-lock swell",
+        "Wind-free 4-stage intro: wide Phrygian pads, oboe ramp, dry guitar & pre-lock swell",
     ),
     SectionSpec(
         "Cobalt Lattice (Drive I: 1A/1B/1C)",
@@ -194,7 +194,9 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "guitar_interlude": (
         TrackBlock(9, 12, "intro_grid_plucks", 0.82, 0.88),
         TrackBlock(53, 60, "grid_pluck_1", 0.90, 0.92),
-        TrackBlock(105, 112, "grid_pluck_2", 0.92, 0.94),
+        TrackBlock(105, 112, "phrygian_solo_2", 0.94, 0.96),
+        TrackBlock(125, 128, "climax_spot_1", 0.86, 0.90),
+        TrackBlock(137, 143, "taper_spot_2", 0.84, 0.90),
         TrackBlock(145, 147, "grid_coda", 0.88, 0.82),
     ),
     "harp_plucks": (
@@ -219,8 +221,8 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(145, 155, "afterglow_drone", 0.74, 0.14),
     ),
     "fx_cuts": (
-        TrackBlock(1, 4, "intro_flutters", 0.60, 0.68),
-        TrackBlock(13, 16, "prelock_swell_fx", 0.52, 0.76),
+        TrackBlock(1, 1, "intro_chime_stab", 0.48, 0.44),
+        TrackBlock(16, 16, "prelock_swell_fx", 0.56, 0.76),
         TrackBlock(17, 44, "drive_stabs", 0.48, 0.56),
         TrackBlock(45, 60, "chamber_flutters", 0.50, 0.58),
         TrackBlock(61, 96, "surge_stabs", 0.52, 0.60),
@@ -506,17 +508,17 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         tracks["clarinet_lead"], bpm=float(BPM), mix=0.12, feedback=0.22, cutoff_hz=2400.0
     )
 
-    # Audible wide-stereo (>135 Hz) intro LockState swell + hall tail on Stage 1 ambience/flutters
+    # Audible wide-stereo (>135 Hz) intro LockState swell (zero wind noise in Bars 1-16)
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(16)
     st_awake = LockState("atrium_awake", {"atrium_pads": 0.92}, lpf_hz=1250.0, reverb_wet=0.30)
     st_piston = LockState("cobalt_piston", {"atrium_pads": 1.04}, lpf_hz=5600.0, reverb_wet=0.16)
     tracks["atrium_pads"][s_i0:s_i1] = apply_state_morph(
         tracks, st_awake, st_piston, s_i0, s_i1, curve="cosine", bus_tracks=("atrium_pads",)
     )
-    # Subtle room reverb tail on Stage 1 evolving ambience & flutter accents (Bars 1-4)
-    s_fl0, s_fl1 = bar_to_sample(0), bar_to_sample(4)
+    # Subtle room tail on Bar 1 chime downbeat (no wind noise in Bars 1-16)
+    s_fl0, s_fl1 = bar_to_sample(0), bar_to_sample(2)
     tracks["fx_cuts"][s_fl0:s_fl1] = stereo_reverb_swell(
-        tracks["fx_cuts"][s_fl0:s_fl1], wet_curve=0.30, feedback=0.70, damp=0.46
+        tracks["fx_cuts"][s_fl0:s_fl1], wet_curve=0.28, feedback=0.68, damp=0.46
     )
 
     # Restrained reverb swells during Breakdown I (45-60), Breakdown II (97-116), Outro (149-155)

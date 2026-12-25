@@ -25,9 +25,7 @@ from groovebox import (
     render_step_sequence,
 )
 from synth import (
-    GranularMicroDelay,
     bandpass_filter,
-    biquad_bandpass,
     effect_reverse_swell,
     formant_filter_morph,
     highpass_filter,
@@ -1385,27 +1383,175 @@ GUITAR_INTERLUDE_1_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (7, 15, "A3", 1.2, 0.72),
 )
 
+# Elaborate multi-string pure D Phrygian solo for Breakdown II (Bars 105-112):
+# Alternates low bass-string pedals (D3/Eb3/A2) with rapid 8th/16th cross-string runs
+# locked strictly to CHORD_VOICINGS_BREAKDOWN (D5 -> Dm -> Eb5 -> A5(D)) & {D,Eb,F,G,A,Bb,C}.
 GUITAR_INTERLUDE_2_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
-    (0, 0, "D3", 6.0, 0.82),
-    (0, 8, "A3", 5.0, 0.76),
-    (1, 0, "D3", 6.0, 0.80),
-    (1, 8, "C4", 5.0, 0.76),
-    (2, 0, "Eb3", 6.0, 0.82),
-    (2, 8, "G3", 5.0, 0.76),
-    (3, 0, "A2", 6.2, 0.82),
-    (3, 8, "D4", 4.5, 0.76),
-    (3, 14, "C4", 1.2, 0.66),
-    (3, 15, "D4", 1.2, 0.74),
-    (4, 0, "D3", 6.0, 0.84),
-    (4, 8, "F4", 5.0, 0.78),
-    (5, 0, "D3", 6.0, 0.80),
-    (5, 8, "A3", 5.0, 0.76),
-    (6, 0, "Eb3", 6.0, 0.82),
-    (6, 8, "Bb3", 5.0, 0.76),
-    (7, 0, "A2", 7.0, 0.82),
-    (7, 8, "D3", 5.0, 0.74),
-    (7, 14, "F3", 1.2, 0.64),
-    (7, 15, "G3", 1.2, 0.70),
+    # Bar 105 (rel 0, D5: D-A-D) — thumb pedal + cascading multi-string ascent
+    (0, 0, "D3", 5.5, 0.86),
+    (0, 2, "A3", 2.2, 0.78),
+    (0, 4, "D4", 2.2, 0.82),
+    (0, 6, "F4", 2.0, 0.84),
+    (0, 8, "A4", 2.4, 0.88),
+    (0, 10, "F4", 1.8, 0.80),
+    (0, 11, "G4", 1.6, 0.82),
+    (0, 12, "A4", 2.0, 0.86),
+    (0, 14, "D5", 2.6, 0.90),
+    # Bar 106 (rel 1, Dm: D-A-F) — rapid 16th-note Phrygian filigree over D3/A3 strings
+    (1, 0, "D3", 5.0, 0.84),
+    (1, 2, "A3", 2.0, 0.76),
+    (1, 3, "D4", 1.8, 0.80),
+    (1, 4, "F4", 2.0, 0.84),
+    (1, 6, "G4", 1.6, 0.82),
+    (1, 7, "A4", 1.6, 0.86),
+    (1, 8, "Bb4", 2.0, 0.88),
+    (1, 10, "A4", 1.6, 0.84),
+    (1, 11, "G4", 1.5, 0.80),
+    (1, 12, "F4", 1.8, 0.84),
+    (1, 14, "D4", 2.0, 0.80),
+    (1, 15, "F4", 1.5, 0.78),
+    # Bar 107 (rel 2, Eb5: Eb-Bb-Eb) — cross-string Phrygian b2 arpeggio cascade
+    (2, 0, "Eb3", 5.5, 0.86),
+    (2, 2, "Bb3", 2.2, 0.80),
+    (2, 4, "Eb4", 2.2, 0.84),
+    (2, 6, "G4", 2.0, 0.86),
+    (2, 8, "Bb4", 2.4, 0.90),
+    (2, 10, "G4", 1.6, 0.82),
+    (2, 11, "Eb4", 1.6, 0.80),
+    (2, 12, "G4", 1.8, 0.84),
+    (2, 14, "Bb4", 1.8, 0.86),
+    (2, 15, "G4", 1.5, 0.80),
+    # Bar 108 (rel 3, A5(D): A-D-A) — fast 16th-note turnaround ascent & descent
+    (3, 0, "A2", 5.5, 0.86),
+    (3, 2, "D3", 2.2, 0.78),
+    (3, 4, "A3", 1.8, 0.82),
+    (3, 5, "D4", 1.6, 0.84),
+    (3, 6, "F4", 1.6, 0.86),
+    (3, 7, "G4", 1.5, 0.86),
+    (3, 8, "A4", 2.0, 0.90),
+    (3, 10, "C5", 1.6, 0.88),
+    (3, 11, "Bb4", 1.5, 0.86),
+    (3, 12, "A4", 1.6, 0.84),
+    (3, 13, "G4", 1.5, 0.82),
+    (3, 14, "F4", 1.6, 0.80),
+    (3, 15, "Eb4", 1.5, 0.78),
+    # Bar 109 (rel 4, D5) — high-register peak with open D3/A3 bass-string anchor
+    (4, 0, "D3", 5.5, 0.88),
+    (4, 0, "D4", 3.0, 0.82),
+    (4, 2, "A3", 2.0, 0.78),
+    (4, 4, "A4", 2.0, 0.86),
+    (4, 6, "D5", 2.2, 0.92),
+    (4, 8, "Eb5", 2.0, 0.90),
+    (4, 10, "D5", 1.8, 0.88),
+    (4, 11, "C5", 1.6, 0.84),
+    (4, 12, "Bb4", 1.8, 0.86),
+    (4, 14, "A4", 2.0, 0.84),
+    (4, 15, "G4", 1.5, 0.80),
+    # Bar 110 (rel 5, Dm) — cross-string pedal-point alternation (high melody vs D4 anchor)
+    (5, 0, "D3", 5.0, 0.86),
+    (5, 0, "F4", 2.4, 0.84),
+    (5, 2, "A4", 1.8, 0.86),
+    (5, 3, "D4", 1.5, 0.76),
+    (5, 4, "F5", 2.2, 0.92),
+    (5, 6, "D4", 1.5, 0.76),
+    (5, 7, "D5", 1.8, 0.88),
+    (5, 8, "C5", 2.0, 0.86),
+    (5, 10, "D4", 1.5, 0.76),
+    (5, 11, "Bb4", 1.8, 0.86),
+    (5, 12, "A4", 2.0, 0.86),
+    (5, 14, "F4", 1.8, 0.82),
+    (5, 15, "G4", 1.5, 0.80),
+    # Bar 111 (rel 6, Eb5) — soaring multi-string Phrygian Eb5 climax sweep
+    (6, 0, "Eb3", 5.5, 0.88),
+    (6, 0, "Bb3", 3.2, 0.80),
+    (6, 2, "Eb4", 2.0, 0.84),
+    (6, 4, "G4", 1.8, 0.86),
+    (6, 5, "Bb4", 1.8, 0.88),
+    (6, 6, "Eb5", 2.4, 0.92),
+    (6, 8, "D5", 1.8, 0.88),
+    (6, 9, "C5", 1.6, 0.84),
+    (6, 10, "Bb4", 1.8, 0.86),
+    (6, 12, "G4", 1.8, 0.84),
+    (6, 14, "Eb4", 1.8, 0.82),
+    (6, 15, "G4", 1.5, 0.80),
+    # Bar 112 (rel 7, A5(D)) — resolute multi-string cadence feeding into Bar 113 riser
+    (7, 0, "A2", 6.5, 0.88),
+    (7, 0, "A3", 3.5, 0.82),
+    (7, 2, "D4", 2.0, 0.84),
+    (7, 4, "F4", 1.8, 0.86),
+    (7, 6, "A4", 2.0, 0.88),
+    (7, 8, "G4", 1.8, 0.84),
+    (7, 9, "F4", 1.6, 0.82),
+    (7, 10, "Eb4", 1.8, 0.84),
+    (7, 12, "D4", 3.2, 0.86),
+    (7, 14, "A3", 2.2, 0.78),
+    (7, 15, "D4", 2.0, 0.82),
+)
+
+# Short Climax Guitar Spot I (Bars 125-128, back half of Sub-Phase 3A into 3B)
+GUITAR_SPOT_1_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 0, "D3", 4.0, 0.84),
+    (0, 2, "A3", 2.0, 0.78),
+    (0, 4, "D4", 2.0, 0.84),
+    (0, 6, "F4", 2.2, 0.86),
+    (0, 10, "A4", 2.4, 0.88),
+    (0, 12, "F4", 2.0, 0.82),
+    (1, 0, "D3", 4.0, 0.84),
+    (1, 4, "C4", 2.2, 0.82),
+    (1, 6, "F4", 2.0, 0.84),
+    (1, 8, "A4", 2.4, 0.88),
+    (1, 11, "G4", 1.8, 0.82),
+    (1, 13, "F4", 2.0, 0.82),
+    (2, 0, "Eb3", 4.5, 0.86),
+    (2, 2, "Bb3", 2.0, 0.80),
+    (2, 4, "Eb4", 2.2, 0.84),
+    (2, 6, "G4", 2.2, 0.86),
+    (2, 10, "Bb4", 2.4, 0.88),
+    (2, 14, "G4", 2.0, 0.82),
+    (3, 0, "A2", 4.5, 0.86),
+    (3, 4, "D4", 2.0, 0.84),
+    (3, 6, "F4", 1.8, 0.84),
+    (3, 8, "A4", 2.2, 0.88),
+    (3, 12, "G4", 1.8, 0.82),
+    (3, 14, "F4", 1.6, 0.80),
+    (3, 15, "Eb4", 1.5, 0.78),
+)
+
+# Short Climax Taper Guitar Spot II (Bars 137-143, Sub-Phase 3C descent into Guitar Coda)
+GUITAR_SPOT_2_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 0, "D3", 5.0, 0.84),
+    (0, 4, "A3", 2.5, 0.78),
+    (0, 8, "D4", 2.5, 0.84),
+    (0, 10, "F4", 2.0, 0.84),
+    (0, 12, "A4", 2.8, 0.86),
+    (1, 0, "D3", 5.0, 0.82),
+    (1, 4, "F4", 2.4, 0.84),
+    (1, 6, "G4", 2.0, 0.82),
+    (1, 8, "A4", 2.5, 0.86),
+    (1, 12, "F4", 2.5, 0.80),
+    (2, 0, "Eb3", 5.0, 0.84),
+    (2, 4, "Bb3", 2.4, 0.80),
+    (2, 8, "Eb4", 2.4, 0.84),
+    (2, 10, "G4", 2.2, 0.86),
+    (2, 12, "Bb4", 2.6, 0.86),
+    (3, 0, "A2", 5.5, 0.84),
+    (3, 4, "D4", 2.4, 0.82),
+    (3, 8, "A4", 2.4, 0.86),
+    (3, 11, "G4", 1.8, 0.82),
+    (3, 13, "F4", 1.8, 0.80),
+    (3, 15, "Eb4", 1.6, 0.78),
+    (4, 0, "D3", 5.5, 0.84),
+    (4, 4, "A3", 2.6, 0.78),
+    (4, 8, "F4", 2.8, 0.84),
+    (4, 12, "D4", 3.0, 0.82),
+    (5, 0, "D3", 5.5, 0.82),
+    (5, 4, "C4", 2.6, 0.80),
+    (5, 8, "F4", 2.6, 0.82),
+    (5, 12, "A3", 3.2, 0.78),
+    (6, 0, "Eb3", 6.0, 0.84),
+    (6, 4, "Bb3", 3.0, 0.78),
+    (6, 8, "G3", 3.0, 0.80),
+    (6, 12, "Eb4", 3.4, 0.82),
 )
 
 GUITAR_CODA_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
@@ -1418,45 +1564,57 @@ GUITAR_CODA_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
 )
 
 
-def _place_grid_guitar_segment(  # pylint: disable=too-many-locals
+def _place_grid_guitar_segment(  # pylint: disable=too-many-arguments,too-many-locals
     dest: np.ndarray,
     notes: Sequence[tuple[int, int, str, float, float]],
     start_bar_1based: int,
     *,
     gain: float = 0.90,
+    pick_contact: float = 0.26,
     seed: int = 6611,
 ) -> None:
-    """Render dry grid-locked plucks with subtle micro-gate phrasing (zero finger slides)."""
+    """Render dry grid-locked multi-string plucks with subtle micro-gate phrasing (zero slides)."""
     rng = np.random.default_rng(int(seed) + 7)
     for idx, (rel_bar, step_i, note_name, dur_steps, vel) in enumerate(notes):
         start_s = bar_to_sample((start_bar_1based - 1) + rel_bar) + step_to_sample(step_i)
-        gate_mult = float(rng.uniform(0.88, 1.08))
+        gate_mult = float(rng.uniform(0.90, 1.06))
         vel_mult = float(rng.uniform(0.96, 1.04))
         dur_s = max(0.08, step_duration_s(dur_steps * gate_mult))
         f0 = freq_of(note_name)
+        # Subtle multi-string register spread: bass strings slightly left, treble slightly right
+        reg_u = float(np.clip((math.log2(max(80.0, f0)) - 6.8) / 2.6, 0.0, 1.0))
+        pick_pos = 0.25 - 0.07 * reg_u
         note_audio = synth_close_guitar_note(
             f0,
             duration=dur_s,
             velocity=vel * vel_mult,
-            pick_contact=0.26,
-            pick_position=0.22,
+            pick_contact=pick_contact + 0.06 * reg_u,
+            pick_position=pick_pos,
             slide_from_freq=None,
-            fret_buzz=0.06,
-            warmth=0.64,
+            fret_buzz=0.05,
+            warmth=0.66 - 0.08 * reg_u,
             body_resonance=0.34,
             seed=seed + idx * 17,
             sample_rate=SAMPLE_RATE,
         )
-        pan = -0.10 if (idx % 2 == 0) else 0.10
+        pan = -0.14 + 0.30 * reg_u
         mix_into(dest, note_audio, start_s, gain=gain, pan=pan)
 
 
 def render_guitar_interlude_timeline(*, seed: int = 6611) -> np.ndarray:
-    """Render dry grid-locked D Phrygian guitar plucks at Bars 9-12, 53-60, 105-112 & 145-147."""
+    """Render dry grid-locked D Phrygian guitar interludes, solo (105-112) & climax spots."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     _place_grid_guitar_segment(buf, GUITAR_INTRO_NOTES, 9, gain=0.84, seed=seed + 53)
     _place_grid_guitar_segment(buf, GUITAR_INTERLUDE_1_NOTES, 53, gain=0.88, seed=seed)
-    _place_grid_guitar_segment(buf, GUITAR_INTERLUDE_2_NOTES, 105, gain=0.90, seed=seed + 101)
+    _place_grid_guitar_segment(
+        buf, GUITAR_INTERLUDE_2_NOTES, 105, gain=0.94, pick_contact=0.32, seed=seed + 101
+    )
+    _place_grid_guitar_segment(
+        buf, GUITAR_SPOT_1_NOTES, 125, gain=0.88, pick_contact=0.30, seed=seed + 149
+    )
+    _place_grid_guitar_segment(
+        buf, GUITAR_SPOT_2_NOTES, 137, gain=0.86, pick_contact=0.28, seed=seed + 179
+    )
     _place_grid_guitar_segment(buf, GUITAR_CODA_NOTES, 145, gain=0.86, seed=seed + 211)
     return buf.astype(np.float32)
 
@@ -1607,7 +1765,7 @@ def render_atrium_pads_timeline(*, seed: int = 6811) -> np.ndarray:  # pylint: d
                 duration=dur_s,
                 vowel="oo",
                 end_vowel="hollow",
-                breathiness=0.20,
+                breathiness=0.06 if bar_num <= 16 else 0.16,
                 chorus_mix=0.46,
                 velocity=0.72,
                 seed=seed + bar_num,
@@ -1659,62 +1817,8 @@ def render_atrium_pads_timeline(*, seed: int = 6811) -> np.ndarray:  # pylint: d
 
 
 # ---------------------------------------------------------------------------
-# 7. Evolving Intro Ambience Texture, Flutters & Transition FX (`fx_cuts`)
+# 7. Consonant Flutter Accents, Swells & Structural Metallic Stabs (`fx_cuts`)
 # ---------------------------------------------------------------------------
-
-
-def _render_evolving_intro_ambience(  # pylint: disable=too-many-locals
-    n_samples: int, *, seed: int = 6901
-) -> np.ndarray:
-    """Build an evolving dark cinematic filtered noise/ambience bed across Bars 1-16."""
-    rng = np.random.default_rng(int(seed))
-    raw_l = rng.standard_normal(n_samples).astype(np.float32)
-    raw_r = rng.standard_normal(n_samples).astype(np.float32)
-    stereo_n = np.stack((raw_l, raw_r), axis=1)
-
-    # 3-band crossfaded cinematic air texture sweeping 280 Hz -> 1650 Hz -> 680 Hz across 16 bars
-    b_lo = biquad_bandpass(stereo_n, center_hz=310.0, q_factor=2.8, sample_rate=SAMPLE_RATE)
-    b_md = biquad_bandpass(stereo_n, center_hz=920.0, q_factor=3.2, sample_rate=SAMPLE_RATE)
-    b_hi = biquad_bandpass(stereo_n, center_hz=2100.0, q_factor=3.5, sample_rate=SAMPLE_RATE)
-
-    u = np.linspace(0.0, 1.0, n_samples, dtype=np.float32)
-    breath = 0.5 + 0.5 * np.sin(2.0 * np.pi * 2.5 * u - 0.5 * np.pi)
-    w_lo = np.clip(1.0 - 1.4 * u, 0.12, 1.0)[:, np.newaxis]
-    w_md = (0.35 + 0.65 * breath)[:, np.newaxis]
-    w_hi = np.clip(u * 1.15 - 0.15, 0.0, 1.0)[:, np.newaxis]
-
-    bed = (
-        b_lo * w_lo * np.float32(0.55)
-        + b_md * w_md * np.float32(0.45)
-        + b_hi * w_hi * np.float32(0.38)
-    )
-    # Smooth fade-in over first bar & gentle rise into Bar 16 drop
-    env = np.clip(u / 0.08, 0.0, 1.0) * (0.65 + 0.35 * u)
-    bed = (bed * env[:, np.newaxis]).astype(np.float32)
-    bed = highpass_filter(bed, cutoff_hz=160.0, order=2, sample_rate=SAMPLE_RATE)
-    bed = lowpass_filter(bed, cutoff_hz=4400.0, order=2, sample_rate=SAMPLE_RATE)
-
-    # Subtle granular reflection halo gives the intro real architectural atrium depth
-    grains = GranularMicroDelay(
-        grain_min_ms=42.0,
-        grain_max_ms=90.0,
-        density=10.0,
-        delay_min_ms=80.0,
-        delay_max_ms=320.0,
-        pitch_ratios=(0.5, 1.0, 1.5),
-        stereo_drift=0.70,
-        feedback=0.18,
-        mix=0.38,
-        highpass_hz=220.0,
-        lowpass_hz=5200.0,
-        seed=seed + 19,
-        sample_rate=SAMPLE_RATE,
-    )
-    textured = grains.process(bed)
-    peak = float(np.max(np.abs(textured)))
-    if peak > 1e-6:
-        textured = (textured * np.float32(0.28 / peak)).astype(np.float32)
-    return textured.astype(np.float32)
 
 
 def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
@@ -1723,15 +1827,11 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
     *,
     seed: int = 6911,
 ) -> np.ndarray:
-    """Render evolving intro ambience bed, consonant flutter accents, swells & D-A stabs."""
+    """Render wind-free Bars 1-16 stabs/swells, sub-phase flutter cues & D-A impacts."""
     del clarinet_stem
     buf = make_stereo_buffer(TOTAL_SAMPLES)
 
-    # 1) Evolving filtered noise/ambience bed across Bars 1-16 (replaces flat drone intro!)
-    s_in0, s_in1 = bar_to_sample(0), bar_to_sample(16)
-    buf[s_in0:s_in1] += _render_evolving_intro_ambience(s_in1 - s_in0, seed=seed + 5)
-
-    # 2) Isolated consonant D Phrygian flutter accents (zero b2 rubs) in Stage 1 & sub-phases
+    # 1) Isolated consonant D Phrygian flutter cues strictly AFTER Intro (zero wind in Bars 1-16)
     flutter_gen = ConsonantFlutterWindGenerator(
         SAMPLES_PER_BAR,
         harmony=HARMONY_TRACK,
@@ -1743,18 +1843,6 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
         seed=seed + 77,
         sample_rate=SAMPLE_RATE,
     )
-    # Bars 1-4 (Stage 1): isolated flutter accents on Bars 2 & 4
-    fl_intro, _ = flutter_gen.render_flutters(
-        4,
-        trigger_bars=(1, 3),
-        burst_steps=(10.0, 11.5, 13.0),
-        start_bar_global=1,
-        gain=0.66,
-        seed_offset=0,
-    )
-    buf[bar_to_sample(0) : bar_to_sample(4)] += fl_intro
-
-    # Sub-phase secondary flutter cues (1C, 2B, 2D, 3B) & breakdown/outro echoes
     flutter_bars = (38, 42, 46, 74, 78, 90, 94, 98, 130, 134, 150)
     for f_idx, g_bar in enumerate(flutter_bars):
         fl_one, _ = flutter_gen.render_flutters(
@@ -1767,7 +1855,7 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
         )
         buf[bar_to_sample(g_bar - 1) : bar_to_sample(g_bar)] += fl_one
 
-    # 3) Pre-drop reverse metallic suction swells
+    # 2) Pre-drop reverse metallic suction swells
     swell_dur = SAMPLES_PER_BEAT * 4
     for target_bar, src, gain in (
         (17, bank.clang_metal, 0.56),
@@ -1784,7 +1872,7 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
         pos = max(0, bar_to_sample(target_bar - 1) - swell_dur)
         mix_into(buf, swell, pos, gain=gain)
 
-    # 4) Sparse consonant D3-A3 metallic structural downbeat stabs
+    # 3) Sparse consonant D3-A3 metallic structural downbeat stabs
     impact_bars = (1, 17, 45, 61, 97, 117, 149)
     stab_freqs = (freq_of("D3"), freq_of("A3"), freq_of("D4"))
     for idx, bar_num in enumerate(impact_bars):
@@ -1818,6 +1906,8 @@ __all__ = [
     "GUITAR_INTERLUDE_1_NOTES",
     "GUITAR_INTERLUDE_2_NOTES",
     "GUITAR_INTRO_NOTES",
+    "GUITAR_SPOT_1_NOTES",
+    "GUITAR_SPOT_2_NOTES",
     "IndustrialDrumBank",
     "OBOE_INTRO_RAMP_EVENTS",
     "OBOE_PRELOCK_EVENTS",

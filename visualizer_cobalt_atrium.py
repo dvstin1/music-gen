@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""Dark flat-prop foundry visualizer for Cobalt Atrium centered on furnace detail."""
+"""Dark flat-prop foundry visualizer for Cobalt Atrium with articulated bots & chain hoist."""
 # pylint: disable=too-many-lines,no-member
 
 from __future__ import annotations
@@ -66,11 +66,13 @@ DEFAULT_BREAKDOWN_WINDOWS: tuple[tuple[int, int], ...] = (
     (149, 155),
 )
 
-# Valid slow camera beat modes (no fast pans, locked to track sections/sub-phases)
+# Slow section-locked camera framing modes (zero fast pans)
 CAMERA_BEAT_MODES: tuple[str, ...] = (
     "wide_hall",
     "furnace_closeup",
     "bot_task",
+    "workpiece_anvil",
+    "chain_hoist",
     "passby",
 )
 
@@ -81,41 +83,47 @@ class CameraBeat:  # pylint: disable=too-many-instance-attributes
 
     start_bar: int
     end_bar: int
-    mode: str          # "wide_hall" | "furnace_closeup" | "bot_task" | "passby"
+    mode: str          # one of CAMERA_BEAT_MODES
     zoom: float        # 1.0 = full wide hall, >1.0 = tighter focal crop
     focus_x: float     # normalized world X [0..1]
     focus_y: float     # normalized world Y [0..1]
-    side: int = 0      # -1 left bot crop, +1 right bot crop, 0 centered
+    side: int = 0      # -1 left, +1 right, 0 centered
     label: str = ""
 
 
-# Slow, deliberate camera beats locked strictly to Cobalt Atrium's 8 sections & 8-bar sub-phases
+# Slow, deliberate camera beats locked to Cobalt Atrium's 8 sections & 8-bar sub-phases
 CAMERA_BEATS: tuple[CameraBeat, ...] = (
     # Section 1: Atrium Awakening (Bars 1-16)
-    CameraBeat(1, 8, "wide_hall", 1.00, 0.50, 0.52, 0, "WIDE HALL // COLD HEARTH"),
-    CameraBeat(9, 16, "furnace_closeup", 1.66, 0.50, 0.48, 0, "FURNACE // IGNITION LIP"),
+    CameraBeat(1, 8, "wide_hall", 1.00, 0.50, 0.52, 0, "WIDE HALL"),
+    CameraBeat(9, 16, "furnace_closeup", 1.66, 0.50, 0.52, 0, "FURNACE CRUCIBLE"),
     # Section 2: Cobalt Lattice — Drive I (Bars 17-44)
-    CameraBeat(17, 27, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL // DRIVE 1A"),
-    CameraBeat(28, 35, "bot_task", 1.54, 0.30, 0.61, -1, "TENDER BOT // CRUCIBLE TONGS"),
-    CameraBeat(36, 44, "furnace_closeup", 1.72, 0.50, 0.47, 0, "FURNACE // MOLTEN LIFT 1C"),
-    # Section 3: Breakdown I — Zero Bass (Bars 45-60)
-    CameraBeat(45, 52, "passby", 1.14, 0.50, 0.53, 1, "PASS-BY // DIMMED HEARTH I"),
-    CameraBeat(53, 60, "bot_task", 1.52, 0.70, 0.61, 1, "HAULER BOT // EMBER REST"),
+    CameraBeat(17, 23, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL 1A"),
+    CameraBeat(24, 27, "chain_hoist", 1.56, 0.34, 0.38, -1, "CHAIN HOIST LIFT"),
+    CameraBeat(28, 31, "bot_task", 1.58, 0.24, 0.63, -1, "SMITH BOT RIG"),
+    CameraBeat(32, 35, "workpiece_anvil", 2.02, 0.32, 0.68, -1, "ANVIL WORKPIECE"),
+    CameraBeat(36, 44, "furnace_closeup", 1.72, 0.50, 0.52, 0, "MOLTEN POUR 1C"),
+    # Section 3: Breakdown I — Zero Bass Dimmed (Bars 45-60)
+    CameraBeat(45, 52, "passby", 1.14, 0.50, 0.54, 1, "DIMMED PASS-BY I"),
+    CameraBeat(53, 60, "bot_task", 1.54, 0.74, 0.63, 1, "TENDER BOT REST"),
     # Section 4: Turbine Surge — Drop II (Bars 61-96)
-    CameraBeat(61, 72, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL // SURGE 2A"),
-    CameraBeat(73, 80, "bot_task", 1.54, 0.30, 0.61, -1, "TENDER BOT // HALF-TIME 2B"),
-    CameraBeat(81, 88, "furnace_closeup", 1.74, 0.50, 0.47, 0, "FURNACE // CORE SURGE 2C"),
-    CameraBeat(89, 96, "wide_hall", 1.04, 0.50, 0.51, 0, "WIDE HALL // SPIRAL 2D"),
-    # Section 5: Breakdown II — Zero Bass (Bars 97-116)
-    CameraBeat(97, 104, "passby", 1.16, 0.50, 0.53, -1, "PASS-BY // SUSPENDED VAULT"),
-    CameraBeat(105, 116, "furnace_closeup", 1.62, 0.50, 0.48, 0, "FURNACE // RE-IGNITION"),
+    CameraBeat(61, 68, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL 2A"),
+    CameraBeat(69, 72, "chain_hoist", 1.54, 0.38, 0.38, -1, "BILLET TRANSFER"),
+    CameraBeat(73, 76, "workpiece_anvil", 2.05, 0.32, 0.68, -1, "HAMMER STRIKE"),
+    CameraBeat(77, 80, "bot_task", 1.56, 0.72, 0.63, 1, "TROUGH SKIMMER"),
+    CameraBeat(81, 88, "furnace_closeup", 1.76, 0.50, 0.52, 0, "CRUCIBLE SURGE 2C"),
+    CameraBeat(89, 96, "wide_hall", 1.04, 0.50, 0.51, 0, "WIDE HALL 2D"),
+    # Section 5: Breakdown II — Zero Bass Dimmed + Guitar Solo (Bars 97-116)
+    CameraBeat(97, 104, "passby", 1.16, 0.50, 0.54, -1, "DIMMED PASS-BY II"),
+    CameraBeat(105, 112, "workpiece_anvil", 1.88, 0.31, 0.67, -1, "SOLO ANVIL GLOW"),
+    CameraBeat(113, 116, "furnace_closeup", 1.64, 0.50, 0.52, 0, "RE-IGNITION"),
     # Section 6: Iron Atrium Climax (Bars 117-144)
-    CameraBeat(117, 128, "wide_hall", 1.03, 0.50, 0.51, 0, "WIDE HALL // CLIMAX 3A"),
-    CameraBeat(129, 136, "furnace_closeup", 1.78, 0.50, 0.46, 0, "FURNACE // WHITE-HEAT SUMMIT"),
-    CameraBeat(137, 144, "bot_task", 1.50, 0.70, 0.61, 1, "INSPECTOR BOT // TAPER 3C"),
+    CameraBeat(117, 124, "wide_hall", 1.03, 0.50, 0.51, 0, "CLIMAX HALL 3A"),
+    CameraBeat(125, 128, "chain_hoist", 1.58, 0.37, 0.39, -1, "CLIMAX HOIST CHARGE"),
+    CameraBeat(129, 136, "furnace_closeup", 1.80, 0.50, 0.51, 0, "WHITE-HEAT POUR"),
+    CameraBeat(137, 144, "bot_task", 1.54, 0.25, 0.63, -1, "SMITH BOT TAPER"),
     # Section 7-8: Guitar Coda & Late Outro (Bars 145-155)
-    CameraBeat(145, 148, "wide_hall", 1.00, 0.50, 0.52, 0, "WIDE HALL // FINAL ECHO"),
-    CameraBeat(149, 155, "passby", 1.14, 0.50, 0.54, 1, "PASS-BY // COOLING COALS"),
+    CameraBeat(145, 148, "wide_hall", 1.00, 0.50, 0.52, 0, "FINAL ECHO"),
+    CameraBeat(149, 155, "passby", 1.14, 0.50, 0.55, 1, "COOLING COALS"),
 )
 
 
@@ -131,7 +139,7 @@ def camera_beat_for_bar(bar_float: float) -> tuple[CameraBeat, float]:
     return CAMERA_BEATS[-1], 1.0
 
 
-def build_bayer_dither_map(height: int, width: int, strength: float = 6.5) -> np.ndarray:
+def build_bayer_dither_map(height: int, width: int, strength: float = 6.0) -> np.ndarray:
     """Build a zero-mean 4x4 ordered Bayer dithering offset map tiled to ``(height, width)``."""
     h = max(1, int(height))
     w = max(1, int(width))
@@ -186,7 +194,7 @@ class CobaltAtriumAudioData:  # pylint: disable=too-many-instance-attributes
     drums_rms: np.ndarray         # (F,) 1x kick/industrial body drive
     drums_flux: np.ndarray        # (F,) 2x drum transient flux
     clarinet_rms: np.ndarray      # (F,) chalumeau clarinet/oboe/cello envelope
-    guitar_rms: np.ndarray        # (F,) dry guitar interlude envelope
+    guitar_rms: np.ndarray        # (F,) dry guitar interlude/solo envelope
     harp_rms: np.ndarray          # (F,) harp pluck envelope
     pads_rms: np.ndarray          # (F,) wide atrium pad envelope
     high_flux: np.ndarray         # (F,) 2x transient spark excitation
@@ -197,7 +205,7 @@ class CobaltAtriumAudioData:  # pylint: disable=too-many-instance-attributes
 
 
 def _smooth_ema(arr: np.ndarray, alpha: float) -> np.ndarray:
-    """Exponential moving average for calm, weighted foundry motion."""
+    """Exponential moving average for weighted industrial foundry motion."""
     if arr.size == 0:
         return arr.astype(np.float32)
     out = np.empty_like(arr, dtype=np.float32)
@@ -345,7 +353,6 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
     else:
         bass_rms = _smooth_ema(_norm(raw_lo), alpha=0.18)
 
-    # Enforce dimmed bass envelope cleanly inside declared zero-bass windows
     for f_i in range(total_frames):
         b_cur = float(bar_float[f_i])
         if any(b0 <= b_cur < (b1 + 1.0) for b0, b1 in bass_dropouts):
@@ -412,8 +419,170 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
 
 
 # ---------------------------------------------------------------------------
-# 2. Pre-Rendered 2D Silhouette Cutout Sprites (Track-Legged Bots, Zero Lamps)
+# 2. Articulated 2D Kinematics, Overhead Chain Hoist & Flat-Prop Silhouettes
 # ---------------------------------------------------------------------------
+
+
+def _smoothstep(u: float) -> float:
+    x = float(np.clip(u, 0.0, 1.0))
+    return x * x * (3.0 - 2.0 * x)
+
+
+def solve_two_bone_ik(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    shoulder: tuple[float, float],
+    target: tuple[float, float],
+    len_upper: float,
+    len_fore: float,
+    bend_sign: float = -1.0,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Analytical 2-bone 2D IK returning ``(elbow_xy, wrist_xy)`` reaching ``target``."""
+    sx, sy = float(shoulder[0]), float(shoulder[1])
+    tx, ty = float(target[0]), float(target[1])
+    dx, dy = tx - sx, ty - sy
+    dist = math.hypot(dx, dy)
+    l1, l2 = max(4.0, float(len_upper)), max(4.0, float(len_fore))
+    max_r = (l1 + l2) * 0.985
+    min_r = abs(l1 - l2) + 2.0
+    d_clamped = float(np.clip(dist, min_r, max_r))
+
+    base_ang = math.atan2(dy, dx) if dist > 1e-5 else 0.0
+    cos_num = l1 * l1 + d_clamped * d_clamped - l2 * l2
+    cos_a = float(np.clip(cos_num / (2.0 * l1 * d_clamped), -1.0, 1.0))
+    ang_shoulder = base_ang + float(bend_sign) * math.acos(cos_a)
+
+    ex = sx + math.cos(ang_shoulder) * l1
+    ey = sy + math.sin(ang_shoulder) * l1
+    wx = sx + math.cos(base_ang) * d_clamped
+    wy = sy + math.sin(base_ang) * d_clamped
+    return (ex, ey), (wx, wy)
+
+
+@dataclass(frozen=True)
+class HoistState:  # pylint: disable=too-many-instance-attributes
+    """Deterministic ceiling chain-hoist & billet latch state across an 8-bar cycle."""
+
+    phase: str              # "lower" | "latch" | "raise" | "translate" | "charge_lower" | "return"
+    trolley_x: float        # world X of overhead gantry trolley
+    latch_y: float          # world Y of scissor latch pivot
+    latch_open: float       # 0.0 = clamped tight on billet, 1.0 = open jaws
+    carrying_billet: bool   # True while billet is lifted/transported toward furnace
+    billet_heat: float      # 0.0..1.0 furnace heating glow on carried billet
+    sway_px: float          # subtle lateral pendulum sway
+    charge_flare: float     # 0.0..1.0 furnace spark/glow surge on billet release
+
+
+def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+    bar_f: float,
+    beat_1x: float,
+    x_load: float,
+    x_furnace: float,
+    y_rail: float,
+    y_stack_top: float,
+    y_travel: float,
+    y_charge: float,
+    *,
+    in_breakdown: bool = False,
+) -> HoistState:
+    """Compute a complete 6-phase raise/lower/latch/translate billet cycle locked to 8-bar spans.
+
+    Cycle layout within each 8-bar window ``u in [0, 1)``:
+      - ``0.00..0.15`` ``lower``: empty open latch descends over left billet stack
+      - ``0.15..0.24`` ``latch``: scissor jaws clamp securely onto top iron billet
+      - ``0.24..0.44`` ``raise``: chain retracts, lifting billet clear of stack
+      - ``0.44..0.72`` ``translate``: trolley rolls horizontally carrying billet to furnace
+      - ``0.72..0.84`` ``charge_lower``: lowers billet to furnace charge apron & releases jaws
+      - ``0.84..1.00`` ``return``: empty latch rises & returns along rail to loading stack
+    """
+    # Offset by +0.18 so chain_hoist camera beats (Bars 24-27, 69-72, 125-128) land squarely
+    # across latch -> raise -> translate active billet movement!
+    cycle_bars = 8.0
+    if in_breakdown:
+        # Hold calmly in dimmed resting hover during zero-bass breakdowns
+        u = 0.04
+    else:
+        u = (((float(bar_f) - 1.0) / cycle_bars) + 0.34) % 1.0
+
+    sway = math.sin(beat_1x * math.pi * 0.5) * (1.2 if in_breakdown else 3.2)
+    charge_flare = 0.0
+
+    if u < 0.15:
+        p = _smoothstep(u / 0.15)
+        phase = "lower"
+        tx = x_load
+        ly = y_travel + (y_stack_top - y_travel) * p
+        latch_open = 1.0
+        carrying = False
+        b_heat = 0.05
+    elif u < 0.24:
+        p = _smoothstep((u - 0.15) / 0.09)
+        phase = "latch"
+        tx = x_load
+        ly = y_stack_top
+        latch_open = 1.0 - p
+        carrying = p >= 0.45
+        b_heat = 0.08
+    elif u < 0.44:
+        p = _smoothstep((u - 0.24) / 0.20)
+        phase = "raise"
+        tx = x_load
+        ly = y_stack_top + (y_travel - y_stack_top) * p
+        latch_open = 0.0
+        carrying = True
+        b_heat = 0.12 + 0.14 * p
+    elif u < 0.72:
+        p = _smoothstep((u - 0.44) / 0.28)
+        phase = "translate"
+        tx = x_load + (x_furnace - x_load) * p
+        ly = y_travel + 6.0 * math.sin(p * math.pi)
+        latch_open = 0.0
+        carrying = True
+        b_heat = 0.26 + 0.54 * p
+    elif u < 0.84:
+        p = _smoothstep((u - 0.72) / 0.12)
+        phase = "charge_lower"
+        tx = x_furnace
+        ly = y_travel + (y_charge - y_travel) * min(1.0, p * 1.45)
+        latch_open = _smoothstep((p - 0.55) / 0.45)
+        carrying = p < 0.65
+        b_heat = 0.85
+        charge_flare = math.sin(max(0.0, (p - 0.50) / 0.50) * math.pi)
+    else:
+        p = _smoothstep((u - 0.84) / 0.16)
+        phase = "return"
+        tx = x_furnace + (x_load - x_furnace) * p
+        ly = y_charge + (y_travel - y_charge) * min(1.0, p * 1.8)
+        latch_open = 1.0
+        carrying = False
+        b_heat = 0.0
+
+    ly = max(y_rail + 28.0, ly)
+    return HoistState(
+        phase=phase,
+        trolley_x=float(tx),
+        latch_y=float(ly),
+        latch_open=float(np.clip(latch_open, 0.0, 1.0)),
+        carrying_billet=carrying,
+        billet_heat=float(np.clip(b_heat, 0.0, 1.0)),
+        sway_px=float(sway),
+        charge_flare=float(np.clip(charge_flare, 0.0, 1.0)),
+    )
+
+
+@dataclass(frozen=True)
+class BotRigTelemetry:  # pylint: disable=too-many-instance-attributes
+    """Per-frame kinematic pose telemetry for an articulated multi-pivot track-bot."""
+
+    name: str
+    tread_phase: float
+    torso_width_scale: float
+    head_angle_rad: float
+    shoulder_xy: tuple[float, float]
+    elbow_xy: tuple[float, float]
+    wrist_xy: tuple[float, float]
+    tool_tip_xy: tuple[float, float]
+    workpiece_xy: tuple[float, float]
+    contact_dist_px: float
+    strike_impact: float
 
 
 @dataclass(frozen=True)
@@ -421,23 +590,20 @@ class SilhouettePropSprite:
     """Pre-rendered flat 2D silhouette cutout + furnace-facing directional rim mask."""
 
     name: str
-    base_surf: object         # pygame.Surface (SRCALPHA) strictly dark charcoal (no lamps)
-    rim_mask_rgba: np.ndarray # (H, W, 4) uint8 warm furnace-facing edge highlight
+    base_surf: object
+    rim_mask_rgba: np.ndarray
     width: int
     height: int
-    rim_side: str             # "right" (furnace to right), "left" (furnace to left), "both"
+    rim_side: str
 
 
 @dataclass(frozen=True)
 class FoundrySpriteBank:
-    """Collection of pre-rendered 2D flat-prop silhouettes for the 4 parallax planes."""
+    """Pre-rendered static flat-prop silhouettes (pass-by crawler, billet stack, anvil)."""
 
-    bot_tongs_left: SilhouettePropSprite     # Track-legged furnace tender (left, facing right)
-    bot_haul_right: SilhouettePropSprite     # Track-legged ingot hauler (right, facing left)
-    bot_inspect_right: SilhouettePropSprite  # Track-legged valve operator (far-right, facing left)
-    bot_passby: SilhouettePropSprite         # Near-black foreground pass-by crawler silhouette
-    ingot_stack: SilhouettePropSprite        # Flat-cutout stacked cast-iron ingot pallet
-    gantry_hook: SilhouettePropSprite        # Overhead dark foundry chain & lifting hook
+    bot_passby: SilhouettePropSprite
+    ingot_stack: SilhouettePropSprite
+    anvil_prop: SilhouettePropSprite
 
 
 def _bake_directional_rim_mask(  # pylint: disable=too-many-locals
@@ -447,26 +613,23 @@ def _bake_directional_rim_mask(  # pylint: disable=too-many-locals
     rim_px: int = 2,
 ) -> np.ndarray:
     """Derive a crisp 1-2 px furnace-facing rim-light mask strictly from silhouette alpha."""
-    alpha_wh = pg.surfarray.array_alpha(base_surf)  # (W, H)
-    solid = alpha_wh.T > 128                        # (H, W)
+    alpha_wh = pg.surfarray.array_alpha(base_surf)
+    solid = alpha_wh.T > 128
     h, w = solid.shape
     edge = np.zeros((h, w), dtype=bool)
     step = max(1, int(rim_px))
 
     if rim_side in ("right", "both"):
-        # Exposed right-facing silhouette edges catch light from a furnace to the right
         for d in range(1, step + 1):
             shifted = np.zeros_like(solid)
             shifted[:, :-d] = solid[:, d:]
             edge |= solid & (~shifted)
     if rim_side in ("left", "both"):
-        # Exposed left-facing silhouette edges catch light from a furnace to the left
         for d in range(1, step + 1):
             shifted = np.zeros_like(solid)
             shifted[:, d:] = solid[:, :-d]
             edge |= solid & (~shifted)
 
-    # Subtle top-edge bounce from furnace flue overhead
     up_shift = np.zeros_like(solid)
     up_shift[1:, :] = solid[:-1, :]
     top_edge = solid & (~up_shift)
@@ -484,130 +647,103 @@ def _bake_directional_rim_mask(  # pylint: disable=too-many-locals
     return rgba
 
 
-def _draw_track_base(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    pg, surf, x0: int, y_bot: int, track_w: int, track_h: int, col
+def _draw_scrolling_treads(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    pg,
+    surf,
+    cx: float,
+    y_bot: float,
+    track_w: float,
+    track_h: float,
+    tread_phase: float,
+    rim_col: tuple[int, int, int],
+    rim_side: int,
 ) -> None:
-    """Draw a heavy caterpillar track-leg silhouette with recessed bogie wheel cutouts."""
-    rect = pg.Rect(x0, y_bot - track_h, track_w, track_h)
-    pg.draw.rect(surf, col, rect, border_radius=track_h // 2)
-    # Dark interior track slot & recessed roller silhouette detail (still dark charcoal, zero lamps)
-    recess = (6, 6, 8, 255)
-    inner_y = y_bot - track_h + 4
-    inner_h = max(4, track_h - 8)
+    """Draw animated caterpillar track-legs with scrolling cleat lugs & rotating bogies."""
+    x0 = int(round(cx - track_w * 0.5))
+    y0 = int(round(y_bot - track_h))
+    tw, th = int(round(track_w)), int(round(track_h))
+    body = (10, 10, 13, 255)
+    recess = (5, 5, 7, 255)
+    hub_col = (18, 17, 21, 255)
+
+    # Outer tread housing silhouette
+    pg.draw.rect(surf, body, pg.Rect(x0, y0, tw, th), border_radius=th // 2)
+    # Recessed bogie channel
     pg.draw.rect(
         surf,
         recess,
-        pg.Rect(x0 + 6, inner_y, max(8, track_w - 12), inner_h),
-        border_radius=max(2, inner_h // 2),
+        pg.Rect(x0 + 7, y0 + 4, max(8, tw - 14), max(4, th - 8)),
+        border_radius=max(2, (th - 8) // 2),
     )
-    n_wheels = max(3, track_w // 14)
+
+    # Rotating road-wheel hubs (4 bogies)
+    n_wheels = 4
+    w_rad = max(3, (th - 10) // 2)
+    wy = int(round(y_bot - track_h * 0.5))
+    spoke_ang = tread_phase * 2.0 * math.pi
     for k in range(n_wheels):
-        wx = x0 + 9 + int(round(k * (track_w - 18) / float(max(1, n_wheels - 1))))
-        wy = y_bot - track_h // 2
-        pg.draw.circle(surf, col, (wx, wy), max(3, inner_h // 2 - 1))
+        wx = int(round(x0 + 11 + k * (tw - 22) / float(n_wheels - 1)))
+        pg.draw.circle(surf, body, (wx, wy), w_rad)
+        pg.draw.circle(surf, hub_col, (wx, wy), max(1, w_rad - 2), 1)
+        sx = int(round(math.cos(spoke_ang + k * 0.7) * (w_rad - 1)))
+        sy = int(round(math.sin(spoke_ang + k * 0.7) * (w_rad - 1)))
+        pg.draw.line(surf, hub_col, (wx - sx, wy - sy), (wx + sx, wy + sy), 1)
+
+    # Scrolling tread cleats moving along top & bottom runs
+    n_cleats = 7
+    span_x = max(12.0, track_w - 14.0)
+    lug_col = (18, 16, 20, 255)
+    for k in range(n_cleats):
+        u_top = ((k / float(n_cleats)) + tread_phase) % 1.0
+        u_bot = ((k / float(n_cleats)) - tread_phase) % 1.0
+        tx_top = int(round(x0 + 7 + u_top * span_x))
+        tx_bot = int(round(x0 + 7 + u_bot * span_x))
+        pg.draw.rect(surf, lug_col, pg.Rect(tx_top - 2, y0 - 2, 4, 3))
+        pg.draw.rect(surf, lug_col, pg.Rect(tx_bot - 2, y0 + th - 1, 4, 3))
+
+    # Furnace-facing warm rim arc on the leading tread roller (zero lamps!)
+    arc_x = (x0 + tw - th) if rim_side > 0 else x0
+    a0, a1 = (-math.pi * 0.45, math.pi * 0.45) if rim_side > 0 else (math.pi * 0.55, math.pi * 1.45)
+    pg.draw.arc(surf, rim_col, pg.Rect(arc_x, y0, th, th), a0, a1, 2)
 
 
-def _make_bot_tongs_left(pg) -> SilhouettePropSprite:
-    """Track-legged furnace tender crouched on left holding crucible tongs (no head lamps)."""
-    w, h = 156, 136
-    surf = pg.Surface((w, h), pg.SRCALPHA)
-    body = (11, 11, 14, 255)
-    seam = (18, 17, 21, 255)
-
-    # Lower caterpillar track-leg assembly + sloped suspension bogie
-    _draw_track_base(pg, surf, 14, h - 4, 72, 22, body)
-    pg.draw.polygon(surf, body, [(28, h - 24), (72, h - 24), (66, h - 42), (34, h - 42)])
-
-    # Compact hydraulic torso leaning slightly forward toward the furnace (right)
-    torso = [(26, h - 40), (74, h - 40), (84, h - 82), (42, h - 88), (22, h - 68)]
-    pg.draw.polygon(surf, body, torso)
-    # Counterweight backpack silhouette
-    pg.draw.rect(surf, body, pg.Rect(12, h - 82, 20, 32), border_radius=3)
-    # Plain unlit flat sensor cowl / hood (strictly zero headlamps or glowing eyes)
-    head = [(46, h - 88), (74, h - 84), (78, h - 102), (56, h - 106), (44, h - 98)]
-    pg.draw.polygon(surf, body, head)
-    # Small dorsal exhaust stub
-    pg.draw.rect(surf, seam, pg.Rect(28, h - 96, 6, 16))
-
-    # Extended articulated arm gripping long foundry crucible tongs reaching toward furnace mouth
-    pg.draw.line(surf, body, (66, h - 74), (96, h - 64), 10)
-    pg.draw.line(surf, body, (96, h - 64), (114, h - 72), 8)
-    pg.draw.circle(surf, seam, (96, h - 64), 6)
-    # Long iron furnace tongs extending cleanly to right
-    pg.draw.line(surf, body, (108, h - 72), (148, h - 79), 4)
-    pg.draw.line(surf, body, (108, h - 70), (146, h - 66), 3)
-    pg.draw.line(surf, seam, (144, h - 81), (153, h - 74), 3)
-    pg.draw.line(surf, seam, (142, h - 65), (152, h - 71), 3)
-
-    rim = _bake_directional_rim_mask(pg, surf, rim_side="right", rim_px=2)
-    return SilhouettePropSprite("bot_tongs_left", surf, rim, w, h, "right")
-
-
-def _make_bot_haul_right(pg) -> SilhouettePropSprite:
-    """Track-legged heavy ingot hauler on right facing furnace (no head lamps)."""
-    w, h = 152, 132
-    surf = pg.Surface((w, h), pg.SRCALPHA)
-    body = (10, 10, 13, 255)
-    seam = (17, 16, 20, 255)
-
-    # Wide heavy track chassis
-    _draw_track_base(pg, surf, 46, h - 4, 88, 24, body)
-    pg.draw.rect(surf, body, pg.Rect(58, h - 40, 62, 16))
-
-    # Sloped boxy foundry chassis + overhead ingot hoist boom facing left
-    hull = [(52, h - 38), (124, h - 38), (128, h - 76), (86, h - 86), (56, h - 72)]
-    pg.draw.polygon(surf, body, hull)
-    # Unlit boxy turret cap (zero lamps)
-    pg.draw.polygon(surf, body, [(66, h - 84), (98, h - 84), (94, h - 102), (70, h - 100)])
-    # Short rear exhaust stack
-    pg.draw.rect(surf, seam, pg.Rect(114, h - 98, 7, 24))
-
-    # Forward hoist jib arm holding a dark suspended ingot crucible bucket (left-facing)
-    pg.draw.line(surf, body, (66, h - 72), (32, h - 92), 9)
-    pg.draw.line(surf, body, (32, h - 92), (18, h - 76), 7)
-    pg.draw.circle(surf, seam, (32, h - 92), 5)
-    # Suspended heavy cast bucket silhouette
-    pg.draw.line(surf, body, (18, h - 76), (18, h - 54), 3)
-    pg.draw.polygon(surf, body, [(8, h - 54), (29, h - 54), (26, h - 34), (11, h - 34)])
-
-    rim = _bake_directional_rim_mask(pg, surf, rim_side="left", rim_px=2)
-    return SilhouettePropSprite("bot_haul_right", surf, rim, w, h, "left")
-
-
-def _make_bot_inspect_right(pg) -> SilhouettePropSprite:
-    """Upright track-legged valve/gauge operator silhouette (no head lamps)."""
-    w, h = 112, 148
-    surf = pg.Surface((w, h), pg.SRCALPHA)
-    body = (12, 12, 15, 255)
-    seam = (18, 18, 22, 255)
-
-    _draw_track_base(pg, surf, 32, h - 4, 58, 20, body)
-    # Tall mast-like upright industrial torso
-    pg.draw.polygon(surf, body, [(44, h - 22), (78, h - 22), (72, h - 96), (48, h - 96)])
-    # Flat unlit cylindrical head cap & twin thin antenna whips (zero lamps)
-    pg.draw.rect(surf, body, pg.Rect(46, h - 114, 28, 18), border_radius=4)
-    pg.draw.line(surf, seam, (68, h - 114), (74, h - 138), 2)
-
-    # Twin articulated manipulator arms reaching left toward a conduit valve wheel
-    pg.draw.line(surf, body, (50, h - 84), (26, h - 76), 7)
-    pg.draw.line(surf, body, (26, h - 76), (16, h - 86), 5)
-    pg.draw.line(surf, body, (50, h - 68), (28, h - 62), 6)
-    pg.draw.circle(surf, seam, (14, h - 88), 9, 3)
-
-    rim = _bake_directional_rim_mask(pg, surf, rim_side="left", rim_px=2)
-    return SilhouettePropSprite("bot_inspect_right", surf, rim, w, h, "left")
+def _draw_limb_segment(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    pg,
+    surf,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    thickness: float,
+    body_col: tuple[int, int, int, int],
+    rim_col: tuple[int, int, int],
+    rim_side: int,
+) -> None:
+    """Draw a beveled articulated mechanical limb with a furnace-facing rim edge."""
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    length = max(1e-4, math.hypot(dx, dy))
+    nx, ny = -dy / length, dx / length
+    hw = thickness * 0.5
+    pts = [
+        (int(round(p0[0] + nx * hw)), int(round(p0[1] + ny * hw))),
+        (int(round(p1[0] + nx * hw * 0.85)), int(round(p1[1] + ny * hw * 0.85))),
+        (int(round(p1[0] - nx * hw * 0.85)), int(round(p1[1] - ny * hw * 0.85))),
+        (int(round(p0[0] - nx * hw)), int(round(p0[1] - ny * hw))),
+    ]
+    pg.draw.polygon(surf, body_col, pts)
+    # Pick whichever side of the segment faces the furnace (+X if rim_side > 0 else -X)
+    dot_furn = nx * float(rim_side)
+    r_a, r_b = (pts[0], pts[1]) if dot_furn >= 0.0 else (pts[3], pts[2])
+    pg.draw.line(surf, rim_col, r_a, r_b, 2)
+    pg.draw.circle(surf, (18, 17, 21, 255), (int(round(p0[0])), int(round(p0[1]))), max(3, int(hw)))
 
 
 def _make_bot_passby(pg) -> SilhouettePropSprite:
-    """Oversized near-black foreground silhouette crawler for slow pass-by camera beats."""
+    """Oversized near-black foreground silhouette crawler for dimmed pass-by camera beats."""
     w, h = 340, 320
     surf = pg.Surface((w, h), pg.SRCALPHA)
     near_black = (5, 5, 7, 255)
     seam = (9, 9, 12, 255)
 
-    # Broad foreground caterpillar track silhouette
-    _draw_track_base(pg, surf, 28, h - 6, 284, 58, near_black)
-    # Massive hunched foundry crawler superstructure (strictly unlit, zero lamps)
+    pg.draw.rect(surf, near_black, pg.Rect(28, h - 64, 284, 58), border_radius=28)
     hull = [
         (42, h - 62),
         (298, h - 62),
@@ -617,7 +753,6 @@ def _make_bot_passby(pg) -> SilhouettePropSprite:
         (54, h - 168),
     ]
     pg.draw.polygon(surf, near_black, hull)
-    # Unlit boxy mast & sloped crane boom
     pg.draw.rect(surf, near_black, pg.Rect(128, h - 282, 82, 54), border_radius=6)
     boom = [(210, h - 246), (322, h - 294), (328, h - 274), (218, h - 224)]
     pg.draw.polygon(surf, near_black, boom)
@@ -628,55 +763,61 @@ def _make_bot_passby(pg) -> SilhouettePropSprite:
 
 
 def _make_ingot_stack(pg) -> SilhouettePropSprite:
-    """Flat-cutout dark stack of cooled iron ingots on a floor pallet."""
-    w, h = 92, 48
+    """Flat-cutout dark pallet stack of heavy cast-iron billets for the overhead hoist."""
+    w, h = 98, 54
     surf = pg.Surface((w, h), pg.SRCALPHA)
-    col = (12, 12, 15, 255)
+    col = (11, 11, 14, 255)
     pg.draw.rect(surf, col, pg.Rect(4, h - 10, w - 8, 8))
-    for row, (x_off, count) in enumerate(((10, 3), (18, 2))):
-        y_b = h - 10 - row * 14
+    for row, (x_off, count) in enumerate(((8, 3), (18, 2), (32, 1))):
+        y_b = h - 10 - row * 13
         for k in range(count):
-            ix = x_off + k * 24
+            ix = x_off + k * 27
             pg.draw.polygon(
-                surf, col, [(ix, y_b), (ix + 21, y_b), (ix + 18, y_b - 12), (ix + 3, y_b - 12)]
+                surf, col, [(ix, y_b), (ix + 24, y_b), (ix + 21, y_b - 11), (ix + 3, y_b - 11)]
             )
-    rim = _bake_directional_rim_mask(pg, surf, rim_side="both", rim_px=1)
-    return SilhouettePropSprite("ingot_stack", surf, rim, w, h, "both")
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="right", rim_px=2)
+    return SilhouettePropSprite("ingot_stack", surf, rim, w, h, "right")
 
 
-def _make_gantry_hook(pg) -> SilhouettePropSprite:
-    """Overhead chain & dark foundry ladle hook cutout."""
-    w, h = 44, 156
+def _make_anvil_prop(pg) -> SilhouettePropSprite:
+    """Heavy dark iron blacksmithing anvil on a cast pedestal beside the left track-bot."""
+    w, h = 76, 66
     surf = pg.Surface((w, h), pg.SRCALPHA)
-    col = (9, 9, 12, 255)
-    cx = w // 2
-    for link_y in range(0, 108, 12):
-        pg.draw.ellipse(surf, col, pg.Rect(cx - 4, link_y, 8, 14), 3)
-    pg.draw.rect(surf, col, pg.Rect(cx - 10, 104, 20, 22), border_radius=3)
-    pg.draw.arc(surf, col, pg.Rect(cx - 12, 122, 24, 28), math.pi * 0.85, math.pi * 2.15, 5)
-    rim = _bake_directional_rim_mask(pg, surf, rim_side="both", rim_px=1)
-    return SilhouettePropSprite("gantry_hook", surf, rim, w, h, "both")
+    col = (10, 10, 13, 255)
+    # Heavy bolted base block seated below floor line
+    pg.draw.polygon(surf, col, [(12, h - 2), (64, h - 2), (56, h - 30), (20, h - 30)])
+    # Tapered anvil waist
+    pg.draw.polygon(surf, col, [(22, h - 28), (54, h - 28), (48, h - 44), (28, h - 44)])
+    # Classic horned anvil face & heel (workpiece rests on top at y = h - 58)
+    face = [
+        (6, h - 52),
+        (20, h - 58),
+        (64, h - 58),
+        (72, h - 52),
+        (56, h - 43),
+        (22, h - 43),
+    ]
+    pg.draw.polygon(surf, col, face)
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="right", rim_px=2)
+    return SilhouettePropSprite("anvil_prop", surf, rim, w, h, "right")
 
 
 def build_foundry_sprite_bank(pygame_mod) -> FoundrySpriteBank:
-    """Pre-render all 2D flat-prop foundry silhouettes (strictly zero head lamps)."""
+    """Pre-render static flat-prop foundry silhouettes (pass-by crawler, billets, anvil)."""
     return FoundrySpriteBank(
-        bot_tongs_left=_make_bot_tongs_left(pygame_mod),
-        bot_haul_right=_make_bot_haul_right(pygame_mod),
-        bot_inspect_right=_make_bot_inspect_right(pygame_mod),
         bot_passby=_make_bot_passby(pygame_mod),
         ingot_stack=_make_ingot_stack(pygame_mod),
-        gantry_hook=_make_gantry_hook(pygame_mod),
+        anvil_prop=_make_anvil_prop(pygame_mod),
     )
 
 
 # ---------------------------------------------------------------------------
-# 3. Dark Flat-Prop Foundry Renderer (Furnace Core, Heat Shimmer & 4 Planes)
+# 3. Dark Flat-Prop Foundry Renderer (Furnace, Articulated Rigs & Chain Hoist)
 # ---------------------------------------------------------------------------
 
 
 class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
-    """Dark 2D flat-prop foundry renderer centered on molten furnace detail."""
+    """Dark 2D flat-prop foundry renderer with molten crucible, articulated rigs & hoist."""
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-locals
         self,
@@ -692,48 +833,50 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.width = int(width)
         self.height = int(height)
         self.canvas = self.pg.Surface((self.width, self.height))
-        # Oversized world stage allows clean parallax shifts & camera crops without seams
         self.world_w = int(round(self.width * 1.16))
         self.world_h = int(round(self.height * 1.12))
         self._world_surf = self.pg.Surface((self.world_w, self.world_h))
 
-        self.pg.font.init()
-        self.font_hud = self.pg.font.SysFont("dejavusansmono,monospace", 11)
-        self.font_title = self.pg.font.SysFont("dejavusansmono,monospace", 13, bold=True)
-
-        # Pre-rendered 2D silhouette props (track-legged robots, zero head lamps)
+        # Pre-rendered static flat-prop silhouettes (zero head lamps)
         self.sprites = build_foundry_sprite_bank(self.pg)
         self.bayer_map = build_bayer_dither_map(self.height, self.width, strength=5.8)
 
-        # Furnace anchor in world pixel space
+        # World layout anchors
         self._fx = self.world_w // 2
-        self._fy = int(round(self.world_h * 0.50))
+        self._fy = int(round(self.world_h * 0.48))
         self._floor_y = int(round(self.world_h * 0.78))
+        self._rail_y = int(round(self.world_h * 0.14))
 
-        # Precompute static dark foundry bounce-light radial fields & furnace core maps
+        # Precompute dark foundry bounce-light fields & static architecture planes
         self._init_lighting_fields()
         self._bg_arch_surf = self._bake_plane0_architecture()
         self._furnace_shell_surf, self._furnace_lip_surf = self._bake_plane1_furnace_cutouts()
         self._floor_deck_surf = self._bake_plane2_floor_deck()
         self._fg_frame_surf = self._bake_plane3_foreground_frame()
 
-        # Deterministic ember & 2x-reactive spark particle pool
+        # Deterministic ember (1x) + transient spark (2x) + anvil strike spark pool
         rng = np.random.default_rng(int(seed))
-        self._num_sparks = 108
-        self._sp_x0 = rng.uniform(-54.0, 54.0, size=self._num_sparks).astype(np.float32)
+        self._num_sparks = 116
+        self._sp_x0 = rng.uniform(-58.0, 58.0, size=self._num_sparks).astype(np.float32)
         self._sp_phase = rng.uniform(0.0, 1.0, size=self._num_sparks).astype(np.float32)
-        self._sp_speed = rng.uniform(0.18, 0.54, size=self._num_sparks).astype(np.float32)
-        self._sp_drift = rng.uniform(-24.0, 24.0, size=self._num_sparks).astype(np.float32)
-        self._sp_wobble = rng.uniform(1.2, 4.2, size=self._num_sparks).astype(np.float32)
-        # First 44 are slow furnace embers (1x), remaining 64 are crisp 2x transient sparks
-        self._sp_is_2x = np.arange(self._num_sparks) >= 44
+        self._sp_speed = rng.uniform(0.20, 0.58, size=self._num_sparks).astype(np.float32)
+        self._sp_drift = rng.uniform(-26.0, 26.0, size=self._num_sparks).astype(np.float32)
+        self._sp_wobble = rng.uniform(1.2, 4.4, size=self._num_sparks).astype(np.float32)
+        self._sp_is_2x = np.arange(self._num_sparks) >= 48
+        # 18 radial spark directions for anvil hammer-contact bursts
+        self._anvil_sp_ang = rng.uniform(
+            -math.pi * 0.92, -math.pi * 0.08, size=18
+        ).astype(np.float32)
+        self._anvil_sp_spd = rng.uniform(14.0, 44.0, size=18).astype(np.float32)
 
-        # Public telemetry attributes for unit tests & diagnostics
+        # Public telemetry for unit tests & diagnostics
         self.last_camera_beat: str = "wide_hall"
         self.last_furnace_heat: float = 0.0
         self.last_active_sparks: int = 0
         self.last_prop_sway: float = 0.0
         self.last_in_breakdown: bool = False
+        self.last_hoist_state: HoistState | None = None
+        self.last_bot_poses: tuple[BotRigTelemetry, ...] = ()
 
     def _init_lighting_fields(self) -> None:  # pylint: disable=too-many-locals
         """Precompute smooth radial furnace bounce-light & molten core spatial maps."""
@@ -741,69 +884,60 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         dx = (xx - float(self._fx)) / float(max(1, self.world_w))
         dy = (yy - float(self._fy)) / float(max(1, self.world_h))
 
-        # Room bounce light: concentrated around furnace, falling into near-black dark corners
-        r_room = np.sqrt((dx * 1.45) ** 2 + (dy * 1.75) ** 2)
-        self._bounce_warm = np.exp(-((r_room * 2.55) ** 2)).astype(np.float32)
-        # Floor reflection sheen below crucible lip (y >= floor_y - 18)
-        floor_mask = np.clip((yy - float(self._floor_y - 14)) / 26.0, 0.0, 1.0)
+        r_room = np.sqrt((dx * 1.42) ** 2 + (dy * 1.72) ** 2)
+        self._bounce_warm = np.exp(-((r_room * 2.45) ** 2)).astype(np.float32)
+        floor_mask = np.clip((yy - float(self._floor_y - 16)) / 24.0, 0.0, 1.0)
         self._floor_glow = (
-            floor_mask * np.exp(-((dx * 3.8) ** 2)) * np.exp(-(((yy - self._floor_y) / 96.0) ** 2))
+            floor_mask * np.exp(-((dx * 3.5) ** 2)) * np.exp(-(((yy - self._floor_y) / 96.0) ** 2))
         ).astype(np.float32)
-        # Subtle deep cold cobalt-slate ambient tint strictly in upper cathedral vault
-        vault_y = np.clip(1.0 - yy / float(max(1, self.world_h * 0.72)), 0.0, 1.0)
+        vault_y = np.clip(1.0 - yy / float(max(1, self.world_h * 0.70)), 0.0, 1.0)
         self._vault_cobalt = (vault_y * np.exp(-((dx * 2.2) ** 2))).astype(np.float32)
 
-        # Furnace mouth molten core ROI (centered at _fx, _fy)
+        # Furnace molten core ROI centered at (_fx, _fy)
         self._core_half_w = int(round(self.world_w * 0.145))
         self._core_half_h = int(round(self.world_h * 0.195))
         cw = self._core_half_w * 2
         ch = self._core_half_h * 2
         cy_g, cx_g = np.mgrid[0:ch, 0:cw].astype(np.float32)
         nx = (cx_g - float(self._core_half_w)) / float(max(1, self._core_half_w))
-        ny = (cy_g - float(self._core_half_h * 1.08)) / float(max(1, self._core_half_h))
-        # Arched refractory furnace chamber aperture mask
-        arch_r = np.sqrt((nx * 1.25) ** 2 + (np.minimum(0.0, ny) * 1.05) ** 2)
+        ny = (cy_g - float(self._core_half_h * 1.06)) / float(max(1, self._core_half_h))
+        arch_r = np.sqrt((nx * 1.24) ** 2 + (np.minimum(0.0, ny) * 1.04) ** 2)
         in_arch = (np.abs(nx) <= 0.78) & (ny <= 0.56) & ((ny >= 0.0) | (arch_r <= 0.96))
         self._core_mask = in_arch.astype(np.float32)
-        # Concentric molten core temperature gradient (hottest near hearth bottom-center)
-        r_core = np.sqrt((nx * 1.15) ** 2 + ((ny - 0.12) * 1.10) ** 2)
-        self._core_temp = np.clip(1.0 - r_core * 0.92, 0.0, 1.0).astype(np.float32)
-        # Convective heat-distortion plume envelope (strongest inside & directly above mouth)
+        r_core = np.sqrt((nx * 1.12) ** 2 + ((ny - 0.14) * 1.08) ** 2)
+        self._core_temp = np.clip(1.0 - r_core * 0.90, 0.0, 1.0).astype(np.float32)
         self._shimmer_mask = np.clip(
-            np.exp(-((nx * 1.35) ** 2)) * np.exp(-(((ny + 0.15) * 1.15) ** 2)), 0.0, 1.0
+            np.exp(-((nx * 1.32) ** 2)) * np.exp(-(((ny + 0.12) * 1.12) ** 2)), 0.0, 1.0
         ).astype(np.float32)
         self._shimmer_rows = np.arange(ch, dtype=np.float32)
         self._shimmer_cols = np.arange(cw, dtype=np.float32)[np.newaxis, :]
 
     def _bake_plane0_architecture(self):
-        """Plane 0: Deep dark foundry trusses, overhead gantry rail & smokestack arches."""
+        """Plane 0: Deep dark foundry trusses, overhead gantry hoist rail & distant piers."""
         surf = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
         dark = (7, 8, 12, 255)
-        steel = (12, 14, 20, 255)
+        steel = (14, 15, 22, 255)
 
-        # Overhead horizontal gantry girder & truss cross-bracing
-        girder_y = int(self.world_h * 0.14)
+        girder_y = self._rail_y
         self.pg.draw.rect(surf, dark, self.pg.Rect(0, girder_y, self.world_w, 18))
-        self.pg.draw.rect(surf, steel, self.pg.Rect(0, girder_y + 18, self.world_w, 5))
+        self.pg.draw.rect(surf, steel, self.pg.Rect(0, girder_y + 18, self.world_w, 6))
         step_x = 46
         for x0 in range(0, self.world_w, step_x):
             self.pg.draw.line(surf, dark, (x0, 0), (x0 + step_x, girder_y), 4)
             self.pg.draw.line(surf, dark, (x0 + step_x, 0), (x0, girder_y), 4)
 
-        # Distant vertical cathedral foundry I-beams & vaulted pipe silhouettes
-        for frac_x in (0.08, 0.21, 0.79, 0.92):
+        for frac_x in (0.07, 0.21, 0.79, 0.93):
             px = int(self.world_w * frac_x)
             self.pg.draw.rect(surf, dark, self.pg.Rect(px - 10, 0, 20, self.world_h))
             self.pg.draw.rect(surf, steel, self.pg.Rect(px - 3, 0, 6, self.world_h))
-            # Diagonal structural knee brace
             dir_s = 1 if frac_x < 0.5 else -1
             self.pg.draw.line(
-                surf, dark, (px, girder_y + 72), (px + dir_s * 54, girder_y + 16), 8
+                surf, dark, (px, girder_y + 72), (px + dir_s * 52, girder_y + 18), 8
             )
 
-        # Horizontal dark steam pipes & manifold valves along far rear wall (skip behind furnace)
-        f_gap_l = self._fx - int(round(self.world_w * 0.17))
-        f_gap_r = self._fx + int(round(self.world_w * 0.17))
+        # Distant wall pipes (leave open bay behind central furnace)
+        f_gap_l = self._fx - int(round(self.world_w * 0.175))
+        f_gap_r = self._fx + int(round(self.world_w * 0.175))
         for py in (int(self.world_h * 0.34), int(self.world_h * 0.43)):
             self.pg.draw.rect(surf, dark, self.pg.Rect(0, py, f_gap_l, 9))
             self.pg.draw.rect(surf, dark, self.pg.Rect(f_gap_r, py, self.world_w - f_gap_r, 9))
@@ -814,18 +948,19 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         return surf
 
     def _bake_plane1_furnace_cutouts(self):  # pylint: disable=too-many-locals,too-many-statements
-        """Plane 1: Heavy riveted iron furnace shroud, flue hood & beveled crucible lip."""
+        """Plane 1: Iron furnace with refractory arch ribs, crucible, spout & trough."""
         shell = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
         lip_layer = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
 
         fx, fy = self._fx, self._fy
-        fw = int(round(self.world_w * 0.31))
+        fw = int(round(self.world_w * 0.33))
         fh = int(round(self.world_h * 0.58))
         iron = (10, 10, 14, 255)
-        iron_hi = (22, 18, 22, 255)
-        rivet = (28, 22, 24, 255)
+        iron_hi = (24, 19, 22, 255)
+        rib_col = (16, 14, 18, 255)
+        rivet = (32, 24, 24, 255)
 
-        # Tall tapered chimney flue hood rising to top of foundry
+        # Tapered exhaust flue hood + damper housing above furnace arch
         flue_pts = [
             (fx - int(fw * 0.48), fy - int(fh * 0.22)),
             (fx + int(fw * 0.48), fy - int(fh * 0.22)),
@@ -834,15 +969,14 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         ]
         self.pg.draw.polygon(shell, iron, flue_pts)
 
-        # Heavy side buttresses flanking the arched molten mouth (leaving mouth open!)
         mouth_w = int(round(self._core_half_w * 1.46))
-        mouth_top = fy - int(round(self._core_half_h * 0.82))
-        mouth_bot = fy + int(round(self._core_half_h * 0.62))
+        mouth_top = fy - int(round(self._core_half_h * 0.80))
+        mouth_bot = fy + int(round(self._core_half_h * 0.56))
         body_left = fx - fw // 2
         body_right = fx + fw // 2
-        base_y = self._floor_y + 10
+        base_y = self._floor_y + 12
 
-        # Left & right armored furnace cheek walls
+        # Heavy side refractory masonry buttresses
         left_w = (fx - mouth_w // 2) - body_left
         right_w = body_right - (fx + mouth_w // 2)
         wall_h = base_y - (mouth_top - 26)
@@ -850,72 +984,127 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.pg.draw.rect(
             shell, iron, self.pg.Rect(fx + mouth_w // 2, mouth_top - 26, right_w, wall_h)
         )
-        # Upper lintel & heavy cast arch keystone above molten opening
+        # Upper refractory lintel & hooded crown
         self.pg.draw.rect(
-            shell, iron, self.pg.Rect(body_left - 8, mouth_top - 34, fw + 16, 42), border_radius=4
+            shell, iron, self.pg.Rect(body_left - 10, mouth_top - 36, fw + 20, 44), border_radius=4
         )
-        # Smooth arched refractory hood spandrels hugging the curved molten opening cleanly
+
+        # Curved refractory arch spandrels + pronounced radial refractory arch ribs & voussoirs
         arch_rx = mouth_w // 2
         arch_ry = int(round(self._core_half_h * 0.56))
         arch_cy = mouth_top + arch_ry + 4
         for side_s in (-1, 1):
-            ax_outer = fx + side_s * (arch_rx + 4)
-            spandrel = [(ax_outer, mouth_top - 2), (fx, mouth_top - 2)]
-            for step_i in range(11):
-                ang = (math.pi * 0.5) * (1.0 - step_i / 10.0)
+            ax_outer = fx + side_s * (arch_rx + 6)
+            spandrel = [(ax_outer, mouth_top - 4), (fx, mouth_top - 4)]
+            for step_i in range(13):
+                ang = (math.pi * 0.5) * (1.0 - step_i / 12.0)
                 px_a = int(round(fx + side_s * arch_rx * math.cos(ang)))
                 py_a = int(round(arch_cy - arch_ry * math.sin(ang)))
                 spandrel.append((px_a, py_a))
             spandrel.append((ax_outer, arch_cy))
             self.pg.draw.polygon(shell, iron, spandrel)
-        # Inner refractory keystone bevel & cast brick seam lines around arch
-        for k_ang in (-0.95, -0.55, -0.18, 0.18, 0.55, 0.95):
-            r_in = arch_rx + 1
-            r_out = arch_rx + 14
-            s_a, c_a = math.sin(k_ang), math.cos(k_ang)
-            p_in = (int(round(fx + r_in * s_a)), int(round(arch_cy - arch_ry * c_a)))
-            p_out = (int(round(fx + r_out * s_a)), int(round(arch_cy - (arch_ry + 14) * c_a)))
-            self.pg.draw.line(shell, iron_hi, p_in, p_out, 2)
 
-        # Lower furnace hearth plinth seated cleanly below floor deck (y_ground + epsilon)
-        self.pg.draw.rect(
-            shell, iron, self.pg.Rect(body_left - 14, mouth_bot, fw + 28, base_y - mouth_bot + 14)
+        # Thick cast-iron refractory arch rib ring + 9 stepped voussoir masonry ribs
+        arch_ring = self.pg.Rect(
+            fx - arch_rx - 12, arch_cy - arch_ry - 12, (arch_rx + 12) * 2, (arch_ry + 12) * 2
         )
-        # Structural vertical iron ribs & subtle rivet studs along furnace cheeks
+        self.pg.draw.arc(shell, iron_hi, arch_ring, 0.0, math.pi, 5)
+        for k_i in range(9):
+            k_ang = -1.28 + (2.56 * k_i / 8.0)
+            s_a, c_a = math.sin(k_ang), math.cos(k_ang)
+            p_in = (int(round(fx + (arch_rx + 1) * s_a)), int(round(arch_cy - arch_ry * c_a)))
+            p_out = (
+                int(round(fx + (arch_rx + 22) * s_a)),
+                int(round(arch_cy - (arch_ry + 22) * c_a)),
+            )
+            self.pg.draw.line(shell, rib_col, p_in, p_out, 7)
+            self.pg.draw.line(shell, iron_hi, p_in, p_out, 2)
+            self.pg.draw.circle(shell, rivet, p_out, 2)
+
+        # Lower furnace hearth plinth seated below floor deck
+        self.pg.draw.rect(
+            shell, iron, self.pg.Rect(body_left - 14, mouth_bot + 16, fw + 28, base_y - mouth_bot)
+        )
+        # Heavy vertical cheek tie-rods & rivet bosses
         for side_s in (-1, 1):
-            rx = fx + side_s * int(fw * 0.42)
-            rib_rect = self.pg.Rect(rx - 4, mouth_top - 22, 8, base_y - mouth_top)
+            rx = fx + side_s * int(fw * 0.41)
+            rib_rect = self.pg.Rect(rx - 5, mouth_top - 24, 10, base_y - mouth_top + 6)
             self.pg.draw.rect(shell, iron_hi, rib_rect)
-            for ry in range(mouth_top - 10, base_y - 12, 22):
+            for ry in range(mouth_top - 10, base_y - 10, 20):
                 self.pg.draw.circle(shell, rivet, (rx, ry), 2)
 
-        # Crucible lip & pouring spout cutout (drawn on top of molten mouth bottom)
-        lip_w = int(mouth_w * 1.18)
-        lip_y = mouth_bot - 4
-        # Overhanging iron crucible lip apron
+        # --- Crucible Vessel, Pouring Spout & Sloped Molten Launder Trough (lip_layer) ---
+        # Visible tilted heavy iron crucible pot seated inside the furnace hearth
+        cruc_w = int(mouth_w * 0.72)
+        cruc_top = mouth_bot - 22
+        cruc_bot = mouth_bot + 10
+        cruc_pts = [
+            (fx - cruc_w // 2, cruc_top),
+            (fx + cruc_w // 2, cruc_top),
+            (fx + int(cruc_w * 0.36), cruc_bot),
+            (fx - int(cruc_w * 0.36), cruc_bot),
+        ]
+        self.pg.draw.polygon(lip_layer, (13, 11, 14, 255), cruc_pts)
+        # Trunnion pivot mounts holding the crucible pot on left & right cheeks
+        for side_s in (-1, 1):
+            tx = fx + side_s * (cruc_w // 2 + 4)
+            trun_rect = self.pg.Rect(tx - 6, cruc_top + 4, 12, 16)
+            self.pg.draw.rect(lip_layer, (18, 15, 19, 255), trun_rect)
+            self.pg.draw.circle(lip_layer, rivet, (tx, cruc_top + 12), 4)
+
+        # Beveled refractory crucible lip & protruding pouring spout nozzle
+        lip_w = int(mouth_w * 1.16)
+        lip_y = mouth_bot + 2
         lip_pts = [
             (fx - lip_w // 2, lip_y),
             (fx + lip_w // 2, lip_y),
-            (fx + int(lip_w * 0.42), lip_y + 20),
-            (fx - int(lip_w * 0.42), lip_y + 20),
+            (fx + int(lip_w * 0.44), lip_y + 14),
+            (fx - int(lip_w * 0.44), lip_y + 14),
         ]
-        self.pg.draw.polygon(lip_layer, (14, 12, 15, 255), lip_pts)
-        # Central U-shaped pouring spout notch & iron spillway trough
-        spout_w = int(mouth_w * 0.30)
-        self.pg.draw.rect(
-            lip_layer, (18, 14, 16, 255), self.pg.Rect(fx - spout_w // 2 - 6, lip_y - 4, 6, 30)
-        )
-        self.pg.draw.rect(
-            lip_layer, (18, 14, 16, 255), self.pg.Rect(fx + spout_w // 2, lip_y - 4, 6, 30)
-        )
-        # Heavy bevel edge line along crucible lip (catches warm specular glint dynamically)
-        self.pg.draw.line(
+        self.pg.draw.polygon(lip_layer, (15, 13, 16, 255), lip_pts)
+        spout_w = int(mouth_w * 0.24)
+        self.pg.draw.polygon(
             lip_layer,
-            (58, 34, 22, 255),
-            (fx - lip_w // 2 + 2, lip_y + 1),
-            (fx + lip_w // 2 - 2, lip_y + 1),
-            2,
+            (20, 15, 18, 255),
+            [
+                (fx - spout_w // 2 - 8, lip_y - 4),
+                (fx - spout_w // 2, lip_y - 4),
+                (fx - spout_w // 2 + 3, lip_y + 20),
+                (fx - spout_w // 2 - 5, lip_y + 20),
+            ],
         )
+        self.pg.draw.polygon(
+            lip_layer,
+            (20, 15, 18, 255),
+            [
+                (fx + spout_w // 2, lip_y - 4),
+                (fx + spout_w // 2 + 8, lip_y - 4),
+                (fx + spout_w // 2 + 5, lip_y + 20),
+                (fx + spout_w // 2 - 3, lip_y + 20),
+            ],
+        )
+
+        # Visible cast-iron molten launder trough / catch channel seated in front of hearth
+        trough_y = self._floor_y - 26
+        trough_w = int(mouth_w * 1.06)
+        # Left & right iron trough walls + angled spillway lip
+        trough_hull = [
+            (fx - trough_w // 2 - 8, trough_y),
+            (fx + trough_w // 2 + 8, trough_y),
+            (fx + trough_w // 2 - 4, trough_y + 28),
+            (fx - trough_w // 2 + 4, trough_y + 28),
+        ]
+        self.pg.draw.polygon(lip_layer, (12, 11, 15, 255), trough_hull)
+        self.pg.draw.rect(
+            lip_layer,
+            (24, 18, 20, 255),
+            self.pg.Rect(fx - trough_w // 2 - 10, trough_y - 3, trough_w + 20, 5),
+        )
+        # Heavy iron trough support legs grounded below deck line
+        for side_s in (-1, 1):
+            lx = fx + side_s * int(trough_w * 0.36)
+            self.pg.draw.rect(lip_layer, iron, self.pg.Rect(lx - 7, trough_y + 22, 14, 18))
+
         return shell, lip_layer
 
     def _bake_plane2_floor_deck(self):
@@ -926,7 +1115,6 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.pg.draw.rect(
             surf, deck, self.pg.Rect(0, self._floor_y, self.world_w, self.world_h - self._floor_y)
         )
-        # Iron floor rail line & subtle grate seam ticks
         self.pg.draw.line(surf, rail, (0, self._floor_y + 2), (self.world_w, self._floor_y + 2), 3)
         self.pg.draw.line(
             surf, rail, (0, self._floor_y + 28), (self.world_w, self._floor_y + 28), 2
@@ -941,11 +1129,9 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         """Plane 3: Near-black extreme-foreground stanchions framing left/right edges."""
         surf = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
         fg_col = (4, 4, 6, 255)
-        # Left & right vertical dark foreground columns
-        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, 26, self.world_h))
-        self.pg.draw.rect(surf, fg_col, self.pg.Rect(self.world_w - 26, 0, 26, self.world_h))
-        # Top shadow lintel bar
-        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, self.world_w, 16))
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, 22, self.world_h))
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(self.world_w - 22, 0, 22, self.world_h))
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, self.world_w, 12))
         return surf
 
     def _compute_furnace_heat(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -962,8 +1148,6 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         beat_pulse_1x = 0.5 + 0.5 * math.sin(beat_1x * math.pi)
 
         if in_breakdown:
-            # Visibly dim furnace in Breakdown I (45-60), Breakdown II (97-116) & Outro (149-155)
-            # Gentle ember re-ignition ramp on Bars 113-116 leading into Iron Atrium Climax
             if 113.0 <= bar_f < 117.0:
                 u_rise = (bar_f - 113.0) / 4.0
                 heat = 0.22 + 0.34 * u_rise + 0.06 * pads_rms
@@ -975,12 +1159,10 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             return float(np.clip(heat, 0.08, 0.56)), beat_pulse_1x, True
 
         if in_intro:
-            # Slow cold-hearth awakening ramp across Bars 1-16
             u_in = float(np.clip((bar_f - 1.0) / 16.0, 0.0, 1.0))
             heat = 0.16 + 0.44 * (u_in**1.35) + 0.10 * drums_rms * beat_pulse_1x
             return float(np.clip(heat, 0.14, 0.72)), beat_pulse_1x, False
 
-        # Active industrial/IDM drive sections: 1x beat phase + bass_synth RMS primary drive
         raw = (
             0.42
             + 0.42 * bass_rms
@@ -998,50 +1180,43 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         parallax_x: float,
     ) -> np.ndarray:
         """Synthesize dark foundry backdrop + molten furnace core with heat distortion."""
-        # 1) Mostly dark room lit primarily by furnace bounce + faint cold cobalt vault haze
         rgb = np.zeros((self.world_h, self.world_w, 3), dtype=np.float32)
         rgb[:, :, 0] = 4.0
         rgb[:, :, 1] = 5.0
         rgb[:, :, 2] = 8.0
 
-        # Subtle cool cobalt-slate cathedral air in upper dark room (responsive to wide pads)
         cob_g = 0.10 + 0.14 * pads_rms
         rgb[:, :, 0] += self._vault_cobalt * (10.0 * cob_g)
         rgb[:, :, 1] += self._vault_cobalt * (24.0 * cob_g)
         rgb[:, :, 2] += self._vault_cobalt * (46.0 * cob_g)
 
-        # Primary warm furnace bounce & floor sheen scaled strongly by heat (dims in breakdowns)
         b_scale = (heat**1.15) * (0.90 + 0.16 * beat_pulse_1x)
-        rgb[:, :, 0] += self._bounce_warm * (112.0 * b_scale)
-        rgb[:, :, 1] += self._bounce_warm * (44.0 * b_scale)
+        rgb[:, :, 0] += self._bounce_warm * (116.0 * b_scale)
+        rgb[:, :, 1] += self._bounce_warm * (46.0 * b_scale)
         rgb[:, :, 2] += self._bounce_warm * (14.0 * b_scale)
 
         f_scale = (heat**1.20) * (0.85 + 0.22 * beat_pulse_1x)
-        rgb[:, :, 0] += self._floor_glow * (158.0 * f_scale)
-        rgb[:, :, 1] += self._floor_glow * (66.0 * f_scale)
+        rgb[:, :, 0] += self._floor_glow * (164.0 * f_scale)
+        rgb[:, :, 1] += self._floor_glow * (68.0 * f_scale)
         rgb[:, :, 2] += self._floor_glow * (18.0 * f_scale)
 
-        # 2) Detailed molten core gradient inside furnace aperture ROI with heat-shimmer distortion
         x0 = self._fx - self._core_half_w + int(round(parallax_x * 0.42))
         y0 = self._fy - self._core_half_h
         ch, cw = self._core_temp.shape
         x0 = max(0, min(self.world_w - cw, x0))
         y0 = max(0, min(self.world_h - ch, y0))
 
-        # Subtle undulating molten convection ripple in temperature field
-        wave_y = np.sin(self._shimmer_rows * 0.16 - t_sec * 4.2)[:, np.newaxis]
-        wave_x = np.cos(self._shimmer_cols * 0.11 + t_sec * 2.1)
-        convection = 0.055 * heat * (wave_y * wave_x)
-        temp = np.clip((self._core_temp + convection) * (0.30 + 0.82 * heat), 0.0, 1.15)
+        wave_y = np.sin(self._shimmer_rows * 0.16 - t_sec * 4.4)[:, np.newaxis]
+        wave_x = np.cos(self._shimmer_cols * 0.11 + t_sec * 2.2)
+        convection = 0.058 * heat * (wave_y * wave_x)
+        temp = np.clip((self._core_temp + convection) * (0.32 + 0.84 * heat), 0.0, 1.18)
 
-        # Multi-stop blackbody-inspired molten gradient: crimson -> amber -> white-gold core
-        core_r = np.clip(temp * 320.0, 0.0, 255.0)
-        core_g = np.clip(((temp - 0.18) / 0.82) * 245.0, 0.0, 255.0)
-        core_b = np.clip(((temp - 0.56) / 0.46) * 210.0, 0.0, 245.0)
+        core_r = np.clip(temp * 325.0, 0.0, 255.0)
+        core_g = np.clip(((temp - 0.17) / 0.80) * 248.0, 0.0, 255.0)
+        core_b = np.clip(((temp - 0.54) / 0.46) * 218.0, 0.0, 250.0)
         core_rgb = np.stack((core_r, core_g, core_b), axis=2) * self._core_mask[:, :, np.newaxis]
 
-        # Subtle horizontal convective heat distortion inside & just above furnace mouth
-        shim_amp = (0.75 + 2.35 * heat) * (0.88 + 0.18 * beat_pulse_1x)
+        shim_amp = (0.80 + 2.45 * heat) * (0.88 + 0.18 * beat_pulse_1x)
         row_shift = (
             shim_amp
             * np.sin(self._shimmer_rows * 0.23 - t_sec * 6.8)
@@ -1068,12 +1243,11 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         y_pos: int,
         rim_strength: float,
     ) -> None:
-        """Blit a dark flat-prop silhouette and its furnace-driven edge rim light."""
+        """Blit a dark static flat-prop silhouette and its furnace-driven edge rim light."""
         surf.blit(prop.base_surf, (x_pos, y_pos))
         r_str = float(np.clip(rim_strength, 0.0, 1.0))
         if r_str <= 0.03:
             return
-        # Scale pre-baked warm furnace-facing rim mask smoothly by furnace heat
         rim_f = prop.rim_mask_rgba.astype(np.float32)
         rim_f[:, :, 0] *= 0.45 + 0.55 * r_str
         rim_f[:, :, 1] *= 0.28 + 0.72 * r_str
@@ -1085,7 +1259,414 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         )
         surf.blit(rim_surf, (x_pos, y_pos))
 
-    def _draw_crucible_glow_and_sparks(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+    def _draw_overhead_chain_hoist(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+        self,
+        surf,
+        hoist: HoistState,
+        heat: float,
+        parallax_x: float,
+    ) -> None:
+        """Render animated ceiling gantry trolley, steel chains, scissor latch & lifted billet."""
+        px_off = int(round(parallax_x * 0.48))
+        tx = int(round(hoist.trolley_x + px_off))
+        rail_y = self._rail_y + 18
+        ly = int(round(hoist.latch_y))
+        sway = hoist.sway_px
+
+        iron = (11, 11, 15)
+        iron_hi = (22, 20, 24)
+        rim_r = int(np.clip(58 + 185 * heat, 0, 255))
+        rim_g = int(np.clip(22 + 108 * heat, 0, 255))
+        rim_b = int(np.clip(10 + 38 * heat, 0, 255))
+        rim_c = (rim_r, rim_g, rim_b)
+
+        # 1) Rolling overhead gantry trolley riding the steel I-beam rail
+        trolley = self.pg.Rect(tx - 24, rail_y - 10, 48, 20)
+        self.pg.draw.rect(surf, iron, trolley, border_radius=3)
+        self.pg.draw.rect(surf, iron_hi, trolley, 1, border_radius=3)
+        for wx in (tx - 15, tx + 15):
+            self.pg.draw.circle(surf, (19, 18, 22), (wx, rail_y - 1), 5)
+            self.pg.draw.circle(surf, rim_c, (wx, rail_y - 1), 5, 1)
+
+        # 2) Twin articulated vertical ceiling hoist chains with smooth pendulum bow
+        chain_top = rail_y + 10
+        chain_span = max(14, ly - chain_top)
+        n_links = max(3, chain_span // 10)
+        for side_s in (-8, 8):
+            prev_pt = (tx + side_s, chain_top)
+            for k in range(1, n_links + 1):
+                frac = k / float(n_links)
+                cx_k = int(round(tx + side_s + sway * (frac**1.35)))
+                cy_k = int(round(chain_top + frac * chain_span))
+                if k % 2 == 0:
+                    self.pg.draw.ellipse(surf, iron, self.pg.Rect(cx_k - 3, cy_k - 5, 6, 11), 2)
+                else:
+                    self.pg.draw.line(surf, iron_hi, prev_pt, (cx_k, cy_k), 3)
+                if side_s > 0:
+                    self.pg.draw.line(surf, rim_c, (cx_k + 2, cy_k - 4), (cx_k + 2, cy_k + 4), 1)
+                prev_pt = (cx_k, cy_k)
+
+        # 3) Heavy spreader crossbar & articulated scissor-jaw billet latch
+        lx = int(round(tx + sway))
+        self.pg.draw.rect(surf, iron, self.pg.Rect(lx - 18, ly - 8, 36, 12), border_radius=2)
+        self.pg.draw.line(surf, rim_c, (lx - 17, ly + 4), (lx + 17, ly + 4), 2)
+
+        jaw_spread = int(round(12 + 12 * hoist.latch_open))
+        jaw_drop = int(round(24 - 4 * hoist.latch_open))
+        for side_s in (-1, 1):
+            p_top = (lx + side_s * 6, ly + 2)
+            p_knuckle = (lx + side_s * (jaw_spread + 6), ly + jaw_drop // 2)
+            p_tip = (lx + side_s * jaw_spread, ly + jaw_drop)
+            self.pg.draw.line(surf, iron, p_top, p_knuckle, 5)
+            self.pg.draw.line(surf, iron, p_knuckle, p_tip, 5)
+            self.pg.draw.line(surf, rim_c, p_knuckle, p_tip, 1)
+
+        # 4) Physically clamped heavy iron billet/ingot being lifted & translated to the furnace!
+        if hoist.carrying_billet:
+            bw, bh = 34, 15
+            bx = lx - bw // 2
+            by = ly + jaw_drop - bh // 2 - 2
+            b_pts = [(bx, by + bh), (bx + bw, by + bh), (bx + bw - 4, by), (bx + 4, by)]
+            # Billet body glows progressively warmer as it translates closer to the furnace
+            bh_v = hoist.billet_heat * (0.45 + 0.55 * heat)
+            b_col = (
+                int(np.clip(18 + 165 * bh_v, 10, 240)),
+                int(np.clip(12 + 72 * (bh_v**1.2), 8, 165)),
+                int(np.clip(14 + 18 * (bh_v**1.5), 8, 70)),
+            )
+            self.pg.draw.polygon(surf, b_col, b_pts)
+            self.pg.draw.polygon(surf, rim_c, b_pts, 2)
+
+    def _draw_smith_bot_and_anvil(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+        self,
+        surf,
+        t_sec: float,
+        beat_1x: float,
+        heat: float,
+        bass_rms: float,
+        high_flux: float,
+        in_breakdown: bool,
+        p2_x: int,
+    ) -> BotRigTelemetry:
+        """Render articulated left forging track-bot with tongs & hammer aligned to anvil billet."""
+        deck_y = self._floor_y + 4
+        # Place heavy cast-iron anvil to the right of smith bot, facing the furnace
+        anvil_x = int(self.world_w * 0.305) + p2_x
+        anvil_y = deck_y - self.sprites.anvil_prop.height
+        self._blit_silhouette_with_rim(
+            surf, self.sprites.anvil_prop, anvil_x, anvil_y, rim_strength=heat * 0.92
+        )
+
+        # Glowing forged billet workpiece resting squarely on the anvil face
+        wp_x = float(anvil_x + 38)
+        wp_y = float(anvil_y + 7)
+        wp_heat = float(np.clip(0.28 + 0.72 * heat, 0.20, 1.0))
+        wp_col = (
+            int(np.clip(95 + 160 * wp_heat, 0, 255)),
+            int(np.clip(28 + 150 * (wp_heat**1.2), 0, 255)),
+            int(np.clip(10 + 75 * (wp_heat**1.7), 0, 255)),
+        )
+        self.pg.draw.rect(
+            surf, wp_col, self.pg.Rect(int(wp_x - 14), int(wp_y - 4), 28, 7), border_radius=2
+        )
+
+        # Articulated multi-pivot left forging track-bot (zero head lamps!)
+        bot_cx = float(int(self.world_w * 0.215) + p2_x)
+        # Subtle rolling tread crawl + torso yaw/width modulation + head rotation
+        tread_phase = (t_sec * (0.04 if in_breakdown else 0.16)) % 1.0
+        torso_yaw = math.sin(beat_1x * math.pi * 0.25) * (0.25 if in_breakdown else 0.85)
+        width_scale = 0.96 + 0.11 * math.cos(torso_yaw)
+        yaw_shift = 5.0 * math.sin(torso_yaw)
+        bob_y = (0.8 if in_breakdown else 1.5 + 2.5 * bass_rms) * math.sin(beat_1x * math.pi)
+
+        rim_c = (
+            int(np.clip(60 + 195 * heat, 0, 255)),
+            int(np.clip(24 + 128 * heat, 0, 255)),
+            int(np.clip(10 + 48 * heat, 0, 255)),
+        )
+        body = (11, 11, 14, 255)
+        seam = (19, 18, 22, 255)
+
+        # 1) Scrolling caterpillar track-legs
+        _draw_scrolling_treads(
+            self.pg, surf, bot_cx, float(deck_y - 2), 78.0, 22.0, tread_phase, rim_c, rim_side=1
+        )
+
+        # 2) Hydraulic waist & yaw-modulated torso chassis
+        hip_y = float(deck_y - 24)
+        torso_w = 50.0 * width_scale
+        torso_h = 46.0
+        tx_l = bot_cx - torso_w * 0.52 + yaw_shift * 0.35
+        tx_r = bot_cx + torso_w * 0.48 + yaw_shift * 0.35
+        ty_b = hip_y - 14.0 + bob_y * 0.4
+        ty_t = ty_b - torso_h
+        waist_pts = [
+            (int(bot_cx - 18), int(hip_y)),
+            (int(bot_cx + 18), int(hip_y)),
+            (int(bot_cx + 14 + yaw_shift * 0.3), int(ty_b + 2)),
+            (int(bot_cx - 14 + yaw_shift * 0.3), int(ty_b + 2)),
+        ]
+        self.pg.draw.polygon(surf, body, waist_pts)
+        torso_pts = [
+            (int(tx_l), int(ty_b)),
+            (int(tx_r), int(ty_b)),
+            (int(tx_r + 6), int(ty_t + 4)),
+            (int(tx_l + 6), int(ty_t)),
+            (int(tx_l - 4), int(ty_t + 18)),
+        ]
+        self.pg.draw.polygon(surf, body, torso_pts)
+        # Furnace-facing right torso rim line
+        self.pg.draw.line(surf, rim_c, torso_pts[1], torso_pts[2], 2)
+        self.pg.draw.line(surf, rim_c, torso_pts[2], torso_pts[3], 1)
+        # Counterweight dorsal pack & vertical exhaust pipe
+        pack_rect = self.pg.Rect(int(tx_l - 16), int(ty_t + 6), 16, 30)
+        self.pg.draw.rect(surf, body, pack_rect, border_radius=3)
+        self.pg.draw.rect(surf, seam, self.pg.Rect(int(tx_l - 8), int(ty_t - 12), 5, 20))
+
+        # 3) Articulated unlit head block rotating smoothly toward workpiece (ZERO lamps!)
+        beat_frac = beat_1x % 1.0
+        # Hammer strike profile: slow lift 0.12..0.78, crisp downward forge strike at 0.0/1.0
+        if in_breakdown:
+            lift_u = 0.35 + 0.08 * math.sin(beat_1x * math.pi * 0.5)
+            strike_impact = 0.0
+        else:
+            if beat_frac < 0.14:
+                lift_u = _smoothstep(beat_frac / 0.14) * 0.15
+                strike_impact = 1.0 - (beat_frac / 0.14)
+            elif beat_frac < 0.80:
+                lift_u = 0.15 + 0.85 * _smoothstep((beat_frac - 0.14) / 0.66)
+                strike_impact = 0.0
+            else:
+                lift_u = 1.0 - _smoothstep((beat_frac - 0.80) / 0.20)
+                strike_impact = _smoothstep((beat_frac - 0.90) / 0.10)
+
+        head_angle = -0.22 + 0.30 * (1.0 - lift_u) + 0.08 * math.sin(torso_yaw)
+        neck_x, neck_y = bot_cx + 4.0 + yaw_shift * 0.65, ty_t - 2.0
+        ca, sa = math.cos(head_angle), math.sin(head_angle)
+        head_local = [(-14.0, 2.0), (14.0, 2.0), (16.0, -14.0), (-6.0, -18.0), (-15.0, -10.0)]
+        head_pts = [
+            (int(round(neck_x + lx * ca - ly * sa)), int(round(neck_y + lx * sa + ly * ca)))
+            for lx, ly in head_local
+        ]
+        self.pg.draw.polygon(surf, body, head_pts)
+        self.pg.draw.line(surf, rim_c, head_pts[1], head_pts[2], 2)
+        self.pg.draw.line(surf, rim_c, head_pts[2], head_pts[3], 1)
+
+        # 4) Back/Support Arm (Shoulder -> Elbow -> Wrist -> Tongs locked onto anvil workpiece!)
+        sh_tongs = (tx_r - 6.0, ty_t + 16.0)
+        tongs_wrist_target = (wp_x - 34.0, wp_y - 10.0)
+        el_tongs, wr_tongs = solve_two_bone_ik(
+            sh_tongs, tongs_wrist_target, len_upper=26.0, len_fore=24.0, bend_sign=1.0
+        )
+        _draw_limb_segment(self.pg, surf, sh_tongs, el_tongs, 7.0, body, rim_c, rim_side=1)
+        _draw_limb_segment(self.pg, surf, el_tongs, wr_tongs, 6.0, body, rim_c, rim_side=1)
+        # Forging tongs jaws extending directly from wrist onto the glowing workpiece on the anvil
+        w_t0 = (int(wr_tongs[0]), int(wr_tongs[1]))
+        w_t1 = (int(wr_tongs[0]), int(wr_tongs[1]) + 2)
+        self.pg.draw.line(surf, (16, 15, 19), w_t0, (int(wp_x - 6), int(wp_y - 2)), 3)
+        self.pg.draw.line(surf, rim_c, w_t1, (int(wp_x - 6), int(wp_y + 2)), 2)
+
+        # 5) Front/Strike Arm (Shoulder -> Elbow -> Wrist -> Hammer aligned to workpiece contact!)
+        sh_ham = (tx_r - 12.0, ty_t + 12.0)
+        # Hammer head arcs from raised swing down onto exact (wp_x, wp_y - 4) contact point
+        ham_tip = (
+            wp_x - 20.0 * lift_u,
+            (wp_y - 4.0) - 48.0 * lift_u,
+        )
+        # Handle vector behind hammer head rotates smoothly with swing elevation
+        handle_ang = math.pi + 0.18 - 0.95 * lift_u
+        wr_target = (
+            ham_tip[0] + math.cos(handle_ang) * 28.0,
+            ham_tip[1] + math.sin(handle_ang) * 28.0,
+        )
+        el_ham, wr_ham = solve_two_bone_ik(
+            sh_ham, wr_target, len_upper=32.0, len_fore=30.0, bend_sign=-1.0
+        )
+        _draw_limb_segment(self.pg, surf, sh_ham, el_ham, 8.5, body, rim_c, rim_side=1)
+        _draw_limb_segment(self.pg, surf, el_ham, wr_ham, 7.0, body, rim_c, rim_side=1)
+
+        # Heavy forging hammer haft & striking head aligned with actual wrist -> contact tip
+        actual_tip = (
+            wr_ham[0] - math.cos(handle_ang) * 28.0,
+            wr_ham[1] - math.sin(handle_ang) * 28.0,
+        )
+        h_p0 = (int(wr_ham[0]), int(wr_ham[1]))
+        h_p1 = (int(actual_tip[0]), int(actual_tip[1]))
+        self.pg.draw.line(surf, (22, 18, 20), h_p0, h_p1, 4)
+        # Hammer head perpendicular to haft
+        h_dx, h_dy = actual_tip[0] - wr_ham[0], actual_tip[1] - wr_ham[1]
+        h_len = max(1e-4, math.hypot(h_dx, h_dy))
+        ux, uy = h_dx / h_len, h_dy / h_len
+        px_n, py_n = -uy, ux
+        head_rect_pts = [
+            (int(actual_tip[0] - ux * 5 + px_n * 9), int(actual_tip[1] - uy * 5 + py_n * 9)),
+            (int(actual_tip[0] + ux * 6 + px_n * 9), int(actual_tip[1] + uy * 6 + py_n * 9)),
+            (int(actual_tip[0] + ux * 6 - px_n * 9), int(actual_tip[1] + uy * 6 - py_n * 9)),
+            (int(actual_tip[0] - ux * 5 - px_n * 9), int(actual_tip[1] - uy * 5 - py_n * 9)),
+        ]
+        self.pg.draw.polygon(surf, body, head_rect_pts)
+        self.pg.draw.line(surf, rim_c, head_rect_pts[1], head_rect_pts[2], 2)
+
+        # Crisp localized anvil impact spark burst when hammer strikes workpiece!
+        if strike_impact > 0.08 and not in_breakdown:
+            burst_r = (1.0 - strike_impact) * (1.0 + 0.55 * high_flux)
+            for k in range(self._anvil_sp_ang.shape[0]):
+                ang = float(self._anvil_sp_ang[k])
+                dist_k = float(self._anvil_sp_spd[k]) * (0.25 + burst_r)
+                sx_k = int(round(wp_x + math.cos(ang) * dist_k))
+                sy_k = int(round(wp_y + math.sin(ang) * dist_k + 6.0 * (burst_r**2)))
+                if 2 <= sx_k < self.world_w - 2 and 2 <= sy_k < self.world_h - 2:
+                    sc = (
+                        255,
+                        int(np.clip(165 + 80 * strike_impact, 0, 255)),
+                        int(np.clip(70 + 120 * strike_impact, 0, 255)),
+                    )
+                    sp_tail = (int(sx_k - math.cos(ang) * 4), int(sy_k - math.sin(ang) * 4))
+                    self.pg.draw.line(surf, sc, (sx_k, sy_k), sp_tail, 1)
+
+        contact_dist = math.hypot(actual_tip[0] - wp_x, actual_tip[1] - wp_y)
+        return BotRigTelemetry(
+            name="smith_left",
+            tread_phase=tread_phase,
+            torso_width_scale=width_scale,
+            head_angle_rad=head_angle,
+            shoulder_xy=sh_ham,
+            elbow_xy=el_ham,
+            wrist_xy=wr_ham,
+            tool_tip_xy=actual_tip,
+            workpiece_xy=(wp_x, wp_y),
+            contact_dist_px=contact_dist,
+            strike_impact=strike_impact,
+        )
+
+    def _draw_tender_bot_right(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        self,
+        surf,
+        t_sec: float,
+        beat_1x: float,
+        heat: float,
+        bass_rms: float,
+        in_breakdown: bool,
+        p2_x: int,
+        trough_contact_xy: tuple[float, float],
+    ) -> BotRigTelemetry:
+        """Render articulated right crucible/trough tender track-bot (zero head lamps)."""
+        deck_y = self._floor_y + 4
+        bot_cx = float(int(self.world_w * 0.725) + p2_x)
+        tread_phase = (-t_sec * (0.035 if in_breakdown else 0.14)) % 1.0
+        torso_yaw = math.sin(beat_1x * math.pi * 0.25 + 1.2) * (0.20 if in_breakdown else 0.80)
+        width_scale = 0.95 + 0.12 * math.cos(torso_yaw)
+        yaw_shift = -4.5 * math.sin(torso_yaw)
+        bob_y = (0.7 if in_breakdown else 1.4 + 2.2 * bass_rms) * math.cos(beat_1x * math.pi)
+
+        rim_c = (
+            int(np.clip(58 + 195 * heat, 0, 255)),
+            int(np.clip(22 + 124 * heat, 0, 255)),
+            int(np.clip(10 + 46 * heat, 0, 255)),
+        )
+        body = (10, 10, 13, 255)
+        seam = (18, 17, 21, 255)
+
+        # 1) Scrolling caterpillar treads (rim facing left toward furnace)
+        _draw_scrolling_treads(
+            self.pg, surf, bot_cx, float(deck_y - 2), 84.0, 23.0, tread_phase, rim_c, rim_side=-1
+        )
+
+        # 2) Yaw-modulated heavy foundry tender torso
+        hip_y = float(deck_y - 25)
+        torso_w = 56.0 * width_scale
+        torso_h = 48.0
+        tx_l = bot_cx - torso_w * 0.50 + yaw_shift * 0.35
+        tx_r = bot_cx + torso_w * 0.50 + yaw_shift * 0.35
+        ty_b = hip_y - 14.0 + bob_y * 0.4
+        ty_t = ty_b - torso_h
+        self.pg.draw.rect(surf, body, self.pg.Rect(int(bot_cx - 20), int(ty_b), 40, 16))
+        torso_pts = [
+            (int(tx_l), int(ty_b)),
+            (int(tx_r), int(ty_b)),
+            (int(tx_r + 4), int(ty_t + 10)),
+            (int(tx_l + 6), int(ty_t)),
+            (int(tx_l - 4), int(ty_t + 16)),
+        ]
+        self.pg.draw.polygon(surf, body, torso_pts)
+        self.pg.draw.line(surf, rim_c, torso_pts[0], torso_pts[4], 2)
+        self.pg.draw.line(surf, rim_c, torso_pts[4], torso_pts[3], 2)
+        self.pg.draw.rect(surf, seam, self.pg.Rect(int(tx_r - 4), int(ty_t - 14), 6, 22))
+
+        # 3) Articulated unlit head cowl rotating toward the molten trough (ZERO lamps!)
+        skim_phase = 0.5 + 0.5 * math.sin(beat_1x * math.pi * 0.5)
+        head_angle = 0.18 - 0.24 * skim_phase + 0.08 * math.sin(torso_yaw)
+        neck_x, neck_y = bot_cx - 4.0 + yaw_shift * 0.6, ty_t - 2.0
+        ca, sa = math.cos(head_angle), math.sin(head_angle)
+        head_local = [(-16.0, 2.0), (14.0, 2.0), (14.0, -14.0), (-8.0, -17.0), (-17.0, -9.0)]
+        head_pts = [
+            (int(round(neck_x + lx * ca - ly * sa)), int(round(neck_y + lx * sa + ly * ca)))
+            for lx, ly in head_local
+        ]
+        self.pg.draw.polygon(surf, body, head_pts)
+        self.pg.draw.line(surf, rim_c, head_pts[0], head_pts[4], 2)
+        self.pg.draw.line(surf, rim_c, head_pts[4], head_pts[3], 1)
+
+        # 4) Articulated Shoulder -> Elbow -> Wrist -> Long Crucible Tongs aligned to molten trough
+        sh_xy = (tx_l + 8.0, ty_t + 16.0)
+        tx_wp, ty_wp = trough_contact_xy
+        tip_target = (
+            tx_wp + 6.0 * (1.0 - skim_phase),
+            ty_wp - 6.0 * skim_phase,
+        )
+        wr_target = (
+            tip_target[0] + 58.0,
+            tip_target[1] - 16.0 - 8.0 * skim_phase,
+        )
+        el_xy, wr_xy = solve_two_bone_ik(
+            sh_xy, wr_target, len_upper=32.0, len_fore=30.0, bend_sign=1.0
+        )
+        _draw_limb_segment(self.pg, surf, sh_xy, el_xy, 8.0, body, rim_c, rim_side=-1)
+        _draw_limb_segment(self.pg, surf, el_xy, wr_xy, 6.5, body, rim_c, rim_side=-1)
+
+        # Long crucible tongs / skimmer shaft extending from wrist right to molten trough contact
+        t_p0 = (int(wr_xy[0]), int(wr_xy[1]))
+        t_p1 = (int(tip_target[0]), int(tip_target[1]))
+        self.pg.draw.line(surf, (16, 15, 19), t_p0, t_p1, 4)
+        self.pg.draw.line(
+            surf,
+            rim_c,
+            (int(wr_xy[0]), int(wr_xy[1]) - 2),
+            (int(tip_target[0]), int(tip_target[1]) - 2),
+            2,
+        )
+        # Tongs gripping jaws catching bright molten heat at trough surface
+        self.pg.draw.line(
+            surf,
+            rim_c,
+            (int(tip_target[0] + 4), int(tip_target[1] - 5)),
+            (int(tip_target[0] - 8), int(tip_target[1] + 2)),
+            2,
+        )
+        self.pg.draw.line(
+            surf,
+            rim_c,
+            (int(tip_target[0] + 4), int(tip_target[1] + 5)),
+            (int(tip_target[0] - 8), int(tip_target[1] + 2)),
+            2,
+        )
+
+        contact_dist = math.hypot(tip_target[0] - tx_wp, tip_target[1] - ty_wp)
+        return BotRigTelemetry(
+            name="tender_right",
+            tread_phase=tread_phase,
+            torso_width_scale=width_scale,
+            head_angle_rad=head_angle,
+            shoulder_xy=sh_xy,
+            elbow_xy=el_xy,
+            wrist_xy=wr_xy,
+            tool_tip_xy=tip_target,
+            workpiece_xy=trough_contact_xy,
+            contact_dist_px=contact_dist,
+            strike_impact=0.0,
+        )
+
+    def _draw_furnace_melt_and_sparks(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         self,
         surf,
         t_sec: float,
@@ -1093,106 +1674,165 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         beat_pulse_1x: float,
         beat_2x: float,
         high_flux: float,
+        charge_flare: float,
         parallax_x: float,
     ) -> int:
-        """Draw molten crucible lip shimmer, pouring slit glow & 1x/2x ember/spark particles."""
+        """Draw glowing crucible bath, molten lip, pour stream, filled trough & 1x/2x sparks."""
         fx = self._fx + int(round(parallax_x * 0.42))
-        mouth_bot = self._fy + int(round(self._core_half_h * 0.62))
-        lip_w = int(round(self._core_half_w * 1.46 * 1.02))
-
-        # Molten meniscus & glowing pouring slit along the crucible lip
-        lip_r = int(np.clip(80 + 175 * heat, 0, 255))
-        lip_g = int(np.clip(28 + 165 * (heat**1.15), 0, 255))
-        lip_b = int(np.clip(10 + 95 * (heat**1.6), 0, 255))
         mouth_w = int(round(self._core_half_w * 1.46))
-        mouth_top = self._fy - int(round(self._core_half_h * 0.82))
-        # Warm inner cheek rim glow inside the furnace frame
-        cheek_col = (
-            int(np.clip(54 + 145 * heat, 0, 255)),
-            int(np.clip(18 + 82 * heat, 0, 255)),
-            int(np.clip(8 + 26 * heat, 0, 255)),
-        )
-        arch_cy = mouth_top + int(round(self._core_half_h * 0.56)) + 6
-        for side_s in (-1, 1):
-            cx_in = fx + side_s * (mouth_w // 2 + 1)
-            self.pg.draw.line(surf, cheek_col, (cx_in, arch_cy), (cx_in, mouth_bot - 4), 2)
+        mouth_top = self._fy - int(round(self._core_half_h * 0.80))
+        mouth_bot = self._fy + int(round(self._core_half_h * 0.56))
+        eff_heat = float(np.clip(heat + 0.25 * charge_flare, 0.08, 1.0))
 
+        # 1) Warm glowing inner refractory arch rim & cheek highlights
+        cheek_col = (
+            int(np.clip(58 + 165 * eff_heat, 0, 255)),
+            int(np.clip(20 + 96 * eff_heat, 0, 255)),
+            int(np.clip(8 + 32 * eff_heat, 0, 255)),
+        )
+        arch_rx = mouth_w // 2
+        arch_ry = int(round(self._core_half_h * 0.56))
+        arch_cy = mouth_top + arch_ry + 4
+        arch_rect = self.pg.Rect(
+            fx - arch_rx - 1, arch_cy - arch_ry - 1, (arch_rx + 1) * 2, (arch_ry + 1) * 2
+        )
+        self.pg.draw.arc(surf, cheek_col, arch_rect, 0.0, math.pi, 2)
+        for side_s in (-1, 1):
+            cx_in = fx + side_s * (arch_rx + 1)
+            self.pg.draw.line(surf, cheek_col, (cx_in, arch_cy), (cx_in, mouth_bot + 2), 2)
+
+        # 2) Brimming molten metal bath at top of crucible pot & incandescent molten lip
+        lip_r = int(np.clip(92 + 163 * eff_heat, 0, 255))
+        lip_g = int(np.clip(32 + 178 * (eff_heat**1.12), 0, 255))
+        lip_b = int(np.clip(12 + 125 * (eff_heat**1.55), 0, 255))
+        hot_core = (
+            min(255, lip_r + 24),
+            min(255, lip_g + 38),
+            min(255, lip_b + 65),
+        )
+        cruc_w = int(mouth_w * 0.70)
+        cruc_top = mouth_bot - 22
+        self.pg.draw.ellipse(
+            surf,
+            (lip_r, lip_g, lip_b),
+            self.pg.Rect(fx - cruc_w // 2 + 4, cruc_top - 4, cruc_w - 8, 9),
+        )
+        self.pg.draw.ellipse(
+            surf,
+            hot_core,
+            self.pg.Rect(fx - cruc_w // 3, cruc_top - 2, (cruc_w * 2) // 3, 5),
+        )
+
+        # Glowing molten lip across the pouring apron
+        lip_w = int(mouth_w * 1.06)
+        lip_y = mouth_bot + 2
         self.pg.draw.line(
             surf,
             (lip_r, lip_g, lip_b),
-            (fx - lip_w // 2 + 6, mouth_bot - 5),
-            (fx + lip_w // 2 - 6, mouth_bot - 5),
-            max(2, int(round(2 + 2 * heat))),
+            (fx - lip_w // 2 + 6, lip_y - 1),
+            (fx + lip_w // 2 - 6, lip_y - 1),
+            max(2, int(round(2 + 2.5 * eff_heat))),
         )
-        # Thin glowing molten spillway stream & slag basin sheen beneath central spout
-        if heat > 0.24:
-            drip_h = int(round(14 + 26 * heat + 4 * beat_pulse_1x))
+
+        # 3) Unmistakable liquid molten-metal pour stream cascading from spout into launder trough!
+        trough_y = self._floor_y - 26
+        trough_w = int(mouth_w * 0.98)
+        stream_w = max(4, int(round(4 + 7 * eff_heat + 1.5 * beat_pulse_1x)))
+        stream_top = lip_y + 2
+        stream_bot = trough_y + 2
+        # Slightly rippling outer orange sheath + white-hot inner molten core
+        for sy in range(stream_top, stream_bot, 3):
+            wob = int(round(math.sin(sy * 0.24 - t_sec * 16.0) * (0.8 + 1.1 * eff_heat)))
             self.pg.draw.line(
                 surf,
-                (min(255, lip_r + 18), min(255, lip_g + 24), min(255, lip_b + 30)),
-                (fx, mouth_bot - 2),
-                (fx, mouth_bot + drip_h),
-                2 if heat < 0.65 else 3,
+                (lip_r, int(lip_g * 0.85), int(lip_b * 0.65)),
+                (fx + wob - stream_w // 2, sy),
+                (fx + wob + stream_w // 2, sy),
+                3,
             )
-            pool_w = int(round(22 + 34 * heat))
-            pool_y = min(self._floor_y - 3, mouth_bot + drip_h + 2)
-            self.pg.draw.ellipse(
+            inner_w = max(2, stream_w // 2)
+            self.pg.draw.line(
                 surf,
-                (int(lip_r * 0.78), int(lip_g * 0.58), int(lip_b * 0.38)),
-                self.pg.Rect(fx - pool_w // 2, pool_y - 3, pool_w, 6),
+                hot_core,
+                (fx + wob - inner_w // 2, sy),
+                (fx + wob + inner_w // 2, sy),
+                3,
             )
 
-        # Animated ember (1x) & spark (2x transient flux) particle stream
+        # 4) Filled glowing molten launder trough & splash crown at pour impact
+        self.pg.draw.rect(
+            surf,
+            (lip_r, int(lip_g * 0.88), int(lip_b * 0.60)),
+            self.pg.Rect(fx - trough_w // 2, trough_y - 2, trough_w, 8),
+            border_radius=3,
+        )
+        self.pg.draw.rect(
+            surf,
+            hot_core,
+            self.pg.Rect(fx - trough_w // 3, trough_y - 1, (trough_w * 2) // 3, 4),
+            border_radius=2,
+        )
+        # Splash crown where liquid metal hits trough
+        splash_r = int(round(5 + 9 * eff_heat + 3 * beat_pulse_1x))
+        self.pg.draw.ellipse(
+            surf,
+            hot_core,
+            self.pg.Rect(fx - splash_r, trough_y - 4, splash_r * 2, 7),
+        )
+
+        # 5) Rising embers (1x) + bright transient spark showers (2x high_flux + charge flare)
         pulse_2x = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
-        spark_boost = float(np.clip(high_flux * 0.85 + 0.30 * pulse_2x * high_flux, 0.0, 1.0))
+        spark_boost = float(
+            np.clip(high_flux * 0.85 + 0.30 * pulse_2x * high_flux + 0.45 * charge_flare, 0.0, 1.0)
+        )
         active_count = 0
-        rise_h = float(self._core_half_h * 2.25)
+        rise_h = float(self._core_half_h * 2.45)
 
         for i in range(self._num_sparks):
             is_2x = bool(self._sp_is_2x[i])
             if is_2x:
-                # Secondary sparks surge from 2x transient flux; few fire in quiet breakdowns
-                thresh = 0.08 + 0.62 * (float(i - 44) / 64.0)
-                if spark_boost * (0.35 + 0.65 * heat) < thresh * 0.45:
+                thresh = 0.08 + 0.62 * (float(i - 48) / 68.0)
+                if spark_boost * (0.35 + 0.65 * eff_heat) < thresh * 0.45:
                     continue
-                spd = float(self._sp_speed[i]) * (1.25 + 0.95 * spark_boost)
+                spd = float(self._sp_speed[i]) * (1.28 + 0.95 * spark_boost)
             else:
-                # Primary warm furnace embers drift gently even in dimmed breakdowns
-                if heat < 0.14 and (i % 2 == 1):
+                if eff_heat < 0.14 and (i % 2 == 1):
                     continue
-                spd = float(self._sp_speed[i]) * (0.65 + 0.55 * heat)
+                spd = float(self._sp_speed[i]) * (0.65 + 0.55 * eff_heat)
 
             u = (float(self._sp_phase[i]) + t_sec * spd) % 1.0
+            # Spawn half of sparks from trough splash & half from crucible lip
+            y_origin = float(trough_y - 2) if (i % 3 == 0) else float(lip_y - 4)
             px = (
                 float(fx)
-                + float(self._sp_x0[i]) * (0.70 + 0.55 * u)
+                + float(self._sp_x0[i]) * (0.55 + 0.62 * u)
                 + float(self._sp_drift[i]) * u
                 + math.sin(t_sec * float(self._sp_wobble[i]) + float(i)) * (3.0 + 5.0 * u)
             )
-            py = float(mouth_bot - 6) - u * rise_h
+            py = y_origin - u * rise_h
             ix, iy = int(round(px)), int(round(py))
             if not (4 <= ix < self.world_w - 4 and 4 <= iy < self.world_h - 4):
                 continue
 
             life = max(0.0, 1.0 - u)
-            bright = life * (0.55 + 0.55 * heat + (0.45 * spark_boost if is_2x else 0.0))
+            bright = life * (0.58 + 0.55 * eff_heat + (0.45 * spark_boost if is_2x else 0.0))
             cr = int(np.clip(255.0 * bright, 24, 255))
-            cg = int(np.clip((185.0 if is_2x else 135.0) * (bright**1.05), 14, 245))
-            cb = int(np.clip((92.0 if is_2x else 36.0) * (bright**1.4), 6, 195))
+            cg = int(np.clip((192.0 if is_2x else 138.0) * (bright**1.05), 14, 248))
+            cb = int(np.clip((98.0 if is_2x else 38.0) * (bright**1.4), 6, 200))
 
-            if is_2x and spark_boost > 0.25:
-                tail = int(round(3.0 + 6.0 * spark_boost * life))
+            if is_2x and spark_boost > 0.24:
+                tail = int(round(3.0 + 6.5 * spark_boost * life))
                 self.pg.draw.line(surf, (cr, cg, cb), (ix, iy), (ix, iy + tail), 1)
                 self.pg.draw.circle(surf, (min(255, cr + 25), min(255, cg + 35), cb), (ix, iy), 1)
             else:
-                rad = 2 if (life > 0.55 and heat > 0.55) else 1
+                rad = 2 if (life > 0.55 and eff_heat > 0.55) else 1
                 self.pg.draw.circle(surf, (cr, cg, cb), (ix, iy), rad)
             active_count += 1
 
         return active_count
 
     def render_frame(self, frame_idx: int):  # pylint: disable=too-many-locals,too-many-statements
-        """Render deterministic frame_idx onto the native 640x480 pygame Surface."""
+        """Render deterministic frame_idx onto the native 640x480 pygame Surface (zero HUD)."""
         f_idx = int(np.clip(frame_idx, 0, max(0, self.audio.total_frames - 1)))
         t_sec = f_idx / float(max(1, self.audio.fps))
 
@@ -1209,90 +1849,90 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             bar_f, beat_1x, bass_rms, drums_rms, pads_rms
         )
 
-        # Very gentle slow breathing parallax drift (zero fast pans!)
-        slow_drift_x = 8.0 * math.sin(t_sec * 0.14)
+        # Gentle breathing parallax drift (zero fast pans)
+        slow_drift_x = 7.5 * math.sin(t_sec * 0.14)
         prop_sway = float(
             (0.45 if in_breakdown else (1.2 + 2.4 * bass_rms)) * math.sin(beat_1x * math.pi)
         )
 
-        # 1) Dark foundry bounce-light backdrop + molten furnace core w/ heat shimmer
+        # Compute deterministic 6-phase overhead ceiling chain hoist cycle
+        p2_x = int(round(slow_drift_x * 0.78))
+        stack_x = float(int(self.world_w * 0.105) + p2_x + self.sprites.ingot_stack.width * 0.5)
+        deck_y = self._floor_y + 4
+        hoist = compute_hoist_cycle(
+            bar_f=bar_f,
+            beat_1x=beat_1x,
+            x_load=stack_x,
+            x_furnace=float(self._fx - 12),
+            y_rail=float(self._rail_y + 18),
+            y_stack_top=float(deck_y - self.sprites.ingot_stack.height - 8),
+            y_travel=float(self.world_h * 0.34),
+            y_charge=float(self._fy + int(round(self._core_half_h * 0.25))),
+            in_breakdown=in_breakdown,
+        )
+
+        # 1) Dark foundry bounce-light backdrop + molten core w/ convective heat distortion
+        eff_heat = float(np.clip(heat + 0.18 * hoist.charge_flare, 0.08, 1.0))
         bg_hw = self._render_molten_core_and_backdrop(
-            t_sec, heat, beat_pulse_1x, pads_rms, slow_drift_x
+            t_sec, eff_heat, beat_pulse_1x, pads_rms, slow_drift_x
         )
         self.pg.surfarray.blit_array(self._world_surf, np.transpose(bg_hw, (1, 0, 2)))
 
-        # 2) Plane 0: Deep background trusses & girders (0.15x parallax)
+        # 2) Plane 0: Deep dark foundry trusses & gantry rail (0.15x parallax)
         p0_x = int(round(slow_drift_x * 0.15))
         self._world_surf.blit(self._bg_arch_surf, (p0_x, 0))
-        # Subtle overhead foundry hooks swinging gently on 1x beat
-        hook_sway = int(round(prop_sway * 0.9))
-        self._blit_silhouette_with_rim(
-            self._world_surf,
-            self.sprites.gantry_hook,
-            int(self.world_w * 0.24) + p0_x + hook_sway,
-            int(self.world_h * 0.14),
-            rim_strength=heat * 0.52,
-        )
-        self._blit_silhouette_with_rim(
-            self._world_surf,
-            self.sprites.gantry_hook,
-            int(self.world_w * 0.72) + p0_x - hook_sway,
-            int(self.world_h * 0.14),
-            rim_strength=heat * 0.52,
-        )
 
-        # 3) Plane 1: Focal iron furnace shell, crucible lip & 1x/2x spark stream (0.42x parallax)
+        # 3) Plane 1: Refractory-ribbed furnace shell, crucible, spout, trough & sparks (0.42x)
         p1_x = int(round(slow_drift_x * 0.42))
         self._world_surf.blit(self._furnace_shell_surf, (p1_x, 0))
         self._world_surf.blit(self._furnace_lip_surf, (p1_x, 0))
-        active_sparks = self._draw_crucible_glow_and_sparks(
-            self._world_surf, t_sec, heat, beat_pulse_1x, beat_2x, high_flux, slow_drift_x
+        active_sparks = self._draw_furnace_melt_and_sparks(
+            self._world_surf,
+            t_sec,
+            heat,
+            beat_pulse_1x,
+            beat_2x,
+            high_flux,
+            hoist.charge_flare,
+            slow_drift_x,
         )
 
-        # 4) Plane 2: Iron floor deck + track-legged silhouette robots in simple task poses (0.78x)
-        p2_x = int(round(slow_drift_x * 0.78))
+        # Animated ceiling chains & billet-carrying latch hoist operating above the floor
+        self._draw_overhead_chain_hoist(self._world_surf, hoist, eff_heat, slow_drift_x)
+
+        # 4) Plane 2: Iron floor deck, billet staging pallet, anvil & articulated track-bots (0.78x)
         self._world_surf.blit(self._floor_deck_surf, (p2_x, 0))
-
-        # Seated floor ingots & track-legged bots (y_ground + 2 px so treads sit flush on deck)
-        deck_y = self._floor_y + 4
-        sway_y = int(round(prop_sway * 0.65))
-        rim_mid = float(np.clip(heat * (0.85 + 0.15 * beat_pulse_1x), 0.10, 1.0))
-
         self._blit_silhouette_with_rim(
             self._world_surf,
             self.sprites.ingot_stack,
-            int(self.world_w * 0.13) + p2_x,
+            int(self.world_w * 0.105) + p2_x,
             deck_y - self.sprites.ingot_stack.height,
-            rim_strength=rim_mid * 0.68,
-        )
-        self._blit_silhouette_with_rim(
-            self._world_surf,
-            self.sprites.bot_tongs_left,
-            int(self.world_w * 0.20) + p2_x,
-            deck_y - self.sprites.bot_tongs_left.height + sway_y,
-            rim_strength=rim_mid * 0.96,
-        )
-        self._blit_silhouette_with_rim(
-            self._world_surf,
-            self.sprites.bot_haul_right,
-            int(self.world_w * 0.60) + p2_x,
-            deck_y - self.sprites.bot_haul_right.height - sway_y,
-            rim_strength=rim_mid * 0.94,
-        )
-        self._blit_silhouette_with_rim(
-            self._world_surf,
-            self.sprites.bot_inspect_right,
-            int(self.world_w * 0.80) + p2_x,
-            deck_y - self.sprites.bot_inspect_right.height + (sway_y // 2),
-            rim_strength=rim_mid * 0.62,
+            rim_strength=eff_heat * 0.72,
         )
 
-        # 5) Plane 3: Near-black extreme-foreground stanchions & slow pass-by silhouette (1.22x)
+        smith_pose = self._draw_smith_bot_and_anvil(
+            self._world_surf, t_sec, beat_1x, eff_heat, bass_rms, high_flux, in_breakdown, p2_x
+        )
+        trough_right_xy = (
+            float(self._fx + p1_x + int(round(self._core_half_w * 0.68))),
+            float(self._floor_y - 26),
+        )
+        tender_pose = self._draw_tender_bot_right(
+            self._world_surf,
+            t_sec,
+            beat_1x,
+            eff_heat,
+            bass_rms,
+            in_breakdown,
+            p2_x,
+            trough_right_xy,
+        )
+
+        # 5) Plane 3: Extreme-foreground framing & dimmed pass-by crawler (1.22x parallax)
         p3_x = int(round(slow_drift_x * 1.22))
         self._world_surf.blit(self._fg_frame_surf, (p3_x, 0))
         if beat.mode == "passby":
             pb = self.sprites.bot_passby
-            # Single calm glide across extreme foreground (no fast motion)
             if beat.side >= 0:
                 pb_x = int(round(-pb.width * 0.65 + (self.world_w + pb.width * 0.35) * beat_prog))
             else:
@@ -1300,41 +1940,31 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 pb_x = int(round((self.world_w - pb.width * 0.35) - pb_span * beat_prog))
             pb_y = self.world_h - pb.height + 18 + int(round(prop_sway * 0.4))
             self._blit_silhouette_with_rim(
-                self._world_surf, pb, pb_x, pb_y, rim_strength=heat * 0.42
+                self._world_surf, pb, pb_x, pb_y, rim_strength=eff_heat * 0.42
             )
 
-        # 6) Section-locked static/slow camera crop onto native 640x480 canvas
+        # 6) Section-locked static/slow camera framing crop (tracking hoist slightly on hoist shots)
         zoom = beat.zoom + (0.015 * math.sin(beat_prog * math.pi))
         crop_w = max(64, min(self.world_w, int(round(self.width / zoom))))
         crop_h = max(48, min(self.world_h, int(round(self.height / zoom))))
-        cx = int(round(beat.focus_x * self.world_w))
-        cy = int(round(beat.focus_y * self.world_h))
+        if beat.mode == "chain_hoist":
+            # Gently center camera crop on the active lifting/translating hoist & furnace edge
+            cx = int(round(0.62 * hoist.trolley_x + 0.38 * self._fx))
+            cy = int(round(0.55 * hoist.latch_y + 0.45 * self._fy))
+        else:
+            cx = int(round(beat.focus_x * self.world_w))
+            cy = int(round(beat.focus_y * self.world_h))
         rx = int(np.clip(cx - crop_w // 2, 0, self.world_w - crop_w))
         ry = int(np.clip(cy - crop_h // 2, 0, self.world_h - crop_h))
         sub = self._world_surf.subsurface(self.pg.Rect(rx, ry, crop_w, crop_h))
         self.pg.transform.smoothscale(sub, (self.width, self.height), self.canvas)
 
-        # 7) Ordered 4x4 Bayer dithering pass for dark tonal cohesion (zero banding in dark glow)
+        # 7) Ordered 4x4 Bayer dithering pass for dark foundry tonal cohesion (zero HUD text!)
         raw_wh = self.pg.surfarray.array3d(self.canvas)
         dithered_hw = apply_bayer_dither_rgb(
             np.transpose(raw_wh, (1, 0, 2)), self.bayer_map, levels=28
         )
         self.pg.surfarray.blit_array(self.canvas, np.transpose(dithered_hw, (1, 0, 2)))
-
-        # Minimal low-luminance foundry HUD (kept subtle so dark room & furnace stay primary)
-        bar_num = min(self.audio.total_bars, max(1, int(math.floor(bar_f))))
-        title_s = self.font_title.render("COBALT ATRIUM // FOUNDRY", True, (186, 134, 92))
-        cam_s = self.font_hud.render(f"CAM  {beat.label}", True, (132, 102, 82))
-        state_tag = "DIMMED (BASS 0.0)" if in_breakdown else f"HEAT {heat:0.2f}"
-        tele_s = self.font_hud.render(
-            f"BAR {bar_num:03d}/{self.audio.total_bars:03d}  "
-            f"T {format_timestamp(t_sec)}  {state_tag}",
-            True,
-            (132, 102, 82),
-        )
-        self.canvas.blit(title_s, (14, 10))
-        self.canvas.blit(cam_s, (14, 26))
-        self.canvas.blit(tele_s, (14, self.height - 20))
 
         # Smooth intro fade-in (1.8s) and outro fade-out (3.4s)
         dur = max(1.0, self.audio.duration_sec)
@@ -1354,6 +1984,8 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.last_active_sparks = active_sparks
         self.last_prop_sway = prop_sway
         self.last_in_breakdown = in_breakdown
+        self.last_hoist_state = hoist
+        self.last_bot_poses = (smith_pose, tender_pose)
         return self.canvas
 
 
@@ -1610,7 +2242,6 @@ def export_video(  # pylint: disable=too-many-locals
         try:
             for frame_idx in range(total_frames):
                 canvas = renderer.render_frame(frame_idx)
-                # Crisp integer 2x scale preserves ordered 4x4 Bayer dithering aesthetic
                 pygame.transform.scale(canvas, (EXPORT_W, EXPORT_H), scaled_surf)
                 proc.stdin.write(pygame.image.tobytes(scaled_surf, "RGB"))
 
