@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Cobalt Atrium config: 124 BPM, 155 bars (~300s), D Dorian / Phrygian & HarmonyTrack."""
+"""Cobalt Atrium config: 124 BPM, 155 bars (~300s), pure D Phrygian & HarmonyTrack."""
 
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ from groovebox import HarmonyTrack
 
 TRACK_ID: str = "cobalt_atrium"
 TRACK_NAME: str = "cobalt_atrium"
-TRACK_TITLE: str = "Cobalt Atrium (124 BPM Industrial / Chalumeau & Guitar)"
+TRACK_TITLE: str = "Cobalt Atrium (124 BPM Pure D Phrygian Industrial)"
 
 BPM: int = 124
 BEATS_PER_BAR: int = 4
 TOTAL_BARS: int = 155
 ROOT_NOTE: str = "D"
-SCALE: str = "dorian"
+SCALE: str = "phrygian"
 
 # Exact integer sample timing matching config.py conventions:
 #   SAMPLES_PER_BEAT = (44100 * 60) // 124 == 21338 samples/beat
@@ -56,7 +56,7 @@ BASS_DROPOUT_RANGES: tuple[tuple[int, int], ...] = (
     (149, 155),  # Cobalt Afterglow: Late Outro
 )
 
-# Close-miked dry/intimate guitar interlude windows (1-based inclusive bars)
+# Dry grid-locked guitar interlude windows (1-based inclusive bars)
 GUITAR_INTERLUDE_RANGES: tuple[tuple[int, int], ...] = (
     (53, 60),    # Breakdown I guitar interlude (8 bars)
     (105, 112),  # Breakdown II guitar interlude (8 bars)
@@ -67,48 +67,37 @@ OUTPUT_DIR: Path = track_output_dir(TRACK_ID)
 MASTER_OGG_PATH: Path = track_master_ogg(TRACK_ID)
 ARRANGEMENT_MAP_PATH: Path = track_map_path(TRACK_ID)
 
-# D Dorian & D Phrygian scale tables across octaves 1-6
-D_DORIAN_SCALE: dict[str, float] = build_scale_table(
-    "D", "dorian", min_octave=1, max_octave=6, prefer_flats=True
-)
+# Pure D Phrygian scale table across octaves 1-6: {D, Eb, F, G, A, Bb, C}
+D_PHRYGIAN_NOTES: tuple[str, ...] = ("D", "Eb", "F", "G", "A", "Bb", "C")
+D_PHRYGIAN_PITCH_CLASSES: frozenset[int] = frozenset({2, 3, 5, 7, 9, 10, 0})
 D_PHRYGIAN_SCALE: dict[str, float] = build_scale_table(
     "D", "phrygian", min_octave=1, max_octave=6, prefer_flats=True
 )
-COMBINED_SCALE: dict[str, float] = {**D_PHRYGIAN_SCALE, **D_DORIAN_SCALE}
 
-# 4-bar chord progressions across D Dorian & D Phrygian (sub roots sit cleanly in 36-66 Hz)
-CHORD_VOICINGS_DORIAN: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Dm9", ("D2", "A2", "C3", "E3", "F3")),
-    ("G13", ("G2", "D3", "F3", "B3", "E4")),
-    ("Fmaj7", ("F2", "C3", "E3", "A3", "C4")),
-    ("Am7", ("A2", "E3", "G3", "C4", "D4")),
-)
-
+# Consonant 4-bar pure D Phrygian pedal/drone voicings emphasizing D, Eb, A anchors
 CHORD_VOICINGS_PHRYGIAN: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Dm(b9)", ("D2", "A2", "C3", "Eb3", "F3")),
-    ("Ebmaj7", ("Eb2", "Bb2", "D3", "G3", "Bb3")),
-    ("Cm7", ("C2", "G2", "Bb2", "Eb3", "G3")),
-    ("Asus4", ("A2", "D3", "E3", "G3", "A3")),
+    ("D5", ("D2", "A2", "D3", "F3")),
+    ("Dm7", ("D2", "A2", "C3", "F3")),
+    ("Eb5", ("Eb2", "Bb2", "Eb3", "G3")),
+    ("Dm/A", ("A2", "D3", "F3", "A3")),
 )
 
 CHORD_VOICINGS_BREAKDOWN: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Dm9", ("D2", "A2", "C3", "E3", "F3")),
-    ("Ebmaj7", ("Eb2", "Bb2", "D3", "G3", "A3")),
-    ("Fmaj7", ("F2", "C3", "E3", "A3", "C4")),
-    ("Am7", ("A2", "E3", "G3", "C4", "E4")),
+    ("D5", ("D2", "A2", "D3")),
+    ("Dm", ("D2", "A2", "F3")),
+    ("Eb5", ("Eb2", "Bb2", "Eb3")),
+    ("A5(D)", ("A2", "D3", "A3")),
 )
 
-BASS_ROOTS_DORIAN: tuple[str, ...] = ("D1", "G1", "F1", "A1")
-BASS_ROOTS_PHRYGIAN: tuple[str, ...] = ("D1", "Eb1", "C2", "A1")
+# Bass roots anchored strictly on D1, Eb1, A1 (36.7-55.0 Hz < 120 Hz mono sub range)
+BASS_ROOTS_PHRYGIAN: tuple[str, ...] = ("D1", "D1", "Eb1", "A1")
 
 
 def mode_for_bar(bar_number: int) -> str:
-    """Return modal regime ('dorian', 'phrygian', or 'chamber') for 1-based bar_number."""
+    """Return section regime ('chamber' in breakdowns, 'phrygian' elsewhere)."""
     if (45 <= bar_number <= 60) or (97 <= bar_number <= 116):
         return "chamber"
-    if (61 <= bar_number <= 96) or (117 <= bar_number <= 144):
-        return "phrygian"
-    return "dorian"
+    return "phrygian"
 
 
 def is_bass_dropout_bar(bar_number: int) -> bool:
@@ -122,30 +111,27 @@ def is_guitar_interlude_bar(bar_number: int) -> bool:
 
 
 def build_harmony_track() -> HarmonyTrack:
-    """Build the 155-bar D Dorian / Phrygian HarmonyTrack across all 8 sections."""
-    scale_notes = ("D", "Eb", "E", "F", "G", "A", "Bb", "B", "C")
+    """Build the 155-bar pure D Phrygian HarmonyTrack anchored on D, Eb, and A."""
     spans: list[tuple[int, int, str, tuple[str, ...]]] = []
     for bar_num in range(1, TOTAL_BARS + 1):
-        regime = mode_for_bar(bar_num)
-        if regime == "chamber":
-            prog = CHORD_VOICINGS_BREAKDOWN
-        elif regime == "phrygian":
-            prog = CHORD_VOICINGS_PHRYGIAN
-        else:
-            prog = CHORD_VOICINGS_DORIAN
+        prog = (
+            CHORD_VOICINGS_BREAKDOWN
+            if mode_for_bar(bar_num) == "chamber"
+            else CHORD_VOICINGS_PHRYGIAN
+        )
         chord_idx = (bar_num - 1) % len(prog)
         chord_name, chord_notes = prog[chord_idx]
         spans.append((bar_num, bar_num, chord_name, chord_notes))
-    return HarmonyTrack.from_progression(spans, scale_notes)
+    return HarmonyTrack.from_progression(spans, D_PHRYGIAN_NOTES)
 
 
 HARMONY_TRACK: HarmonyTrack = build_harmony_track()
 
 
 def freq_of(note_name: str) -> float:
-    """Resolve note frequency from D Dorian / Phrygian scale or general pitch helper."""
-    if note_name in COMBINED_SCALE:
-        return COMBINED_SCALE[note_name]
+    """Resolve note frequency from pure D Phrygian scale or general pitch helper."""
+    if note_name in D_PHRYGIAN_SCALE:
+        return D_PHRYGIAN_SCALE[note_name]
     return note_to_freq(note_name)
 
 
@@ -172,15 +158,13 @@ def bar_to_seconds(bar_index: int) -> float:
 __all__ = [
     "ARRANGEMENT_MAP_PATH",
     "BASS_DROPOUT_RANGES",
-    "BASS_ROOTS_DORIAN",
     "BASS_ROOTS_PHRYGIAN",
     "BEATS_PER_BAR",
     "BPM",
     "CHORD_VOICINGS_BREAKDOWN",
-    "CHORD_VOICINGS_DORIAN",
     "CHORD_VOICINGS_PHRYGIAN",
-    "COMBINED_SCALE",
-    "D_DORIAN_SCALE",
+    "D_PHRYGIAN_NOTES",
+    "D_PHRYGIAN_PITCH_CLASSES",
     "D_PHRYGIAN_SCALE",
     "GUITAR_INTERLUDE_RANGES",
     "HARMONY_TRACK",

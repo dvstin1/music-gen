@@ -85,6 +85,7 @@ from tracks.motifs import (  # noqa: E402
     baile_phonk_v3_melody,
     bird_bath_v1_melody,
     bird_bath_v2_sustained,
+    cobalt_atrium_v1_patterns,
     crimson_horizon_v1_hook,
     forest_sprint_v1_melody,
     forest_sprint_v2_melody,
@@ -7259,6 +7260,30 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         assert float(np.sqrt(np.mean(seg * seg))) > 0.02
     drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
     assert float(np.max(np.abs(drive_g))) == 0.0
+
+    # Pure D Phrygian salvage checks: zero E/B naturals across chords, bass, clarinet & guitar
+    phryg_pcs = cobalt_cfg.D_PHRYGIAN_PITCH_CLASSES
+    assert cobalt_cfg.SCALE == "phrygian"
+    assert phryg_pcs == frozenset({2, 3, 5, 7, 9, 10, 0})
+    for _c_name, c_notes in cobalt_cfg.CHORD_VOICINGS_PHRYGIAN + cobalt_cfg.CHORD_VOICINGS_BREAKDOWN:
+        assert all((config.note_to_midi(n) % 12) in phryg_pcs for n in c_notes)
+    for motif in (
+        cobalt_patterns.CLARINET_OSTINATO_4BAR,
+        cobalt_patterns.CLARINET_CHAMBER_4BAR,
+        cobalt_patterns.CLARINET_CLIMAX_4BAR,
+    ):
+        assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _, _ in motif)
+    for g_seq in (
+        cobalt_patterns.GUITAR_INTERLUDE_1_NOTES,
+        cobalt_patterns.GUITAR_INTERLUDE_2_NOTES,
+        cobalt_patterns.GUITAR_CODA_NOTES,
+    ):
+        assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in g_seq)
+    # Guitar finger-slide coupling is removed from cobalt_atrium patterns
+    pat_src = Path(cobalt_patterns.__file__).read_text(encoding="utf-8")
+    assert "synth_guitar_finger_slide" not in pat_src
+    assert "CloseGuitarInterludeHelper" not in pat_src
+    assert len(cobalt_atrium_v1_patterns.CLARINET_DORIAN_V1_4BAR) > 0
 
 
 def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):

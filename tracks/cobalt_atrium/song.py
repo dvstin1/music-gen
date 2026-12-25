@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Cobalt Atrium: 155-bar (~300s / 05:00) 124 BPM Industrial Atrium renderer."""
+"""Cobalt Atrium: 155-bar (~300s / 05:00) 124 BPM Pure D Phrygian Industrial renderer."""
 
 from __future__ import annotations
 
@@ -87,23 +87,23 @@ class TrackBlock:
     lp_cutoff_hz: Optional[float] = None
 
 
-# 8 Sections spanning exact 155 bars (299.99s / ~05:00 at 124 BPM)
+# 8 Sections spanning exact 155 bars (299.99s / ~05:00 at 124 BPM, pure D Phrygian)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Atrium Awakening (Intro)",
         1,
         16,
-        "LockState Filter Open + Chalumeau Emergence",
+        "LockState Filter Open + Low Chalumeau Drone",
         "atrium_awake -> cobalt_piston",
-        "Vaulted cobalt pads, distant metallic ticks, chalumeau clarinet call & Bar 9 sub lock",
+        "Pure D Phrygian drone pads, straight metallic ticks, low clarinet & Bar 9 sub lock",
     ),
     SectionSpec(
         "Cobalt Piston Groove (Drive I)",
         17,
         44,
-        "PatternChainSequencer + Flanger Build (37-44)",
+        "Straight-Grid Industrial + Disciplined Ostinato",
         "cobalt_piston -> chamber_breakdown_1",
-        "Relentless 124 BPM industrial drums, mono <120 Hz sub, D Dorian clarinet & harp plucks",
+        "Tight 124 BPM industrial drums, mono <120 Hz D-Eb-A bass & sparse Phrygian clarinet",
     ),
     SectionSpec(
         "Breakdown I: Reed & String Chamber",
@@ -111,15 +111,15 @@ SECTIONS: tuple[SectionSpec, ...] = (
         60,
         "0.0 Bass Silence + Clarinet (45-52) -> Guitar (53-60)",
         "chamber_breakdown_1 -> turbine_surge",
-        "Complete bass dropout spotlighting hollow chalumeau reed & dry close-mic guitar",
+        "Strict zero-bass breakdown: sparse chalumeau reed into grid-locked dry guitar plucks",
     ),
     SectionSpec(
         "Turbine Surge (Drop II)",
         61,
         96,
-        "D Phrygian Surge + Flanger Macros + Formant Mutator",
+        "Pure D Phrygian Surge + Restrained Flanger Lift",
         "turbine_surge -> suspended_vault",
-        "Heavy Phrygian industrial surge with AccentFlangerDriveMacro sweeps & mutated clarinet",
+        "Tight straight-grid industrial drive, subtle mid-bass flanger & disciplined clarinet",
     ),
     SectionSpec(
         "Breakdown II: Suspended Vault",
@@ -127,23 +127,23 @@ SECTIONS: tuple[SectionSpec, ...] = (
         116,
         "0.0 Bass Silence + Guitar (105-112) + Riser (113-116)",
         "suspended_vault -> iron_climax",
-        "Cavernous breakdown with reed echoes, second close-miked guitar interlude & tension build",
+        "Sparse Phrygian chamber reed, grid-locked dry guitar & tight pre-climax build",
     ),
     SectionSpec(
         "Iron Atrium Climax",
         117,
         144,
-        "Peak Drive Macro (129-144) + Octave Reed Statement",
+        "Controlled Drive Macro (129-144) + Firm Ostinato",
         "iron_climax -> guitar_coda",
-        "Maximum industrial density, full SidechainPumpMatrix drive & octave-lifted clarinet",
+        "Full straight-grid industrial pocket, SidechainPumpMatrix & D-Eb-A Phrygian reed",
     ),
     SectionSpec(
         "Guitar Coda: Final Echo",
         145,
         148,
-        "Dry Close-Miked Guitar Coda (145-147) + Bass Exhale",
+        "Grid-Locked Dry Guitar Coda (145-147) + Bass Exhale",
         "guitar_coda -> cobalt_afterglow",
-        "Drums & bass step back for a 3-bar intimate acoustic guitar coda before Bar 148 exhale",
+        "Drums & bass step back for a 3-bar dry D Phrygian guitar coda before Bar 148 exhale",
     ),
     SectionSpec(
         "Cobalt Afterglow (Late Outro)",
@@ -151,7 +151,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
         155,
         "0.0 Bass Silence + Reverb Tail to 05:00",
         "cobalt_afterglow -> silence",
-        "Strict zero-bass outro dissolving chalumeau breath, harp chimes & reverb to silence",
+        "Strict zero-bass outro dissolving sparse chalumeau & open-fifth drone to silence",
     ),
 )
 
@@ -160,75 +160,76 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_ind": (
         TrackBlock(5, 16, "intro_ticks", 0.56, 0.90),
         TrackBlock(17, 44, "drive_chain", 0.96, 1.02),
-        TrackBlock(45, 50, "break_ticks", 0.48, 0.34),
-        TrackBlock(59, 60, "pressure_ramp", 0.58, 0.92),
-        TrackBlock(61, 96, "surge_chain", 1.00, 1.06),
-        TrackBlock(97, 100, "break_ticks", 0.42, 0.30),
-        TrackBlock(113, 116, "pressure_ramp", 0.56, 0.98),
-        TrackBlock(117, 144, "climax_chain", 1.04, 1.08),
-        TrackBlock(148, 148, "outro_exhale", 0.54, 0.24),
+        TrackBlock(45, 50, "break_ticks", 0.42, 0.30),
+        TrackBlock(59, 60, "pressure_ramp", 0.54, 0.88),
+        TrackBlock(61, 96, "surge_chain", 1.00, 1.04),
+        TrackBlock(97, 100, "break_ticks", 0.38, 0.28),
+        TrackBlock(113, 116, "pressure_ramp", 0.54, 0.94),
+        TrackBlock(117, 144, "climax_chain", 1.02, 1.06),
+        TrackBlock(148, 148, "outro_exhale", 0.52, 0.24),
     ),
     "bass_synth": (
         TrackBlock(9, 16, "intro_sub", 0.68, 0.92),
         TrackBlock(17, 44, "drive_bass", 0.96, 1.02),
         # Bars 45-60: STRICT 0.0 bass_synth silence (Breakdown I)
-        TrackBlock(61, 96, "surge_bass", 1.00, 1.06),
+        TrackBlock(61, 96, "surge_bass", 1.00, 1.04),
         # Bars 97-116: STRICT 0.0 bass_synth silence (Breakdown II)
-        TrackBlock(117, 144, "climax_bass", 1.04, 1.08),
-        TrackBlock(148, 148, "coda_exhale", 0.56, 0.18),
+        TrackBlock(117, 144, "climax_bass", 1.04, 1.06),
+        TrackBlock(148, 148, "coda_exhale", 0.54, 0.18),
         # Bars 149-155: STRICT 0.0 bass_synth silence (Late Outro)
     ),
     "clarinet_lead": (
-        TrackBlock(5, 16, "chamber_intro", 0.64, 0.88),
-        TrackBlock(17, 44, "dorian_lead", 0.90, 0.96),
-        TrackBlock(45, 52, "chamber_bd1", 0.94, 0.88),
-        TrackBlock(61, 96, "phrygian_surge", 0.92, 1.00),
-        TrackBlock(97, 104, "chamber_bd2", 0.92, 0.86),
-        TrackBlock(117, 144, "climax_octave", 0.96, 1.02),
-        TrackBlock(149, 153, "outro_breath", 0.72, 0.24),
+        TrackBlock(5, 16, "chamber_intro", 0.64, 0.84),
+        TrackBlock(17, 44, "phrygian_ostinato", 0.88, 0.92),
+        TrackBlock(45, 52, "chamber_bd1", 0.90, 0.86),
+        TrackBlock(61, 96, "phrygian_ostinato", 0.90, 0.94),
+        TrackBlock(97, 104, "chamber_bd2", 0.88, 0.84),
+        TrackBlock(117, 144, "climax_ostinato", 0.92, 0.96),
+        TrackBlock(149, 153, "outro_breath", 0.68, 0.22),
     ),
     "guitar_interlude": (
-        TrackBlock(53, 60, "interlude_1", 0.96, 0.98),
-        TrackBlock(105, 112, "interlude_2", 0.98, 1.00),
-        TrackBlock(145, 147, "guitar_coda", 0.94, 0.86),
+        TrackBlock(53, 60, "grid_pluck_1", 0.90, 0.92),
+        TrackBlock(105, 112, "grid_pluck_2", 0.92, 0.94),
+        TrackBlock(145, 147, "grid_coda", 0.88, 0.82),
     ),
     "harp_plucks": (
-        TrackBlock(1, 16, "sparse_intro", 0.52, 0.78),
-        TrackBlock(17, 44, "drive_arp", 0.82, 0.90),
-        TrackBlock(45, 60, "chamber_chimes", 0.66, 0.42),
-        TrackBlock(61, 96, "surge_arp", 0.86, 0.94),
-        TrackBlock(97, 116, "vault_chimes", 0.58, 0.72),
-        TrackBlock(117, 144, "climax_arp", 0.92, 0.98),
-        TrackBlock(148, 153, "outro_chimes", 0.62, 0.18),
+        TrackBlock(1, 16, "drone_intro", 0.44, 0.64),
+        TrackBlock(17, 44, "drone_ticks", 0.66, 0.72),
+        TrackBlock(45, 52, "chamber_drone", 0.52, 0.44),
+        TrackBlock(61, 96, "drone_ticks", 0.70, 0.76),
+        TrackBlock(97, 104, "chamber_drone", 0.48, 0.42),
+        TrackBlock(113, 116, "drone_riser", 0.54, 0.66),
+        TrackBlock(117, 144, "drone_ticks", 0.74, 0.80),
+        TrackBlock(148, 153, "outro_chimes", 0.48, 0.16),
     ),
     "atrium_pads": (
-        TrackBlock(1, 16, "awake_pad", 0.62, 0.90),
-        TrackBlock(17, 44, "dorian_pad", 0.76, 0.84),
-        TrackBlock(45, 60, "chamber_pad", 0.94, 0.62),
-        TrackBlock(61, 96, "phrygian_pad", 0.82, 0.90),
-        TrackBlock(97, 116, "vault_pad", 0.96, 0.72),
-        TrackBlock(117, 144, "climax_pad", 0.88, 0.96),
-        TrackBlock(145, 155, "afterglow_pad", 0.78, 0.12),
+        TrackBlock(1, 16, "awake_drone", 0.52, 0.76),
+        TrackBlock(17, 44, "phrygian_drone", 0.62, 0.68),
+        TrackBlock(45, 60, "chamber_drone", 0.78, 0.46),
+        TrackBlock(61, 96, "phrygian_drone", 0.66, 0.72),
+        TrackBlock(97, 116, "vault_drone", 0.80, 0.52),
+        TrackBlock(117, 144, "climax_drone", 0.72, 0.78),
+        TrackBlock(145, 155, "afterglow_drone", 0.66, 0.12),
     ),
     "fx_cuts": (
-        TrackBlock(1, 16, "intro_swells", 0.56, 0.80),
-        TrackBlock(17, 44, "drive_cuts", 0.64, 0.78),
-        TrackBlock(45, 60, "chamber_grains", 0.82, 0.76),
-        TrackBlock(61, 96, "surge_flange_fx", 0.78, 0.92),
-        TrackBlock(97, 116, "vault_grains", 0.84, 0.96),
-        TrackBlock(117, 144, "climax_cuts", 0.86, 0.98),
-        TrackBlock(149, 155, "outro_grains", 0.76, 0.14),
+        TrackBlock(1, 16, "intro_swells", 0.46, 0.66),
+        TrackBlock(17, 44, "drive_stabs", 0.48, 0.56),
+        TrackBlock(45, 60, "chamber_stabs", 0.42, 0.58),
+        TrackBlock(61, 96, "surge_stabs", 0.52, 0.60),
+        TrackBlock(97, 116, "vault_swells", 0.44, 0.68),
+        TrackBlock(117, 144, "climax_stabs", 0.56, 0.64),
+        TrackBlock(149, 155, "outro_stab", 0.42, 0.10),
     ),
 }
 
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums_ind": 1.04,
-    "bass_synth": 0.94,
-    "clarinet_lead": 0.86,
-    "guitar_interlude": 0.98,
-    "harp_plucks": 0.68,
-    "atrium_pads": 0.66,
-    "fx_cuts": 0.56,
+    "drums_ind": 1.06,
+    "bass_synth": 0.96,
+    "clarinet_lead": 0.88,
+    "guitar_interlude": 0.90,
+    "harp_plucks": 0.56,
+    "atrium_pads": 0.54,
+    "fx_cuts": 0.48,
 }
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
@@ -236,58 +237,58 @@ KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
         "name": "Atrium Awakening LockState Filter Open",
         "start_bar": 1,
         "end_bar": 16,
-        "target": "atrium_pads + clarinet_lead",
-        "range": "LPF 950 Hz -> 9.8 kHz + reverb 32% -> 16%",
+        "target": "atrium_pads",
+        "range": "LPF 720 Hz -> 4.2 kHz + reverb 28% -> 14%",
     },
     {
-        "name": "Drive I Mid-Bass Flanger Pressure Build",
+        "name": "Drive I Restrained Mid-Bass Flanger Lift",
         "start_bar": 37,
         "end_bar": 44,
         "target": "bass_synth (>122 Hz)",
-        "range": "AccentFlangerDriveMacro drive 1.45x -> 2.85x",
+        "range": "AccentFlangerDriveMacro drive 1.15x -> 1.55x (wet 34%)",
     },
     {
-        "name": "Breakdown I Zero-Bass Chamber & Guitar Spotlight",
+        "name": "Breakdown I Zero-Bass Chamber & Dry Guitar",
         "start_bar": 45,
         "end_bar": 60,
         "target": "bass_synth (0.0) + clarinet_lead + guitar_interlude",
-        "range": "bass_synth=0.0, pad reverb 24% -> 46%, dry close-mic guitar Bars 53-60",
+        "range": "bass_synth=0.0, pad reverb 20% -> 38%, dry grid guitar Bars 53-60",
     },
     {
-        "name": "Turbine Surge Flanger & Formant Reed Mutation",
+        "name": "Turbine Surge Restrained Flanger Lift",
         "start_bar": 73,
         "end_bar": 96,
-        "target": "bass_synth + clarinet_lead + fx_cuts",
-        "range": "AccentFlangerDriveMacro 1.55x -> 3.40x + FormantGrainMutator",
+        "target": "bass_synth (>122 Hz)",
+        "range": "AccentFlangerDriveMacro 1.20x -> 1.70x (wet 34%)",
     },
     {
-        "name": "Breakdown II Suspended Vault & Guitar Interlude II",
+        "name": "Breakdown II Suspended Vault & Dry Guitar II",
         "start_bar": 97,
         "end_bar": 116,
         "target": "bass_synth (0.0) + clarinet_lead + guitar_interlude",
-        "range": "bass_synth=0.0, dry close-mic guitar Bars 105-112, pre-climax build 113-116",
+        "range": "bass_synth=0.0, dry grid guitar Bars 105-112, pre-climax build 113-116",
     },
     {
-        "name": "Iron Atrium Climax Overdrive & Octave Reed",
+        "name": "Iron Atrium Climax Controlled Drive",
         "start_bar": 129,
         "end_bar": 144,
         "target": "bass_synth + clarinet_lead + drums_ind",
-        "range": "AccentFlangerDriveMacro 1.70x -> 3.65x + FormantGrainMutator",
+        "range": "AccentFlangerDriveMacro 1.25x -> 1.85x (wet 34%)",
     },
     {
         "name": "Cobalt Afterglow Zero-Bass Dissolution",
         "start_bar": 149,
         "end_bar": 155,
         "target": "bass_synth (0.0) + atrium_pads + clarinet_lead",
-        "range": "bass_synth=0.0, reverb swell 28% -> 58% fading cleanly to 05:00",
+        "range": "bass_synth=0.0, reverb swell 24% -> 48% fading cleanly to 05:00",
     },
 )
 
 TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
     (16, "intro_pressure_fill_and_reverse_swell"),
-    (44, "pre_breakdown1_flanger_taper"),
+    (44, "pre_breakdown1_taper"),
     (60, "breakdown1_to_turbine_surge_ramp"),
-    (96, "pre_breakdown2_flanger_sweep"),
+    (96, "pre_breakdown2_taper"),
     (116, "breakdown2_to_iron_climax_ramp"),
     (144, "climax_strip_to_guitar_coda"),
     (148, "guitar_coda_final_exhale"),
@@ -400,7 +401,7 @@ def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:
         "title": TRACK_TITLE,
         "audio_file": MASTER_OGG_PATH.name,
         "unit_label": "BAR",
-        "bpm_display": f"{BPM} BPM (D Dorian / Phrygian Industrial)",
+        "bpm_display": f"{BPM} BPM (Pure D Phrygian Industrial)",
         "sample_rate": SAMPLE_RATE,
         "bpm": BPM,
         "beats_per_bar": BEATS_PER_BAR,
@@ -410,7 +411,7 @@ def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:
         "total_samples": TOTAL_SAMPLES,
         "duration_seconds": round(TOTAL_DURATION_SECONDS, 4),
         "duration_formatted": format_timestamp(TOTAL_DURATION_SECONDS),
-        "key": f"{ROOT_NOTE} {SCALE}/phrygian",
+        "key": f"{ROOT_NOTE} {SCALE}",
         "root_note": ROOT_NOTE,
         "scale": SCALE,
         "master_peak_dbfs": MASTER_PEAK_DBFS,
@@ -435,7 +436,7 @@ def print_summary_table(arrangement_map: dict) -> None:
     print()
     print("=" * 108)
     print(
-        f"  COBALT ATRIUM — {BPM} BPM | D Dorian / Phrygian | "
+        f"  COBALT ATRIUM — {BPM} BPM | Pure D Phrygian | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
@@ -462,11 +463,11 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
     say(
         f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars / "
-        f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM, D Dorian / Phrygian)..."
+        f"{TOTAL_DURATION_SECONDS:.2f}s @ {BPM} BPM, Pure D Phrygian)..."
     )
 
-    # 1) Synthesize industrial sample bank & all 7 dry continuous timelines
-    say("  [1/6] Synthesizing industrial drums, bass_synth, chalumeau clarinet & close guitar...")
+    # 1) Synthesize tight straight-grid industrial drums, pure D Phrygian bass, clarinet & guitar
+    say("  [1/6] Synthesizing straight-grid drums, D Phrygian bass, clarinet & dry guitar...")
     bank = build_industrial_drum_bank(seed=6411)
     drums_ind, kick_trig, snare_trig = render_drums_ind_timeline(bank, seed=6421)
     bass_synth, macro_telemetry = render_bass_synth_timeline(seed=6451)
@@ -486,40 +487,38 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         "fx_cuts": fx_cuts,
     }
 
-    # 2) Dry-first continuous FX (delays on harp & clarinet; guitar_interlude stays dry & intimate!)
-    say("  [2/6] Applying dry-first dotted delays, LockState intro morph & breakdown reverbs...")
+    # 2) Dry-first light continuous FX (guitar_interlude remains 100% dry & grid-locked!)
+    say("  [2/6] Applying subtle dotted delays, LockState intro morph & breakdown reverbs...")
     tracks["harp_plucks"] = effect_dotted_delay(
-        tracks["harp_plucks"], bpm=float(BPM), mix=0.26, feedback=0.38, cutoff_hz=3600.0
+        tracks["harp_plucks"], bpm=float(BPM), mix=0.20, feedback=0.30, cutoff_hz=3000.0
     )
     tracks["clarinet_lead"] = effect_dotted_delay(
-        tracks["clarinet_lead"], bpm=float(BPM), mix=0.16, feedback=0.28, cutoff_hz=2800.0
+        tracks["clarinet_lead"], bpm=float(BPM), mix=0.12, feedback=0.22, cutoff_hz=2400.0
     )
 
-    # Intro LockState filter open across Bars 1-16 on atrium_pads
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(16)
-    st_awake = LockState("atrium_awake", {"atrium_pads": 0.78}, lpf_hz=950.0, reverb_wet=0.32)
-    st_piston = LockState("cobalt_piston", {"atrium_pads": 1.00}, lpf_hz=9800.0, reverb_wet=0.16)
+    st_awake = LockState("atrium_awake", {"atrium_pads": 0.72}, lpf_hz=720.0, reverb_wet=0.28)
+    st_piston = LockState("cobalt_piston", {"atrium_pads": 0.92}, lpf_hz=4200.0, reverb_wet=0.14)
     tracks["atrium_pads"][s_i0:s_i1] = apply_state_morph(
         tracks, st_awake, st_piston, s_i0, s_i1, curve="cosine", bus_tracks=("atrium_pads",)
     )
 
-    # Vaulted reverb swells during Breakdown I (45-60), Breakdown II (97-116), Outro (149-155)
+    # Restrained reverb swells during Breakdown I (45-60), Breakdown II (97-116), Outro (149-155)
     for b0, b1, w_start, w_end in (
-        (45, 60, 0.24, 0.46),
-        (97, 116, 0.28, 0.52),
-        (149, 155, 0.28, 0.58),
+        (45, 60, 0.20, 0.38),
+        (97, 116, 0.22, 0.42),
+        (149, 155, 0.24, 0.48),
     ):
         sa, sb = bar_to_sample(b0 - 1), bar_to_sample(b1)
         wet_c = np.linspace(w_start, w_end, sb - sa, dtype=np.float32)
         tracks["atrium_pads"][sa:sb] = stereo_reverb_swell(
-            tracks["atrium_pads"][sa:sb], wet_curve=wet_c, feedback=0.80, damp=0.44
+            tracks["atrium_pads"][sa:sb], wet_curve=wet_c, feedback=0.76, damp=0.48
         )
-        # Clarinet gets airy hall bloom on its chamber phrases (silent during guitar windows)
         tracks["clarinet_lead"][sa:sb] = stereo_reverb_swell(
             tracks["clarinet_lead"][sa:sb],
-            wet_curve=wet_c * np.float32(0.55),
-            feedback=0.76,
-            damp=0.46,
+            wet_curve=wet_c * np.float32(0.42),
+            feedback=0.72,
+            damp=0.50,
         )
 
     # 3) SidechainPumpMatrix driven by industrial kick + snare (guitar_interlude untouched!)
@@ -528,20 +527,20 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         targets=(
             PumpTarget(
                 "bass_synth",
-                depth=0.46,
-                release_ms=92.0,
-                slope=1.18,
+                depth=0.48,
+                release_ms=88.0,
+                slope=1.20,
                 band_mode="split",
                 crossover_hz=120.0,
-                low_depth=0.52,
+                low_depth=0.54,
                 high_depth=0.34,
             ),
-            PumpTarget("atrium_pads", depth=0.34, release_ms=128.0, slope=1.05),
-            PumpTarget("harp_plucks", depth=0.22, release_ms=98.0, slope=1.0),
-            PumpTarget("fx_cuts", depth=0.30, release_ms=112.0, slope=1.0),
+            PumpTarget("atrium_pads", depth=0.34, release_ms=120.0, slope=1.05),
+            PumpTarget("harp_plucks", depth=0.22, release_ms=92.0, slope=1.0),
+            PumpTarget("fx_cuts", depth=0.28, release_ms=105.0, slope=1.0),
         ),
         kick_weight=1.0,
-        snare_weight=0.42,
+        snare_weight=0.38,
         sample_rate=SAMPLE_RATE,
     )
     pumped, _ = pump_matrix.process_stems(tracks, kick_trig, snare_trig)
@@ -550,7 +549,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
     # Enforce strict mono < 120 Hz on bass_synth AND strict 0.0 across Bars 45-60, 97-116, 149-155
     tracks["bass_synth"] = stereo_width_sculpt(
-        tracks["bass_synth"], sub_mono_hz=120.0, mid_width=1.16, high_width=1.22
+        tracks["bass_synth"], sub_mono_hz=120.0, mid_width=1.12, high_width=1.18
     )
     tracks["bass_synth"] = _enforce_zero_bass_windows(tracks["bass_synth"])
 
@@ -576,13 +575,12 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     ).astype(np.float32)
 
     master_glued = bus_soft_clip(
-        sub_bus, mids_highs, sub_gain=1.18, mid_gain=0.62, drive=1.30
+        sub_bus, mids_highs, sub_gain=1.18, mid_gain=0.62, drive=1.26
     )
     master_glued = stereo_width_sculpt(
-        master_glued, sub_mono_hz=120.0, mid_width=1.08, high_width=1.18, sample_rate=SAMPLE_RATE
+        master_glued, sub_mono_hz=120.0, mid_width=1.06, high_width=1.14, sample_rate=SAMPLE_RATE
     )
 
-    # Smooth 2-bar raised-cosine fade-out on Bars 154-155 to pure silence at 05:00
     end_fade = min(TOTAL_SAMPLES // 12, SAMPLES_PER_BAR * 2)
     if end_fade > 2:
         fade_curve = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, end_fade, dtype=np.float32)))
@@ -590,7 +588,6 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         for t_name in TRACK_NAMES:
             tracks[t_name][-end_fade:] *= fade_curve[:, np.newaxis]
 
-    # Re-guarantee exact 0.0 on bass_synth after final fade
     tracks["bass_synth"] = _enforce_zero_bass_windows(tracks["bass_synth"])
 
     peak = float(np.max(np.abs(master_glued)))
@@ -619,7 +616,6 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
             stem_buf = tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name]) * stem_scale
             _write_stem(out_dir / f"stem_{t_name}.ogg", stem_buf)
 
-        # Combined stem_bass.ogg for visualizers & bass-envelope readers
         combined_bass_stem = (
             tracks["bass_synth"] * np.float32(TRACK_MIX_GAINS["bass_synth"]) * stem_scale
         )
@@ -639,7 +635,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 155-bar (~05:00) 124 BPM Cobalt Atrium industrial track."
+        description="Render the 155-bar (~05:00) 124 BPM Pure D Phrygian Cobalt Atrium track."
     )
     parser.add_argument(
         "--stems",
