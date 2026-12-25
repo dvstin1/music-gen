@@ -7372,19 +7372,25 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
 
 
 def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
-    """Verify 4x4 Bayer dithering, breakdown cutaways, quieted bass & headless render."""
+    """Verify dark flat-prop foundry sprites (zero head lamps), camera beats, dimming & headless render."""
     assert (cobalt_vis.EXPORT_W, cobalt_vis.EXPORT_H, cobalt_vis.FPS) == (1280, 960, 30)
-    bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=8.0)
+    bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=6.5)
     assert bmap.shape == (16, 16)
     assert np.allclose(bmap[:4, :4], bmap[4:8, 4:8])  # Exact 4x4 periodic Bayer tiling
     grad = np.tile(np.linspace(20, 180, 16, dtype=np.uint8)[:, None, None], (1, 16, 3))
-    dith = cobalt_vis.apply_bayer_dither_rgb(grad, bmap, levels=16)
+    dith = cobalt_vis.apply_bayer_dither_rgb(grad, bmap, levels=24)
     assert dith.shape == (16, 16, 3) and dith.dtype == np.uint8
 
-    # Ground-anchored static atrium geometry seats below floor level (y < 0)
-    mesh = cobalt_vis.build_static_atrium_mesh()
-    assert mesh.faces.shape[0] > 180
-    assert float(mesh.verts[:, 1].min()) < -0.2
+    # Camera beats cover Bars 1-155 continuously with all 4 slow shot types (>=4 bars each)
+    covered = set()
+    seen_modes = set()
+    for cb in cobalt_vis.CAMERA_BEATS:
+        assert cb.mode in cobalt_vis.CAMERA_BEAT_MODES
+        assert (cb.end_bar - cb.start_bar + 1) >= 4
+        seen_modes.add(cb.mode)
+        covered.update(range(cb.start_bar, cb.end_bar + 1))
+    assert covered == set(range(1, 156))
+    assert seen_modes == {"wide_hall", "furnace_closeup", "bot_task", "passby"}
 
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
@@ -7396,6 +7402,12 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     t_arr = np.arange(total_frames, dtype=np.float32) / float(fps)
     beat_1x = (t_arr * (cobalt_cfg.BPM / 60.0)).astype(np.float32)
     bar_f = (1.0 + beat_1x * 0.25).astype(np.float32)
+    bass_env = np.full(total_frames, 0.85, dtype=np.float32)
+    high_env = np.full(total_frames, 0.65, dtype=np.float32)
+    for b0, b1 in ((1, 16), (45, 60), (97, 116), (149, 155)):
+        m = (bar_f >= float(b0)) & (bar_f < float(b1 + 1))
+        bass_env[m] = 0.0
+        high_env[m] = 0.08
     ad = cobalt_vis.CobaltAtriumAudioData(
         duration_sec=cobalt_cfg.TOTAL_DURATION_SECONDS,
         total_frames=total_frames,
@@ -7405,38 +7417,66 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         beat_1x=beat_1x,
         beat_2x=(beat_1x * 2.0).astype(np.float32),
         bar_float=bar_f,
-        bass_rms=np.full(total_frames, 0.85, dtype=np.float32),
-        drums_rms=np.full(total_frames, 0.72, dtype=np.float32),
-        drums_flux=np.full(total_frames, 0.45, dtype=np.float32),
-        clarinet_rms=np.full(total_frames, 0.65, dtype=np.float32),
-        guitar_rms=np.full(total_frames, 0.70, dtype=np.float32),
-        harp_rms=np.full(total_frames, 0.40, dtype=np.float32),
-        pads_rms=np.full(total_frames, 0.55, dtype=np.float32),
-        high_flux=np.full(total_frames, 0.50, dtype=np.float32),
+        bass_rms=bass_env,
+        drums_rms=np.where(bass_env > 0.0, 0.72, 0.12).astype(np.float32),
+        drums_flux=high_env,
+        clarinet_rms=np.full(total_frames, 0.55, dtype=np.float32),
+        guitar_rms=np.full(total_frames, 0.45, dtype=np.float32),
+        harp_rms=np.full(total_frames, 0.35, dtype=np.float32),
+        pads_rms=np.full(total_frames, 0.52, dtype=np.float32),
+        high_flux=high_env,
         sections=cobalt_vis._parse_sections(amap, cobalt_cfg.TOTAL_DURATION_SECONDS),
     )
 
     pygame.init()
     try:
+        # Pre-rendered flat silhouette robot sprites must stay dark charcoal (strictly zero head lamps)
+        bank = cobalt_vis.build_foundry_sprite_bank(pygame)
+        for prop in (
+            bank.bot_tongs_left,
+            bank.bot_haul_right,
+            bank.bot_inspect_right,
+            bank.bot_passby,
+        ):
+            px_rgb = pygame.surfarray.array3d(prop.base_surf)
+            px_a = pygame.surfarray.array_alpha(prop.base_surf)
+            assert int(np.sum(px_a > 128)) > 500
+            assert int(px_rgb[px_a > 128].max()) <= 32
+            assert int(np.sum(prop.rim_mask_rgba[:, :, 3] > 64)) > 40
+
         r = cobalt_vis.CobaltAtriumRenderer(pygame, ad, width=320, height=240)
-        f_drive = int(round(cobalt_cfg.bar_to_seconds(24) * fps))
-        f_reed = int(round(cobalt_cfg.bar_to_seconds(48) * fps))
-        f_guit = int(round(cobalt_cfg.bar_to_seconds(56) * fps))
+        f_wide = int(round(cobalt_cfg.bar_to_seconds(22) * fps))
+        f_bot = int(round(cobalt_cfg.bar_to_seconds(31) * fps))
+        f_furn = int(round(cobalt_cfg.bar_to_seconds(40) * fps))
+        f_bd1 = int(round(cobalt_cfg.bar_to_seconds(48) * fps))
+        f_bd2 = int(round(cobalt_cfg.bar_to_seconds(100) * fps))
+        f_out = int(round(cobalt_cfg.bar_to_seconds(151) * fps))
 
-        s_drive = r.render_frame(f_drive)
-        assert s_drive.get_size() == (320, 240)
-        assert r.last_cutaway_mode == "none"
-        piston_drive = r.last_piston_lift
-        assert r.last_triangle_count > 100
-        arr_drive = pygame.surfarray.array3d(s_drive).copy()
-        assert float(np.std(arr_drive)) > 12.0
+        s_wide = r.render_frame(f_wide)
+        assert s_wide.get_size() == (320, 240)
+        assert r.last_camera_beat == "wide_hall"
+        assert r.last_in_breakdown is False
+        heat_drive = r.last_furnace_heat
+        sparks_drive = r.last_active_sparks
+        arr_wide = pygame.surfarray.array3d(s_wide).copy()
+        assert float(np.std(arr_wide)) > 12.0
+        # Mostly dark foundry room (furnace is focal light, not washed-out bright frame)
+        assert float(np.mean(arr_wide)) < 68.0
 
-        s_reed = r.render_frame(f_reed)
-        assert r.last_cutaway_mode == "reed" and r.last_cutaway_alpha > 0.8
-        assert r.last_piston_lift < piston_drive * 0.25  # Quieted structural piston in breakdown
+        r.render_frame(f_bot)
+        assert r.last_camera_beat == "bot_task"
 
-        s_guit = r.render_frame(f_guit)
-        assert r.last_cutaway_mode == "string" and r.last_cutaway_alpha > 0.8
-        assert not np.array_equal(arr_drive, pygame.surfarray.array3d(s_guit))
+        s_furn = r.render_frame(f_furn)
+        assert r.last_camera_beat == "furnace_closeup"
+        assert not np.array_equal(arr_wide, pygame.surfarray.array3d(s_furn))
+
+        # Breakdown I (45-60), Breakdown II (97-116) & Late Outro (149-155) visibly dim furnace
+        for f_dim in (f_bd1, f_bd2, f_out):
+            s_dim = r.render_frame(f_dim)
+            assert r.last_in_breakdown is True
+            assert r.last_camera_beat == "passby"
+            assert r.last_furnace_heat < heat_drive * 0.50
+            assert float(np.mean(pygame.surfarray.array3d(s_dim))) < float(np.mean(arr_wide)) * 0.65
+            assert r.last_active_sparks < sparks_drive
     finally:
         pygame.quit()

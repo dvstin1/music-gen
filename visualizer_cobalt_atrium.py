@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Dustin Massop
-"""Isometric 3D Cobalt Atrium visualizer with 4x4 Bayer dithering & breakdown cutaways."""
+"""Dark flat-prop foundry visualizer for Cobalt Atrium centered on furnace detail."""
 # pylint: disable=too-many-lines,no-member
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ EXPORT_W: int = 1280
 EXPORT_H: int = 960
 FPS: int = 30
 
-# Canonical 4x4 ordered Bayer dithering threshold matrix normalized to [-0.5, +0.5]
+# Canonical 4x4 ordered Bayer dithering threshold matrix normalized to ~[-0.5, +0.5]
 BAYER_4X4: np.ndarray = (
     np.array(
         [
@@ -53,45 +53,85 @@ BAYER_4X4: np.ndarray = (
     - 0.46875
 )
 
-# Default breakdown / guitar cutaway windows (1-based inclusive bars)
-DEFAULT_BASS_DROPOUTS: tuple[tuple[int, int], ...] = ((45, 60), (97, 116), (149, 155))
-DEFAULT_GUITAR_WINDOWS: tuple[tuple[int, int], ...] = ((53, 60), (105, 112), (145, 147))
-DEFAULT_REED_WINDOWS: tuple[tuple[int, int], ...] = ((45, 52), (97, 104), (149, 153))
+# Zero-bass dimming windows (1-based inclusive bars): Intro, Breakdown I, Breakdown II, Late Outro
+DEFAULT_BASS_DROPOUTS: tuple[tuple[int, int], ...] = (
+    (1, 16),
+    (45, 60),
+    (97, 116),
+    (149, 155),
+)
+DEFAULT_BREAKDOWN_WINDOWS: tuple[tuple[int, int], ...] = (
+    (45, 60),
+    (97, 116),
+    (149, 155),
+)
 
-# Isometric architectural cobalt palettes: (bg_top, bg_bot, stone, cobalt_lit, accent_mote)
-ATRIUM_PALETTES: dict[str, tuple[tuple[float, float, float], ...]] = {
-    "drive": (
-        (8.0, 16.0, 34.0),
-        (14.0, 28.0, 56.0),
-        (42.0, 56.0, 82.0),
-        (46.0, 128.0, 236.0),
-        (132.0, 224.0, 255.0),
-    ),
-    "surge": (
-        (6.0, 14.0, 32.0),
-        (16.0, 26.0, 58.0),
-        (46.0, 54.0, 84.0),
-        (62.0, 144.0, 252.0),
-        (162.0, 232.0, 255.0),
-    ),
-    "reed": (
-        (6.0, 14.0, 28.0),
-        (12.0, 26.0, 44.0),
-        (34.0, 52.0, 70.0),
-        (58.0, 178.0, 198.0),
-        (148.0, 238.0, 232.0),
-    ),
-    "string": (
-        (10.0, 14.0, 26.0),
-        (22.0, 24.0, 38.0),
-        (52.0, 52.0, 68.0),
-        (216.0, 156.0, 78.0),
-        (246.0, 212.0, 138.0),
-    ),
-}
+# Valid slow camera beat modes (no fast pans, locked to track sections/sub-phases)
+CAMERA_BEAT_MODES: tuple[str, ...] = (
+    "wide_hall",
+    "furnace_closeup",
+    "bot_task",
+    "passby",
+)
 
 
-def build_bayer_dither_map(height: int, width: int, strength: float = 7.5) -> np.ndarray:
+@dataclass(frozen=True)
+class CameraBeat:  # pylint: disable=too-many-instance-attributes
+    """Section-locked static/slow camera framing beat over 1-based inclusive bars."""
+
+    start_bar: int
+    end_bar: int
+    mode: str          # "wide_hall" | "furnace_closeup" | "bot_task" | "passby"
+    zoom: float        # 1.0 = full wide hall, >1.0 = tighter focal crop
+    focus_x: float     # normalized world X [0..1]
+    focus_y: float     # normalized world Y [0..1]
+    side: int = 0      # -1 left bot crop, +1 right bot crop, 0 centered
+    label: str = ""
+
+
+# Slow, deliberate camera beats locked strictly to Cobalt Atrium's 8 sections & 8-bar sub-phases
+CAMERA_BEATS: tuple[CameraBeat, ...] = (
+    # Section 1: Atrium Awakening (Bars 1-16)
+    CameraBeat(1, 8, "wide_hall", 1.00, 0.50, 0.52, 0, "WIDE HALL // COLD HEARTH"),
+    CameraBeat(9, 16, "furnace_closeup", 1.66, 0.50, 0.48, 0, "FURNACE // IGNITION LIP"),
+    # Section 2: Cobalt Lattice — Drive I (Bars 17-44)
+    CameraBeat(17, 27, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL // DRIVE 1A"),
+    CameraBeat(28, 35, "bot_task", 1.54, 0.30, 0.61, -1, "TENDER BOT // CRUCIBLE TONGS"),
+    CameraBeat(36, 44, "furnace_closeup", 1.72, 0.50, 0.47, 0, "FURNACE // MOLTEN LIFT 1C"),
+    # Section 3: Breakdown I — Zero Bass (Bars 45-60)
+    CameraBeat(45, 52, "passby", 1.14, 0.50, 0.53, 1, "PASS-BY // DIMMED HEARTH I"),
+    CameraBeat(53, 60, "bot_task", 1.52, 0.70, 0.61, 1, "HAULER BOT // EMBER REST"),
+    # Section 4: Turbine Surge — Drop II (Bars 61-96)
+    CameraBeat(61, 72, "wide_hall", 1.02, 0.50, 0.51, 0, "WIDE HALL // SURGE 2A"),
+    CameraBeat(73, 80, "bot_task", 1.54, 0.30, 0.61, -1, "TENDER BOT // HALF-TIME 2B"),
+    CameraBeat(81, 88, "furnace_closeup", 1.74, 0.50, 0.47, 0, "FURNACE // CORE SURGE 2C"),
+    CameraBeat(89, 96, "wide_hall", 1.04, 0.50, 0.51, 0, "WIDE HALL // SPIRAL 2D"),
+    # Section 5: Breakdown II — Zero Bass (Bars 97-116)
+    CameraBeat(97, 104, "passby", 1.16, 0.50, 0.53, -1, "PASS-BY // SUSPENDED VAULT"),
+    CameraBeat(105, 116, "furnace_closeup", 1.62, 0.50, 0.48, 0, "FURNACE // RE-IGNITION"),
+    # Section 6: Iron Atrium Climax (Bars 117-144)
+    CameraBeat(117, 128, "wide_hall", 1.03, 0.50, 0.51, 0, "WIDE HALL // CLIMAX 3A"),
+    CameraBeat(129, 136, "furnace_closeup", 1.78, 0.50, 0.46, 0, "FURNACE // WHITE-HEAT SUMMIT"),
+    CameraBeat(137, 144, "bot_task", 1.50, 0.70, 0.61, 1, "INSPECTOR BOT // TAPER 3C"),
+    # Section 7-8: Guitar Coda & Late Outro (Bars 145-155)
+    CameraBeat(145, 148, "wide_hall", 1.00, 0.50, 0.52, 0, "WIDE HALL // FINAL ECHO"),
+    CameraBeat(149, 155, "passby", 1.14, 0.50, 0.54, 1, "PASS-BY // COOLING COALS"),
+)
+
+
+def camera_beat_for_bar(bar_float: float) -> tuple[CameraBeat, float]:
+    """Return ``(beat, progress_0_to_1)`` for 1-based floating-point bar index."""
+    b = max(1.0, float(bar_float))
+    for beat in CAMERA_BEATS:
+        b_start = float(beat.start_bar)
+        b_end = float(beat.end_bar) + 1.0
+        if b_start <= b < b_end:
+            prog = (b - b_start) / max(1e-6, b_end - b_start)
+            return beat, float(np.clip(prog, 0.0, 1.0))
+    return CAMERA_BEATS[-1], 1.0
+
+
+def build_bayer_dither_map(height: int, width: int, strength: float = 6.5) -> np.ndarray:
     """Build a zero-mean 4x4 ordered Bayer dithering offset map tiled to ``(height, width)``."""
     h = max(1, int(height))
     w = max(1, int(width))
@@ -103,7 +143,7 @@ def apply_bayer_dither_rgb(
     rgb_u8: np.ndarray,
     bayer_map: np.ndarray,
     *,
-    levels: int = 24,
+    levels: int = 28,
 ) -> np.ndarray:
     """Apply ordered 4x4 Bayer quantization dithering to an ``(H, W, 3)`` RGB array."""
     step = 255.0 / float(max(4, int(levels) - 1))
@@ -113,7 +153,7 @@ def apply_bayer_dither_rgb(
 
 
 # ---------------------------------------------------------------------------
-# 1. Multi-Rate (1x/2x) Audio Feature Extraction & Cutaway State Mapping
+# 1. Multi-Rate (1x/2x) Audio Feature Extraction & Breakdown Dimming
 # ---------------------------------------------------------------------------
 
 
@@ -127,7 +167,7 @@ class AtriumSectionSpan:
     end_bar: int
     start_sec: float
     end_sec: float
-    mode: str = "dorian"
+    mode: str = "phrygian"
 
 
 @dataclass
@@ -142,23 +182,22 @@ class CobaltAtriumAudioData:  # pylint: disable=too-many-instance-attributes
     beat_1x: np.ndarray
     beat_2x: np.ndarray
     bar_float: np.ndarray
-    bass_rms: np.ndarray          # (F,) 1x bass structural response (0.0 in breakdowns)
+    bass_rms: np.ndarray          # (F,) 1x bass_synth RMS (0.0 in breakdowns & late outro)
     drums_rms: np.ndarray         # (F,) 1x kick/industrial body drive
     drums_flux: np.ndarray        # (F,) 2x drum transient flux
-    clarinet_rms: np.ndarray      # (F,) chalumeau clarinet envelope
-    guitar_rms: np.ndarray        # (F,) close-miked guitar interlude envelope
-    harp_rms: np.ndarray          # (F,) crystalline harp pluck envelope
-    pads_rms: np.ndarray          # (F,) atrium pad swell envelope
-    high_flux: np.ndarray         # (F,) 2x transient mote excitation
+    clarinet_rms: np.ndarray      # (F,) chalumeau clarinet/oboe/cello envelope
+    guitar_rms: np.ndarray        # (F,) dry guitar interlude envelope
+    harp_rms: np.ndarray          # (F,) harp pluck envelope
+    pads_rms: np.ndarray          # (F,) wide atrium pad envelope
+    high_flux: np.ndarray         # (F,) 2x transient spark excitation
     sections: tuple[AtriumSectionSpan, ...] = ()
     bass_dropouts: tuple[tuple[int, int], ...] = DEFAULT_BASS_DROPOUTS
-    guitar_windows: tuple[tuple[int, int], ...] = DEFAULT_GUITAR_WINDOWS
-    reed_windows: tuple[tuple[int, int], ...] = DEFAULT_REED_WINDOWS
+    breakdown_windows: tuple[tuple[int, int], ...] = DEFAULT_BREAKDOWN_WINDOWS
     loaded_stems: tuple[str, ...] = ()
 
 
 def _smooth_ema(arr: np.ndarray, alpha: float) -> np.ndarray:
-    """Exponential moving average for smooth architectural motion."""
+    """Exponential moving average for calm, weighted foundry motion."""
     if arr.size == 0:
         return arr.astype(np.float32)
     out = np.empty_like(arr, dtype=np.float32)
@@ -190,7 +229,7 @@ def _stem_env(
             seg = mono[s0:s1]
             v = float(np.sqrt(np.mean(seg * seg)))
             raw[f_i] = v
-            flux[f_i] = max(0.0, v - prev * 0.70)
+            flux[f_i] = max(0.0, v - prev * 0.68)
             prev = v
     p_rms = float(np.percentile(raw, 97.0)) if raw.size else 1.0
     p_flux = float(np.percentile(flux, 98.0)) if flux.size else 1.0
@@ -206,7 +245,7 @@ def _parse_sections(amap: dict, duration_sec: float) -> tuple[AtriumSectionSpan,
     raw_secs = amap.get("sections", [])
     if not raw_secs:
         return (
-            AtriumSectionSpan(0, "Cobalt Atrium", 1, 155, 0.0, duration_sec, "dorian"),
+            AtriumSectionSpan(0, "Cobalt Atrium", 1, 155, 0.0, duration_sec, "phrygian"),
         )
     spans: list[AtriumSectionSpan] = []
     for idx, sec in enumerate(raw_secs):
@@ -218,7 +257,7 @@ def _parse_sections(amap: dict, duration_sec: float) -> tuple[AtriumSectionSpan,
                 end_bar=int(sec.get("end_bar", 155)),
                 start_sec=float(sec.get("start_sec", 0.0)),
                 end_sec=float(sec.get("end_sec", duration_sec)),
-                mode=str(sec.get("mode", "dorian")),
+                mode=str(sec.get("mode", "phrygian")),
             )
         )
     return tuple(spans)
@@ -237,7 +276,7 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
     harp_mono: np.ndarray | None = None,
     pads_mono: np.ndarray | None = None,
 ) -> CobaltAtriumAudioData:
-    """Compute deterministic 1x/2x envelopes and breakdown cutaway schedules."""
+    """Compute deterministic 1x/2x foundry telemetry envelopes & breakdown windows."""
     v_fps = max(1, int(fps))
     duration_sec = master_mono.shape[0] / float(max(1, sr))
     total_frames = max(1, int(round(duration_sec * float(v_fps))))
@@ -250,19 +289,15 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
     beat_2x = (beat_1x * 2.0).astype(np.float32)
     bar_float = (1.0 + beat_1x * 0.25).astype(np.float32)
 
-    # Parse breakdown bass-dropout and guitar-interlude windows from arrangement map
     raw_bd = amap.get("bass_dropouts")
     bass_dropouts = (
         tuple((int(d["start_bar"]), int(d["end_bar"])) for d in raw_bd)
         if raw_bd
         else DEFAULT_BASS_DROPOUTS
     )
-    raw_gi = amap.get("guitar_interludes")
-    guitar_windows = (
-        tuple((int(g["start_bar"]), int(g["end_bar"])) for g in raw_gi)
-        if raw_gi
-        else DEFAULT_GUITAR_WINDOWS
-    )
+    breakdown_windows = tuple(
+        (b0, b1) for b0, b1 in bass_dropouts if b0 >= 40
+    ) or DEFAULT_BREAKDOWN_WINDOWS
 
     # Master spectral fallback bands (<140 Hz low, 140-2200 Hz mid, >2200 Hz high)
     win_n = 1024
@@ -289,7 +324,7 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
         raw_mid[f_i] = float(np.sqrt(np.mean(mag[m_mid] ** 2))) if np.any(m_mid) else 0.0
         hi_v = float(np.sqrt(np.mean(mag[m_hi] ** 2))) if np.any(m_hi) else 0.0
         raw_hi[f_i] = hi_v
-        raw_hi_flux[f_i] = max(0.0, hi_v - prev_hi * 0.72)
+        raw_hi_flux[f_i] = max(0.0, hi_v - prev_hi * 0.70)
         prev_hi = hi_v
 
     def _norm(arr: np.ndarray, pct: float = 97.0) -> np.ndarray:
@@ -305,42 +340,36 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
     e_pads = _stem_env(pads_mono, total_frames, hop)
 
     if e_bass is not None:
-        loaded.append("bass")
-        bass_rms = _smooth_ema(e_bass[0], alpha=0.20)
+        loaded.append("bass_synth")
+        bass_rms = _smooth_ema(e_bass[0], alpha=0.18)
     else:
-        bass_rms = _smooth_ema(_norm(raw_lo), alpha=0.20)
+        bass_rms = _smooth_ema(_norm(raw_lo), alpha=0.18)
 
-    # Quiet structural bass response cleanly during declared zero-bass breakdown windows
+    # Enforce dimmed bass envelope cleanly inside declared zero-bass windows
     for f_i in range(total_frames):
         b_cur = float(bar_float[f_i])
         if any(b0 <= b_cur < (b1 + 1.0) for b0, b1 in bass_dropouts):
-            bass_rms[f_i] *= np.float32(0.08)
+            bass_rms[f_i] *= np.float32(0.05)
 
     if e_drums is not None:
         loaded.append("drums_ind")
-        drums_rms = _smooth_ema(e_drums[0], alpha=0.24)
+        drums_rms = _smooth_ema(e_drums[0], alpha=0.22)
         drums_flux = _smooth_ema(e_drums[1], alpha=0.38)
     else:
-        drums_rms = _smooth_ema(_norm(raw_lo) * 0.6 + _norm(raw_hi) * 0.4, alpha=0.24)
+        drums_rms = _smooth_ema(_norm(raw_lo) * 0.6 + _norm(raw_hi) * 0.4, alpha=0.22)
         drums_flux = _smooth_ema(_norm(raw_hi_flux, 98.0), alpha=0.38)
 
     if e_clar is not None:
         loaded.append("clarinet_lead")
-        clarinet_rms = _smooth_ema(e_clar[0], alpha=0.20)
+        clarinet_rms = _smooth_ema(e_clar[0], alpha=0.18)
     else:
-        clarinet_rms = _smooth_ema(_norm(raw_mid), alpha=0.20)
+        clarinet_rms = _smooth_ema(_norm(raw_mid), alpha=0.18)
 
     if e_guit is not None:
         loaded.append("guitar_interlude")
-        guitar_rms = _smooth_ema(e_guit[0], alpha=0.26)
+        guitar_rms = _smooth_ema(e_guit[0], alpha=0.24)
     else:
-        guitar_rms = np.zeros(total_frames, dtype=np.float32)
-        mid_ref = max(1e-6, float(np.percentile(raw_mid, 95.0)))
-        for f_i in range(total_frames):
-            b_cur = float(bar_float[f_i])
-            if any(b0 <= b_cur < (b1 + 1.0) for b0, b1 in guitar_windows):
-                guitar_rms[f_i] = float(np.clip(raw_mid[f_i] / mid_ref, 0.0, 1.0))
-        guitar_rms = _smooth_ema(guitar_rms, alpha=0.24)
+        guitar_rms = _smooth_ema(_norm(raw_mid) * 0.4, alpha=0.24)
 
     if e_harp is not None:
         loaded.append("harp_plucks")
@@ -355,7 +384,7 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
         pads_rms = _smooth_ema(_norm(raw_mid), alpha=0.14)
 
     high_flux = _smooth_ema(
-        np.maximum(drums_flux * 0.72, _norm(raw_hi_flux, 98.0) * 0.88), alpha=0.36
+        np.maximum(drums_flux * 0.78, _norm(raw_hi_flux, 98.0) * 0.90), alpha=0.38
     )
 
     return CobaltAtriumAudioData(
@@ -377,237 +406,277 @@ def extract_cobalt_audio_data(  # pylint: disable=too-many-arguments,too-many-lo
         high_flux=high_flux,
         sections=_parse_sections(amap, duration_sec),
         bass_dropouts=bass_dropouts,
-        guitar_windows=guitar_windows,
-        reed_windows=DEFAULT_REED_WINDOWS,
+        breakdown_windows=breakdown_windows,
         loaded_stems=tuple(loaded),
     )
 
 
 # ---------------------------------------------------------------------------
-# 2. Isometric 3D Cobalt Atrium Geometry Builder (Welded & Seated Meshes)
+# 2. Pre-Rendered 2D Silhouette Cutout Sprites (Track-Legged Bots, Zero Lamps)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class MeshData:
-    """Contiguous triangle mesh for fast vectorized isometric 3D rendering."""
+class SilhouettePropSprite:
+    """Pre-rendered flat 2D silhouette cutout + furnace-facing directional rim mask."""
 
-    verts: np.ndarray     # (V, 3) float32
-    faces: np.ndarray     # (F, 3) int32
-    normals: np.ndarray   # (F, 3) float32
-    rgb: np.ndarray       # (F, 3) float32 (0..255)
-    emissive: np.ndarray  # (F,) bool
-
-
-class _MeshBuilder:
-    """Helper to accumulate welded 3D prisms, octagonal pillars & sloped ribs."""
-
-    def __init__(self) -> None:
-        self._verts: list[tuple[float, float, float]] = []
-        self._faces: list[tuple[int, int, int]] = []
-        self._rgb: list[tuple[float, float, float]] = []
-        self._emissive: list[bool] = []
-
-    def add_box(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-        self,
-        cx: float,
-        cy: float,
-        cz: float,
-        sx: float,
-        sy: float,
-        sz: float,
-        rgb: tuple[float, float, float],
-        *,
-        emissive: bool = False,
-    ) -> None:
-        """Add an axis-aligned 3D box centered at (cx, cy, cz) with full spans (sx, sy, sz)."""
-        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
-        base = len(self._verts)
-        corners = (
-            (cx - hx, cy - hy, cz - hz),
-            (cx + hx, cy - hy, cz - hz),
-            (cx + hx, cy + hy, cz - hz),
-            (cx - hx, cy + hy, cz - hz),
-            (cx - hx, cy - hy, cz + hz),
-            (cx + hx, cy - hy, cz + hz),
-            (cx + hx, cy + hy, cz + hz),
-            (cx - hx, cy + hy, cz + hz),
-        )
-        self._verts.extend(corners)
-        quads = (
-            (4, 5, 6, 7),  # +Z
-            (1, 0, 3, 2),  # -Z
-            (5, 1, 2, 6),  # +X
-            (0, 4, 7, 3),  # -X
-            (3, 7, 6, 2),  # +Y (top)
-            (0, 1, 5, 4),  # -Y (bottom)
-        )
-        for a, b, c, d in quads:
-            self._faces.append((base + a, base + b, base + c))
-            self._faces.append((base + a, base + c, base + d))
-            self._rgb.append(rgb)
-            self._rgb.append(rgb)
-            self._emissive.append(emissive)
-            self._emissive.append(emissive)
-
-    def add_prism_column(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-        self,
-        cx: float,
-        y_bot: float,
-        y_top: float,
-        cz: float,
-        r_bot: float,
-        r_top: float,
-        sides: int,
-        rgb: tuple[float, float, float],
-        *,
-        emissive: bool = False,
-    ) -> None:
-        """Add a welded multi-sided architectural column with shared ring vertices."""
-        s_n = max(4, int(sides))
-        base = len(self._verts)
-        for ring_y, rad in ((y_bot, r_bot), (y_top, r_top)):
-            for k in range(s_n):
-                ang = (2.0 * math.pi * k) / float(s_n) + math.pi / float(s_n)
-                self._verts.append((cx + math.cos(ang) * rad, ring_y, cz + math.sin(ang) * rad))
-        for k in range(s_n):
-            kn = (k + 1) % s_n
-            b0, b1 = base + k, base + kn
-            t0, t1 = base + s_n + k, base + s_n + kn
-            self._faces.append((b0, b1, t1))
-            self._faces.append((b0, t1, t0))
-            self._rgb.append(rgb)
-            self._rgb.append(rgb)
-            self._emissive.append(emissive)
-            self._emissive.append(emissive)
-        # Top cap
-        top_c = len(self._verts)
-        self._verts.append((cx, y_top, cz))
-        for k in range(s_n):
-            kn = (k + 1) % s_n
-            self._faces.append((top_c, base + s_n + kn, base + s_n + k))
-            self._rgb.append(rgb)
-            self._emissive.append(emissive)
-
-    def build(self) -> MeshData:
-        """Compile accumulated geometry into contiguous float32/int32 arrays with face normals."""
-        verts = np.asarray(self._verts, dtype=np.float32)
-        faces = np.asarray(self._faces, dtype=np.int32)
-        v0 = verts[faces[:, 0]]
-        v1 = verts[faces[:, 1]]
-        v2 = verts[faces[:, 2]]
-        cross = np.cross(v1 - v0, v2 - v0)
-        norms = np.linalg.norm(cross, axis=1, keepdims=True)
-        normals = cross / np.maximum(1e-6, norms)
-        return MeshData(
-            verts=verts,
-            faces=faces,
-            normals=normals.astype(np.float32),
-            rgb=np.asarray(self._rgb, dtype=np.float32),
-            emissive=np.asarray(self._emissive, dtype=bool),
-        )
+    name: str
+    base_surf: object         # pygame.Surface (SRCALPHA) strictly dark charcoal (no lamps)
+    rim_mask_rgba: np.ndarray # (H, W, 4) uint8 warm furnace-facing edge highlight
+    width: int
+    height: int
+    rim_side: str             # "right" (furnace to right), "left" (furnace to left), "both"
 
 
-def build_static_atrium_mesh() -> MeshData:
-    """Construct the static isometric Cobalt Atrium architecture (seated below ground plane)."""
-    mb = _MeshBuilder()
-    eps = 0.05  # Seat columns/curbs below terrace plane to avoid light leaks
+@dataclass(frozen=True)
+class FoundrySpriteBank:
+    """Collection of pre-rendered 2D flat-prop silhouettes for the 4 parallax planes."""
 
-    # Outer industrial slate atrium deck & stepped sunken cobalt reflecting basin
-    # Offset vertical planes cleanly (-0.28 base, -0.16 basin, 0.00 rim, 0.24 walk)
-    mb.add_box(0.0, -0.34, 0.0, 9.6, 0.14, 9.6, (26.0, 36.0, 58.0))
-    # Sunken luminous cobalt basin floor
-    mb.add_box(0.0, -0.18, 0.0, 4.4, 0.06, 4.4, (24.0, 66.0, 134.0), emissive=True)
+    bot_tongs_left: SilhouettePropSprite     # Track-legged furnace tender (left, facing right)
+    bot_haul_right: SilhouettePropSprite     # Track-legged ingot hauler (right, facing left)
+    bot_inspect_right: SilhouettePropSprite  # Track-legged valve operator (far-right, facing left)
+    bot_passby: SilhouettePropSprite         # Near-black foreground pass-by crawler silhouette
+    ingot_stack: SilhouettePropSprite        # Flat-cutout stacked cast-iron ingot pallet
+    gantry_hook: SilhouettePropSprite        # Overhead dark foundry chain & lifting hook
 
-    # 4 stepped terrace curbs framing the sunken reflecting pool
-    curb_col = (44.0, 58.0, 84.0)
-    mb.add_box(0.0, -0.02, -3.2, 8.8, 0.36 + eps, 2.0, curb_col)
-    mb.add_box(0.0, -0.02, 3.2, 8.8, 0.36 + eps, 2.0, curb_col)
-    mb.add_box(-3.2, -0.02, 0.0, 2.0, 0.36 + eps, 4.4, curb_col)
-    mb.add_box(3.2, -0.02, 0.0, 2.0, 0.36 + eps, 4.4, curb_col)
 
-    # Recessed cobalt conduit light strips inlaid along the 4 terrace rims (offset +0.02 above curb)
-    strip_col = (56.0, 148.0, 246.0)
-    mb.add_box(0.0, 0.17, -2.26, 4.5, 0.03, 0.10, strip_col, emissive=True)
-    mb.add_box(0.0, 0.17, 2.26, 4.5, 0.03, 0.10, strip_col, emissive=True)
-    mb.add_box(-2.26, 0.17, 0.0, 0.10, 0.03, 4.5, strip_col, emissive=True)
-    mb.add_box(2.26, 0.17, 0.0, 0.10, 0.03, 4.5, strip_col, emissive=True)
+def _bake_directional_rim_mask(  # pylint: disable=too-many-locals
+    pg,
+    base_surf,
+    rim_side: str,
+    rim_px: int = 2,
+) -> np.ndarray:
+    """Derive a crisp 1-2 px furnace-facing rim-light mask strictly from silhouette alpha."""
+    alpha_wh = pg.surfarray.array_alpha(base_surf)  # (W, H)
+    solid = alpha_wh.T > 128                        # (H, W)
+    h, w = solid.shape
+    edge = np.zeros((h, w), dtype=bool)
+    step = max(1, int(rim_px))
 
-    # 8 tall octagonal cobalt atrium pillars seated cleanly below terrace floor (y = -0.10 .. 4.4)
-    pillar_coords = (
-        (-3.4, -3.4),
-        (0.0, -3.6),
-        (3.4, -3.4),
-        (-3.6, 0.0),
-        (3.6, 0.0),
-        (-3.4, 3.4),
-        (0.0, 3.6),
-        (3.4, 3.4),
+    if rim_side in ("right", "both"):
+        # Exposed right-facing silhouette edges catch light from a furnace to the right
+        for d in range(1, step + 1):
+            shifted = np.zeros_like(solid)
+            shifted[:, :-d] = solid[:, d:]
+            edge |= solid & (~shifted)
+    if rim_side in ("left", "both"):
+        # Exposed left-facing silhouette edges catch light from a furnace to the left
+        for d in range(1, step + 1):
+            shifted = np.zeros_like(solid)
+            shifted[:, d:] = solid[:, :-d]
+            edge |= solid & (~shifted)
+
+    # Subtle top-edge bounce from furnace flue overhead
+    up_shift = np.zeros_like(solid)
+    up_shift[1:, :] = solid[:-1, :]
+    top_edge = solid & (~up_shift)
+
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    rgba[edge, 0] = 255
+    rgba[edge, 1] = 152
+    rgba[edge, 2] = 62
+    rgba[edge, 3] = 215
+    top_only = top_edge & (~edge)
+    rgba[top_only, 0] = 228
+    rgba[top_only, 1] = 118
+    rgba[top_only, 2] = 48
+    rgba[top_only, 3] = 115
+    return rgba
+
+
+def _draw_track_base(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    pg, surf, x0: int, y_bot: int, track_w: int, track_h: int, col
+) -> None:
+    """Draw a heavy caterpillar track-leg silhouette with recessed bogie wheel cutouts."""
+    rect = pg.Rect(x0, y_bot - track_h, track_w, track_h)
+    pg.draw.rect(surf, col, rect, border_radius=track_h // 2)
+    # Dark interior track slot & recessed roller silhouette detail (still dark charcoal, zero lamps)
+    recess = (6, 6, 8, 255)
+    inner_y = y_bot - track_h + 4
+    inner_h = max(4, track_h - 8)
+    pg.draw.rect(
+        surf,
+        recess,
+        pg.Rect(x0 + 6, inner_y, max(8, track_w - 12), inner_h),
+        border_radius=max(2, inner_h // 2),
     )
-    for px, pz in pillar_coords:
-        # Ground-anchored plinth
-        mb.add_box(px, 0.28, pz, 0.86, 0.62 + eps, 0.86, (36.0, 48.0, 72.0))
-        # Main octagonal shaft
-        mb.add_prism_column(px, 0.54, 4.35, pz, 0.34, 0.28, 8, (50.0, 66.0, 96.0))
-        # Emissive vertical cobalt slit facing inward toward atrium center
-        ix = -0.26 if px > 0.2 else (0.26 if px < -0.2 else 0.0)
-        iz = -0.26 if pz > 0.2 else (0.26 if pz < -0.2 else 0.0)
-        mb.add_box(px + ix, 2.35, pz + iz, 0.09, 2.95, 0.09, (74.0, 174.0, 255.0), emissive=True)
-
-    # Overhead vaulted skylight truss girders connecting the outer columns
-    beam_col = (38.0, 52.0, 78.0)
-    mb.add_box(0.0, 4.42, -3.4, 7.6, 0.26, 0.34, beam_col)
-    mb.add_box(0.0, 4.42, 3.4, 7.6, 0.26, 0.34, beam_col)
-    mb.add_box(-3.4, 4.42, 0.0, 0.34, 0.26, 7.6, beam_col)
-    mb.add_box(3.4, 4.42, 0.0, 0.34, 0.26, 7.6, beam_col)
-    # Cross-atrium skylight louvre ribs
-    for rz in (-1.7, 0.0, 1.7):
-        mb.add_box(0.0, 4.52, rz, 6.8, 0.14, 0.18, (46.0, 64.0, 94.0))
-
-    # Central sunken stone pedestal anchoring the kinetic resonator
-    mb.add_prism_column(0.0, -0.22, 0.42, 0.0, 1.18, 0.96, 8, (42.0, 56.0, 82.0))
-    return mb.build()
+    n_wheels = max(3, track_w // 14)
+    for k in range(n_wheels):
+        wx = x0 + 9 + int(round(k * (track_w - 18) / float(max(1, n_wheels - 1))))
+        wy = y_bot - track_h // 2
+        pg.draw.circle(surf, col, (wx, wy), max(3, inner_h // 2 - 1))
 
 
-def build_kinetic_piston_mesh(piston_lift: float, ring_expand: float) -> MeshData:
-    """Build the dynamic 1x bass/kick-reactive central cobalt monolith & floating girder ring."""
-    mb = _MeshBuilder()
-    lift = float(np.clip(piston_lift, 0.0, 1.4))
-    rad_scale = 1.0 + 0.24 * float(np.clip(ring_expand, 0.0, 1.0))
+def _make_bot_tongs_left(pg) -> SilhouettePropSprite:
+    """Track-legged furnace tender crouched on left holding crucible tongs (no head lamps)."""
+    w, h = 156, 136
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    body = (11, 11, 14, 255)
+    seam = (18, 17, 21, 255)
 
-    # Central octagonal cobalt resonator core rising out of the pedestal on 1x bass/kick hits
-    y0 = 0.38
-    y_top = 1.65 + lift * 0.85
-    mb.add_prism_column(0.0, y0, y_top, 0.0, 0.62, 0.46, 8, (54.0, 98.0, 178.0))
-    # Glowing cobalt crown cap
-    mb.add_prism_column(
-        0.0, y_top - 0.04, y_top + 0.18, 0.0, 0.50, 0.22, 8, (92.0, 206.0, 255.0), emissive=True
+    # Lower caterpillar track-leg assembly + sloped suspension bogie
+    _draw_track_base(pg, surf, 14, h - 4, 72, 22, body)
+    pg.draw.polygon(surf, body, [(28, h - 24), (72, h - 24), (66, h - 42), (34, h - 42)])
+
+    # Compact hydraulic torso leaning slightly forward toward the furnace (right)
+    torso = [(26, h - 40), (74, h - 40), (84, h - 82), (42, h - 88), (22, h - 68)]
+    pg.draw.polygon(surf, body, torso)
+    # Counterweight backpack silhouette
+    pg.draw.rect(surf, body, pg.Rect(12, h - 82, 20, 32), border_radius=3)
+    # Plain unlit flat sensor cowl / hood (strictly zero headlamps or glowing eyes)
+    head = [(46, h - 88), (74, h - 84), (78, h - 102), (56, h - 106), (44, h - 98)]
+    pg.draw.polygon(surf, body, head)
+    # Small dorsal exhaust stub
+    pg.draw.rect(surf, seam, pg.Rect(28, h - 96, 6, 16))
+
+    # Extended articulated arm gripping long foundry crucible tongs reaching toward furnace mouth
+    pg.draw.line(surf, body, (66, h - 74), (96, h - 64), 10)
+    pg.draw.line(surf, body, (96, h - 64), (114, h - 72), 8)
+    pg.draw.circle(surf, seam, (96, h - 64), 6)
+    # Long iron furnace tongs extending cleanly to right
+    pg.draw.line(surf, body, (108, h - 72), (148, h - 79), 4)
+    pg.draw.line(surf, body, (108, h - 70), (146, h - 66), 3)
+    pg.draw.line(surf, seam, (144, h - 81), (153, h - 74), 3)
+    pg.draw.line(surf, seam, (142, h - 65), (152, h - 71), 3)
+
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="right", rim_px=2)
+    return SilhouettePropSprite("bot_tongs_left", surf, rim, w, h, "right")
+
+
+def _make_bot_haul_right(pg) -> SilhouettePropSprite:
+    """Track-legged heavy ingot hauler on right facing furnace (no head lamps)."""
+    w, h = 152, 132
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    body = (10, 10, 13, 255)
+    seam = (17, 16, 20, 255)
+
+    # Wide heavy track chassis
+    _draw_track_base(pg, surf, 46, h - 4, 88, 24, body)
+    pg.draw.rect(surf, body, pg.Rect(58, h - 40, 62, 16))
+
+    # Sloped boxy foundry chassis + overhead ingot hoist boom facing left
+    hull = [(52, h - 38), (124, h - 38), (128, h - 76), (86, h - 86), (56, h - 72)]
+    pg.draw.polygon(surf, body, hull)
+    # Unlit boxy turret cap (zero lamps)
+    pg.draw.polygon(surf, body, [(66, h - 84), (98, h - 84), (94, h - 102), (70, h - 100)])
+    # Short rear exhaust stack
+    pg.draw.rect(surf, seam, pg.Rect(114, h - 98, 7, 24))
+
+    # Forward hoist jib arm holding a dark suspended ingot crucible bucket (left-facing)
+    pg.draw.line(surf, body, (66, h - 72), (32, h - 92), 9)
+    pg.draw.line(surf, body, (32, h - 92), (18, h - 76), 7)
+    pg.draw.circle(surf, seam, (32, h - 92), 5)
+    # Suspended heavy cast bucket silhouette
+    pg.draw.line(surf, body, (18, h - 76), (18, h - 54), 3)
+    pg.draw.polygon(surf, body, [(8, h - 54), (29, h - 54), (26, h - 34), (11, h - 34)])
+
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="left", rim_px=2)
+    return SilhouettePropSprite("bot_haul_right", surf, rim, w, h, "left")
+
+
+def _make_bot_inspect_right(pg) -> SilhouettePropSprite:
+    """Upright track-legged valve/gauge operator silhouette (no head lamps)."""
+    w, h = 112, 148
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    body = (12, 12, 15, 255)
+    seam = (18, 18, 22, 255)
+
+    _draw_track_base(pg, surf, 32, h - 4, 58, 20, body)
+    # Tall mast-like upright industrial torso
+    pg.draw.polygon(surf, body, [(44, h - 22), (78, h - 22), (72, h - 96), (48, h - 96)])
+    # Flat unlit cylindrical head cap & twin thin antenna whips (zero lamps)
+    pg.draw.rect(surf, body, pg.Rect(46, h - 114, 28, 18), border_radius=4)
+    pg.draw.line(surf, seam, (68, h - 114), (74, h - 138), 2)
+
+    # Twin articulated manipulator arms reaching left toward a conduit valve wheel
+    pg.draw.line(surf, body, (50, h - 84), (26, h - 76), 7)
+    pg.draw.line(surf, body, (26, h - 76), (16, h - 86), 5)
+    pg.draw.line(surf, body, (50, h - 68), (28, h - 62), 6)
+    pg.draw.circle(surf, seam, (14, h - 88), 9, 3)
+
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="left", rim_px=2)
+    return SilhouettePropSprite("bot_inspect_right", surf, rim, w, h, "left")
+
+
+def _make_bot_passby(pg) -> SilhouettePropSprite:
+    """Oversized near-black foreground silhouette crawler for slow pass-by camera beats."""
+    w, h = 340, 320
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    near_black = (5, 5, 7, 255)
+    seam = (9, 9, 12, 255)
+
+    # Broad foreground caterpillar track silhouette
+    _draw_track_base(pg, surf, 28, h - 6, 284, 58, near_black)
+    # Massive hunched foundry crawler superstructure (strictly unlit, zero lamps)
+    hull = [
+        (42, h - 62),
+        (298, h - 62),
+        (286, h - 172),
+        (224, h - 228),
+        (110, h - 232),
+        (54, h - 168),
+    ]
+    pg.draw.polygon(surf, near_black, hull)
+    # Unlit boxy mast & sloped crane boom
+    pg.draw.rect(surf, near_black, pg.Rect(128, h - 282, 82, 54), border_radius=6)
+    boom = [(210, h - 246), (322, h - 294), (328, h - 274), (218, h - 224)]
+    pg.draw.polygon(surf, near_black, boom)
+    pg.draw.rect(surf, seam, pg.Rect(78, h - 252, 16, 48))
+
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="both", rim_px=2)
+    return SilhouettePropSprite("bot_passby", surf, rim, w, h, "both")
+
+
+def _make_ingot_stack(pg) -> SilhouettePropSprite:
+    """Flat-cutout dark stack of cooled iron ingots on a floor pallet."""
+    w, h = 92, 48
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    col = (12, 12, 15, 255)
+    pg.draw.rect(surf, col, pg.Rect(4, h - 10, w - 8, 8))
+    for row, (x_off, count) in enumerate(((10, 3), (18, 2))):
+        y_b = h - 10 - row * 14
+        for k in range(count):
+            ix = x_off + k * 24
+            pg.draw.polygon(
+                surf, col, [(ix, y_b), (ix + 21, y_b), (ix + 18, y_b - 12), (ix + 3, y_b - 12)]
+            )
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="both", rim_px=1)
+    return SilhouettePropSprite("ingot_stack", surf, rim, w, h, "both")
+
+
+def _make_gantry_hook(pg) -> SilhouettePropSprite:
+    """Overhead chain & dark foundry ladle hook cutout."""
+    w, h = 44, 156
+    surf = pg.Surface((w, h), pg.SRCALPHA)
+    col = (9, 9, 12, 255)
+    cx = w // 2
+    for link_y in range(0, 108, 12):
+        pg.draw.ellipse(surf, col, pg.Rect(cx - 4, link_y, 8, 14), 3)
+    pg.draw.rect(surf, col, pg.Rect(cx - 10, 104, 20, 22), border_radius=3)
+    pg.draw.arc(surf, col, pg.Rect(cx - 12, 122, 24, 28), math.pi * 0.85, math.pi * 2.15, 5)
+    rim = _bake_directional_rim_mask(pg, surf, rim_side="both", rim_px=1)
+    return SilhouettePropSprite("gantry_hook", surf, rim, w, h, "both")
+
+
+def build_foundry_sprite_bank(pygame_mod) -> FoundrySpriteBank:
+    """Pre-render all 2D flat-prop foundry silhouettes (strictly zero head lamps)."""
+    return FoundrySpriteBank(
+        bot_tongs_left=_make_bot_tongs_left(pygame_mod),
+        bot_haul_right=_make_bot_haul_right(pygame_mod),
+        bot_inspect_right=_make_bot_inspect_right(pygame_mod),
+        bot_passby=_make_bot_passby(pygame_mod),
+        ingot_stack=_make_ingot_stack(pygame_mod),
+        gantry_hook=_make_gantry_hook(pygame_mod),
     )
-
-    # 4 floating isometric kinetic piston brackets orbiting the central core
-    ring_y = 1.18 + lift * 0.42
-    r_off = 1.28 * rad_scale
-    for bx, bz, sx, sz in (
-        (0.0, -r_off, 1.05, 0.22),
-        (0.0, r_off, 1.05, 0.22),
-        (-r_off, 0.0, 0.22, 1.05),
-        (r_off, 0.0, 0.22, 1.05),
-    ):
-        mb.add_box(bx, ring_y, bz, sx, 0.22, sz, (62.0, 118.0, 212.0))
-        mb.add_box(
-            bx, ring_y + 0.12, bz, sx * 0.82, 0.05, sz * 0.82, (118.0, 224.0, 255.0), emissive=True
-        )
-
-    return mb.build()
 
 
 # ---------------------------------------------------------------------------
-# 3. Isometric Cobalt Atrium Renderer (Bayer Dither, 1x/2x Motion & Cutaways)
+# 3. Dark Flat-Prop Foundry Renderer (Furnace Core, Heat Shimmer & 4 Planes)
 # ---------------------------------------------------------------------------
 
 
 class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
-    """Isometric 3D Cobalt Atrium software renderer with Bayer dithering & silhouette cutaways."""
+    """Dark 2D flat-prop foundry renderer centered on molten furnace detail."""
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-locals
         self,
@@ -623,336 +692,504 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.width = int(width)
         self.height = int(height)
         self.canvas = self.pg.Surface((self.width, self.height))
-        self.overlay_surf = self.pg.Surface((self.width, self.height), self.pg.SRCALPHA)
+        # Oversized world stage allows clean parallax shifts & camera crops without seams
+        self.world_w = int(round(self.width * 1.16))
+        self.world_h = int(round(self.height * 1.12))
+        self._world_surf = self.pg.Surface((self.world_w, self.world_h))
 
         self.pg.font.init()
-        self.font_hud = self.pg.font.SysFont("dejavusansmono,monospace", 12)
-        self.font_title = self.pg.font.SysFont("dejavusansmono,monospace", 14, bold=True)
+        self.font_hud = self.pg.font.SysFont("dejavusansmono,monospace", 11)
+        self.font_title = self.pg.font.SysFont("dejavusansmono,monospace", 13, bold=True)
 
-        # Static welded architectural mesh & 4x4 Bayer dither map
-        self.static_mesh = build_static_atrium_mesh()
-        self.bayer_map = build_bayer_dither_map(self.height, self.width, strength=7.2)
+        # Pre-rendered 2D silhouette props (track-legged robots, zero head lamps)
+        self.sprites = build_foundry_sprite_bank(self.pg)
+        self.bayer_map = build_bayer_dither_map(self.height, self.width, strength=5.8)
 
-        # Precompute normalized vertical gradient & diagonal skylight shaft mask for fast bg
-        yy, xx = np.mgrid[0 : self.height, 0 : self.width].astype(np.float32)
-        self._bg_grad_y = yy / float(max(1, self.height - 1))
-        nx = xx / float(max(1, self.width - 1))
-        ny = self._bg_grad_y
-        # 3 angled vaulted skylight god-ray beams descending diagonally into the atrium
-        beam1 = np.exp(-(((nx - 0.28 + ny * 0.16) * 8.5) ** 2))
-        beam2 = np.exp(-(((nx - 0.52 + ny * 0.16) * 7.2) ** 2))
-        beam3 = np.exp(-(((nx - 0.76 + ny * 0.16) * 8.5) ** 2))
-        self._shaft_mask = np.clip((beam1 + beam2 * 1.15 + beam3) * (1.0 - ny * 0.45), 0.0, 1.0)
+        # Furnace anchor in world pixel space
+        self._fx = self.world_w // 2
+        self._fy = int(round(self.world_h * 0.50))
+        self._floor_y = int(round(self.world_h * 0.78))
 
-        # Deterministic 2x transient mote particle pool (64 floating cobalt motes)
+        # Precompute static dark foundry bounce-light radial fields & furnace core maps
+        self._init_lighting_fields()
+        self._bg_arch_surf = self._bake_plane0_architecture()
+        self._furnace_shell_surf, self._furnace_lip_surf = self._bake_plane1_furnace_cutouts()
+        self._floor_deck_surf = self._bake_plane2_floor_deck()
+        self._fg_frame_surf = self._bake_plane3_foreground_frame()
+
+        # Deterministic ember & 2x-reactive spark particle pool
         rng = np.random.default_rng(int(seed))
-        self._num_motes = 64
-        self._mote_x = rng.uniform(-3.6, 3.6, size=self._num_motes).astype(np.float32)
-        self._mote_y = rng.uniform(0.1, 4.2, size=self._num_motes).astype(np.float32)
-        self._mote_z = rng.uniform(-3.6, 3.6, size=self._num_motes).astype(np.float32)
-        self._mote_speed = rng.uniform(0.18, 0.55, size=self._num_motes).astype(np.float32)
-        self._mote_phase = rng.uniform(0.0, 2.0 * math.pi, size=self._num_motes).astype(np.float32)
+        self._num_sparks = 108
+        self._sp_x0 = rng.uniform(-54.0, 54.0, size=self._num_sparks).astype(np.float32)
+        self._sp_phase = rng.uniform(0.0, 1.0, size=self._num_sparks).astype(np.float32)
+        self._sp_speed = rng.uniform(0.18, 0.54, size=self._num_sparks).astype(np.float32)
+        self._sp_drift = rng.uniform(-24.0, 24.0, size=self._num_sparks).astype(np.float32)
+        self._sp_wobble = rng.uniform(1.2, 4.2, size=self._num_sparks).astype(np.float32)
+        # First 44 are slow furnace embers (1x), remaining 64 are crisp 2x transient sparks
+        self._sp_is_2x = np.arange(self._num_sparks) >= 44
 
-        # Public telemetry for unit tests & diagnostics
-        self.last_cutaway_mode: str = "none"
-        self.last_cutaway_alpha: float = 0.0
-        self.last_piston_lift: float = 0.0
-        self.last_triangle_count: int = 0
+        # Public telemetry attributes for unit tests & diagnostics
+        self.last_camera_beat: str = "wide_hall"
+        self.last_furnace_heat: float = 0.0
+        self.last_active_sparks: int = 0
+        self.last_prop_sway: float = 0.0
+        self.last_in_breakdown: bool = False
 
-    def cutaway_state_for_bar(self, bar_float: float) -> tuple[str, float]:
-        """Return ``(mode, alpha)`` where mode is ``'reed'``, ``'string'``, or ``'none'``."""
-        def _window_alpha(windows: tuple[tuple[int, int], ...]) -> float:
-            best = 0.0
-            for b0, b1 in windows:
-                start_f = float(b0)
-                end_f = float(b1) + 1.0
-                if start_f <= bar_float <= end_f:
-                    fade_in = min(1.0, (bar_float - start_f) / 0.65)
-                    fade_out = min(1.0, (end_f - bar_float) / 0.65)
-                    a = 0.5 * (1.0 - math.cos(math.pi * min(fade_in, fade_out)))
-                    best = max(best, float(np.clip(a, 0.0, 1.0)))
-            return best
+    def _init_lighting_fields(self) -> None:  # pylint: disable=too-many-locals
+        """Precompute smooth radial furnace bounce-light & molten core spatial maps."""
+        yy, xx = np.mgrid[0 : self.world_h, 0 : self.world_w].astype(np.float32)
+        dx = (xx - float(self._fx)) / float(max(1, self.world_w))
+        dy = (yy - float(self._fy)) / float(max(1, self.world_h))
 
-        str_a = _window_alpha(self.audio.guitar_windows)
-        if str_a > 0.02:
-            return "string", str_a
-        reed_a = _window_alpha(self.audio.reed_windows)
-        if reed_a > 0.02:
-            return "reed", reed_a
-        return "none", 0.0
+        # Room bounce light: concentrated around furnace, falling into near-black dark corners
+        r_room = np.sqrt((dx * 1.45) ** 2 + (dy * 1.75) ** 2)
+        self._bounce_warm = np.exp(-((r_room * 2.55) ** 2)).astype(np.float32)
+        # Floor reflection sheen below crucible lip (y >= floor_y - 18)
+        floor_mask = np.clip((yy - float(self._floor_y - 14)) / 26.0, 0.0, 1.0)
+        self._floor_glow = (
+            floor_mask * np.exp(-((dx * 3.8) ** 2)) * np.exp(-(((yy - self._floor_y) / 96.0) ** 2))
+        ).astype(np.float32)
+        # Subtle deep cold cobalt-slate ambient tint strictly in upper cathedral vault
+        vault_y = np.clip(1.0 - yy / float(max(1, self.world_h * 0.72)), 0.0, 1.0)
+        self._vault_cobalt = (vault_y * np.exp(-((dx * 2.2) ** 2))).astype(np.float32)
 
-    def _section_at(self, t_sec: float) -> AtriumSectionSpan:
-        for sec in self.audio.sections:
-            if sec.start_sec <= t_sec <= sec.end_sec:
-                return sec
-        return self.audio.sections[-1]
+        # Furnace mouth molten core ROI (centered at _fx, _fy)
+        self._core_half_w = int(round(self.world_w * 0.145))
+        self._core_half_h = int(round(self.world_h * 0.195))
+        cw = self._core_half_w * 2
+        ch = self._core_half_h * 2
+        cy_g, cx_g = np.mgrid[0:ch, 0:cw].astype(np.float32)
+        nx = (cx_g - float(self._core_half_w)) / float(max(1, self._core_half_w))
+        ny = (cy_g - float(self._core_half_h * 1.08)) / float(max(1, self._core_half_h))
+        # Arched refractory furnace chamber aperture mask
+        arch_r = np.sqrt((nx * 1.25) ** 2 + (np.minimum(0.0, ny) * 1.05) ** 2)
+        in_arch = (np.abs(nx) <= 0.78) & (ny <= 0.56) & ((ny >= 0.0) | (arch_r <= 0.96))
+        self._core_mask = in_arch.astype(np.float32)
+        # Concentric molten core temperature gradient (hottest near hearth bottom-center)
+        r_core = np.sqrt((nx * 1.15) ** 2 + ((ny - 0.12) * 1.10) ** 2)
+        self._core_temp = np.clip(1.0 - r_core * 0.92, 0.0, 1.0).astype(np.float32)
+        # Convective heat-distortion plume envelope (strongest inside & directly above mouth)
+        self._shimmer_mask = np.clip(
+            np.exp(-((nx * 1.35) ** 2)) * np.exp(-(((ny + 0.15) * 1.15) ** 2)), 0.0, 1.0
+        ).astype(np.float32)
+        self._shimmer_rows = np.arange(ch, dtype=np.float32)
+        self._shimmer_cols = np.arange(cw, dtype=np.float32)[np.newaxis, :]
 
-    def _palette_for_state(
-        self, sec: AtriumSectionSpan, cutaway_mode: str
-    ) -> tuple[np.ndarray, ...]:
-        if cutaway_mode == "string":
-            key = "string"
-        elif cutaway_mode == "reed":
-            key = "reed"
-        elif sec.mode == "phrygian":
-            key = "surge"
-        else:
-            key = "drive"
-        return tuple(np.array(c, dtype=np.float32) for c in ATRIUM_PALETTES[key])
+    def _bake_plane0_architecture(self):
+        """Plane 0: Deep dark foundry trusses, overhead gantry rail & smokestack arches."""
+        surf = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
+        dark = (7, 8, 12, 255)
+        steel = (12, 14, 20, 255)
 
-    def _project_isometric(  # pylint: disable=too-many-locals
-        self,
-        verts: np.ndarray,
-        yaw: float,
-        pitch: float,
-        zoom: float,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Project 3D atrium vertices (V, 3) through an isometric camera into screen coords."""
-        cy, sy = math.cos(yaw), math.sin(yaw)
-        cp, sp = math.cos(pitch), math.sin(pitch)
+        # Overhead horizontal gantry girder & truss cross-bracing
+        girder_y = int(self.world_h * 0.14)
+        self.pg.draw.rect(surf, dark, self.pg.Rect(0, girder_y, self.world_w, 18))
+        self.pg.draw.rect(surf, steel, self.pg.Rect(0, girder_y + 18, self.world_w, 5))
+        step_x = 46
+        for x0 in range(0, self.world_w, step_x):
+            self.pg.draw.line(surf, dark, (x0, 0), (x0 + step_x, girder_y), 4)
+            self.pg.draw.line(surf, dark, (x0 + step_x, 0), (x0, girder_y), 4)
 
-        x0 = verts[:, 0]
-        y0 = verts[:, 1] - 1.55  # Center atrium mid-height in frame
-        z0 = verts[:, 2]
-
-        # Rotate around vertical Y axis (classic 45 deg isometric yaw + subtle slow orbit)
-        xr = x0 * cy - z0 * sy
-        zr = x0 * sy + z0 * cy
-        # Tilt down by isometric elevation pitch around X axis
-        yr = y0 * cp - zr * sp
-        zd = y0 * sp + zr * cp
-
-        # Weak perspective preserves true isometric architectural lines with gentle depth
-        persp = 1.0 / np.clip(11.5 - zd * 0.24, 6.5, 16.0)
-        scale = zoom * float(self.height) * 1.18
-        sx = self.width * 0.5 + xr * persp * scale
-        sy_scr = self.height * 0.56 - yr * persp * scale
-        return sx, sy_scr, zd
-
-    def _draw_mesh_isometric(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-        self,
-        surf,
-        mesh: MeshData,
-        yaw: float,
-        pitch: float,
-        zoom: float,
-        light_dir: np.ndarray,
-        emissive_boost: float,
-        tint_col: np.ndarray,
-    ) -> int:
-        """Render lit, painter's-sorted 3D triangles onto ``surf``."""
-        sx, sy, zd = self._project_isometric(mesh.verts, yaw, pitch, zoom)
-        faces = mesh.faces
-        z_mean = (zd[faces[:, 0]] + zd[faces[:, 1]] + zd[faces[:, 2]]) / 3.0
-
-        # Screen-space signed area backface culling
-        x0, y0 = sx[faces[:, 0]], sy[faces[:, 0]]
-        x1, y1 = sx[faces[:, 1]], sy[faces[:, 1]]
-        x2, y2 = sx[faces[:, 2]], sy[faces[:, 2]]
-        area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-        visible = area < 0.0
-
-        # Rotate face normals by yaw to align with world directional light
-        cy, sy_r = math.cos(yaw), math.sin(yaw)
-        nx = mesh.normals[:, 0] * cy - mesh.normals[:, 2] * sy_r
-        ny = mesh.normals[:, 1]
-        nz = mesh.normals[:, 0] * sy_r + mesh.normals[:, 2] * cy
-        ndotl = np.clip(nx * light_dir[0] + ny * light_dir[1] + nz * light_dir[2], 0.0, 1.0)
-        shade = 0.34 + 0.66 * ndotl
-
-        # Depth fog smoothly blends distant edges into cobalt atrium haze
-        fog = np.clip((z_mean + 4.5) / 14.0, 0.0, 0.32)
-
-        order = np.argsort(z_mean)  # Back-to-front painter's sort
-        draw_poly = self.pg.draw.polygon
-        drawn = 0
-        for f_idx in order:
-            if not visible[f_idx]:
-                continue
-            pts = (
-                (int(x0[f_idx]), int(y0[f_idx])),
-                (int(x1[f_idx]), int(y1[f_idx])),
-                (int(x2[f_idx]), int(y2[f_idx])),
+        # Distant vertical cathedral foundry I-beams & vaulted pipe silhouettes
+        for frac_x in (0.08, 0.21, 0.79, 0.92):
+            px = int(self.world_w * frac_x)
+            self.pg.draw.rect(surf, dark, self.pg.Rect(px - 10, 0, 20, self.world_h))
+            self.pg.draw.rect(surf, steel, self.pg.Rect(px - 3, 0, 6, self.world_h))
+            # Diagonal structural knee brace
+            dir_s = 1 if frac_x < 0.5 else -1
+            self.pg.draw.line(
+                surf, dark, (px, girder_y + 72), (px + dir_s * 54, girder_y + 16), 8
             )
-            base_c = mesh.rgb[f_idx]
-            if mesh.emissive[f_idx]:
-                col = base_c * (0.72 + 0.45 * emissive_boost)
+
+        # Horizontal dark steam pipes & manifold valves along far rear wall (skip behind furnace)
+        f_gap_l = self._fx - int(round(self.world_w * 0.17))
+        f_gap_r = self._fx + int(round(self.world_w * 0.17))
+        for py in (int(self.world_h * 0.34), int(self.world_h * 0.43)):
+            self.pg.draw.rect(surf, dark, self.pg.Rect(0, py, f_gap_l, 9))
+            self.pg.draw.rect(surf, dark, self.pg.Rect(f_gap_r, py, self.world_w - f_gap_r, 9))
+            for vx in range(64, self.world_w, 128):
+                if f_gap_l - 8 <= vx <= f_gap_r + 8:
+                    continue
+                self.pg.draw.rect(surf, steel, self.pg.Rect(vx - 4, py - 4, 8, 17))
+        return surf
+
+    def _bake_plane1_furnace_cutouts(self):  # pylint: disable=too-many-locals,too-many-statements
+        """Plane 1: Heavy riveted iron furnace shroud, flue hood & beveled crucible lip."""
+        shell = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
+        lip_layer = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
+
+        fx, fy = self._fx, self._fy
+        fw = int(round(self.world_w * 0.31))
+        fh = int(round(self.world_h * 0.58))
+        iron = (10, 10, 14, 255)
+        iron_hi = (22, 18, 22, 255)
+        rivet = (28, 22, 24, 255)
+
+        # Tall tapered chimney flue hood rising to top of foundry
+        flue_pts = [
+            (fx - int(fw * 0.48), fy - int(fh * 0.22)),
+            (fx + int(fw * 0.48), fy - int(fh * 0.22)),
+            (fx + int(fw * 0.30), 0),
+            (fx - int(fw * 0.30), 0),
+        ]
+        self.pg.draw.polygon(shell, iron, flue_pts)
+
+        # Heavy side buttresses flanking the arched molten mouth (leaving mouth open!)
+        mouth_w = int(round(self._core_half_w * 1.46))
+        mouth_top = fy - int(round(self._core_half_h * 0.82))
+        mouth_bot = fy + int(round(self._core_half_h * 0.62))
+        body_left = fx - fw // 2
+        body_right = fx + fw // 2
+        base_y = self._floor_y + 10
+
+        # Left & right armored furnace cheek walls
+        left_w = (fx - mouth_w // 2) - body_left
+        right_w = body_right - (fx + mouth_w // 2)
+        wall_h = base_y - (mouth_top - 26)
+        self.pg.draw.rect(shell, iron, self.pg.Rect(body_left, mouth_top - 26, left_w, wall_h))
+        self.pg.draw.rect(
+            shell, iron, self.pg.Rect(fx + mouth_w // 2, mouth_top - 26, right_w, wall_h)
+        )
+        # Upper lintel & heavy cast arch keystone above molten opening
+        self.pg.draw.rect(
+            shell, iron, self.pg.Rect(body_left - 8, mouth_top - 34, fw + 16, 42), border_radius=4
+        )
+        # Smooth arched refractory hood spandrels hugging the curved molten opening cleanly
+        arch_rx = mouth_w // 2
+        arch_ry = int(round(self._core_half_h * 0.56))
+        arch_cy = mouth_top + arch_ry + 4
+        for side_s in (-1, 1):
+            ax_outer = fx + side_s * (arch_rx + 4)
+            spandrel = [(ax_outer, mouth_top - 2), (fx, mouth_top - 2)]
+            for step_i in range(11):
+                ang = (math.pi * 0.5) * (1.0 - step_i / 10.0)
+                px_a = int(round(fx + side_s * arch_rx * math.cos(ang)))
+                py_a = int(round(arch_cy - arch_ry * math.sin(ang)))
+                spandrel.append((px_a, py_a))
+            spandrel.append((ax_outer, arch_cy))
+            self.pg.draw.polygon(shell, iron, spandrel)
+        # Inner refractory keystone bevel & cast brick seam lines around arch
+        for k_ang in (-0.95, -0.55, -0.18, 0.18, 0.55, 0.95):
+            r_in = arch_rx + 1
+            r_out = arch_rx + 14
+            s_a, c_a = math.sin(k_ang), math.cos(k_ang)
+            p_in = (int(round(fx + r_in * s_a)), int(round(arch_cy - arch_ry * c_a)))
+            p_out = (int(round(fx + r_out * s_a)), int(round(arch_cy - (arch_ry + 14) * c_a)))
+            self.pg.draw.line(shell, iron_hi, p_in, p_out, 2)
+
+        # Lower furnace hearth plinth seated cleanly below floor deck (y_ground + epsilon)
+        self.pg.draw.rect(
+            shell, iron, self.pg.Rect(body_left - 14, mouth_bot, fw + 28, base_y - mouth_bot + 14)
+        )
+        # Structural vertical iron ribs & subtle rivet studs along furnace cheeks
+        for side_s in (-1, 1):
+            rx = fx + side_s * int(fw * 0.42)
+            rib_rect = self.pg.Rect(rx - 4, mouth_top - 22, 8, base_y - mouth_top)
+            self.pg.draw.rect(shell, iron_hi, rib_rect)
+            for ry in range(mouth_top - 10, base_y - 12, 22):
+                self.pg.draw.circle(shell, rivet, (rx, ry), 2)
+
+        # Crucible lip & pouring spout cutout (drawn on top of molten mouth bottom)
+        lip_w = int(mouth_w * 1.18)
+        lip_y = mouth_bot - 4
+        # Overhanging iron crucible lip apron
+        lip_pts = [
+            (fx - lip_w // 2, lip_y),
+            (fx + lip_w // 2, lip_y),
+            (fx + int(lip_w * 0.42), lip_y + 20),
+            (fx - int(lip_w * 0.42), lip_y + 20),
+        ]
+        self.pg.draw.polygon(lip_layer, (14, 12, 15, 255), lip_pts)
+        # Central U-shaped pouring spout notch & iron spillway trough
+        spout_w = int(mouth_w * 0.30)
+        self.pg.draw.rect(
+            lip_layer, (18, 14, 16, 255), self.pg.Rect(fx - spout_w // 2 - 6, lip_y - 4, 6, 30)
+        )
+        self.pg.draw.rect(
+            lip_layer, (18, 14, 16, 255), self.pg.Rect(fx + spout_w // 2, lip_y - 4, 6, 30)
+        )
+        # Heavy bevel edge line along crucible lip (catches warm specular glint dynamically)
+        self.pg.draw.line(
+            lip_layer,
+            (58, 34, 22, 255),
+            (fx - lip_w // 2 + 2, lip_y + 1),
+            (fx + lip_w // 2 - 2, lip_y + 1),
+            2,
+        )
+        return shell, lip_layer
+
+    def _bake_plane2_floor_deck(self):
+        """Plane 2: Dark iron foundry floor grate & recessed rail channels."""
+        surf = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
+        deck = (9, 9, 13, 255)
+        rail = (17, 16, 20, 255)
+        self.pg.draw.rect(
+            surf, deck, self.pg.Rect(0, self._floor_y, self.world_w, self.world_h - self._floor_y)
+        )
+        # Iron floor rail line & subtle grate seam ticks
+        self.pg.draw.line(surf, rail, (0, self._floor_y + 2), (self.world_w, self._floor_y + 2), 3)
+        self.pg.draw.line(
+            surf, rail, (0, self._floor_y + 28), (self.world_w, self._floor_y + 28), 2
+        )
+        for gx in range(0, self.world_w, 38):
+            self.pg.draw.line(
+                surf, (14, 13, 17, 255), (gx, self._floor_y + 4), (gx - 18, self.world_h), 2
+            )
+        return surf
+
+    def _bake_plane3_foreground_frame(self):
+        """Plane 3: Near-black extreme-foreground stanchions framing left/right edges."""
+        surf = self.pg.Surface((self.world_w, self.world_h), self.pg.SRCALPHA)
+        fg_col = (4, 4, 6, 255)
+        # Left & right vertical dark foreground columns
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, 26, self.world_h))
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(self.world_w - 26, 0, 26, self.world_h))
+        # Top shadow lintel bar
+        self.pg.draw.rect(surf, fg_col, self.pg.Rect(0, 0, self.world_w, 16))
+        return surf
+
+    def _compute_furnace_heat(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        bar_f: float,
+        beat_1x: float,
+        bass_rms: float,
+        drums_rms: float,
+        pads_rms: float,
+    ) -> tuple[float, float, bool]:
+        """Return ``(furnace_heat, beat_pulse_1x, in_breakdown)`` with strict breakdown dimming."""
+        in_breakdown = any(b0 <= bar_f < (b1 + 1.0) for b0, b1 in self.audio.breakdown_windows)
+        in_intro = bar_f < 17.0
+        beat_pulse_1x = 0.5 + 0.5 * math.sin(beat_1x * math.pi)
+
+        if in_breakdown:
+            # Visibly dim furnace in Breakdown I (45-60), Breakdown II (97-116) & Outro (149-155)
+            # Gentle ember re-ignition ramp on Bars 113-116 leading into Iron Atrium Climax
+            if 113.0 <= bar_f < 117.0:
+                u_rise = (bar_f - 113.0) / 4.0
+                heat = 0.22 + 0.34 * u_rise + 0.06 * pads_rms
+            elif bar_f >= 149.0:
+                u_cool = np.clip((bar_f - 149.0) / 7.0, 0.0, 1.0)
+                heat = float(0.24 * (1.0 - 0.65 * u_cool) + 0.04 * pads_rms)
             else:
-                col = base_c * shade[f_idx] * (1.0 - fog[f_idx]) + tint_col * (fog[f_idx] * 0.45)
-            c_t = (
-                int(np.clip(col[0], 0.0, 255.0)),
-                int(np.clip(col[1], 0.0, 255.0)),
-                int(np.clip(col[2], 0.0, 255.0)),
-            )
-            draw_poly(surf, c_t, pts)
-            drawn += 1
-        return drawn
+                heat = 0.19 + 0.08 * pads_rms + 0.04 * beat_pulse_1x
+            return float(np.clip(heat, 0.08, 0.56)), beat_pulse_1x, True
 
-    def _draw_2x_transient_motes(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        if in_intro:
+            # Slow cold-hearth awakening ramp across Bars 1-16
+            u_in = float(np.clip((bar_f - 1.0) / 16.0, 0.0, 1.0))
+            heat = 0.16 + 0.44 * (u_in**1.35) + 0.10 * drums_rms * beat_pulse_1x
+            return float(np.clip(heat, 0.14, 0.72)), beat_pulse_1x, False
+
+        # Active industrial/IDM drive sections: 1x beat phase + bass_synth RMS primary drive
+        raw = (
+            0.42
+            + 0.42 * bass_rms
+            + 0.14 * drums_rms
+            + 0.10 * beat_pulse_1x * (0.4 + 0.6 * bass_rms)
+        )
+        return float(np.clip(raw, 0.35, 1.0)), beat_pulse_1x, False
+
+    def _render_molten_core_and_backdrop(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        self,
+        t_sec: float,
+        heat: float,
+        beat_pulse_1x: float,
+        pads_rms: float,
+        parallax_x: float,
+    ) -> np.ndarray:
+        """Synthesize dark foundry backdrop + molten furnace core with heat distortion."""
+        # 1) Mostly dark room lit primarily by furnace bounce + faint cold cobalt vault haze
+        rgb = np.zeros((self.world_h, self.world_w, 3), dtype=np.float32)
+        rgb[:, :, 0] = 4.0
+        rgb[:, :, 1] = 5.0
+        rgb[:, :, 2] = 8.0
+
+        # Subtle cool cobalt-slate cathedral air in upper dark room (responsive to wide pads)
+        cob_g = 0.10 + 0.14 * pads_rms
+        rgb[:, :, 0] += self._vault_cobalt * (10.0 * cob_g)
+        rgb[:, :, 1] += self._vault_cobalt * (24.0 * cob_g)
+        rgb[:, :, 2] += self._vault_cobalt * (46.0 * cob_g)
+
+        # Primary warm furnace bounce & floor sheen scaled strongly by heat (dims in breakdowns)
+        b_scale = (heat**1.15) * (0.90 + 0.16 * beat_pulse_1x)
+        rgb[:, :, 0] += self._bounce_warm * (112.0 * b_scale)
+        rgb[:, :, 1] += self._bounce_warm * (44.0 * b_scale)
+        rgb[:, :, 2] += self._bounce_warm * (14.0 * b_scale)
+
+        f_scale = (heat**1.20) * (0.85 + 0.22 * beat_pulse_1x)
+        rgb[:, :, 0] += self._floor_glow * (158.0 * f_scale)
+        rgb[:, :, 1] += self._floor_glow * (66.0 * f_scale)
+        rgb[:, :, 2] += self._floor_glow * (18.0 * f_scale)
+
+        # 2) Detailed molten core gradient inside furnace aperture ROI with heat-shimmer distortion
+        x0 = self._fx - self._core_half_w + int(round(parallax_x * 0.42))
+        y0 = self._fy - self._core_half_h
+        ch, cw = self._core_temp.shape
+        x0 = max(0, min(self.world_w - cw, x0))
+        y0 = max(0, min(self.world_h - ch, y0))
+
+        # Subtle undulating molten convection ripple in temperature field
+        wave_y = np.sin(self._shimmer_rows * 0.16 - t_sec * 4.2)[:, np.newaxis]
+        wave_x = np.cos(self._shimmer_cols * 0.11 + t_sec * 2.1)
+        convection = 0.055 * heat * (wave_y * wave_x)
+        temp = np.clip((self._core_temp + convection) * (0.30 + 0.82 * heat), 0.0, 1.15)
+
+        # Multi-stop blackbody-inspired molten gradient: crimson -> amber -> white-gold core
+        core_r = np.clip(temp * 320.0, 0.0, 255.0)
+        core_g = np.clip(((temp - 0.18) / 0.82) * 245.0, 0.0, 255.0)
+        core_b = np.clip(((temp - 0.56) / 0.46) * 210.0, 0.0, 245.0)
+        core_rgb = np.stack((core_r, core_g, core_b), axis=2) * self._core_mask[:, :, np.newaxis]
+
+        # Subtle horizontal convective heat distortion inside & just above furnace mouth
+        shim_amp = (0.75 + 2.35 * heat) * (0.88 + 0.18 * beat_pulse_1x)
+        row_shift = (
+            shim_amp
+            * np.sin(self._shimmer_rows * 0.23 - t_sec * 6.8)
+            * np.cos(self._shimmer_rows * 0.09 + t_sec * 2.7)
+        )
+        src_cols = np.clip(
+            np.round(self._shimmer_cols + row_shift[:, np.newaxis] * self._shimmer_mask),
+            0,
+            cw - 1,
+        ).astype(np.int32)
+        rows_idx = np.arange(ch, dtype=np.int32)[:, np.newaxis]
+        distorted_core = core_rgb[rows_idx, src_cols]
+
+        roi = rgb[y0 : y0 + ch, x0 : x0 + cw]
+        mask3 = self._core_mask[:, :, np.newaxis]
+        rgb[y0 : y0 + ch, x0 : x0 + cw] = roi * (1.0 - mask3 * 0.85) + distorted_core
+        return np.clip(rgb, 0.0, 255.0).astype(np.uint8)
+
+    def _blit_silhouette_with_rim(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         surf,
-        t_sec: float,
-        beat_2x: float,
-        high_flux: float,
-        harp_rms: float,
-        yaw: float,
-        pitch: float,
-        zoom: float,
-        mote_col: np.ndarray,
+        prop: SilhouettePropSprite,
+        x_pos: int,
+        y_pos: int,
+        rim_strength: float,
     ) -> None:
-        """Draw floating 2x-reactive transient motes ascending through atrium skylight beams."""
-        pulse_2x = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
-        my = np.mod(self._mote_y + t_sec * self._mote_speed + 0.12 * high_flux, 4.4)
-        mx = self._mote_x + 0.14 * np.sin(t_sec * 0.75 + self._mote_phase)
-        mz = self._mote_z + 0.14 * np.cos(t_sec * 0.68 + self._mote_phase)
-        pts = np.column_stack((mx, my, mz)).astype(np.float32)
-        sx, sy, _ = self._project_isometric(pts, yaw, pitch, zoom)
-
-        bright = 0.45 + 0.35 * high_flux + 0.20 * harp_rms * pulse_2x
-        col = tuple(int(np.clip(c * bright, 24, 255)) for c in mote_col)
-        spark_col = tuple(int(np.clip(c * 1.15, 60, 255)) for c in mote_col)
-        tick_idx = int(math.floor(beat_2x))
-
-        for i in range(self._num_motes):
-            px, py = int(sx[i]), int(sy[i])
-            if not (6 <= px < self.width - 6 and 6 <= py < self.height - 6):
-                continue
-            is_accent = ((i + tick_idx) % 5 == 0) and (high_flux > 0.22 or harp_rms > 0.28)
-            rad = 2 if is_accent else 1
-            self.pg.draw.circle(surf, spark_col if is_accent else col, (px, py), rad)
-            if is_accent:
-                arm = int(round(3.0 + 4.0 * high_flux))
-                self.pg.draw.line(surf, col, (px - arm, py), (px + arm, py), 1)
-                self.pg.draw.line(surf, col, (px, py - arm), (px, py + arm), 1)
-
-    def _draw_breakdown_cutaway(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
-        self,
-        surf,
-        mode: str,
-        alpha: float,
-        t_sec: float,
-        beat_2x: float,
-        clarinet_rms: float,
-        guitar_rms: float,
-        high_flux: float,
-    ) -> None:
-        """Render backlit reed or string silhouette cutaway during breakdowns."""
-        if mode == "none" or alpha <= 0.02:
+        """Blit a dark flat-prop silhouette and its furnace-driven edge rim light."""
+        surf.blit(prop.base_surf, (x_pos, y_pos))
+        r_str = float(np.clip(rim_strength, 0.0, 1.0))
+        if r_str <= 0.03:
             return
+        # Scale pre-baked warm furnace-facing rim mask smoothly by furnace heat
+        rim_f = prop.rim_mask_rgba.astype(np.float32)
+        rim_f[:, :, 0] *= 0.45 + 0.55 * r_str
+        rim_f[:, :, 1] *= 0.28 + 0.72 * r_str
+        rim_f[:, :, 2] *= 0.18 + 0.82 * r_str
+        rim_f[:, :, 3] *= r_str
+        rim_rgba = np.clip(rim_f, 0.0, 255.0).astype(np.uint8)
+        rim_surf = self.pg.image.frombuffer(
+            np.ascontiguousarray(rim_rgba).tobytes(), (prop.width, prop.height), "RGBA"
+        )
+        surf.blit(rim_surf, (x_pos, y_pos))
 
-        ov = self.overlay_surf
-        ov.fill((0, 0, 0, 0))
-        a_u8 = int(np.clip(alpha * 228.0, 0.0, 232.0))
-        cx = int(self.width * 0.77)
-        cy = int(self.height * 0.48)
-        pw, ph = int(self.width * 0.34), int(self.height * 0.62)
-        panel = self.pg.Rect(cx - pw // 2, cy - ph // 2, pw, ph)
+    def _draw_crucible_glow_and_sparks(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+        self,
+        surf,
+        t_sec: float,
+        heat: float,
+        beat_pulse_1x: float,
+        beat_2x: float,
+        high_flux: float,
+        parallax_x: float,
+    ) -> int:
+        """Draw molten crucible lip shimmer, pouring slit glow & 1x/2x ember/spark particles."""
+        fx = self._fx + int(round(parallax_x * 0.42))
+        mouth_bot = self._fy + int(round(self._core_half_h * 0.62))
+        lip_w = int(round(self._core_half_w * 1.46 * 1.02))
 
-        if mode == "reed":
-            # Backlit deep teal-cobalt silhouette chamber for chalumeau clarinet
-            self.pg.draw.rect(ov, (8, 22, 38, int(a_u8 * 0.88)), panel, border_radius=8)
-            self.pg.draw.rect(ov, (86, 224, 214, a_u8), panel, width=2, border_radius=8)
+        # Molten meniscus & glowing pouring slit along the crucible lip
+        lip_r = int(np.clip(80 + 175 * heat, 0, 255))
+        lip_g = int(np.clip(28 + 165 * (heat**1.15), 0, 255))
+        lip_b = int(np.clip(10 + 95 * (heat**1.6), 0, 255))
+        mouth_w = int(round(self._core_half_w * 1.46))
+        mouth_top = self._fy - int(round(self._core_half_h * 0.82))
+        # Warm inner cheek rim glow inside the furnace frame
+        cheek_col = (
+            int(np.clip(54 + 145 * heat, 0, 255)),
+            int(np.clip(18 + 82 * heat, 0, 255)),
+            int(np.clip(8 + 26 * heat, 0, 255)),
+        )
+        arch_cy = mouth_top + int(round(self._core_half_h * 0.56)) + 6
+        for side_s in (-1, 1):
+            cx_in = fx + side_s * (mouth_w // 2 + 1)
+            self.pg.draw.line(surf, cheek_col, (cx_in, arch_cy), (cx_in, mouth_bot - 4), 2)
 
-            # Concentric breath/reed standing-wave halos behind the clarinet silhouette
-            for r_i in range(4):
-                rad = int(26 + r_i * 22 + 12 * clarinet_rms * math.sin(t_sec * 4.5 + r_i))
-                halo_val = (0.42 - r_i * 0.08) * a_u8 * (0.45 + 0.75 * clarinet_rms)
-                halo_a = int(np.clip(halo_val, 0, 220))
-                self.pg.draw.circle(ov, (76, 218, 212, halo_a), (cx, cy), max(8, rad), 2)
+        self.pg.draw.line(
+            surf,
+            (lip_r, lip_g, lip_b),
+            (fx - lip_w // 2 + 6, mouth_bot - 5),
+            (fx + lip_w // 2 - 6, mouth_bot - 5),
+            max(2, int(round(2 + 2 * heat))),
+        )
+        # Thin glowing molten spillway stream & slag basin sheen beneath central spout
+        if heat > 0.24:
+            drip_h = int(round(14 + 26 * heat + 4 * beat_pulse_1x))
+            self.pg.draw.line(
+                surf,
+                (min(255, lip_r + 18), min(255, lip_g + 24), min(255, lip_b + 30)),
+                (fx, mouth_bot - 2),
+                (fx, mouth_bot + drip_h),
+                2 if heat < 0.65 else 3,
+            )
+            pool_w = int(round(22 + 34 * heat))
+            pool_y = min(self._floor_y - 3, mouth_bot + drip_h + 2)
+            self.pg.draw.ellipse(
+                surf,
+                (int(lip_r * 0.78), int(lip_g * 0.58), int(lip_b * 0.38)),
+                self.pg.Rect(fx - pool_w // 2, pool_y - 3, pool_w, 6),
+            )
 
-            # Sculpted chalumeau clarinet silhouette (mouthpiece, bore, tone rings, bell)
-            sil_col = (10, 14, 24, a_u8)
-            rim_col = (128, 242, 234, a_u8)
-            top_y = panel.top + 28
-            bot_y = panel.bottom - 34
-            # Tapered mouthpiece + reed tip
-            mp_pts = [
-                (cx - 5, top_y),
-                (cx + 4, top_y + 10),
-                (cx + 7, top_y + 30),
-                (cx - 7, top_y + 30),
-            ]
-            self.pg.draw.polygon(ov, sil_col, mp_pts)
-            self.pg.draw.polygon(ov, rim_col, mp_pts, 1)
-            # Cylindrical bore shaft
-            bore = self.pg.Rect(cx - 8, top_y + 30, 16, (bot_y - top_y) - 64)
-            self.pg.draw.rect(ov, sil_col, bore)
-            self.pg.draw.rect(ov, rim_col, bore, 1)
-            # Flared chalumeau bell
-            bell_y0 = bot_y - 34
-            bell_pts = [
-                (cx - 8, bell_y0),
-                (cx + 8, bell_y0),
-                (cx + 22, bot_y),
-                (cx - 22, bot_y),
-            ]
-            self.pg.draw.polygon(ov, sil_col, bell_pts)
-            self.pg.draw.polygon(ov, rim_col, bell_pts, 1)
-            # Illuminated silver keywork tone holes pulsing gently with reed energy
-            for k in range(6):
-                ky = top_y + 52 + k * 24
-                kr = 4 if k % 2 == 0 else 3
-                glow_c = (158, 250, 244, int(a_u8 * (0.55 + 0.45 * clarinet_rms)))
-                self.pg.draw.circle(ov, glow_c, (cx, ky), kr, 1)
-                self.pg.draw.line(ov, rim_col, (cx - 11, ky), (cx + 11, ky), 1)
+        # Animated ember (1x) & spark (2x transient flux) particle stream
+        pulse_2x = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
+        spark_boost = float(np.clip(high_flux * 0.85 + 0.30 * pulse_2x * high_flux, 0.0, 1.0))
+        active_count = 0
+        rise_h = float(self._core_half_h * 2.25)
 
-            lbl = self.font_hud.render("CUTAWAY // CHALUMEAU REED", True, (152, 242, 236))
-            ov.blit(lbl, (panel.left + 12, panel.bottom - 22))
-        else:
-            # Warm backlit close-miked acoustic guitar silhouette cutaway
-            self.pg.draw.rect(ov, (24, 18, 16, int(a_u8 * 0.90)), panel, border_radius=8)
-            self.pg.draw.rect(ov, (238, 178, 92, a_u8), panel, width=2, border_radius=8)
+        for i in range(self._num_sparks):
+            is_2x = bool(self._sp_is_2x[i])
+            if is_2x:
+                # Secondary sparks surge from 2x transient flux; few fire in quiet breakdowns
+                thresh = 0.08 + 0.62 * (float(i - 44) / 64.0)
+                if spark_boost * (0.35 + 0.65 * heat) < thresh * 0.45:
+                    continue
+                spd = float(self._sp_speed[i]) * (1.25 + 0.95 * spark_boost)
+            else:
+                # Primary warm furnace embers drift gently even in dimmed breakdowns
+                if heat < 0.14 and (i % 2 == 1):
+                    continue
+                spd = float(self._sp_speed[i]) * (0.65 + 0.55 * heat)
 
-            # Warm backlit glow behind soundhole
-            for r_i in range(3):
-                rad = int(32 + r_i * 22 + 8 * guitar_rms)
-                halo_val = (0.38 - r_i * 0.09) * a_u8 * (0.50 + 0.65 * guitar_rms)
-                halo_a = int(np.clip(halo_val, 0, 210))
-                self.pg.draw.circle(ov, (242, 182, 96, halo_a), (cx, cy + 28), max(8, rad))
+            u = (float(self._sp_phase[i]) + t_sec * spd) % 1.0
+            px = (
+                float(fx)
+                + float(self._sp_x0[i]) * (0.70 + 0.55 * u)
+                + float(self._sp_drift[i]) * u
+                + math.sin(t_sec * float(self._sp_wobble[i]) + float(i)) * (3.0 + 5.0 * u)
+            )
+            py = float(mouth_bot - 6) - u * rise_h
+            ix, iy = int(round(px)), int(round(py))
+            if not (4 <= ix < self.world_w - 4 and 4 <= iy < self.world_h - 4):
+                continue
 
-            sil_col = (14, 12, 16, a_u8)
-            rim_col = (246, 206, 134, a_u8)
-            # Guitar neck & headstock extending to top of cutaway
-            neck = self.pg.Rect(cx - 12, panel.top + 22, 24, 108)
-            self.pg.draw.rect(ov, sil_col, neck)
-            self.pg.draw.rect(ov, rim_col, neck, 1)
-            # Upper & lower acoustic guitar body bouts
-            self.pg.draw.ellipse(ov, sil_col, self.pg.Rect(cx - 46, cy - 28, 92, 74))
-            self.pg.draw.ellipse(ov, sil_col, self.pg.Rect(cx - 60, cy + 16, 120, 96))
-            self.pg.draw.ellipse(ov, rim_col, self.pg.Rect(cx - 46, cy - 28, 92, 74), 1)
-            self.pg.draw.ellipse(ov, rim_col, self.pg.Rect(cx - 60, cy + 16, 120, 96), 1)
-            # Soundhole ring
-            self.pg.draw.circle(ov, (244, 196, 114, a_u8), (cx, cy + 26), 21, 2)
-            # Fret wires along neck
-            for f_k in range(6):
-                fy = panel.top + 34 + f_k * 16
-                self.pg.draw.line(ov, (198, 152, 92, a_u8), (cx - 11, fy), (cx + 11, fy), 1)
+            life = max(0.0, 1.0 - u)
+            bright = life * (0.55 + 0.55 * heat + (0.45 * spark_boost if is_2x else 0.0))
+            cr = int(np.clip(255.0 * bright, 24, 255))
+            cg = int(np.clip((185.0 if is_2x else 135.0) * (bright**1.05), 14, 245))
+            cb = int(np.clip((92.0 if is_2x else 36.0) * (bright**1.4), 6, 195))
 
-            # 6 wound guitar strings vibrating transversely with guitar_rms + finger-slide glint
-            s_top = panel.top + 24
-            s_bot = cy + 84
-            slide_y = int(panel.top + 40 + 68 * (0.5 + 0.5 * math.sin(beat_2x * 0.75)))
-            for s_i in range(6):
-                sx_base = cx - 9 + int(round(s_i * 3.6))
-                vib_amp = (1.2 + 5.2 * guitar_rms) * math.sin(t_sec * (24.0 + s_i * 5.0) + s_i)
-                mid_x = sx_base + int(round(vib_amp))
-                s_col = (252, 224, 162, a_u8) if s_i < 3 else (228, 186, 124, a_u8)
-                self.pg.draw.lines(
-                    ov,
-                    s_col,
-                    False,
-                    [(sx_base, s_top), (mid_x, cy + 26), (sx_base, s_bot)],
-                    1,
-                )
-            # Tactile wound-string finger-slide glint dot on fretboard
-            if high_flux > 0.14 or guitar_rms > 0.16:
-                glint_a = int(np.clip(a_u8 * (0.55 + 0.45 * high_flux), 0, 255))
-                self.pg.draw.circle(ov, (255, 240, 196, glint_a), (cx - 2, slide_y), 4)
+            if is_2x and spark_boost > 0.25:
+                tail = int(round(3.0 + 6.0 * spark_boost * life))
+                self.pg.draw.line(surf, (cr, cg, cb), (ix, iy), (ix, iy + tail), 1)
+                self.pg.draw.circle(surf, (min(255, cr + 25), min(255, cg + 35), cb), (ix, iy), 1)
+            else:
+                rad = 2 if (life > 0.55 and heat > 0.55) else 1
+                self.pg.draw.circle(surf, (cr, cg, cb), (ix, iy), rad)
+            active_count += 1
 
-            lbl = self.font_hud.render("CUTAWAY // WOUND STRINGS", True, (248, 212, 138))
-            ov.blit(lbl, (panel.left + 12, panel.bottom - 22))
-
-        surf.blit(ov, (0, 0))
+        return active_count
 
     def render_frame(self, frame_idx: int):  # pylint: disable=too-many-locals,too-many-statements
         """Render deterministic frame_idx onto the native 640x480 pygame Surface."""
@@ -964,131 +1201,159 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         bar_f = float(self.audio.bar_float[f_idx])
         bass_rms = float(self.audio.bass_rms[f_idx])
         drums_rms = float(self.audio.drums_rms[f_idx])
-        clarinet_rms = float(self.audio.clarinet_rms[f_idx])
-        guitar_rms = float(self.audio.guitar_rms[f_idx])
-        harp_rms = float(self.audio.harp_rms[f_idx])
         pads_rms = float(self.audio.pads_rms[f_idx])
         high_flux = float(self.audio.high_flux[f_idx])
 
-        sec = self._section_at(t_sec)
-        cutaway_mode, cutaway_alpha = self.cutaway_state_for_bar(bar_f)
-        bg_top, bg_bot, _stone, cobalt_lit, mote_col = self._palette_for_state(sec, cutaway_mode)
-
-        # 1) Vaulted cobalt gradient + diagonal skylight shafts (with 4x4 Bayer dithering!)
-        gy = self._bg_grad_y[:, :, np.newaxis]
-        bg = (
-            bg_top[np.newaxis, np.newaxis, :] * (1.0 - gy)
-            + bg_bot[np.newaxis, np.newaxis, :] * gy
-        )
-        shaft_gain = 0.22 + 0.18 * pads_rms + 0.14 * bass_rms
-        bg += cobalt_lit[np.newaxis, np.newaxis, :] * (
-            self._shaft_mask[:, :, np.newaxis] * shaft_gain
-        )
-        bg_u8 = np.clip(bg, 0.0, 255.0).astype(np.uint8)
-        bg_dithered = apply_bayer_dither_rgb(bg_u8, self.bayer_map, levels=24)
-        self.pg.surfarray.blit_array(self.canvas, np.transpose(bg_dithered, (1, 0, 2)))
-
-        # 2) Isometric 3D Cobalt Atrium architecture + 1x bass/kick structural piston
-        # Classic ~45 deg isometric yaw with gentle architectural breathing orbit
-        yaw = math.pi * 0.25 + 0.16 * math.sin(t_sec * 0.085)
-        pitch = 0.56 + 0.03 * math.cos(t_sec * 0.07)
-        # Quiet structural response cleanly during zero-bass breakdowns
-        in_breakdown = any(b0 <= bar_f < (b1 + 1.0) for b0, b1 in self.audio.bass_dropouts)
-        struct_drive = (0.06 * pads_rms) if in_breakdown else (0.68 * bass_rms + 0.32 * drums_rms)
-        beat_pulse_1x = 0.5 + 0.5 * math.sin(beat_1x * math.pi)
-        piston_lift = float(np.clip(struct_drive * (0.55 + 0.45 * beat_pulse_1x), 0.0, 1.15))
-        zoom = 0.92 + (0.0 if in_breakdown else 0.032 * bass_rms)
-
-        light_dir = np.array([0.42, 0.78, -0.46], dtype=np.float32)
-        light_dir /= float(np.linalg.norm(light_dir))
-
-        tri_static = self._draw_mesh_isometric(
-            self.canvas,
-            self.static_mesh,
-            yaw,
-            pitch,
-            zoom,
-            light_dir,
-            emissive_boost=0.25 + 0.75 * struct_drive,
-            tint_col=bg_bot,
-        )
-        kinetic_mesh = build_kinetic_piston_mesh(piston_lift=piston_lift, ring_expand=struct_drive)
-        tri_dyn = self._draw_mesh_isometric(
-            self.canvas,
-            kinetic_mesh,
-            yaw,
-            pitch,
-            zoom,
-            light_dir,
-            emissive_boost=0.35 + 0.90 * struct_drive,
-            tint_col=cobalt_lit,
+        beat, beat_prog = camera_beat_for_bar(bar_f)
+        heat, beat_pulse_1x, in_breakdown = self._compute_furnace_heat(
+            bar_f, beat_1x, bass_rms, drums_rms, pads_rms
         )
 
-        # 3) Floating 2x transient motes suspended in skylight shafts
-        self._draw_2x_transient_motes(
-            self.canvas,
-            t_sec,
-            beat_2x,
-            high_flux,
-            harp_rms,
-            yaw,
-            pitch,
-            zoom,
-            mote_col,
+        # Very gentle slow breathing parallax drift (zero fast pans!)
+        slow_drift_x = 8.0 * math.sin(t_sec * 0.14)
+        prop_sway = float(
+            (0.45 if in_breakdown else (1.2 + 2.4 * bass_rms)) * math.sin(beat_1x * math.pi)
         )
 
-        # 4) Apply crisp 4x4 ordered Bayer dithering pass across full 3D atrium scene
-        raw_wh = self.pg.surfarray.array3d(self.canvas)  # (W, H, 3)
+        # 1) Dark foundry bounce-light backdrop + molten furnace core w/ heat shimmer
+        bg_hw = self._render_molten_core_and_backdrop(
+            t_sec, heat, beat_pulse_1x, pads_rms, slow_drift_x
+        )
+        self.pg.surfarray.blit_array(self._world_surf, np.transpose(bg_hw, (1, 0, 2)))
+
+        # 2) Plane 0: Deep background trusses & girders (0.15x parallax)
+        p0_x = int(round(slow_drift_x * 0.15))
+        self._world_surf.blit(self._bg_arch_surf, (p0_x, 0))
+        # Subtle overhead foundry hooks swinging gently on 1x beat
+        hook_sway = int(round(prop_sway * 0.9))
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.gantry_hook,
+            int(self.world_w * 0.24) + p0_x + hook_sway,
+            int(self.world_h * 0.14),
+            rim_strength=heat * 0.52,
+        )
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.gantry_hook,
+            int(self.world_w * 0.72) + p0_x - hook_sway,
+            int(self.world_h * 0.14),
+            rim_strength=heat * 0.52,
+        )
+
+        # 3) Plane 1: Focal iron furnace shell, crucible lip & 1x/2x spark stream (0.42x parallax)
+        p1_x = int(round(slow_drift_x * 0.42))
+        self._world_surf.blit(self._furnace_shell_surf, (p1_x, 0))
+        self._world_surf.blit(self._furnace_lip_surf, (p1_x, 0))
+        active_sparks = self._draw_crucible_glow_and_sparks(
+            self._world_surf, t_sec, heat, beat_pulse_1x, beat_2x, high_flux, slow_drift_x
+        )
+
+        # 4) Plane 2: Iron floor deck + track-legged silhouette robots in simple task poses (0.78x)
+        p2_x = int(round(slow_drift_x * 0.78))
+        self._world_surf.blit(self._floor_deck_surf, (p2_x, 0))
+
+        # Seated floor ingots & track-legged bots (y_ground + 2 px so treads sit flush on deck)
+        deck_y = self._floor_y + 4
+        sway_y = int(round(prop_sway * 0.65))
+        rim_mid = float(np.clip(heat * (0.85 + 0.15 * beat_pulse_1x), 0.10, 1.0))
+
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.ingot_stack,
+            int(self.world_w * 0.13) + p2_x,
+            deck_y - self.sprites.ingot_stack.height,
+            rim_strength=rim_mid * 0.68,
+        )
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.bot_tongs_left,
+            int(self.world_w * 0.20) + p2_x,
+            deck_y - self.sprites.bot_tongs_left.height + sway_y,
+            rim_strength=rim_mid * 0.96,
+        )
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.bot_haul_right,
+            int(self.world_w * 0.60) + p2_x,
+            deck_y - self.sprites.bot_haul_right.height - sway_y,
+            rim_strength=rim_mid * 0.94,
+        )
+        self._blit_silhouette_with_rim(
+            self._world_surf,
+            self.sprites.bot_inspect_right,
+            int(self.world_w * 0.80) + p2_x,
+            deck_y - self.sprites.bot_inspect_right.height + (sway_y // 2),
+            rim_strength=rim_mid * 0.62,
+        )
+
+        # 5) Plane 3: Near-black extreme-foreground stanchions & slow pass-by silhouette (1.22x)
+        p3_x = int(round(slow_drift_x * 1.22))
+        self._world_surf.blit(self._fg_frame_surf, (p3_x, 0))
+        if beat.mode == "passby":
+            pb = self.sprites.bot_passby
+            # Single calm glide across extreme foreground (no fast motion)
+            if beat.side >= 0:
+                pb_x = int(round(-pb.width * 0.65 + (self.world_w + pb.width * 0.35) * beat_prog))
+            else:
+                pb_span = self.world_w + pb.width * 0.35
+                pb_x = int(round((self.world_w - pb.width * 0.35) - pb_span * beat_prog))
+            pb_y = self.world_h - pb.height + 18 + int(round(prop_sway * 0.4))
+            self._blit_silhouette_with_rim(
+                self._world_surf, pb, pb_x, pb_y, rim_strength=heat * 0.42
+            )
+
+        # 6) Section-locked static/slow camera crop onto native 640x480 canvas
+        zoom = beat.zoom + (0.015 * math.sin(beat_prog * math.pi))
+        crop_w = max(64, min(self.world_w, int(round(self.width / zoom))))
+        crop_h = max(48, min(self.world_h, int(round(self.height / zoom))))
+        cx = int(round(beat.focus_x * self.world_w))
+        cy = int(round(beat.focus_y * self.world_h))
+        rx = int(np.clip(cx - crop_w // 2, 0, self.world_w - crop_w))
+        ry = int(np.clip(cy - crop_h // 2, 0, self.world_h - crop_h))
+        sub = self._world_surf.subsurface(self.pg.Rect(rx, ry, crop_w, crop_h))
+        self.pg.transform.smoothscale(sub, (self.width, self.height), self.canvas)
+
+        # 7) Ordered 4x4 Bayer dithering pass for dark tonal cohesion (zero banding in dark glow)
+        raw_wh = self.pg.surfarray.array3d(self.canvas)
         dithered_hw = apply_bayer_dither_rgb(
-            np.transpose(raw_wh, (1, 0, 2)), self.bayer_map * np.float32(0.55), levels=32
+            np.transpose(raw_wh, (1, 0, 2)), self.bayer_map, levels=28
         )
         self.pg.surfarray.blit_array(self.canvas, np.transpose(dithered_hw, (1, 0, 2)))
 
-        # 5) Breakdown reed / string silhouette cutaway & crisp architectural HUD
-        self._draw_breakdown_cutaway(
-            self.canvas,
-            cutaway_mode,
-            cutaway_alpha,
-            t_sec,
-            beat_2x,
-            clarinet_rms,
-            guitar_rms,
-            high_flux,
-        )
-
+        # Minimal low-luminance foundry HUD (kept subtle so dark room & furnace stay primary)
         bar_num = min(self.audio.total_bars, max(1, int(math.floor(bar_f))))
-        title_s = self.font_title.render("COBALT ATRIUM // 124 BPM", True, (176, 224, 255))
-        sec_s = self.font_hud.render(
-            f"SEC {sec.index + 1}/8  {sec.name.upper()}", True, (124, 152, 188)
-        )
-        bass_tag = "BASS 0.0 (CHAMBER)" if in_breakdown else f"BASS {bass_rms:0.2f}"
+        title_s = self.font_title.render("COBALT ATRIUM // FOUNDRY", True, (186, 134, 92))
+        cam_s = self.font_hud.render(f"CAM  {beat.label}", True, (132, 102, 82))
+        state_tag = "DIMMED (BASS 0.0)" if in_breakdown else f"HEAT {heat:0.2f}"
         tele_s = self.font_hud.render(
             f"BAR {bar_num:03d}/{self.audio.total_bars:03d}  "
-            f"T {format_timestamp(t_sec)}  {bass_tag}",
+            f"T {format_timestamp(t_sec)}  {state_tag}",
             True,
-            (124, 152, 188),
+            (132, 102, 82),
         )
-        self.canvas.blit(title_s, (16, 12))
-        self.canvas.blit(sec_s, (16, 30))
-        self.canvas.blit(tele_s, (16, self.height - 22))
+        self.canvas.blit(title_s, (14, 10))
+        self.canvas.blit(cam_s, (14, 26))
+        self.canvas.blit(tele_s, (14, self.height - 20))
 
-        # Smooth intro fade-in (1.6s) and outro fade-out (3.2s)
+        # Smooth intro fade-in (1.8s) and outro fade-out (3.4s)
         dur = max(1.0, self.audio.duration_sec)
         fade = 1.0
-        if t_sec < 1.6:
-            u = float(np.clip(t_sec / 1.6, 0.0, 1.0))
+        if t_sec < 1.8:
+            u = float(np.clip(t_sec / 1.8, 0.0, 1.0))
             fade *= 0.5 * (1.0 - math.cos(math.pi * u))
-        if t_sec > dur - 3.2:
-            u = float(np.clip((dur - t_sec) / 3.2, 0.0, 1.0))
+        if t_sec > dur - 3.4:
+            u = float(np.clip((dur - t_sec) / 3.4, 0.0, 1.0))
             fade *= 0.5 * (1.0 - math.cos(math.pi * u))
         if fade < 0.999:
             arr = self.pg.surfarray.array3d(self.canvas).astype(np.float32) * np.float32(fade)
             self.pg.surfarray.blit_array(self.canvas, np.clip(arr, 0.0, 255.0).astype(np.uint8))
 
-        self.last_cutaway_mode = cutaway_mode
-        self.last_cutaway_alpha = cutaway_alpha
-        self.last_piston_lift = piston_lift
-        self.last_triangle_count = tri_static + tri_dyn
+        self.last_camera_beat = beat.mode
+        self.last_furnace_heat = heat
+        self.last_active_sparks = active_sparks
+        self.last_prop_sway = prop_sway
+        self.last_in_breakdown = in_breakdown
         return self.canvas
 
 
@@ -1191,9 +1456,9 @@ def _load_atrium_pipeline(pygame_mod, track_name: str):
             amap = json.load(fh)
 
     stereo, mono, sr = load_audio_stereo_and_mono(audio_path, sample_rate=SAMPLE_RATE)
-    bass_mono = _load_optional_stem_mono(track_name, "bass", sr)
+    bass_mono = _load_optional_stem_mono(track_name, "bass_synth", sr)
     if bass_mono is None:
-        bass_mono = _load_optional_stem_mono(track_name, "bass_synth", sr)
+        bass_mono = _load_optional_stem_mono(track_name, "bass", sr)
 
     audio_data = extract_cobalt_audio_data(
         mono,
@@ -1212,7 +1477,7 @@ def _load_atrium_pipeline(pygame_mod, track_name: str):
 
 
 def run_visualizer(track_name: str = "cobalt_atrium") -> int:
-    """Launch the interactive 960x720 live Cobalt Atrium isometric 3D visualizer."""
+    """Launch the interactive 960x720 live Cobalt Atrium flat-prop foundry visualizer."""
     import pygame  # pylint: disable=import-outside-toplevel
 
     pygame.init()
@@ -1225,7 +1490,7 @@ def run_visualizer(track_name: str = "cobalt_atrium") -> int:
 
     screen = pygame.display.set_mode((PREVIEW_W, PREVIEW_H))
     pygame.display.set_caption(
-        f"Cobalt Atrium — Isometric 3D Industrial Visualizer ({PREVIEW_W}x{PREVIEW_H})"
+        f"Cobalt Atrium — Dark Flat-Prop Foundry Visualizer ({PREVIEW_W}x{PREVIEW_H})"
     )
     clock = pygame.time.Clock()
     deck = _PlaybackDeck(pygame, stereo, sample_rate=sr)
@@ -1381,7 +1646,7 @@ def export_video(  # pylint: disable=too-many-locals
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Isometric 3D Cobalt Atrium visualizer & 1280x960 MP4 exporter."
+        description="Dark flat-prop foundry visualizer & 1280x960 MP4 exporter for Cobalt Atrium."
     )
     parser.add_argument(
         "--track", default="cobalt_atrium", help="Track name (default: cobalt_atrium)"
