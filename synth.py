@@ -7053,3 +7053,257 @@ def synth_vocal_pad_choir(  # pylint: disable=too-many-arguments,too-many-locals
     return out.astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# Voice Mutation Filter & Formant Grain Mutator
+# ---------------------------------------------------------------------------
+
+
+def _pitch_glide_slice(
+    seg: np.ndarray,
+    semitones: float,
+) -> np.ndarray:
+    """Apply a smooth cosine pitch-quantized micro-glide across a stereo slice."""
+    n = seg.shape[0]
+    if n < 16 or abs(semitones) < 1e-4:
+        return seg.copy()
+
+    end_ratio = float(2.0 ** (float(semitones) / 12.0))
+    u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+    # Smooth cosine ramp from 1.0 -> end_ratio so onset connects seamlessly
+    curve = 0.5 * (1.0 - np.cos(np.pi * u))
+    inst_ratio = 1.0 + (end_ratio - 1.0) * curve
+    read_pos = np.cumsum(inst_ratio) - inst_ratio[0]
+
+    # Mirror-reflect read indices cleanly inside [0, n - 1] so upward glides never run dry
+    max_idx = float(n - 1)
+    period = max(1.0, 2.0 * max_idx)
+    wrapped = np.mod(read_pos, period)
+    idx = np.where(wrapped <= max_idx, wrapped, period - wrapped)
+
+    base_x = np.arange(n, dtype=np.float64)
+    out = np.empty_like(seg, dtype=np.float32)
+    out[:, 0] = np.interp(idx, base_x, seg[:, 0].astype(np.float64)).astype(np.float32)
+    out[:, 1] = np.interp(idx, base_x, seg[:, 1].astype(np.float64)).astype(np.float32)
+    return out
+
+
+class FormantGrainMutator:  # pylint: disable=too-many-instance-attributes
+    """Deterministic voice mutation processor for pitch glides, formant hops & reverse swells.
+
+    Divides melodic or vocaloid-like synth stems into rhythmic micro-cells and selectively
+    applies click-free Hann-windowed mutations:
+    1. Pitch-quantized micro-glides (e.g. ``-5, -2, +2, +5, +7, +12`` semitones).
+    2. Formant / bandpass cavity cell hops via :func:`formant_filter_morph`.
+    3. Reverse-swell micro-slices with exponential suction envelopes.
+
+    Keeps low frequencies below ``stereo_split_hz`` (default ``135 Hz``) phase-clean and
+    centered while spreading mutated upper partials in stereo. Pure NumPy (SciPy optional).
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        *,
+        samples_per_bar: int = 69628,
+        cell_subdiv: int = 8,
+        mutation_prob: float = 0.34,
+        glide_semitones: Sequence[float] = (-5.0, -2.0, 2.0, 5.0, 7.0, 12.0),
+        formant_states: Sequence[str] = ("oo", "eh", "ee", "glass", "metal", "ah"),
+        reverse_prob: float = 0.24,
+        glide_prob: float = 0.38,
+        formant_q: float = 4.2,
+        stereo_split_hz: float = 135.0,
+        pan_spread: float = 0.52,
+        mix: float = 0.56,
+        seed: int = 9941,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(2048, int(samples_per_bar))
+        self.cell_subdiv = max(2, min(32, int(cell_subdiv)))
+        self.mutation_prob = float(np.clip(mutation_prob, 0.0, 1.0))
+        self.glide_semitones = tuple(float(s) for s in glide_semitones) or (5.0, 7.0, 12.0)
+        self.formant_states = tuple(str(v) for v in formant_states) or ("oo", "eh", "ee")
+        self.reverse_prob = float(np.clip(reverse_prob, 0.0, 1.0))
+        self.glide_prob = float(np.clip(glide_prob, 0.0, 1.0))
+        self.formant_q = max(1.2, float(formant_q))
+        self.stereo_split_hz = max(80.0, float(stereo_split_hz))
+        self.pan_spread = float(np.clip(pan_spread, 0.0, 0.92))
+        self.mix = float(np.clip(mix, 0.0, 1.0))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def process(  # pylint: disable=too-many-locals
+        self,
+        audio: np.ndarray,
+        *,
+        wet_only: bool = False,
+    ) -> np.ndarray:
+        """Process mono or stereo audio through deterministic voice mutations."""
+        arr = np.asarray(audio, dtype=np.float32)
+        if arr.size == 0:
+            return make_stereo_buffer(0)
+
+        dry = to_stereo(arr)
+        n = dry.shape[0]
+        cell_len = max(512, self.samples_per_bar // self.cell_subdiv)
+        fade_n = max(16, min(cell_len // 6, int(round(0.005 * float(self.sample_rate)))))
+
+        # Split dry into clean low anchor (< stereo_split_hz) and mutable upper band
+        low_band = lowpass_filter(
+            dry, cutoff_hz=self.stereo_split_hz, order=2, sample_rate=self.sample_rate
+        )
+        # Keep low band strictly mono
+        low_mono = 0.5 * (low_band[:, 0] + low_band[:, 1])
+        low_clean = np.stack((low_mono, low_mono), axis=1).astype(np.float32)
+        upper_band = (dry - low_band).astype(np.float32)
+
+        mutated_upper = upper_band.copy()
+        rng = np.random.default_rng(self.seed)
+
+        num_cells = max(1, (n + cell_len - 1) // cell_len)
+        for c_idx in range(num_cells):
+            s0 = c_idx * cell_len
+            s1 = min(n, s0 + cell_len)
+            seg_len = s1 - s0
+            if seg_len < 64:
+                continue
+
+            seg = upper_band[s0:s1]
+            # Skip quiet/silent cells to preserve clean pauses and negative space
+            rms = float(np.sqrt(np.mean(seg * seg)))
+            if rms < 1.5e-4:
+                continue
+
+            if float(rng.random()) > self.mutation_prob:
+                continue
+
+            roll = float(rng.random())
+            f_a = self.formant_states[int(rng.integers(0, len(self.formant_states)))]
+            f_b = self.formant_states[int(rng.integers(0, len(self.formant_states)))]
+            if f_b == f_a and len(self.formant_states) > 1:
+                next_i = (self.formant_states.index(f_a) + 1) % len(self.formant_states)
+                f_b = self.formant_states[next_i]
+
+            if roll < self.reverse_prob:
+                # Reverse-swell micro-slice with exponential rise + glassy formant color
+                rev = seg[::-1].copy()
+                u = np.linspace(0.0, 1.0, seg_len, dtype=np.float32)
+                swell = np.power(u, 1.65, dtype=np.float32)
+                proc = rev * swell[:, np.newaxis]
+                proc = formant_filter_morph(
+                    proc,
+                    start_state=f_a,
+                    end_state=f_b,
+                    q_factor=self.formant_q * 0.9,
+                    mix=0.78,
+                    curve="cosine",
+                    dry_highpass_hz=self.stereo_split_hz,
+                    sample_rate=self.sample_rate,
+                )
+            elif roll < min(0.95, self.reverse_prob + self.glide_prob):
+                # Pitch-quantized micro-glide + subtle formant resonance
+                st = self.glide_semitones[int(rng.integers(0, len(self.glide_semitones)))]
+                proc = _pitch_glide_slice(seg, st)
+                proc = formant_filter_morph(
+                    proc,
+                    start_state=f_a,
+                    end_state=f_b,
+                    q_factor=self.formant_q * 0.85,
+                    mix=0.55,
+                    curve="linear",
+                    dry_highpass_hz=self.stereo_split_hz,
+                    sample_rate=self.sample_rate,
+                )
+            else:
+                # Pure formant / bandpass cell hop
+                proc = formant_filter_morph(
+                    seg,
+                    start_state=f_a,
+                    end_state=f_b,
+                    q_factor=self.formant_q,
+                    mix=0.92,
+                    curve="cosine",
+                    dry_highpass_hz=self.stereo_split_hz,
+                    sample_rate=self.sample_rate,
+                )
+
+            # Apply alternating stereo pan tint strictly above stereo_split_hz
+            pan = float(rng.uniform(-self.pan_spread, self.pan_spread))
+            ang = (pan + 1.0) * (math.pi / 4.0)
+            proc[:, 0] *= np.float32(math.cos(ang) * math.sqrt(2.0))
+            proc[:, 1] *= np.float32(math.sin(ang) * math.sqrt(2.0))
+
+            # Match local RMS gently so formant hops never vanish or spike harshly
+            proc_rms = float(np.sqrt(np.mean(proc * proc)))
+            if proc_rms > 1e-6:
+                gain_match = float(np.clip(rms / proc_rms, 0.45, 1.75))
+                proc = (proc * np.float32(gain_match)).astype(np.float32)
+
+            # Smooth raised-cosine crossfade window to eliminate slice boundary clicks
+            win = np.ones(seg_len, dtype=np.float32)
+            edge = min(fade_n, seg_len // 3)
+            if edge > 1:
+                ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, edge, dtype=np.float32)))
+                win[:edge] = ramp
+                win[-edge:] = ramp[::-1]
+
+            mutated_upper[s0:s1] = (
+                seg * (1.0 - win)[:, np.newaxis] + proc * win[:, np.newaxis]
+            ).astype(np.float32)
+
+        wet = (low_clean + mutated_upper).astype(np.float32)
+        if wet_only:
+            out = (mutated_upper - upper_band * np.float32(0.35)).astype(np.float32)
+        else:
+            m = np.float32(self.mix)
+            out = (dry * (np.float32(1.0) - m) + wet * m).astype(np.float32)
+
+        peak = float(np.max(np.abs(out)))
+        if peak > 0.96:
+            out = (soft_clip(out, drive=1.12) * np.float32(0.94)).astype(np.float32)
+        return out.astype(np.float32)
+
+    def __call__(self, audio: np.ndarray, *, wet_only: bool = False) -> np.ndarray:
+        """Callable alias for :meth:`process`."""
+        return self.process(audio, wet_only=wet_only)
+
+
+def voice_mutation_filter(  # pylint: disable=too-many-arguments
+    audio: np.ndarray,
+    *,
+    samples_per_bar: int = 69628,
+    cell_subdiv: int = 8,
+    mutation_prob: float = 0.34,
+    glide_semitones: Sequence[float] = (-5.0, -2.0, 2.0, 5.0, 7.0, 12.0),
+    formant_states: Sequence[str] = ("oo", "eh", "ee", "glass", "metal", "ah"),
+    reverse_prob: float = 0.24,
+    glide_prob: float = 0.38,
+    formant_q: float = 4.2,
+    stereo_split_hz: float = 135.0,
+    pan_spread: float = 0.52,
+    mix: float = 0.56,
+    wet_only: bool = False,
+    seed: int = 9941,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply deterministic pitch-quantized micro-glides, formant hops & reverse micro-slices.
+
+    Functional wrapper around :class:`FormantGrainMutator`. Pure NumPy (SciPy optional).
+    """
+    mutator = FormantGrainMutator(
+        samples_per_bar=samples_per_bar,
+        cell_subdiv=cell_subdiv,
+        mutation_prob=mutation_prob,
+        glide_semitones=glide_semitones,
+        formant_states=formant_states,
+        reverse_prob=reverse_prob,
+        glide_prob=glide_prob,
+        formant_q=formant_q,
+        stereo_split_hz=stereo_split_hz,
+        pan_spread=pan_spread,
+        mix=mix,
+        seed=seed,
+        sample_rate=sample_rate,
+    )
+    return mutator.process(audio, wet_only=wet_only)
+
+

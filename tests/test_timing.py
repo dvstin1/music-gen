@@ -72,6 +72,9 @@ from tracks.obsidian_dune import song as dune_song  # noqa: E402
 from tracks.pacific_meadow import config as meadow_cfg  # noqa: E402
 from tracks.pacific_meadow import patterns as meadow_patterns  # noqa: E402
 from tracks.pacific_meadow import song as meadow_song  # noqa: E402
+from tracks.voronoi_prism import config as voronoi_cfg  # noqa: E402
+from tracks.voronoi_prism import patterns as voronoi_patterns  # noqa: E402
+from tracks.voronoi_prism import song as voronoi_song  # noqa: E402
 from tracks.motifs import (  # noqa: E402
     agro_phonk_v1_melody,
     baile_phonk_v1_melody,
@@ -144,6 +147,7 @@ import visualizer_skeleton_extended as skel_ext_vis  # noqa: E402
 import visualizer_sunset_remastered as sunset_rem_vis  # noqa: E402
 import visualizer_thunder_surge as thunder_vis  # noqa: E402
 import visualizer_trackside_farewell as trackside_vis  # noqa: E402
+import visualizer_voronoi_prism as voronoi_vis  # noqa: E402
 import visualizer_when_the_ssh_drops as ssh_vis  # noqa: E402
 
 
@@ -183,6 +187,7 @@ def test_registry_and_cli_defaults():
         "pacific_meadow",
         "canopy_glitch",
         "meridian_odyssey",
+        "voronoi_prism",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -1333,6 +1338,7 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_pacific_meadow.py",
         "visualizer_skeleton.py",
         "visualizer_thunder_surge.py",
+        "visualizer_voronoi_prism.py",
         "tests/test_timing.py",
         "tools/export_meridian_wallpapers.py",
         "tracks/__init__.py",
@@ -6980,3 +6986,131 @@ def test_meridian_odyssey_wallpaper_exporter_cli(tmp_path):
     written = wp.export_wallpapers(width=320, height=180, img_format="png", acts=[3, 8], out_dir=tmp_path)
     assert len(written) == 6
     assert all(p.exists() and p.suffix == ".png" and p.stat().st_size > 1000 for p in written)
+
+
+def test_voronoi_time_warp_and_voice_mutation_determinism(monkeypatch):
+    """Verify pure-NumPy Voronoi warp, VoronoiWarpSequencer & FormantGrainMutator determinism."""
+    phases = np.linspace(0.0, 1.0, 16, endpoint=False)
+    res_a = groovebox.voronoi_time_warp(phases, num_sites=14, blend=0.34, warp_strength_ms=13.5, seed=9801)
+    res_b = groovebox.voronoi_time_warp(phases, num_sites=14, blend=0.34, warp_strength_ms=13.5, seed=9801)
+    for key in ("warped_phase", "timing_offset_ms", "timing_offset_samples", "gate_scale", "cutoff_norm", "cell_id", "edge_proximity"):
+        assert np.array_equal(res_a[key], res_b[key])
+
+    # Blend=0.0 yields exact straight grid; noticeable blend produces bounded non-zero offsets
+    res_zero = groovebox.voronoi_time_warp(phases, num_sites=14, blend=0.0, warp_strength_ms=13.5, seed=9801)
+    assert np.allclose(res_zero["timing_offset_ms"], 0.0)
+    assert np.allclose(res_zero["gate_scale"], 1.0)
+    assert float(np.max(np.abs(res_a["timing_offset_ms"]))) > 1.5
+    assert float(np.max(np.abs(res_a["timing_offset_ms"]))) <= 13.5 + 1e-4
+    assert float(np.min(res_a["gate_scale"])) >= 0.42 - 1e-5
+    assert float(np.max(res_a["gate_scale"])) <= 1.38 + 1e-5
+
+    # Sequencer cutoff curve & warped step timing
+    seq = groovebox.VoronoiWarpSequencer(voronoi_cfg.SAMPLES_PER_BAR, num_sites=14, blend=0.34, seed=9801)
+    warped = seq.warp_steps([0, 4, 8, 12], bars=2, steps_per_bar=16, anchor_downbeats=True)
+    assert len(warped) == 8
+    assert abs(warped[0].offset_ms) < 3.0  # Beat 1 anchored tightly
+    curve = seq.cutoff_curve(voronoi_cfg.SAMPLES_PER_BAR, min_hz=500.0, max_hz=6800.0)
+    assert curve.shape == (voronoi_cfg.SAMPLES_PER_BAR,)
+    assert float(np.min(curve)) >= 499.0 and float(np.max(curve)) <= 6801.0
+
+    # Voice mutation filter determinism & SciPy-optional NumPy fallback
+    lead_test = synth.synth_pulse_duty_lead(440.0, duration=1.58, duty=0.25, seed=101)
+    mut_a = synth.voice_mutation_filter(lead_test, samples_per_bar=voronoi_cfg.SAMPLES_PER_BAR, mutation_prob=0.65, seed=9941)
+    mut_b = synth.FormantGrainMutator(samples_per_bar=voronoi_cfg.SAMPLES_PER_BAR, mutation_prob=0.65, seed=9941).process(lead_test)
+    assert mut_a.shape == (lead_test.shape[0], 2)
+    assert np.allclose(mut_a, mut_b, atol=1e-6)
+    assert float(np.mean(np.abs(mut_a - synth.to_stereo(lead_test)))) > 0.01
+
+    # Verify SciPy-absent pure-NumPy fallback executes cleanly without errors
+    monkeypatch.setattr(synth, "scipy_signal", None)
+    mut_np = synth.voice_mutation_filter(lead_test, samples_per_bar=voronoi_cfg.SAMPLES_PER_BAR, mutation_prob=0.65, seed=9941)
+    assert mut_np.shape == (lead_test.shape[0], 2)
+    assert np.all(np.isfinite(mut_np))
+
+
+def test_voronoi_prism_timing_registration_and_stems():
+    """Verify voronoi_prism exact integer timing, registry, TRACK_COLORS, patterns & mono sub."""
+    assert voronoi_cfg.BPM == 152
+    assert voronoi_cfg.BEATS_PER_BAR == 4
+    assert voronoi_cfg.SAMPLES_PER_BEAT == 17407
+    assert voronoi_cfg.SAMPLES_PER_BAR == 69628
+    assert voronoi_cfg.TOTAL_BARS == 114
+    assert voronoi_cfg.TOTAL_SAMPLES == 69628 * 114
+    assert abs(voronoi_cfg.TOTAL_DURATION_SECONDS - 180.0) < 0.05
+    assert voronoi_cfg.TRACK_NAMES == ("drums", "bass", "lead", "voices", "fx")
+
+    # Registration, CLI & distinct player.py colors
+    spec = get_track("voronoi_prism")
+    assert spec.name == "voronoi_prism"
+    assert cli_main.VISUALIZER_MODULES["voronoi_prism"] == "visualizer_voronoi_prism"
+    assert cli_main._load_visualizer("voronoi_prism") is voronoi_vis
+    layer_colors = [player.TRACK_COLORS[layer] for layer in voronoi_cfg.TRACK_NAMES]
+    assert len(set(layer_colors)) == len(voronoi_cfg.TRACK_NAMES)
+
+    # Arrangement map integrity
+    amap = voronoi_song.build_arrangement_map()
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 114
+    assert len(amap["bars"]) == 114
+    assert len(amap["sections"]) == 6
+    assert amap["sections"][0]["start_bar"] == 1
+    assert amap["sections"][-1]["end_bar"] == 114
+
+    # Deterministic sample bank & pattern clips + strictly mono < 120 Hz bass
+    bank1 = voronoi_patterns.build_voronoi_sample_bank(seed=9811)
+    bank2 = voronoi_patterns.build_voronoi_sample_bank(seed=9811)
+    assert np.array_equal(bank1.kick_deep, bank2.kick_deep)
+    assert np.array_equal(bank1.fm_click_hi, bank2.fm_click_hi)
+    assert np.array_equal(bank1.grain_slice_a, bank2.grain_slice_a)
+
+    drums_clip, sc_clip = voronoi_patterns.render_drums_loop(bank1, bars=2, mode="dense_a", seed=9822)
+    assert drums_clip.shape == (2 * voronoi_cfg.SAMPLES_PER_BAR, 2)
+    assert sc_clip.shape == drums_clip.shape
+    assert float(np.sqrt(np.mean(drums_clip * drums_clip))) > 0.04
+
+    bass_clip = voronoi_patterns.render_bass_loop(bars=2, progression="A", mode="groove", seed=9842)
+    assert bass_clip.shape == (2 * voronoi_cfg.SAMPLES_PER_BAR, 2)
+    # Verify < 120 Hz sub-bass is overwhelmingly mono vs mid energy (FFT side/mid ratio)
+    freqs = np.fft.rfftfreq(bass_clip.shape[0], d=1.0 / float(config.SAMPLE_RATE))
+    sub_mask = (freqs >= 25.0) & (freqs < 120.0)
+    mid_spec = np.abs(np.fft.rfft(0.5 * (bass_clip[:, 0] + bass_clip[:, 1])))
+    side_spec = np.abs(np.fft.rfft(0.5 * (bass_clip[:, 0] - bass_clip[:, 1])))
+    sub_side_ratio = float(np.sqrt(np.mean(side_spec[sub_mask] ** 2))) / max(
+        1e-9, float(np.sqrt(np.mean(mid_spec[sub_mask] ** 2)))
+    )
+    assert sub_side_ratio < 0.02  # Strictly mono < 120 Hz sub-bass
+
+
+def test_voronoi_prism_visualizer_low_flash_and_headless(monkeypatch):
+    """Verify low-flash luminance clamping & headless rendering for visualizer_voronoi_prism."""
+    assert (voronoi_vis.EXPORT_W, voronoi_vis.EXPORT_H, voronoi_vis.FPS) == (1280, 960, 30)
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import pygame  # noqa: E402
+
+    amap = voronoi_song.build_arrangement_map()
+    sr = config.SAMPLE_RATE
+    # 4-second synthetic test master with abrupt amplitude step to stress-test low-flash guard
+    t = np.arange(sr * 4, dtype=np.float32) / float(sr)
+    mono = (0.4 * np.sin(2.0 * np.pi * 65.0 * t) + 0.25 * np.sin(2.0 * np.pi * 1200.0 * t)).astype(np.float32)
+    mono[sr * 2 :] *= 2.5
+    ad = voronoi_vis.extract_voronoi_audio_data(mono, sr, amap, fps=30)
+    assert ad.total_frames == 120
+
+    pygame.init()
+    try:
+        r = voronoi_vis.VoronoiPrismRenderer(pygame, ad, width=320, height=240)
+        prev_lum = None
+        for f_idx in range(30, 80):
+            surf = r.render_frame(f_idx)
+            assert surf.get_size() == (320, 240)
+            arr = pygame.surfarray.array3d(surf)
+            assert int(arr.max()) <= int(voronoi_vis.MAX_PIXEL_VAL)
+            if prev_lum is not None:
+                assert abs(r.last_mean_luminance - prev_lum) <= voronoi_vis.MAX_FRAME_LUM_DELTA + 0.15
+            prev_lum = r.last_mean_luminance
+        # Ensure rendered frames have rich visual contrast (not blank)
+        assert float(np.std(arr)) > 8.0
+    finally:
+        pygame.quit()

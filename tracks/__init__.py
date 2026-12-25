@@ -391,6 +391,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "meridian_odyssey" / "song.py",
         ),
     ),
+    "voronoi_prism": TrackSpec(
+        name="voronoi_prism",
+        title="Voronoi Prism (152 BPM Hybrid IDM / Voronoi Polyrhythm)",
+        module_path="tracks.voronoi_prism.song",
+        source_files=(
+            _TRACKS_DIR / "voronoi_prism" / "config.py",
+            _TRACKS_DIR / "voronoi_prism" / "patterns.py",
+            _TRACKS_DIR / "voronoi_prism" / "song.py",
+        ),
+    ),
 }
 
 

@@ -13,6 +13,7 @@ import numpy as np
 
 from config import SAMPLE_RATE, midi_to_freq, note_to_freq, note_to_midi
 from synth import (
+    FormantGrainMutator,
     GranularMicroDelay,
     acoustic_drum_kit_mix,
     adsr_envelope,
@@ -64,6 +65,7 @@ from synth import (
     to_stereo,
     trance_gate_chopper,
     transient_shaper,
+    voice_mutation_filter,
 )
 
 # 16th-note MPC-style pocket velocity accent template (strong beats 1/3, snappy 2/4, soft ghosts)
@@ -6713,6 +6715,371 @@ class CrossfadeStemBus:  # pylint: disable=too-many-instance-attributes
         return bus.astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# Voronoi Time-Warp / Phase-Fold Modulator & Sequencer
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class VoronoiStepTiming:  # pylint: disable=too-many-instance-attributes
+    """Single grid step warped through a deterministic Voronoi cell-distance field."""
+
+    step: int
+    bar: int
+    sample: int
+    offset_ms: float
+    gate_scale: float
+    cutoff_norm: float
+    cell_id: int
+    edge_proximity: float
+    warped_phase: float
+
+
+def _generate_voronoi_sites(
+    num_sites: int,
+    dimensions: int,
+    seed: int,
+) -> np.ndarray:
+    """Generate deterministic stratified Voronoi seed sites in periodic [0, 1)^D space."""
+    m = max(3, int(num_sites))
+    dim = 1 if int(dimensions) <= 1 else 2
+    rng = np.random.default_rng(int(seed))
+
+    if dim == 1:
+        # Stratified 1D sites prevent giant gaps while remaining organic
+        base = (np.arange(m, dtype=np.float64) + rng.uniform(0.15, 0.85, size=m)) / float(m)
+        return np.mod(base, 1.0).reshape(m, 1)
+
+    # Stratified 2D jittered grid so cell sizes stay musical and well-distributed
+    cols = max(2, int(round(math.sqrt(float(m)))))
+    rows = max(2, int(math.ceil(float(m) / float(cols))))
+    pts = np.empty((rows * cols, 2), dtype=np.float64)
+    idx = 0
+    for r in range(rows):
+        for c in range(cols):
+            pts[idx, 0] = (c + float(rng.uniform(0.16, 0.84))) / float(cols)
+            pts[idx, 1] = (r + float(rng.uniform(0.16, 0.84))) / float(rows)
+            idx += 1
+    perm = rng.permutation(pts.shape[0])
+    return np.mod(pts[perm[:m]], 1.0)
+
+
+def voronoi_time_warp(  # pylint: disable=too-many-arguments,too-many-locals
+    phases: float | Sequence[float] | np.ndarray,
+    *,
+    num_sites: int = 12,
+    blend: float = 0.34,
+    warp_strength_ms: float = 14.0,
+    dimensions: int = 2,
+    phase_y: float | Sequence[float] | np.ndarray = 0.5,
+    seed: int = 9801,
+    samples_per_bar: int = 69628,
+    sample_rate: int = SAMPLE_RATE,
+) -> dict[str, np.ndarray]:
+    """Map normalized bar/step phases through a deterministic periodic Voronoi cell field.
+
+    Pure-NumPy (SciPy-optional) Voronoi time-warp & phase-fold modulator. Generates
+    deterministic 1D or 2D seed sites and computes nearest/second-nearest periodic cell
+    distances ``(d1, d2)`` and ridge edge proximity ``exp(-10 * (d2 - d1))``.
+
+    Blends the non-linear warp against the straight grid via ``blend`` (recommended
+    ``0.28..0.42`` for a noticeable yet anchored groove pocket) and returns:
+    ``warped_phase``, ``timing_offset_ms``, ``timing_offset_samples``, ``gate_scale``,
+    ``cutoff_norm``, ``cell_id``, ``edge_proximity``, and ``sites``.
+    """
+    p_arr = np.atleast_1d(np.asarray(phases, dtype=np.float64))
+    p_wrapped = np.mod(p_arr, 1.0)
+    n_pts = p_wrapped.shape[0]
+    b = float(np.clip(blend, 0.0, 1.0))
+    max_ms = max(0.0, float(warp_strength_ms))
+    dim = 1 if int(dimensions) <= 1 else 2
+
+    sites = _generate_voronoi_sites(num_sites=num_sites, dimensions=dim, seed=seed)
+
+    # Periodic toroidal signed delta in [-0.5, 0.5)
+    dx = np.mod(sites[np.newaxis, :, 0] - p_wrapped[:, np.newaxis] + 0.5, 1.0) - 0.5
+    if dim == 2:
+        py_arr = np.broadcast_to(
+            np.atleast_1d(np.asarray(phase_y, dtype=np.float64)), (n_pts,)
+        )
+        py_wrapped = np.mod(py_arr, 1.0)
+        dy = np.mod(sites[np.newaxis, :, 1] - py_wrapped[:, np.newaxis] + 0.5, 1.0) - 0.5
+        dists = np.sqrt(dx * dx + dy * dy)
+    else:
+        dists = np.abs(dx)
+
+    # Nearest (d1) and second-nearest (d2) Voronoi site distances
+    order = np.argsort(dists, axis=1)
+    row_idx = np.arange(n_pts)
+    cell_id = order[:, 0].astype(np.int64)
+    d1 = dists[row_idx, order[:, 0]]
+    d2 = dists[row_idx, order[:, 1]]
+    dx_nearest = dx[row_idx, order[:, 0]]
+
+    # Edge proximity peaks at 1.0 along Voronoi cell boundaries and drops near cell centers
+    edge_prox = np.exp(-10.0 * np.maximum(0.0, d2 - d1))
+
+    # Non-linear phase-fold displacement combining cell-center pull and ridge ripple
+    bar_ms = (float(max(1, int(samples_per_bar))) / float(max(1, int(sample_rate)))) * 1000.0
+    raw_fold = 0.55 * dx_nearest + 0.045 * np.sin(2.0 * np.pi * (d1 * 3.0 + edge_prox))
+    warped_phase = np.mod(p_wrapped + b * raw_fold, 1.0)
+
+    # Micro-timing offset bounded to [-warp_strength_ms, +warp_strength_ms]
+    raw_offset_ms = (2.4 * dx_nearest + 0.42 * (edge_prox - 0.5)) * max_ms
+    offset_ms = np.clip(b * raw_offset_ms, -max_ms, max_ms)
+    # Also ensure offset never exceeds 22% of a bar for safety
+    offset_ms = np.clip(offset_ms, -0.22 * bar_ms, 0.22 * bar_ms)
+    offset_samples = np.round(offset_ms * 0.001 * float(sample_rate)).astype(np.int64)
+
+    # Gate duration multiplier tightens crisply near Voronoi ridges and opens inside cells
+    cell_phase = np.cos(cell_id.astype(np.float64) * 1.73 + 0.3)
+    gate_scale = np.clip(
+        1.0 + b * (0.62 * (0.5 - edge_prox) + 0.24 * cell_phase),
+        0.42,
+        1.38,
+    )
+
+    # Cutoff modulation normalized to [0.05, 0.98]
+    cell_tone = np.sin(cell_id.astype(np.float64) * 2.17 + 0.45)
+    cutoff_norm = np.clip(
+        0.52 + b * (0.68 * (edge_prox - 0.38) + 0.44 * cell_tone),
+        0.05,
+        0.98,
+    )
+
+    return {
+        "warped_phase": warped_phase.astype(np.float32),
+        "timing_offset_ms": offset_ms.astype(np.float32),
+        "timing_offset_samples": offset_samples,
+        "gate_scale": gate_scale.astype(np.float32),
+        "cutoff_norm": cutoff_norm.astype(np.float32),
+        "cell_id": cell_id,
+        "edge_proximity": edge_prox.astype(np.float32),
+        "sites": sites.astype(np.float32),
+    }
+
+
+class VoronoiWarpSequencer:  # pylint: disable=too-many-instance-attributes
+    """Deterministic Voronoi Time-Warp sequencer blending warped micro-timing with a straight grid.
+
+    Maps 16th/32nd grid steps and continuous automation curves through a periodic 2D/1D
+    Voronoi cell field (:func:`voronoi_time_warp`) at a controlled ``blend`` level
+    (default ``0.34``) so grooves retain an anchored IDM pocket while bending timing,
+    gate lengths, and filter cutoffs organically across Voronoi boundaries.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        num_sites: int = 12,
+        blend: float = 0.34,
+        warp_strength_ms: float = 14.0,
+        dimensions: int = 2,
+        seed: int = 9801,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.num_sites = max(3, int(num_sites))
+        self.blend = float(np.clip(blend, 0.0, 1.0))
+        self.warp_strength_ms = max(0.0, float(warp_strength_ms))
+        self.dimensions = 1 if int(dimensions) <= 1 else 2
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def evaluate_phases(
+        self,
+        phases: float | Sequence[float] | np.ndarray,
+        *,
+        phase_y: float | Sequence[float] | np.ndarray = 0.5,
+        blend: Optional[float] = None,
+    ) -> dict[str, np.ndarray]:
+        """Evaluate the Voronoi warp field at normalized phase positions."""
+        return voronoi_time_warp(
+            phases,
+            num_sites=self.num_sites,
+            blend=self.blend if blend is None else float(np.clip(blend, 0.0, 1.0)),
+            warp_strength_ms=self.warp_strength_ms,
+            dimensions=self.dimensions,
+            phase_y=phase_y,
+            seed=self.seed,
+            samples_per_bar=self.samples_per_bar,
+            sample_rate=self.sample_rate,
+        )
+
+    def warp_steps(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        steps: Sequence[int],
+        *,
+        bars: int = 1,
+        steps_per_bar: int = 16,
+        anchor_downbeats: bool = True,
+        bar_offset: int = 0,
+        blend: Optional[float] = None,
+    ) -> list[VoronoiStepTiming]:
+        """Compute Voronoi-warped integer sample positions, gate scales & cutoff values."""
+        n_bars = max(1, int(bars))
+        n_steps = max(4, int(steps_per_bar))
+        total_samples = n_bars * self.samples_per_bar
+        step_list = [int(s) % n_steps for s in steps]
+        if not step_list:
+            return []
+
+        phases: list[float] = []
+        y_coords: list[float] = []
+        bar_step_pairs: list[tuple[int, int]] = []
+        for b_idx in range(n_bars):
+            global_bar = int(bar_offset) + b_idx
+            py = ((global_bar * 0.19) + 0.13) % 1.0
+            for st in step_list:
+                phases.append(float(st) / float(n_steps))
+                y_coords.append(py)
+                bar_step_pairs.append((b_idx, st))
+
+        field_out = self.evaluate_phases(phases, phase_y=y_coords, blend=blend)
+        results: list[VoronoiStepTiming] = []
+        for idx, (b_idx, st) in enumerate(bar_step_pairs):
+            base_sample = b_idx * self.samples_per_bar + (st * self.samples_per_bar) // n_steps
+            off_ms = float(field_out["timing_offset_ms"][idx])
+            if anchor_downbeats and st == 0:
+                off_ms *= 0.18
+            off_samp = int(round(off_ms * 0.001 * float(self.sample_rate)))
+            sample_pos = int(np.clip(base_sample + off_samp, 0, max(0, total_samples - 1)))
+            results.append(
+                VoronoiStepTiming(
+                    step=st,
+                    bar=b_idx,
+                    sample=sample_pos,
+                    offset_ms=off_ms,
+                    gate_scale=float(field_out["gate_scale"][idx]),
+                    cutoff_norm=float(field_out["cutoff_norm"][idx]),
+                    cell_id=int(field_out["cell_id"][idx]),
+                    edge_proximity=float(field_out["edge_proximity"][idx]),
+                    warped_phase=float(field_out["warped_phase"][idx]),
+                )
+            )
+        return results
+
+    def cutoff_curve(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        total_samples: int,
+        *,
+        min_hz: float = 550.0,
+        max_hz: float = 7600.0,
+        bars_per_cycle: float = 2.0,
+        blend: Optional[float] = None,
+    ) -> np.ndarray:
+        """Generate a smooth per-sample exponential filter-cutoff curve driven by Voronoi cells."""
+        n = max(1, int(total_samples))
+        lo = max(40.0, float(min_hz))
+        hi = max(lo + 20.0, float(max_hz))
+        cycle_samps = max(64.0, float(self.samples_per_bar) * max(0.25, float(bars_per_cycle)))
+
+        # Sample control points at ~64 Hz / bar resolution and smoothly interpolate
+        ctrl_n = max(16, int(math.ceil(n / 256.0)) + 1)
+        ctrl_x = np.linspace(0.0, float(n - 1), ctrl_n, dtype=np.float64)
+        px = np.mod(ctrl_x / cycle_samps, 1.0)
+        py = np.mod(ctrl_x / (cycle_samps * 3.17) + 0.21, 1.0)
+        field_out = self.evaluate_phases(px, phase_y=py, blend=blend)
+        norm_ctrl = field_out["cutoff_norm"].astype(np.float64)
+
+        # Light 5-point moving average removes cell-boundary zipper jumps while keeping ridges crisp
+        if norm_ctrl.size >= 5:
+            kernel = np.array([0.15, 0.20, 0.30, 0.20, 0.15], dtype=np.float64)
+            norm_ctrl = np.convolve(np.pad(norm_ctrl, 2, mode="edge"), kernel, mode="valid")
+
+        full_x = np.arange(n, dtype=np.float64)
+        norm_full = np.interp(full_x, ctrl_x, norm_ctrl)
+        hz = lo * np.power(hi / lo, np.clip(norm_full, 0.0, 1.0))
+        return hz.astype(np.float32)
+
+    def render_warped_pattern(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
+        self,
+        events: Sequence[StepEvent],
+        bars: int = 1,
+        *,
+        steps_per_bar: int = 16,
+        voice_fn: Optional[Callable[..., np.ndarray]] = None,
+        fill_bars: Optional[set[int] | Sequence[int]] = None,
+        bar_offset: int = 0,
+        anchor_downbeats: bool = True,
+        blend: Optional[float] = None,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Render StepEvents with Voronoi micro-timing offsets, gate scaling & condition logic."""
+        n_bars = max(1, int(bars))
+        n_steps = max(4, int(steps_per_bar))
+        total_samples = n_bars * self.samples_per_bar
+        out = make_stereo_buffer(total_samples)
+        if not events:
+            return out
+
+        fill_set = set(fill_bars) if fill_bars is not None else set()
+        rng = np.random.default_rng(self.seed + int(seed_offset) + 77)
+        step_dur_s = float(self.samples_per_bar) / float(n_steps * self.sample_rate)
+
+        for b_idx in range(n_bars):
+            global_bar = int(bar_offset) + b_idx
+            is_fill = (global_bar in fill_set) or (b_idx in fill_set)
+            py = ((global_bar * 0.19) + 0.13) % 1.0
+
+            ev_steps = [int(ev.step) % n_steps for ev in events]
+            phases = [float(st) / float(n_steps) for st in ev_steps]
+            field_out = self.evaluate_phases(
+                phases, phase_y=np.full(len(phases), py, dtype=np.float64), blend=blend
+            )
+
+            for idx, ev in enumerate(events):
+                if not eval_step_condition(ev.condition, global_bar, is_fill=is_fill):
+                    continue
+                if ev.prob < 1.0 and float(rng.random()) > ev.prob:
+                    continue
+
+                st = ev_steps[idx]
+                base_sample = b_idx * self.samples_per_bar + (st * self.samples_per_bar) // n_steps
+                off_ms = float(field_out["timing_offset_ms"][idx])
+                if anchor_downbeats and st == 0:
+                    off_ms *= 0.18
+                off_samp = int(round(off_ms * 0.001 * float(self.sample_rate)))
+                start_sample = int(np.clip(base_sample + off_samp, 0, max(0, total_samples - 1)))
+
+                gate_s = float(field_out["gate_scale"][idx])
+                cut_n = float(field_out["cutoff_norm"][idx])
+                dur_s = max(0.012, float(ev.duration_steps) * step_dur_s * gate_s)
+                vel = float(np.clip(ev.velocity * (0.86 + 0.24 * cut_n), 0.10, 1.25))
+
+                ratch = max(1, int(ev.ratchet))
+                ratch_step_samp = max(
+                    32, int(round((self.samples_per_bar / float(n_steps)) / float(ratch)))
+                )
+                for r_i in range(ratch):
+                    r_vel = vel * (1.0 - 0.42 * (r_i / float(max(1, ratch))))
+                    if callable(ev.note_or_fn):
+                        clip = ev.note_or_fn(velocity=r_vel, duration=dur_s)
+                    elif voice_fn is not None:
+                        clip = voice_fn(ev.note_or_fn, velocity=r_vel, duration=dur_s)
+                    elif isinstance(ev.note_or_fn, np.ndarray):
+                        clip = ev.note_or_fn.copy()
+                    else:
+                        continue
+
+                    clip_st = to_stereo(np.asarray(clip, dtype=np.float32), pan=ev.pan)
+                    # Apply Voronoi gate length truncation with smooth 3 ms fade-out
+                    target_len = max(64, int(round(dur_s * float(self.sample_rate))))
+                    if gate_s < 0.96 and clip_st.shape[0] > target_len:
+                        clip_st = clip_st[:target_len].copy()
+                        fade_n = min(clip_st.shape[0] // 3, int(round(0.003 * self.sample_rate)))
+                        if fade_n > 1:
+                            fade = 0.5 * (
+                                1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32))
+                            )
+                            clip_st[-fade_n:] *= fade[:, np.newaxis]
+
+                    mix_into(out, clip_st, start_sample + r_i * ratch_step_samp, gain=r_vel)
+
+        return out.astype(np.float32)
+
+
 __all__ = [
     "AccentFlangerDriveMacro",
     "ArticulationVoice",
@@ -6731,6 +7098,7 @@ __all__ = [
     "DoubleKickEngine",
     "DoubleKickHit",
     "EnvelopeMorphMacro",
+    "FormantGrainMutator",
     "GlideBassNote",
     "GlideBassSequencer",
     "GranularMicroDelay",
@@ -6754,6 +7122,8 @@ __all__ = [
     "TrackerEffectSequencer",
     "TrackerStepEvent",
     "VelocityRoundRobinVoice",
+    "VoronoiStepTiming",
+    "VoronoiWarpSequencer",
     "acoustic_drum_kit_mix",
     "amp_cab_sim",
     "apply_state_morph",
@@ -6796,4 +7166,6 @@ __all__ = [
     "synth_wood_xylophone",
     "trance_gate_chopper",
     "transient_shaper",
+    "voice_mutation_filter",
+    "voronoi_time_warp",
 ]

@@ -204,6 +204,12 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "strings_cello": (232, 134, 92),
     "lead_hooks": (72, 238, 186),
     "choir_pads": (108, 178, 255),
+    # Voronoi Prism (152 BPM E Dorian Hybrid IDM / Voronoi Polyrhythm)
+    "drums": (244, 118, 86),
+    "bass": (118, 96, 242),
+    "lead": (68, 226, 212),
+    "voices": (232, 178, 88),
+    "fx": (132, 168, 238),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),
