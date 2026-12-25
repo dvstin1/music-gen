@@ -57,6 +57,7 @@ from synth import (
     synth_kalimba_tine,
     synth_metal_guitar,
     synth_nes_triangle_bass,
+    synth_oboe,
     synth_opl_fm_bell,
     synth_pancadao_snare,
     synth_pulse_duty_lead,
@@ -7249,8 +7250,387 @@ class CloseGuitarInterludeHelper:  # pylint: disable=too-many-instance-attribute
         return out.astype(np.float32)
 
 
+# ---------------------------------------------------------------------------
+# Gate / Articulation Ramp Helper & Consonant Flutter-Wind Generator
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ArticulationRampStep:  # pylint: disable=too-many-instance-attributes
+    """Resolved event inside a sustained-to-detached gate/articulation ramp."""
+
+    bar: int
+    step: float
+    note: str
+    sample_pos: int
+    progress: float
+    gate_ratio: float
+    duration_s: float
+    attack_s: float
+    release_s: float
+    velocity: float
+    pan: float = 0.0
+
+
+class GateArticulationRampSequencer:  # pylint: disable=too-many-instance-attributes
+    """Transitions sustained notes into shorter detached/staccato pulses over a bar span.
+
+    Interpolates per-note gate length (``gate_start -> gate_end``), envelope attack/release
+    tightness, and velocity contour across ``bars`` bars so a sustained woodwind or string
+    line can smoothly tighten into crisp staccato industrial pulses. Pure NumPy.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        *,
+        steps_per_bar: int = 16,
+        gate_start: float = 0.94,
+        gate_end: float = 0.26,
+        attack_start_s: float = 0.046,
+        attack_end_s: float = 0.011,
+        release_start_s: float = 0.075,
+        release_end_s: float = 0.022,
+        vel_start: float = 0.76,
+        vel_end: float = 0.94,
+        curve: str = "cosine",
+        seed: int = 9983,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.steps_per_bar = max(4, int(steps_per_bar))
+        self.gate_start = float(np.clip(gate_start, 0.08, 1.15))
+        self.gate_end = float(np.clip(gate_end, 0.08, 1.15))
+        self.attack_start_s = max(0.002, float(attack_start_s))
+        self.attack_end_s = max(0.002, float(attack_end_s))
+        self.release_start_s = max(0.006, float(release_start_s))
+        self.release_end_s = max(0.006, float(release_end_s))
+        self.vel_start = float(np.clip(vel_start, 0.15, 1.25))
+        self.vel_end = float(np.clip(vel_end, 0.15, 1.25))
+        self.curve = str(curve).strip().lower()
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def _shape_progress(self, u: float) -> float:
+        uc = float(np.clip(u, 0.0, 1.0))
+        if self.curve == "linear":
+            return uc
+        if self.curve == "exp":
+            return uc ** 1.65
+        return 0.5 * (1.0 - math.cos(math.pi * uc))
+
+    def plan_ramp(  # pylint: disable=too-many-locals
+        self,
+        events: Sequence[tuple[int, float, str, float] | tuple[int, float, str, float, float]],
+        bars: int,
+    ) -> list[ArticulationRampStep]:
+        """Resolve per-note gate ratios, durations & attack/release envelopes across ``bars``."""
+        n_bars = max(1, int(bars))
+        total_steps = float(n_bars * self.steps_per_bar)
+        step_dur_s = float(self.samples_per_bar) / float(self.steps_per_bar * self.sample_rate)
+
+        resolved: list[ArticulationRampStep] = []
+        ordered = sorted(events, key=lambda e: (int(e[0]), float(e[1])))
+        for item in ordered:
+            rel_bar = int(item[0])
+            step_val = float(item[1])
+            note_name = str(item[2])
+            base_steps = max(0.25, float(item[3]))
+            pan_val = float(item[4]) if len(item) >= 5 else 0.0
+            if rel_bar < 0 or rel_bar >= n_bars:
+                continue
+
+            abs_step = float(rel_bar * self.steps_per_bar) + step_val
+            u_raw = abs_step / max(1.0, total_steps - 1.0)
+            w = self._shape_progress(u_raw)
+
+            gate = self.gate_start + (self.gate_end - self.gate_start) * w
+            att = self.attack_start_s + (self.attack_end_s - self.attack_start_s) * w
+            rel = self.release_start_s + (self.release_end_s - self.release_start_s) * w
+            vel = self.vel_start + (self.vel_end - self.vel_start) * w
+            dur_s = max(0.055, base_steps * step_dur_s * gate)
+            sample_pos = (
+                rel_bar * self.samples_per_bar
+                + int(round((step_val * self.samples_per_bar) / float(self.steps_per_bar)))
+            )
+
+            resolved.append(
+                ArticulationRampStep(
+                    bar=rel_bar,
+                    step=step_val,
+                    note=note_name,
+                    sample_pos=sample_pos,
+                    progress=w,
+                    gate_ratio=gate,
+                    duration_s=dur_s,
+                    attack_s=att,
+                    release_s=rel,
+                    velocity=vel,
+                    pan=pan_val,
+                )
+            )
+        return resolved
+
+    def render_ramp(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        events: Sequence[tuple[int, float, str, float] | tuple[int, float, str, float, float]],
+        bars: int,
+        *,
+        voice_fn: Optional[Callable[..., np.ndarray]] = None,
+        gain: float = 0.88,
+        seed_offset: int = 0,
+    ) -> np.ndarray:
+        """Render the sustained-to-detached articulation ramp into a stereo float32 buffer."""
+        n_bars = max(1, int(bars))
+        total_samples = n_bars * self.samples_per_bar
+        out = make_stereo_buffer(total_samples)
+        plan = self.plan_ramp(events, n_bars)
+        if not plan:
+            return out
+
+        for idx, st in enumerate(plan):
+            f0 = note_to_freq(st.note)
+            if voice_fn is not None:
+                clip = voice_fn(
+                    f0,
+                    duration=st.duration_s,
+                    attack_s=st.attack_s,
+                    release_s=st.release_s,
+                    velocity=st.velocity,
+                    seed=self.seed + int(seed_offset) + idx * 19,
+                    sample_rate=self.sample_rate,
+                )
+            else:
+                # Default: expressive oboe sharpening reed bite as gate shortens
+                clip = synth_oboe(
+                    f0,
+                    duration=st.duration_s,
+                    reed_bite=0.50 + 0.24 * st.progress,
+                    breathiness=0.14 - 0.04 * st.progress,
+                    vibrato_depth=0.0048 * (1.0 - 0.65 * st.progress),
+                    attack_s=st.attack_s,
+                    release_s=st.release_s,
+                    velocity=st.velocity,
+                    seed=self.seed + int(seed_offset) + idx * 19,
+                    sample_rate=self.sample_rate,
+                )
+            mix_into(out, clip, st.sample_pos, gain=gain, pan=st.pan)
+
+        return out.astype(np.float32)
+
+
+@dataclass(frozen=True)
+class FlutterWindEvent:  # pylint: disable=too-many-instance-attributes
+    """Single consonant flutter-wind accent note constrained to safe anchor degrees."""
+
+    bar: int
+    step: float
+    midi_note: int
+    pitch_class: int
+    sample_pos: int
+    duration_s: float
+    velocity: float
+    pan: float = 0.0
+
+
+class ConsonantFlutterWindGenerator:  # pylint: disable=too-many-instance-attributes
+    """Deterministic consonant flutter-wind accent generator avoiding fast b2 rubs.
+
+    Constrains rapid airy woodwind flutter bursts strictly to active :class:`HarmonyTrack`
+    chord tones intersected with safe anchor pitch classes (default D Phrygian anchors
+    ``{D, F, G, A, C}`` plus chord-locked ``Eb/Bb`` only when ``Eb`` is the active chord
+    root), guaranteeing zero minor-2nd (``±1`` semitone) clashes on adjacent fast steps.
+    """
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        samples_per_bar: int,
+        harmony: Optional[HarmonyTrack] = None,
+        *,
+        safe_anchor_pcs: Sequence[int] = (2, 5, 7, 9, 0),  # D, F, G, A, C
+        min_midi: int = 62,  # D4
+        max_midi: int = 79,  # G5
+        flutter_hz: float = 16.5,
+        breathiness: float = 0.34,
+        seed: int = 9989,
+        sample_rate: int = SAMPLE_RATE,
+    ) -> None:
+        self.samples_per_bar = max(64, int(samples_per_bar))
+        self.harmony = harmony
+        self.safe_anchor_pcs = tuple(int(pc) % 12 for pc in safe_anchor_pcs) or (2, 5, 7, 9, 0)
+        self.min_midi = int(min_midi)
+        self.max_midi = max(self.min_midi + 5, int(max_midi))
+        self.flutter_hz = float(np.clip(flutter_hz, 8.0, 28.0))
+        self.breathiness = float(np.clip(breathiness, 0.05, 0.75))
+        self.seed = int(seed)
+        self.sample_rate = int(sample_rate)
+
+    def safe_pitch_classes_for_bar(self, bar_number: int) -> tuple[int, ...]:
+        """Return consonant pitch classes for ``bar_number`` free of b2 clashes vs chord root."""
+        if self.harmony is None:
+            return self.safe_anchor_pcs
+
+        span = self.harmony.chord_at(bar_number)
+        chord_pcs = tuple(int(pc) % 12 for pc in span.chord_tones)
+        if not chord_pcs:
+            return self.safe_anchor_pcs
+
+        root_pc = chord_pcs[0]
+        # Candidate pool: chord tones + safe anchors that are NOT +/-1 semitone from root_pc
+        candidates: list[int] = []
+        for pc in chord_pcs:
+            if pc not in candidates:
+                candidates.append(pc)
+        for pc in self.safe_anchor_pcs:
+            if pc not in candidates and ((pc - root_pc) % 12) not in (1, 11):
+                # Also avoid b2 rub against any chord tone
+                if all(((pc - c_pc) % 12) not in (1, 11) for c_pc in chord_pcs):
+                    candidates.append(pc)
+        return tuple(candidates) if candidates else chord_pcs
+
+    def _build_midi_pool(self, pcs: Sequence[int]) -> list[int]:
+        pc_set = set(int(p) % 12 for p in pcs)
+        return [m for m in range(self.min_midi, self.max_midi + 1) if (m % 12) in pc_set]
+
+    def plan_flutters(  # pylint: disable=too-many-arguments,too-many-locals
+        self,
+        bars: int,
+        *,
+        trigger_bars: Optional[Sequence[int]] = None,
+        burst_steps: Sequence[float] = (10.0, 11.0, 12.0),
+        start_bar_global: int = 1,
+        steps_per_bar: int = 16,
+        step_dur_mult: float = 0.92,
+        seed_offset: int = 0,
+    ) -> list[FlutterWindEvent]:
+        """Plan deterministic consonant flutter-wind events with zero semitone step rubs."""
+        n_bars = max(1, int(bars))
+        n_steps = max(4, int(steps_per_bar))
+        step_dur_s = float(self.samples_per_bar) / float(n_steps * self.sample_rate)
+        rng = np.random.default_rng(self.seed + int(seed_offset))
+        active_bars = (
+            set(int(b) for b in trigger_bars)
+            if trigger_bars is not None
+            else set(range(n_bars))
+        )
+
+        events: list[FlutterWindEvent] = []
+        for rel_bar in range(n_bars):
+            if rel_bar not in active_bars:
+                continue
+            g_bar = int(start_bar_global) + rel_bar
+            safe_pcs = self.safe_pitch_classes_for_bar(g_bar)
+            midi_pool = self._build_midi_pool(safe_pcs)
+            if not midi_pool:
+                continue
+
+            prev_midi: Optional[int] = None
+            base_pan = -0.24 if (rel_bar % 2 == 0) else 0.24
+            for b_idx, st_val in enumerate(burst_steps):
+                # Enforce zero minor-2nd (+/-1 st) clash against immediately preceding flutter note
+                valid = (
+                    [
+                        m
+                        for m in midi_pool
+                        if abs(m - prev_midi) not in (1, 11) and abs(m - prev_midi) <= 9
+                    ]
+                    if prev_midi is not None
+                    else midi_pool
+                )
+                if not valid:
+                    valid = midi_pool
+                chosen = int(valid[int(rng.integers(0, len(valid)))])
+                prev_midi = chosen
+
+                s_pos = (
+                    rel_bar * self.samples_per_bar
+                    + int(round((float(st_val) * self.samples_per_bar) / float(n_steps)))
+                )
+                tail_mult = 1.25 if b_idx == len(burst_steps) - 1 else 0.85
+                dur_s = max(0.06, step_dur_s * float(step_dur_mult) * tail_mult)
+                vel = float(0.54 + 0.14 * (b_idx / float(max(1, len(burst_steps) - 1))))
+                pan = float(np.clip(base_pan + (b_idx - 1) * 0.08, -0.65, 0.65))
+                events.append(
+                    FlutterWindEvent(
+                        bar=rel_bar,
+                        step=float(st_val),
+                        midi_note=chosen,
+                        pitch_class=chosen % 12,
+                        sample_pos=s_pos,
+                        duration_s=dur_s,
+                        velocity=vel,
+                        pan=pan,
+                    )
+                )
+        return events
+
+    def _synth_flutter_note(
+        self, freq_hz: float, duration_s: float, vel: float, seed: int
+    ) -> np.ndarray:
+        """Synthesize a single airy flutter-tongued woodwind breath accent."""
+        n = max(64, int(round(max(0.04, duration_s) * float(self.sample_rate))))
+        t = np.arange(n, dtype=np.float64) / float(self.sample_rate)
+        rng = np.random.default_rng(int(seed))
+
+        ph = 2.0 * np.pi * float(freq_hz) * t
+        # Soft breathy flute/reed blend with gentle flutter-tongue amplitude ripple
+        flutter_mod = 0.78 + 0.22 * np.sin(2.0 * math.pi * self.flutter_hz * t)
+        tone = (0.76 * np.sin(ph) + 0.16 * np.sin(2.0 * ph) + 0.08 * np.sin(3.0 * ph)) * flutter_mod
+
+        noise = rng.standard_normal(n).astype(np.float32)
+        air = bandpass_filter(noise, 1500.0, 5200.0, order=2, sample_rate=self.sample_rate)
+        sig = (tone + air.astype(np.float64) * (self.breathiness * 0.42 * flutter_mod)).astype(
+            np.float32
+        )
+
+        env = adsr_envelope(
+            n,
+            attack_s=min(0.018, duration_s * 0.28),
+            decay_s=min(0.055, duration_s * 0.25),
+            sustain=0.72,
+            release_s=min(0.045, duration_s * 0.35),
+            sample_rate=self.sample_rate,
+        )
+        shaped = highpass_filter(sig * env, cutoff_hz=240.0, order=2, sample_rate=self.sample_rate)
+        shaped = lowpass_filter(shaped, cutoff_hz=5800.0, order=2, sample_rate=self.sample_rate)
+        return (shaped * np.float32(0.76 * vel)).astype(np.float32)
+
+    def render_flutters(  # pylint: disable=too-many-arguments
+        self,
+        bars: int,
+        *,
+        trigger_bars: Optional[Sequence[int]] = None,
+        burst_steps: Sequence[float] = (10.0, 11.0, 12.0),
+        start_bar_global: int = 1,
+        steps_per_bar: int = 16,
+        gain: float = 0.72,
+        seed_offset: int = 0,
+    ) -> tuple[np.ndarray, list[FlutterWindEvent]]:
+        """Render consonant flutter-wind accents over ``bars`` bars; return ``(buf, events)``."""
+        n_bars = max(1, int(bars))
+        out = make_stereo_buffer(n_bars * self.samples_per_bar)
+        events = self.plan_flutters(
+            n_bars,
+            trigger_bars=trigger_bars,
+            burst_steps=burst_steps,
+            start_bar_global=start_bar_global,
+            steps_per_bar=steps_per_bar,
+            seed_offset=seed_offset,
+        )
+        for idx, ev in enumerate(events):
+            clip = self._synth_flutter_note(
+                midi_to_freq(ev.midi_note),
+                ev.duration_s,
+                ev.velocity,
+                seed=self.seed + int(seed_offset) + idx * 29 + 3,
+            )
+            mix_into(out, clip, ev.sample_pos, gain=gain, pan=ev.pan)
+        return out.astype(np.float32), events
+
+
 __all__ = [
     "AccentFlangerDriveMacro",
+    "ArticulationRampStep",
     "ArticulationVoice",
     "CARIOCA_TIMING_OFFSETS_MS",
     "CARIOCA_VELOCITY_ACCENTS",
@@ -7264,12 +7644,15 @@ __all__ = [
     "ChordSpan",
     "CloseGuitarEvent",
     "CloseGuitarInterludeHelper",
+    "ConsonantFlutterWindGenerator",
     "CrossfadeStemBus",
     "DEFAULT_VELOCITY_ACCENTS",
     "DoubleKickEngine",
     "DoubleKickHit",
     "EnvelopeMorphMacro",
+    "FlutterWindEvent",
     "FormantGrainMutator",
+    "GateArticulationRampSequencer",
     "GlideBassNote",
     "GlideBassSequencer",
     "GranularMicroDelay",
@@ -7331,6 +7714,7 @@ __all__ = [
     "synth_kalimba_tine",
     "synth_metal_guitar",
     "synth_nes_triangle_bass",
+    "synth_oboe",
     "synth_opl_fm_bell",
     "synth_pulse_duty_lead",
     "synth_supersaw_pad",

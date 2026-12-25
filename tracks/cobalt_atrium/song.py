@@ -90,12 +90,12 @@ class TrackBlock:
 # 8 Sections spanning exact 155 bars (299.99s / ~05:00 at 124 BPM, pure D Phrygian)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
-        "Atrium Awakening (Intro)",
+        "Atrium Awakening (4-Stage Ramp)",
         1,
         16,
-        "LockState Filter Open + Low Chalumeau Drone",
+        "1-4 Anchor/Flutter -> 5-8 Oboe Ramp -> 9-12 Guitar -> 13-16 Swell",
         "atrium_awake -> cobalt_piston",
-        "Pure D Phrygian drone pads, straight metallic ticks, low clarinet & Bar 9 sub lock",
+        "Zero-bass 4-stage intro: Phrygian drone + flutters, oboe gate ramp, dry guitar & swell",
     ),
     SectionSpec(
         "Cobalt Piston Groove (Drive I)",
@@ -155,10 +155,12 @@ SECTIONS: tuple[SectionSpec, ...] = (
     ),
 )
 
-# Declarative arrangement grid (bass_synth strictly absent on Bars 45-60, 97-116, and 149-155)
+# Declarative arrangement grid (bass_synth strictly 0.0 on Bars 1-16, 45-60, 97-116, 149-155)
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums_ind": (
-        TrackBlock(5, 16, "intro_ticks", 0.56, 0.90),
+        TrackBlock(5, 8, "intro_pulse", 0.42, 0.62),
+        TrackBlock(9, 12, "intro_anvil", 0.64, 0.76),
+        TrackBlock(13, 16, "prelock_swell", 0.78, 0.96),
         TrackBlock(17, 44, "drive_chain", 0.96, 1.02),
         TrackBlock(45, 50, "break_ticks", 0.42, 0.30),
         TrackBlock(59, 60, "pressure_ramp", 0.54, 0.88),
@@ -169,7 +171,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(148, 148, "outro_exhale", 0.52, 0.24),
     ),
     "bass_synth": (
-        TrackBlock(9, 16, "intro_sub", 0.68, 0.92),
+        # Bars 1-16: STRICT 0.0 bass_synth silence (4-Stage Opening Ramp)
         TrackBlock(17, 44, "drive_bass", 0.96, 1.02),
         # Bars 45-60: STRICT 0.0 bass_synth silence (Breakdown I)
         TrackBlock(61, 96, "surge_bass", 1.00, 1.04),
@@ -179,7 +181,8 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         # Bars 149-155: STRICT 0.0 bass_synth silence (Late Outro)
     ),
     "clarinet_lead": (
-        TrackBlock(5, 16, "chamber_intro", 0.64, 0.84),
+        TrackBlock(5, 8, "oboe_gate_ramp", 0.76, 0.92),
+        TrackBlock(13, 16, "oboe_prelock", 0.78, 0.94),
         TrackBlock(17, 44, "phrygian_ostinato", 0.88, 0.92),
         TrackBlock(45, 52, "chamber_bd1", 0.90, 0.86),
         TrackBlock(61, 96, "phrygian_ostinato", 0.90, 0.94),
@@ -188,12 +191,14 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(149, 153, "outro_breath", 0.68, 0.22),
     ),
     "guitar_interlude": (
+        TrackBlock(9, 12, "intro_grid_plucks", 0.82, 0.88),
         TrackBlock(53, 60, "grid_pluck_1", 0.90, 0.92),
         TrackBlock(105, 112, "grid_pluck_2", 0.92, 0.94),
         TrackBlock(145, 147, "grid_coda", 0.88, 0.82),
     ),
     "harp_plucks": (
-        TrackBlock(1, 16, "drone_intro", 0.44, 0.64),
+        TrackBlock(1, 8, "drone_intro", 0.42, 0.52),
+        TrackBlock(13, 16, "prelock_drone", 0.52, 0.64),
         TrackBlock(17, 44, "drone_ticks", 0.66, 0.72),
         TrackBlock(45, 52, "chamber_drone", 0.52, 0.44),
         TrackBlock(61, 96, "drone_ticks", 0.70, 0.76),
@@ -203,22 +208,24 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(148, 153, "outro_chimes", 0.48, 0.16),
     ),
     "atrium_pads": (
-        TrackBlock(1, 16, "awake_drone", 0.52, 0.76),
-        TrackBlock(17, 44, "phrygian_drone", 0.62, 0.68),
-        TrackBlock(45, 60, "chamber_drone", 0.78, 0.46),
-        TrackBlock(61, 96, "phrygian_drone", 0.66, 0.72),
-        TrackBlock(97, 116, "vault_drone", 0.80, 0.52),
-        TrackBlock(117, 144, "climax_drone", 0.72, 0.78),
-        TrackBlock(145, 155, "afterglow_drone", 0.66, 0.12),
+        TrackBlock(1, 4, "anchor_hall", 0.78, 0.88),
+        TrackBlock(5, 16, "awake_drone", 0.76, 0.92),
+        TrackBlock(17, 44, "phrygian_drone", 0.70, 0.76),
+        TrackBlock(45, 60, "chamber_drone", 0.86, 0.56),
+        TrackBlock(61, 96, "phrygian_drone", 0.72, 0.78),
+        TrackBlock(97, 116, "vault_drone", 0.88, 0.60),
+        TrackBlock(117, 144, "climax_drone", 0.78, 0.84),
+        TrackBlock(145, 155, "afterglow_drone", 0.74, 0.14),
     ),
     "fx_cuts": (
-        TrackBlock(1, 16, "intro_swells", 0.46, 0.66),
+        TrackBlock(1, 4, "intro_flutters", 0.60, 0.68),
+        TrackBlock(13, 16, "prelock_swell_fx", 0.52, 0.76),
         TrackBlock(17, 44, "drive_stabs", 0.48, 0.56),
-        TrackBlock(45, 60, "chamber_stabs", 0.42, 0.58),
+        TrackBlock(45, 60, "chamber_flutters", 0.50, 0.58),
         TrackBlock(61, 96, "surge_stabs", 0.52, 0.60),
-        TrackBlock(97, 116, "vault_swells", 0.44, 0.68),
+        TrackBlock(97, 116, "vault_flutters", 0.52, 0.68),
         TrackBlock(117, 144, "climax_stabs", 0.56, 0.64),
-        TrackBlock(149, 155, "outro_stab", 0.42, 0.10),
+        TrackBlock(149, 155, "outro_flutters", 0.48, 0.12),
     ),
 }
 
@@ -228,8 +235,8 @@ TRACK_MIX_GAINS: dict[str, float] = {
     "clarinet_lead": 0.88,
     "guitar_interlude": 0.90,
     "harp_plucks": 0.56,
-    "atrium_pads": 0.54,
-    "fx_cuts": 0.48,
+    "atrium_pads": 0.92,
+    "fx_cuts": 0.54,
 }
 
 KNOB_AUTOMATIONS: tuple[dict[str, object], ...] = (
@@ -295,6 +302,7 @@ TURNAROUND_BARS: tuple[tuple[int, str], ...] = (
 )
 
 CUTOUTS: tuple[dict[str, object], ...] = (
+    {"start_bar": 1, "end_bar": 16, "kind": "intro_4stage_bass_zero"},
     {"start_bar": 45, "end_bar": 60, "kind": "breakdown_1_bass_zero"},
     {"start_bar": 97, "end_bar": 116, "kind": "breakdown_2_bass_zero"},
     {"start_bar": 145, "end_bar": 147, "kind": "guitar_coda_drums_bass_cut"},
@@ -496,11 +504,17 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         tracks["clarinet_lead"], bpm=float(BPM), mix=0.12, feedback=0.22, cutoff_hz=2400.0
     )
 
+    # Subtle hall/room tail on Intro Stage 1-4 (Bars 1-4) + LockState filter open across 1-16
     s_i0, s_i1 = bar_to_sample(0), bar_to_sample(16)
-    st_awake = LockState("atrium_awake", {"atrium_pads": 0.72}, lpf_hz=720.0, reverb_wet=0.28)
-    st_piston = LockState("cobalt_piston", {"atrium_pads": 0.92}, lpf_hz=4200.0, reverb_wet=0.14)
+    st_awake = LockState("atrium_awake", {"atrium_pads": 0.88}, lpf_hz=920.0, reverb_wet=0.34)
+    st_piston = LockState("cobalt_piston", {"atrium_pads": 1.00}, lpf_hz=4800.0, reverb_wet=0.16)
     tracks["atrium_pads"][s_i0:s_i1] = apply_state_morph(
         tracks, st_awake, st_piston, s_i0, s_i1, curve="cosine", bus_tracks=("atrium_pads",)
+    )
+    # Subtle room reverb tail on isolated Stage 1 flutter accents (Bars 1-4)
+    s_fl0, s_fl1 = bar_to_sample(0), bar_to_sample(4)
+    tracks["fx_cuts"][s_fl0:s_fl1] = stereo_reverb_swell(
+        tracks["fx_cuts"][s_fl0:s_fl1], wet_curve=0.32, feedback=0.72, damp=0.46
     )
 
     # Restrained reverb swells during Breakdown I (45-60), Breakdown II (97-116), Outro (149-155)

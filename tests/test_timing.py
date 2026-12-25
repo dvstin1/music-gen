@@ -7180,12 +7180,51 @@ def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
     assert np.array_equal(phrase_a, phrase_b)
     assert float(np.sqrt(np.mean(phrase_a * phrase_a))) > 0.02
 
-    # 3) SciPy-absent pure-NumPy fallback executes cleanly without errors
+    # 3) Conical oboe, GateArticulationRampSequencer & ConsonantFlutterWindGenerator
+    ob_a = synth.synth_oboe(440.0, duration=0.65, reed_bite=0.64, seed=9981)
+    ob_b = synth.synth_oboe(440.0, duration=0.65, reed_bite=0.64, seed=9981)
+    assert ob_a.ndim == 1 and ob_a.dtype == np.float32 and np.array_equal(ob_a, ob_b)
+    # Conical bore oboe has strong 2nd (even) harmonic energy relative to fundamental
+    ob_mid = ob_a[int(0.18 * sr) : int(0.50 * sr)]
+    ob_spec = np.abs(np.fft.rfft(ob_mid * np.hanning(ob_mid.shape[0]))) ** 2
+    ob_freqs = np.fft.rfftfreq(ob_mid.shape[0], d=1.0 / float(sr))
+    ob_h1 = float(np.sum(ob_spec[(ob_freqs >= 420.0) & (ob_freqs <= 460.0)]))
+    ob_h2 = float(np.sum(ob_spec[(ob_freqs >= 860.0) & (ob_freqs <= 900.0)]))
+    assert ob_h2 > ob_h1 * 0.40
+
+    ramp_seq = groovebox.GateArticulationRampSequencer(
+        cobalt_cfg.SAMPLES_PER_BAR, gate_start=0.92, gate_end=0.26, seed=9983
+    )
+    ramp_plan = ramp_seq.plan_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    assert len(ramp_plan) == len(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS)
+    assert ramp_plan[0].gate_ratio > 0.85 and ramp_plan[-1].gate_ratio < 0.35
+    assert ramp_plan[0].attack_s > ramp_plan[-1].attack_s
+    ramp_buf_a = ramp_seq.render_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    ramp_buf_b = ramp_seq.render_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    assert ramp_buf_a.shape == (4 * cobalt_cfg.SAMPLES_PER_BAR, 2)
+    assert np.array_equal(ramp_buf_a, ramp_buf_b)
+
+    flutter_gen = groovebox.ConsonantFlutterWindGenerator(
+        cobalt_cfg.SAMPLES_PER_BAR, harmony=cobalt_cfg.HARMONY_TRACK, seed=9989
+    )
+    fl_buf, fl_events = flutter_gen.render_flutters(4, trigger_bars=(0, 1, 2, 3), start_bar_global=1)
+    assert fl_buf.shape == (4 * cobalt_cfg.SAMPLES_PER_BAR, 2) and len(fl_events) >= 8
+    # Verify zero b2 (+/-1 semitone) rubs between consecutive fast flutter notes or against chord root
+    for i in range(1, len(fl_events)):
+        if fl_events[i].bar == fl_events[i - 1].bar:
+            assert abs(fl_events[i].midi_note - fl_events[i - 1].midi_note) % 12 not in (1, 11)
+    for ev in fl_events:
+        chord_pcs = cobalt_cfg.HARMONY_TRACK.chord_at(1 + ev.bar).chord_tones
+        assert ((ev.pitch_class - chord_pcs[0]) % 12) not in (1, 11)
+
+    # 4) SciPy-absent pure-NumPy fallback executes cleanly without errors
     monkeypatch.setattr(synth, "scipy_signal", None)
     cl_np = synth.synth_clarinet_chalumeau(220.0, duration=0.45, formant_start="oo", formant_end="eh", seed=9951)
     g_np = synth.synth_close_guitar_note(196.0, duration=0.45, slide_from_freq=146.83, seed=9961)
+    ob_np = synth.synth_oboe(440.0, duration=0.45, seed=9981)
     assert np.all(np.isfinite(cl_np)) and float(np.max(np.abs(cl_np))) > 0.1
     assert np.all(np.isfinite(g_np)) and float(np.max(np.abs(g_np))) > 0.1
+    assert np.all(np.isfinite(ob_np)) and float(np.max(np.abs(ob_np))) > 0.1
 
 
 def test_cobalt_atrium_timing_breakdowns_and_stems():
@@ -7224,18 +7263,18 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     assert amap["sections"][0]["start_bar"] == 1
     assert amap["sections"][-1]["end_bar"] == 155
 
-    for b0, b1 in ((45, 60), (97, 116), (149, 155)):
+    for b0, b1 in ((1, 16), (45, 60), (97, 116), (149, 155)):
         for bar_num in range(b0, b1 + 1):
             b_meta = amap["bars"][bar_num - 1]
             assert b_meta["tracks"]["bass_synth"]["active"] is False
             assert b_meta["tracks"]["bass_synth"]["gain"] == 0.0
 
-    # Rendered bass_synth timeline: exact 0.0 in Bars 45-60, 97-116, 149-155 & strictly mono <120 Hz
+    # Rendered bass_synth timeline: exact 0.0 in Bars 1-16, 45-60, 97-116, 149-155 & mono <120 Hz
     bass_raw, macros = cobalt_patterns.render_bass_synth_timeline(seed=6451)
     bass_clean = cobalt_song._enforce_zero_bass_windows(bass_raw)
     assert len(macros) >= 4
     assert bass_clean.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
-    for b0, b1 in ((45, 60), (97, 116), (149, 155)):
+    for b0, b1 in ((1, 16), (45, 60), (97, 116), (149, 155)):
         s0 = cobalt_cfg.bar_to_sample(b0 - 1)
         s1 = cobalt_cfg.bar_to_sample(b1)
         assert float(np.max(np.abs(bass_clean[s0:s1]))) == 0.0
@@ -7252,16 +7291,16 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     )
     assert sub_side_ratio < 0.02
 
-    # Guitar interlude stem is active in Bars 53-60, 105-112 & 145-147 and silent elsewhere
+    # Guitar interlude stem is active in Bars 9-12, 53-60, 105-112 & 145-147 and silent in Drive I
     guitar_stem = cobalt_patterns.render_guitar_interlude_timeline(seed=6611)
     assert guitar_stem.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
-    for g0, g1 in ((53, 60), (105, 112), (145, 147)):
+    for g0, g1 in ((9, 12), (53, 60), (105, 112), (145, 147)):
         seg = guitar_stem[cobalt_cfg.bar_to_sample(g0 - 1) : cobalt_cfg.bar_to_sample(g1)]
         assert float(np.sqrt(np.mean(seg * seg))) > 0.02
     drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
     assert float(np.max(np.abs(drive_g))) == 0.0
 
-    # Pure D Phrygian salvage checks: zero E/B naturals across chords, bass, clarinet & guitar
+    # Pure D Phrygian checks across chords, clarinet, oboe ramps, pickups & guitar plucks
     phryg_pcs = cobalt_cfg.D_PHRYGIAN_PITCH_CLASSES
     assert cobalt_cfg.SCALE == "phrygian"
     assert phryg_pcs == frozenset({2, 3, 5, 7, 9, 10, 0})
@@ -7273,12 +7312,16 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         cobalt_patterns.CLARINET_CLIMAX_4BAR,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _, _ in motif)
-    for g_seq in (
+    for seq_ev in (
+        cobalt_patterns.OBOE_INTRO_RAMP_EVENTS,
+        cobalt_patterns.OBOE_PRELOCK_EVENTS,
+        cobalt_patterns.CLARINET_PICKUP_DOUBLETS,
+        cobalt_patterns.GUITAR_INTRO_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_1_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_2_NOTES,
         cobalt_patterns.GUITAR_CODA_NOTES,
     ):
-        assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in g_seq)
+        assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in seq_ev)
     # Guitar finger-slide coupling is removed from cobalt_atrium patterns
     pat_src = Path(cobalt_patterns.__file__).read_text(encoding="utf-8")
     assert "synth_guitar_finger_slide" not in pat_src

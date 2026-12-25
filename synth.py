@@ -7704,4 +7704,127 @@ def synth_close_guitar_note(  # pylint: disable=too-many-arguments,too-many-loca
     return soft_clip(shaped, drive=1.03).astype(np.float32)
 
 
+def synth_oboe(  # pylint: disable=too-many-arguments,too-many-locals
+    freq: float,
+    duration: float = 0.75,
+    *,
+    reed_bite: float = 0.62,
+    breathiness: float = 0.12,
+    nasal_focus: float = 0.58,
+    slide_from_freq: Optional[float] = None,
+    glide_ms: float = 42.0,
+    vibrato_hz: float = 5.4,
+    vibrato_depth: float = 0.0050,
+    vibrato_delay_s: float = 0.14,
+    attack_s: float = 0.026,
+    release_s: float = 0.045,
+    velocity: float = 0.86,
+    seed: int = 9981,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Conical-bore double-reed oboe voice with even+odd harmonics & focused singing formants.
+
+    Models a narrow double-reed conical woodwind whose asymmetric pulse excitation feeds both
+    even and odd partials (1..9) through characteristic oboe bore formants (~1150 Hz nasal
+    core, ~2650 Hz singing presence, ~3850 Hz reed brilliance) with subtle onset reed crow,
+    expressive delayed vibrato, and crisp attack/release scaling for sustained-to-staccato
+    articulation ramps. Pure NumPy (SciPy optional) & deterministic RNG.
+    """
+    dur = max(0.04, float(duration))
+    n = max(64, int(round(dur * float(sample_rate))))
+    f0 = max(180.0, float(freq))
+    vel = float(np.clip(velocity, 0.10, 1.30))
+    bite = float(np.clip(reed_bite, 0.15, 1.0))
+    breath = float(np.clip(breathiness, 0.0, 0.55))
+    nasal = float(np.clip(nasal_focus, 0.10, 1.0))
+    rng = np.random.default_rng(int(seed))
+
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Pitch contour: optional smooth legato glide + expressive delayed vibrato
+    f_curve = np.full(n, f0, dtype=np.float64)
+    if slide_from_freq is not None and float(slide_from_freq) > 60.0:
+        g_n = max(8, min(n // 2, int(round(max(8.0, float(glide_ms)) * 0.001 * sample_rate))))
+        u = np.linspace(0.0, 1.0, g_n, dtype=np.float64)
+        w = 0.5 * (1.0 - np.cos(np.pi * u))
+        f_curve[:g_n] = float(slide_from_freq) * np.power(f0 / float(slide_from_freq), w)
+
+    vib_ramp = np.clip((t - float(vibrato_delay_s)) / max(0.08, dur * 0.25), 0.0, 1.0)
+    vib_ramp = 0.5 * (1.0 - np.cos(np.pi * vib_ramp))
+    vib_ph = float(rng.uniform(0.0, 2.0 * math.pi))
+    vib_lfo = np.sin(2.0 * math.pi * float(vibrato_hz) * t + vib_ph)
+    f_inst = f_curve * (1.0 + float(vibrato_depth) * vib_ramp * vib_lfo)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    # Envelope adapts cleanly to both sustained legato and crisp detached/staccato pulses
+    att_s = min(float(attack_s), dur * 0.38)
+    rel_s = min(float(release_s), dur * 0.38)
+    env = adsr_envelope(
+        n,
+        attack_s=att_s,
+        decay_s=min(0.11, dur * 0.24),
+        sustain=0.82,
+        release_s=rel_s,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+
+    # Conical double-reed spectrum: strong 2nd, 3rd, 4th partials (both even + odd!)
+    nyq = float(sample_rate) * 0.44
+    harmonic_weights = (
+        (1.0, 0.68),
+        (2.0, 0.88 * (0.72 + 0.35 * nasal)),
+        (3.0, 0.76 * (0.68 + 0.42 * bite)),
+        (4.0, 0.54 * (0.58 + 0.48 * bite)),
+        (5.0, 0.36 * bite),
+        (6.0, 0.24 * bite),
+        (7.0, 0.15 * bite),
+        (8.0, 0.09 * bite),
+    )
+    harm_sum = np.zeros(n, dtype=np.float64)
+    for k, amp in harmonic_weights:
+        if f0 * k < nyq:
+            harm_sum += amp * np.sin(k * phase + 0.18 * (k - 1.0))
+
+    # Asymmetric double-reed pressure saturation adds natural even+odd reed edge
+    reed_ex = np.tanh((1.35 + 1.45 * bite * vel) * (harm_sum + 0.16)) - math.tanh(
+        (1.35 + 1.45 * bite * vel) * 0.16
+    )
+
+    # Subtle double-reed onset crow/chiff + delicate breath whisper
+    noise = rng.standard_normal(n).astype(np.float32)
+    crow_bp = bandpass_filter(noise, 1800.0, 4800.0, order=2, sample_rate=sample_rate)
+    air_bp = bandpass_filter(noise, 2400.0, 6200.0, order=2, sample_rate=sample_rate)
+    crow_env = np.exp(-t / 0.0085) * np.minimum(1.0, t / 0.0012)
+    raw = (
+        reed_ex * env
+        + crow_bp.astype(np.float64) * (0.14 * bite * crow_env)
+        + air_bp.astype(np.float64) * (0.09 * breath * env)
+    ).astype(np.float32)
+
+    # Characteristic oboe conical-bore formant resonances (1150 Hz nasal, 2650 Hz sing, 3850 Hz)
+    f_nasal = biquad_bandpass(raw, center_hz=1150.0, q_factor=3.4, sample_rate=sample_rate)
+    f_sing = biquad_bandpass(raw, center_hz=2650.0, q_factor=3.6, sample_rate=sample_rate)
+    f_reed = biquad_bandpass(raw, center_hz=3850.0, q_factor=3.8, sample_rate=sample_rate)
+    bodied = (
+        raw * np.float32(0.56)
+        + f_nasal * np.float32(0.46 * nasal)
+        + f_sing * np.float32(0.34 * (0.5 + 0.5 * bite))
+        + f_reed * np.float32(0.16 * bite)
+    ).astype(np.float32)
+
+    lp_hz = float(np.clip(3800.0 + 3200.0 * bite * vel, 2600.0, float(sample_rate) * 0.42))
+    shaped = lowpass_filter(
+        highpass_filter(bodied, cutoff_hz=190.0, order=2, sample_rate=sample_rate),
+        cutoff_hz=lp_hz,
+        order=3,
+        sample_rate=sample_rate,
+    )
+    out = soft_clip(shaped * np.float32(0.90 * vel), drive=1.12)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+
 

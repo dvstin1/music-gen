@@ -14,6 +14,8 @@ import numpy as np
 from groovebox import (
     AccentFlangerDriveMacro,
     ChainSlot,
+    ConsonantFlutterWindGenerator,
+    GateArticulationRampSequencer,
     PatternChainSequencer,
     ProbabilityFillGrid,
     StepEvent,
@@ -27,6 +29,7 @@ from synth import (
     formant_filter_morph,
     highpass_filter,
     lowpass_filter,
+    lowpass_sweep,
     make_stereo_buffer,
     mix_into,
     parallel_drum_glue,
@@ -184,11 +187,24 @@ def build_industrial_drum_bank(seed: int = 6411) -> IndustrialDrumBank:  # pylin
 
 def _build_drum_templates() -> dict[str, list[StepEvent]]:
     """Build tight, mechanical, strictly straight-grid 1-bar industrial drum templates."""
+    intro_pulse = [
+        StepEvent(0, "kick_g", velocity=0.64),
+        StepEvent(8, "kick_g", velocity=0.58),
+        StepEvent(12, "rim", velocity=0.34, pan=0.14),
+    ]
+    intro_anvil = [
+        StepEvent(0, "kick_g", velocity=0.58),
+        StepEvent(4, "rim", velocity=0.44, pan=-0.16),
+        StepEvent(8, "kick_g", velocity=0.54),
+        StepEvent(10, "tick", velocity=0.38, pan=0.22),
+        StepEvent(12, "rim", velocity=0.48, pan=0.16),
+        StepEvent(14, "clang", velocity=0.34, pan=-0.20, condition="2:2"),
+    ]
     intro_pat = [
-        StepEvent(0, "kick", velocity=0.76),
-        StepEvent(8, "kick", velocity=0.70),
-        StepEvent(4, "rim", velocity=0.44, pan=-0.12),
-        StepEvent(12, "rim", velocity=0.48, pan=0.12),
+        StepEvent(0, "kick", velocity=0.80),
+        StepEvent(4, "snare", velocity=0.72),
+        StepEvent(8, "kick", velocity=0.78),
+        StepEvent(12, "snare", velocity=0.78),
     ]
     drive_a = [
         StepEvent(0, "kick", velocity=1.00),
@@ -243,6 +259,8 @@ def _build_drum_templates() -> dict[str, list[StepEvent]]:
         StepEvent(8, "rim", velocity=0.32, pan=-0.10),
     ]
     return {
+        "INTRO_PULSE": intro_pulse,
+        "INTRO_ANVIL": intro_anvil,
         "INTRO": intro_pat,
         "DRIVE_A": drive_a,
         "DRIVE_B": drive_b,
@@ -330,12 +348,17 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
 
     templates = _build_drum_templates()
 
-    # Exact 155-bar straight-grid industrial chain (no syncopation drift muddying the pocket)
+    # Exact 155-bar straight-grid industrial chain with 4-stage Bars 1-16 opening ramp:
+    #   Bars 1-4:  CUTOUT (Phrygian anchor + hall tail + isolated flutter accents)
+    #   Bars 5-8:  INTRO_PULSE (quiet industrial pulse under oboe sustained->detached ramp)
+    #   Bars 9-12: INTRO_ANVIL (filtered hats & anvil ticks under dry grid guitar)
+    #   Bars 13-16: INTRO (3) + FILL (1) (pre-lock percussion/filter swell into Bar 17)
     chain: tuple[ChainSlot, ...] = (
         ChainSlot("CUTOUT", repeats=4, fill_every=0),
-        ChainSlot("INTRO", repeats=4, gain=0.62, fill_every=0),
-        ChainSlot("INTRO", repeats=7, gain=0.84, fill_every=0),
-        ChainSlot("FILL", repeats=1, gain=0.90, fill_every=0),
+        ChainSlot("INTRO_PULSE", repeats=4, gain=0.56, fill_every=0),
+        ChainSlot("INTRO_ANVIL", repeats=4, gain=0.72, fill_every=0),
+        ChainSlot("INTRO", repeats=3, gain=0.86, fill_every=0),
+        ChainSlot("FILL", repeats=1, gain=0.94, fill_every=0),
         ChainSlot("DRIVE_A", repeats=16, gain=0.98, mutate_on_repeat=False, fill_every=8),
         ChainSlot("DRIVE_B", repeats=12, gain=1.02, mutate_on_repeat=False, fill_every=8),
         ChainSlot("BREAK_TICK", repeats=6, gain=0.42, fill_every=0),
@@ -389,7 +412,8 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
     pre_drop_fill_bars = {15, 59, 115}
 
     hat_active_spans: tuple[tuple[int, int, float], ...] = (
-        (9, 16, 0.42),
+        (9, 12, 0.34),   # Stage 3 filtered hats alongside dry guitar & anvil ticks
+        (13, 16, 0.52),  # Stage 4 pre-lock percussion swell into Bar 17
         (17, 44, 0.62),
         (59, 60, 0.54),
         (61, 96, 0.68),
@@ -413,6 +437,9 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
             seed=seed + 50 + b0,
             sample_rate=SAMPLE_RATE,
         )
+        if b0 == 9 and b1 == 12:
+            # Stage 3: crisp band-filtered hats that sit lightly behind dry guitar
+            seg_hats = lowpass_filter(seg_hats, cutoff_hz=6200.0, order=2, sample_rate=SAMPLE_RATE)
         s0 = bar_to_sample(b0 - 1)
         s1 = bar_to_sample(b1)
         hat_layer[s0:s1] += seg_hats * np.float32(gain_span)
@@ -432,6 +459,20 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
     drums_raw = (
         drums_core + hat_layer * np.float32(0.36) + choked_hats * np.float32(0.30)
     ).astype(np.float32)
+
+    # Stage 2 (Bars 5-8) muted pulse & Stage 4 (Bars 13-16) pre-lock filter sweep into Bar 17
+    s_st2_a, s_st2_b = bar_to_sample(4), bar_to_sample(8)
+    drums_raw[s_st2_a:s_st2_b] = lowpass_filter(
+        drums_raw[s_st2_a:s_st2_b], cutoff_hz=1100.0, order=2, sample_rate=SAMPLE_RATE
+    )
+    s_st4_a, s_st4_b = bar_to_sample(12), bar_to_sample(16)
+    drums_raw[s_st4_a:s_st4_b] = lowpass_sweep(
+        drums_raw[s_st4_a:s_st4_b],
+        start_hz=950.0,
+        end_hz=14500.0,
+        order=3,
+        sample_rate=SAMPLE_RATE,
+    )
     drums_shaped = transient_shaper(
         drums_raw, attack_boost=0.30, sustain_cut=0.22, sample_rate=SAMPLE_RATE
     )
@@ -502,7 +543,9 @@ def render_bass_synth_timeline(  # pylint: disable=too-many-locals
     mid_buf = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_num in range(1, TOTAL_BARS + 1):
-        if bar_num <= 8 or (145 <= bar_num <= 147) or is_bass_dropout_bar(bar_num):
+        # Strictly zero in Intro (1-16), Breakdown I (45-60), Breakdown II (97-116),
+        # Guitar Coda (145-147), and Late Outro (149-155)
+        if (145 <= bar_num <= 147) or is_bass_dropout_bar(bar_num):
             continue
 
         b_s0 = bar_to_sample(bar_num - 1)
@@ -656,6 +699,49 @@ CLARINET_CLIMAX_4BAR: tuple[tuple[int, int, str, float, float, str | None], ...]
 )
 
 
+# Rare, tight pickup doublets inserted on every 2nd 4-bar pass (1-2 per 8-bar span)
+# Strictly consonant D Phrygian degrees (no b2 rub on fast steps)
+CLARINET_PICKUP_DOUBLETS: tuple[tuple[int, float, str, float, float], ...] = (
+    (3, 14.0, "C4", 1.0, 0.72),
+    (3, 15.0, "D4", 0.9, 0.80),
+)
+
+# Stage 2 (Bars 5-8) oboe sustained-to-detached articulation ramp notes (pure D Phrygian)
+OBOE_INTRO_RAMP_EVENTS: tuple[tuple[int, float, str, float, float], ...] = (
+    # Bar 0 (Bar 5): long sustained D4 & A4
+    (0, 0.0, "D4", 7.5, -0.06),
+    (0, 8.0, "A4", 7.0, 0.06),
+    # Bar 1 (Bar 6): medium-sustained F4 -> D4 -> A3
+    (1, 0.0, "F4", 5.5, -0.04),
+    (1, 6.0, "D4", 5.0, 0.04),
+    (1, 12.0, "A3", 3.8, -0.04),
+    # Bar 2 (Bar 7): tightening pulses on Eb4 / G4 / F4 / D4
+    (2, 0.0, "Eb4", 3.5, 0.06),
+    (2, 4.0, "G4", 3.2, -0.06),
+    (2, 8.0, "F4", 3.0, 0.04),
+    (2, 12.0, "D4", 3.0, -0.04),
+    # Bar 3 (Bar 8): crisp detached/staccato D4 / A4 / F4 / D4 pulses
+    (3, 0.0, "D4", 2.2, -0.06),
+    (3, 4.0, "A4", 2.0, 0.06),
+    (3, 8.0, "F4", 2.0, -0.04),
+    (3, 12.0, "D4", 2.0, 0.04),
+)
+
+# Stage 4 (Bars 13-16) pre-lock detached oboe/reed anticipation leading cleanly into Bar 17
+OBOE_PRELOCK_EVENTS: tuple[tuple[int, float, str, float, float], ...] = (
+    (0, 0.0, "D4", 3.0, -0.06),
+    (0, 8.0, "A4", 2.5, 0.06),
+    (1, 0.0, "F4", 2.4, -0.04),
+    (1, 8.0, "D4", 2.2, 0.04),
+    (2, 0.0, "Eb4", 2.2, 0.06),
+    (2, 8.0, "G4", 2.0, -0.06),
+    (3, 0.0, "A4", 2.0, 0.04),
+    (3, 8.0, "D4", 1.8, -0.04),
+    (3, 14.0, "C4", 1.0, 0.0),
+    (3, 15.0, "D4", 0.9, 0.0),
+)
+
+
 def _render_clarinet_phrase(  # pylint: disable=too-many-arguments,too-many-locals
     buf: np.ndarray,
     motif: Sequence[tuple[int, int, str, float, float, str | None]],
@@ -666,17 +752,23 @@ def _render_clarinet_phrase(  # pylint: disable=too-many-arguments,too-many-loca
     breathiness: float = 0.14,
     gain: float = 0.86,
     pan: float = -0.06,
+    allow_pickups: bool = True,
     seed: int = 6501,
 ) -> None:
-    """Place a disciplined 4-bar D Phrygian chalumeau ostinato across [start_bar, end_bar]."""
+    """Place a spacious D Phrygian clarinet line with micro-gate breathing & rare pickups."""
+    rng = np.random.default_rng(int(seed) + 41)
     for bar_num in range(start_bar_1based, end_bar_1based + 1):
         cycle_bar = (bar_num - 1) % 4
+        eight_bar_pos = (bar_num - start_bar_1based) % 8
         b_s0 = bar_to_sample(bar_num - 1)
         for idx, (m_bar, st, note_name, d_st, vel, slide_note) in enumerate(motif):
             if m_bar != cycle_bar:
                 continue
             start_s = b_s0 + step_to_sample(st)
-            dur_s = step_duration_s(d_st)
+            # Subtle deterministic micro-gate breathing (0.90..1.08x) avoids mechanical rigidity
+            gate_mult = float(rng.uniform(0.90, 1.08))
+            vel_mult = float(rng.uniform(0.96, 1.04))
+            dur_s = max(0.08, step_duration_s(d_st * gate_mult))
             f0 = freq_of(note_name)
             slide_f = freq_of(slide_note) if slide_note is not None else None
             note_audio = synth_clarinet_chalumeau(
@@ -689,57 +781,133 @@ def _render_clarinet_phrase(  # pylint: disable=too-many-arguments,too-many-loca
                 slide_from_freq=slide_f,
                 glide_ms=38.0,
                 vibrato_hz=4.8,
-                vibrato_depth=0.0032,
-                vibrato_delay_s=0.16,
-                attack_s=0.028,
-                release_s=0.052,
+                vibrato_depth=0.0034,
+                vibrato_delay_s=0.15,
+                attack_s=0.026,
+                release_s=0.050,
                 formant_start=None,
                 formant_end=None,
-                velocity=vel,
+                velocity=vel * vel_mult,
                 seed=seed + bar_num * 31 + idx,
                 sample_rate=SAMPLE_RATE,
             )
             mix_into(buf, note_audio, start_s, gain=gain, pan=pan)
 
+        # Rare tight pickup doublet once per 8-bar span (bar 7 of each 8-bar block)
+        if allow_pickups and eight_bar_pos == 7 and bar_num < end_bar_1based:
+            for p_idx, (_pb, p_st, p_note, p_dur, p_vel) in enumerate(CLARINET_PICKUP_DOUBLETS):
+                p_start = b_s0 + int(round((p_st * SAMPLES_PER_BAR) / 16.0))
+                p_audio = synth_clarinet_chalumeau(
+                    freq_of(p_note),
+                    duration=max(0.06, step_duration_s(p_dur)),
+                    reed_pressure=reed_pressure * 1.04,
+                    breathiness=breathiness,
+                    chiff_amount=0.20,
+                    even_leak=0.05,
+                    vibrato_depth=0.0012,
+                    attack_s=0.014,
+                    release_s=0.028,
+                    velocity=p_vel,
+                    seed=seed + bar_num * 53 + p_idx,
+                    sample_rate=SAMPLE_RATE,
+                )
+                mix_into(buf, p_audio, p_start, gain=gain * 0.88, pan=pan)
+
 
 def render_clarinet_lead_timeline(*, seed: int = 6511) -> np.ndarray:
-    """Render 155-bar disciplined D Phrygian chalumeau ostinato with minimal formant tint."""
+    """Render woodwind lead: Stage 2/4 oboe ramps + disciplined Phrygian clarinet ostinato."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
 
-    # Intro (Bars 5-16): sparse low chalumeau drone ostinato
-    _render_clarinet_phrase(
-        buf, CLARINET_CHAMBER_4BAR, 5, 16,
-        reed_pressure=0.50, breathiness=0.16, gain=0.78, seed=seed,
+    # Intro Stage 2 (Bars 5-8): Oboe sustained-to-detached gate/articulation ramp
+    oboe_ramp = GateArticulationRampSequencer(
+        SAMPLES_PER_BAR,
+        steps_per_bar=16,
+        gate_start=0.94,
+        gate_end=0.26,
+        attack_start_s=0.048,
+        attack_end_s=0.011,
+        release_start_s=0.076,
+        release_end_s=0.022,
+        vel_start=0.76,
+        vel_end=0.92,
+        curve="cosine",
+        seed=seed + 5,
+        sample_rate=SAMPLE_RATE,
     )
-    # Drive I (Bars 17-44): disciplined repetitive D-Eb-A-F ostinato
+    buf[bar_to_sample(4) : bar_to_sample(8)] += oboe_ramp.render_ramp(
+        OBOE_INTRO_RAMP_EVENTS, bars=4, gain=0.84, seed_offset=0
+    )
+
+    # Intro Stage 4 (Bars 13-16): Detached oboe pre-lock anticipation into Bar 17
+    prelock_ramp = GateArticulationRampSequencer(
+        SAMPLES_PER_BAR,
+        steps_per_bar=16,
+        gate_start=0.46,
+        gate_end=0.24,
+        attack_start_s=0.018,
+        attack_end_s=0.010,
+        release_start_s=0.036,
+        release_end_s=0.020,
+        vel_start=0.78,
+        vel_end=0.94,
+        curve="linear",
+        seed=seed + 13,
+        sample_rate=SAMPLE_RATE,
+    )
+    buf[bar_to_sample(12) : bar_to_sample(16)] += prelock_ramp.render_ramp(
+        OBOE_PRELOCK_EVENTS, bars=4, gain=0.82, seed_offset=17
+    )
+
+    # Drive I (Bars 17-44): disciplined repetitive D-Eb-A-F ostinato + rare 8-bar pickups
     _render_clarinet_phrase(
         buf, CLARINET_OSTINATO_4BAR, 17, 44,
-        reed_pressure=0.58, breathiness=0.14, gain=0.86, seed=seed + 100,
+        reed_pressure=0.58, breathiness=0.14, gain=0.86, allow_pickups=True, seed=seed + 100,
     )
     # Breakdown I first half (Bars 45-52): low chalumeau spotlight (silent 53-60 for guitar)
     _render_clarinet_phrase(
         buf, CLARINET_CHAMBER_4BAR, 45, 52,
-        reed_pressure=0.48, breathiness=0.18, gain=0.88, pan=-0.04, seed=seed + 200,
+        reed_pressure=0.48, breathiness=0.18, gain=0.88, pan=-0.04, allow_pickups=False,
+        seed=seed + 200,
     )
-    # Turbine Surge (Bars 61-96): same disciplined Phrygian ostinato
+    # Turbine Surge (Bars 61-96): disciplined Phrygian ostinato + rare 8-bar pickups
     _render_clarinet_phrase(
         buf, CLARINET_OSTINATO_4BAR, 61, 96,
-        reed_pressure=0.62, breathiness=0.14, gain=0.88, seed=seed + 300,
+        reed_pressure=0.62, breathiness=0.14, gain=0.88, allow_pickups=True, seed=seed + 300,
     )
     # Breakdown II first half (Bars 97-104): low chalumeau echo (silent 105-112 for guitar)
     _render_clarinet_phrase(
         buf, CLARINET_CHAMBER_4BAR, 97, 104,
-        reed_pressure=0.46, breathiness=0.18, gain=0.86, pan=-0.04, seed=seed + 400,
+        reed_pressure=0.46, breathiness=0.18, gain=0.86, pan=-0.04, allow_pickups=False,
+        seed=seed + 400,
     )
-    # Iron Atrium Climax (Bars 117-144): firm disciplined Phrygian ostinato
+    # Iron Atrium Climax (Bars 117-144): firm Phrygian ostinato + rare 8-bar pickups
     _render_clarinet_phrase(
         buf, CLARINET_CLIMAX_4BAR, 117, 144,
-        reed_pressure=0.66, breathiness=0.13, gain=0.90, seed=seed + 500,
+        reed_pressure=0.66, breathiness=0.13, gain=0.90, allow_pickups=True, seed=seed + 500,
+    )
+    # Subtle oboe octave counter-accent on Bars 125-132 & 137-140 for climax color
+    climax_oboe = GateArticulationRampSequencer(
+        SAMPLES_PER_BAR,
+        steps_per_bar=16,
+        gate_start=0.68,
+        gate_end=0.34,
+        attack_start_s=0.028,
+        attack_end_s=0.012,
+        release_start_s=0.052,
+        release_end_s=0.024,
+        vel_start=0.62,
+        vel_end=0.76,
+        seed=seed + 555,
+        sample_rate=SAMPLE_RATE,
+    )
+    buf[bar_to_sample(124) : bar_to_sample(128)] += climax_oboe.render_ramp(
+        OBOE_INTRO_RAMP_EVENTS, bars=4, gain=0.38, seed_offset=31
     )
     # Late Outro (Bars 149-153): fading solitary low chalumeau farewell
     _render_clarinet_phrase(
         buf, CLARINET_CHAMBER_4BAR, 149, 153,
-        reed_pressure=0.44, breathiness=0.18, gain=0.64, pan=0.0, seed=seed + 600,
+        reed_pressure=0.44, breathiness=0.18, gain=0.64, pan=0.0, allow_pickups=False,
+        seed=seed + 600,
     )
 
     # Minimal subtle formant_filter_morph breath strictly on Breakdown I/II reed solo spans
@@ -760,11 +928,24 @@ def render_clarinet_lead_timeline(*, seed: int = 6511) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 5. Strictly Grid-Locked Dry Plucked Guitar (`guitar_interlude` — Zero Slides/Drift)
+# 5. Grid-Locked Dry Plucked Guitar (`guitar_interlude` — Zero Slides, Subtle Phrasing)
 # ---------------------------------------------------------------------------
 
-# Pure D Phrygian grid-locked dry plucked notes: (local_bar, step, note, dur_steps, velocity)
-# Zero finger slides, zero coupled slide scrapes, zero timing jitter.
+# Intro Stage 3 (Bars 9-12, 4 bars): dry grid-locked D Phrygian plucks + 1 tight pickup
+GUITAR_INTRO_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 0, "D3", 5.5, 0.80),
+    (0, 8, "A3", 4.8, 0.74),
+    (1, 0, "D3", 5.5, 0.78),
+    (1, 8, "F4", 4.8, 0.76),
+    (2, 0, "Eb3", 5.5, 0.80),
+    (2, 8, "Bb3", 4.6, 0.74),
+    (3, 0, "A2", 6.0, 0.80),
+    (3, 8, "D4", 4.2, 0.76),
+    (3, 14, "C4", 1.2, 0.68),
+    (3, 15, "D4", 1.2, 0.74),
+)
+
+# Breakdown I (Bars 53-60, 8 bars): spacious D Phrygian plucks + 2 rare tight pickup doublets
 GUITAR_INTERLUDE_1_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (0, 0, "D3", 6.0, 0.82),
     (0, 8, "A3", 5.0, 0.76),
@@ -772,18 +953,23 @@ GUITAR_INTERLUDE_1_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (1, 8, "F4", 5.0, 0.78),
     (2, 0, "Eb3", 6.0, 0.82),
     (2, 8, "Bb3", 5.0, 0.76),
-    (3, 0, "A2", 7.0, 0.82),
-    (3, 8, "D4", 6.0, 0.76),
+    (3, 0, "A2", 6.2, 0.82),
+    (3, 8, "D4", 4.5, 0.76),
+    (3, 14, "C4", 1.2, 0.66),  # Tight pickup doublet #1
+    (3, 15, "D4", 1.2, 0.74),
     (4, 0, "D3", 6.0, 0.82),
     (4, 8, "A3", 5.0, 0.76),
     (5, 0, "F3", 6.0, 0.80),
     (5, 8, "D4", 5.0, 0.78),
     (6, 0, "Eb3", 6.0, 0.82),
     (6, 8, "G3", 5.0, 0.76),
-    (7, 0, "A2", 7.0, 0.82),
-    (7, 8, "D3", 7.0, 0.74),
+    (7, 0, "A2", 6.5, 0.82),
+    (7, 8, "D3", 5.0, 0.74),
+    (7, 14, "G3", 1.2, 0.66),  # Tight pickup doublet #2
+    (7, 15, "A3", 1.2, 0.72),
 )
 
+# Breakdown II (Bars 105-112, 8 bars): spacious D Phrygian plucks + 2 rare pickup doublets
 GUITAR_INTERLUDE_2_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (0, 0, "D3", 6.0, 0.82),
     (0, 8, "A3", 5.0, 0.76),
@@ -791,16 +977,20 @@ GUITAR_INTERLUDE_2_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (1, 8, "C4", 5.0, 0.76),
     (2, 0, "Eb3", 6.0, 0.82),
     (2, 8, "G3", 5.0, 0.76),
-    (3, 0, "A2", 7.0, 0.82),
-    (3, 8, "D4", 6.0, 0.76),
+    (3, 0, "A2", 6.2, 0.82),
+    (3, 8, "D4", 4.5, 0.76),
+    (3, 14, "C4", 1.2, 0.66),  # Tight pickup doublet #1
+    (3, 15, "D4", 1.2, 0.74),
     (4, 0, "D3", 6.0, 0.84),
     (4, 8, "F4", 5.0, 0.78),
     (5, 0, "D3", 6.0, 0.80),
     (5, 8, "A3", 5.0, 0.76),
     (6, 0, "Eb3", 6.0, 0.82),
     (6, 8, "Bb3", 5.0, 0.76),
-    (7, 0, "A2", 8.0, 0.82),
-    (7, 8, "D3", 7.0, 0.74),
+    (7, 0, "A2", 7.0, 0.82),
+    (7, 8, "D3", 5.0, 0.74),
+    (7, 14, "F3", 1.2, 0.64),  # Tight pickup doublet #2
+    (7, 15, "G3", 1.2, 0.70),
 )
 
 GUITAR_CODA_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
@@ -821,15 +1011,19 @@ def _place_grid_guitar_segment(  # pylint: disable=too-many-locals
     gain: float = 0.90,
     seed: int = 6611,
 ) -> None:
-    """Render strictly grid-locked dry plucked notes (zero finger slides, zero timing drift)."""
+    """Render dry grid-locked plucks with subtle micro-gate phrasing (zero finger slides)."""
+    rng = np.random.default_rng(int(seed) + 7)
     for idx, (rel_bar, step_i, note_name, dur_steps, vel) in enumerate(notes):
         start_s = bar_to_sample((start_bar_1based - 1) + rel_bar) + step_to_sample(step_i)
-        dur_s = step_duration_s(dur_steps)
+        # Subtle micro-gate duration breathing (0.88..1.08x) without timing drift or slides
+        gate_mult = float(rng.uniform(0.88, 1.08))
+        vel_mult = float(rng.uniform(0.96, 1.04))
+        dur_s = max(0.08, step_duration_s(dur_steps * gate_mult))
         f0 = freq_of(note_name)
         note_audio = synth_close_guitar_note(
             f0,
             duration=dur_s,
-            velocity=vel,
+            velocity=vel * vel_mult,
             pick_contact=0.26,
             pick_position=0.22,
             slide_from_freq=None,
@@ -844,8 +1038,9 @@ def _place_grid_guitar_segment(  # pylint: disable=too-many-locals
 
 
 def render_guitar_interlude_timeline(*, seed: int = 6611) -> np.ndarray:
-    """Render strictly grid-locked dry D Phrygian guitar plucks at Bars 53-60, 105-112 & 145-147."""
+    """Render dry grid-locked D Phrygian guitar plucks at Bars 9-12, 53-60, 105-112 & 145-147."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
+    _place_grid_guitar_segment(buf, GUITAR_INTRO_NOTES, 9, gain=0.84, seed=seed + 53)
     _place_grid_guitar_segment(buf, GUITAR_INTERLUDE_1_NOTES, 53, gain=0.88, seed=seed)
     _place_grid_guitar_segment(buf, GUITAR_INTERLUDE_2_NOTES, 105, gain=0.90, seed=seed + 101)
     _place_grid_guitar_segment(buf, GUITAR_CODA_NOTES, 145, gain=0.86, seed=seed + 211)
@@ -872,14 +1067,23 @@ def render_harp_plucks_timeline(  # pylint: disable=too-many-locals,too-many-bra
     buf = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_num in range(1, TOTAL_BARS + 1):
-        # Leave guitar interludes & final fade-out completely clean
-        if (53 <= bar_num <= 60) or (105 <= bar_num <= 112) or (145 <= bar_num <= 147):
+        # Leave guitar windows (Intro Stage 3 9-12, BD1 53-60, BD2 105-112, Coda 145-147) clean
+        if (
+            (9 <= bar_num <= 12)
+            or (53 <= bar_num <= 60)
+            or (105 <= bar_num <= 112)
+            or (145 <= bar_num <= 147)
+        ):
             continue
         if bar_num >= 154:
             continue
 
-        if bar_num <= 16:
+        if bar_num <= 4:
+            steps, gain = (0,), 0.42
+        elif bar_num <= 8:
             steps, gain = (0, 8), 0.44
+        elif bar_num <= 16:
+            steps, gain = (0, 6, 12), 0.50
         elif bar_num <= 44:
             steps, gain = (0, 6, 12), 0.54
         elif bar_num <= 52:
@@ -936,21 +1140,29 @@ def render_atrium_pads_timeline(*, seed: int = 6811) -> np.ndarray:  # pylint: d
         dur_s = (span_bars * SAMPLES_PER_BAR) / float(SAMPLE_RATE) + 0.10
 
         is_chamber = (45 <= bar_num <= 60) or (97 <= bar_num <= 116)
-        is_guitar = (53 <= bar_num <= 60) or (105 <= bar_num <= 112) or (145 <= bar_num <= 147)
+        is_guitar = (
+            (9 <= bar_num <= 12)
+            or (53 <= bar_num <= 60)
+            or (105 <= bar_num <= 112)
+            or (145 <= bar_num <= 147)
+        )
         prog = CHORD_VOICINGS_BREAKDOWN if is_chamber else CHORD_VOICINGS_PHRYGIAN
 
         if is_guitar:
-            gain = 0.28
-            lp_start, lp_end = 420.0, 760.0
+            gain = 0.46
+            lp_start, lp_end = 520.0, 960.0
         elif is_chamber:
-            gain = 0.62
-            lp_start, lp_end = 460.0, 960.0
+            gain = 0.88
+            lp_start, lp_end = 620.0, 1320.0
+        elif bar_num <= 4:
+            gain = 0.86
+            lp_start, lp_end = 580.0, 1240.0
         elif bar_num <= 16:
-            gain = 0.48
-            lp_start, lp_end = 420.0, 880.0
+            gain = 0.78
+            lp_start, lp_end = 640.0, 1480.0
         else:
-            gain = 0.54
-            lp_start, lp_end = 480.0, 1080.0
+            gain = 0.72
+            lp_start, lp_end = 620.0, 1360.0
 
         _, chord_notes = prog[(bar_num - 1) % len(prog)]
         chord_freqs = [freq_of(n) * (2.0 if freq_of(n) < 130.0 else 1.0) for n in chord_notes]
@@ -1006,13 +1218,48 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
     *,
     seed: int = 6911,
 ) -> np.ndarray:
-    """Render minimal, clean pre-drop reverse swells & D-A metallic structural downbeats."""
-    del clarinet_stem, seed  # Keep salvage pass clean of granular smear
+    """Render isolated consonant flutter-wind accents, pre-drop swells & D-A stabs."""
+    del clarinet_stem
     buf = make_stereo_buffer(TOTAL_SAMPLES)
+
+    # Isolated consonant D Phrygian flutter accents (zero b2 rubs) in Stage 1 & Breakdowns
+    flutter_gen = ConsonantFlutterWindGenerator(
+        SAMPLES_PER_BAR,
+        harmony=HARMONY_TRACK,
+        safe_anchor_pcs=(2, 5, 7, 9, 0),  # D, F, G, A, C
+        min_midi=62,
+        max_midi=79,
+        flutter_hz=16.5,
+        breathiness=0.34,
+        seed=seed + 77,
+        sample_rate=SAMPLE_RATE,
+    )
+    # Bars 1-4 (Stage 1): isolated flutter accents on Bars 2 & 4 over the Phrygian anchor
+    fl_intro, _ = flutter_gen.render_flutters(
+        4,
+        trigger_bars=(1, 3),
+        burst_steps=(10.0, 11.5, 13.0),
+        start_bar_global=1,
+        gain=0.62,
+        seed_offset=0,
+    )
+    buf[bar_to_sample(0) : bar_to_sample(4)] += fl_intro
+
+    # Isolated flutter echoes opening Breakdown I (Bar 46), Breakdown II (Bar 98) & Outro (Bar 150)
+    for f_idx, g_bar in enumerate((46, 98, 150)):
+        fl_one, _ = flutter_gen.render_flutters(
+            1,
+            trigger_bars=(0,),
+            burst_steps=(9.0, 10.5, 12.0),
+            start_bar_global=g_bar,
+            gain=0.52,
+            seed_offset=20 + f_idx * 13,
+        )
+        buf[bar_to_sample(g_bar - 1) : bar_to_sample(g_bar)] += fl_one
 
     swell_dur = SAMPLES_PER_BEAT * 4
     for target_bar, src, gain in (
-        (17, bank.clang_metal, 0.50),
+        (17, bank.clang_metal, 0.54),
         (61, bank.clang_metal, 0.56),
         (117, bank.clang_metal, 0.62),
     ):
@@ -1049,10 +1296,14 @@ __all__ = [
     "CLARINET_CHAMBER_4BAR",
     "CLARINET_CLIMAX_4BAR",
     "CLARINET_OSTINATO_4BAR",
+    "CLARINET_PICKUP_DOUBLETS",
     "GUITAR_CODA_NOTES",
     "GUITAR_INTERLUDE_1_NOTES",
     "GUITAR_INTERLUDE_2_NOTES",
+    "GUITAR_INTRO_NOTES",
     "IndustrialDrumBank",
+    "OBOE_INTRO_RAMP_EVENTS",
+    "OBOE_PRELOCK_EVENTS",
     "build_industrial_drum_bank",
     "render_atrium_pads_timeline",
     "render_bass_synth_timeline",

@@ -138,7 +138,7 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      `TrackerStepEvent`, `TrackerEffectSequencer`, `KeygenBreakLoopSlicer`, `IDMPolyEvent`,
      `IDMPolyrhythmEngine`, `GranularMicroDelay`, `ChainSlot`, `PatternChainSequencer`,
      `PumpTarget`, `SidechainPumpMatrix`, `AccentFlangerDriveMacro`, `ProbabilityFillGrid`,
-     `TempoBridgeRamp`, `CrossfadeStemBus`, `VoronoiStepTiming`, `voronoi_time_warp`, `VoronoiWarpSequencer`, `CloseGuitarEvent`, `CloseGuitarInterludeHelper`)
+     `TempoBridgeRamp`, `CrossfadeStemBus`, `VoronoiStepTiming`, `voronoi_time_warp`, `VoronoiWarpSequencer`, `CloseGuitarEvent`, `CloseGuitarInterludeHelper`, `ArticulationRampStep`, `GateArticulationRampSequencer`, `FlutterWindEvent`, `ConsonantFlutterWindGenerator`)
      plus `transient_shaper`, `parallel_drum_glue`, `slice_and_reverse`, `effect_reverse_swell`,
      `multiband_split`, `stereo_width_sculpt`, `synth_metal_guitar`, `amp_cab_sim`,
      `acoustic_drum_kit_mix`, `process_metal_vocals`, `synth_baile_vocal_chop`, `dj_varispeed_render`,
@@ -147,8 +147,8 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      `synth_pulse_duty_lead`, `synth_nes_triangle_bass`, `synth_tracker_orch_hit`,
      `synth_opl_fm_bell`, `synth_fm_bass`, `synth_didgeridoo_drone`, `synth_kalimba_tine`,
      `synth_wood_xylophone`, `synth_upright_piano`, `synth_supersaw_pad`, `synth_cello_legato`,
-     `synth_vocal_pad_choir`, `synth_clarinet_chalumeau`, `synth_close_guitar_note`, and
-     `synth_guitar_finger_slide` for humanized pockets, tempo-synced wobbles, note-repeat builds,
+     `synth_vocal_pad_choir`, `synth_clarinet_chalumeau`, `synth_close_guitar_note`,
+     `synth_guitar_finger_slide`, and `synth_oboe` for humanized pockets, tempo-synced wobbles, note-repeat builds,
      call-and-response alternation, multiband stereo sculpting, scene morphs, chord-locked
      harmonies, organic rock/metal guitar, amp/cab, double-kick, acoustic drum-room & odd-meter
      sequencing, and funky Carioca gliding 808s, asymmetric micro-swing, vocal-formant chops,

@@ -51,13 +51,15 @@ TRACK_NAMES: tuple[str, ...] = (
 
 # Strict 0.0 bass_synth gain windows (1-based inclusive bars)
 BASS_DROPOUT_RANGES: tuple[tuple[int, int], ...] = (
+    (1, 16),     # Opening Ramp: 4-stage Intro (zero bass until Bar 17 lock)
     (45, 60),    # Breakdown I: Reed & String Chamber
     (97, 116),   # Breakdown II: Suspended Vault
     (149, 155),  # Cobalt Afterglow: Late Outro
 )
 
-# Dry grid-locked guitar interlude windows (1-based inclusive bars)
+# Dry grid-locked guitar windows (1-based inclusive bars, zero finger slides)
 GUITAR_INTERLUDE_RANGES: tuple[tuple[int, int], ...] = (
+    (9, 12),     # Intro Stage 3: Dry guitar plucks & anvil ticks (4 bars)
     (53, 60),    # Breakdown I guitar interlude (8 bars)
     (105, 112),  # Breakdown II guitar interlude (8 bars)
     (145, 147),  # Brief Guitar Coda (3 bars)
