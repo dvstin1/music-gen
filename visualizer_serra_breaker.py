@@ -7,11 +7,16 @@ Pure Python / Pygame + NumPy perspective 3D software renderer (zero external GPU
 dependencies) featuring:
 - Zero camera shake / smooth spline-eased choreography synced to arrangement_map.json
 - Near-plane triangle clipping (zero missing/culled floor or cliff holes)
-- Dark recessed basalt cliff ledges tightly flanking a 4-layer waterfall architecture:
-    1. Base layer: solid curved slate-teal to cerulean backdrop sheet into basin
-    2. Flow layer: overlapping translucent scrolling vertical foam/current strips
-    3. Splash layer: soft radial-feathered billowy foam puffs & concentric impact mist
-    4. Drops layer: soft alpha-blended arcing spray droplets & falling edge micro-droplets
+- Dark recessed basalt cliff ledges tightly flanking a multi-layer waterfall architecture:
+    1. Base layer & smooth curving central crest: convex rounded laminar central sweep
+       in deep turquoise-to-cyan transitioning into the vertical curtain & basin
+    2. Top crest bubbling 3D white water: tumbling multi-faceted white/pale-cyan low-poly
+       clusters churning over left/right cliff-edge lips & cascading down the outer flanks
+    3. Flow layer: overlapping translucent scrolling longitudinal cyan & foam ribbons
+    4. Splash layer: soft radial-feathered billowy foam puffs, splash pyramids & mist
+    5. Music-reactive 3D drops & splash cubes: transient-driven electric white-cyan /
+       light-blue particle color flashes morphing smoothly to deep aquatic blue/teal
+       (strictly contained to water particles; landscape, sky & screen illumination stay stable)
 - Continuous depth-sorted reflective basin water, soft vertical/plume mist, and
   multi-layered feathered canopy sun rays.
 """
@@ -170,6 +175,114 @@ def _waterfall_crest_y(frac_x: float) -> float:
     if frac_x < 0.0:
         return 13.95 + 0.28 * math.cos((frac_x + 0.65) * 4.2)
     return 13.65 + 0.28 * math.cos((frac_x - 0.65) * 4.2)
+
+
+def _waterfall_crest_bend(s: float, frac_x: float) -> tuple[float, float]:
+    """Smooth convex quarter-ellipse bend (dy, dz) over the rocky precipice shelf.
+
+    s=0.0 sits back on the horizontal laminar shelf; s=1.0 meets the vertical curtain
+    tangentially at u=0.0. The central channel sweeps in a deeper, rounder convex arc
+    while outer flanks narrow to a tighter rocky cliff lip.
+    """
+    s_c = max(0.0, min(1.0, float(s)))
+    ax = abs(float(frac_x))
+    central_w = max(0.0, 1.0 - (ax / 0.62) ** 2)
+    r_y = 0.45 + 0.85 * central_w
+    r_z = 0.90 + 1.15 * central_w
+    ang = s_c * (math.pi * 0.5)
+    dy = r_y * math.cos(ang)
+    dz = r_z * (1.0 - math.sin(ang))
+    return dy, dz
+
+
+def compute_particle_flash_envelope(  # pylint: disable=too-many-locals
+    drums_rms: np.ndarray,
+    bass_rms: np.ndarray,
+    high_flux: np.ndarray,
+    beat_1x: np.ndarray,
+    fps: int = FPS,
+) -> np.ndarray:
+    """Fast-attack, smooth-decay [0..1] flash envelope restricted strictly to water particles.
+
+    Snaps upward on beats and heavy drum/bass/high transients, then decays smoothly
+    (~0.20s time constant) toward 0.0 during quiet passages.
+    """
+    n = int(drums_rms.shape[0])
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    out = np.zeros(n, dtype=np.float32)
+    dt = 1.0 / max(1.0, float(fps))
+    decay = math.exp(-dt / 0.20)
+    cur = 0.0
+    prev_d = float(drums_rms[0])
+    prev_b = float(bass_rms[0])
+    for i in range(n):
+        d_val = float(drums_rms[i])
+        b_val = float(bass_rms[i])
+        h_val = float(high_flux[i])
+        d_delta = max(0.0, d_val - prev_d) if i > 0 else d_val
+        b_delta = max(0.0, b_val - prev_b) if i > 0 else b_val
+        prev_d, prev_b = d_val, b_val
+
+        beat_frac = float(beat_1x[i]) % 1.0
+        on_beat = math.exp(-((beat_frac / 0.14) ** 2))
+        transient_hit = max(
+            h_val * 1.15,
+            d_delta * 3.8,
+            b_delta * 3.4,
+            on_beat * (0.72 * d_val + 0.48 * b_val),
+        )
+        sustain_floor = 0.26 * d_val + 0.18 * b_val
+        target = _clamp01(max(transient_hit, sustain_floor))
+        cur = max(cur * decay, target)
+        out[i] = cur
+    return out
+
+
+def particle_flash_color(
+    flash: float,
+    variant: float = 0.0,
+    outro_fade: float = 1.0,
+) -> tuple[int, int, int]:
+    """Morph water-particle RGB from deep aquatic blue/teal (quiet) to electric white-cyan/blue.
+
+    variant in [0.0, 1.0] blends between electric white-cyan (0.0) and light bright blue (1.0)
+    at peak flash, and between dark aquatic teal and deep gorge blue when decayed.
+    """
+    k = _clamp01(flash) ** 0.78
+    v = _clamp01(variant)
+    # Quiet / decayed: dark blended aquatic blue/teal receding into gorge shading
+    quiet_r = _lerp(28.0, 18.0, v)
+    quiet_g = _lerp(82.0, 58.0, v)
+    quiet_b = _lerp(106.0, 84.0, v)
+    # Peak hit: brilliant electric white-cyan -> light bright blue
+    peak_r = _lerp(242.0, 134.0, v)
+    peak_g = _lerp(254.0, 226.0, v)
+    peak_b = 255.0
+
+    fade = _clamp01(outro_fade)
+    r = int(np.clip(_lerp(quiet_r, peak_r, k) * fade, 0, 255))
+    g = int(np.clip(_lerp(quiet_g, peak_g, k) * fade, 0, 255))
+    b = int(np.clip(_lerp(quiet_b, peak_b, k) * fade, 0, 255))
+    return (r, g, b)
+
+
+def target_splash_cube_count(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    drums_rms: float,
+    bass_rms: float,
+    high_flux: float,
+    flash: float,
+    min_cubes: int = 18,
+    max_cubes: int = 140,
+) -> int:
+    """Scale active erupting splash cube count directly with audio RMS and transient hits."""
+    drive = _clamp01(
+        0.38 * float(drums_rms)
+        + 0.22 * float(bass_rms)
+        + 0.45 * float(high_flux)
+        + 0.25 * float(flash)
+    )
+    return int(round(_lerp(float(min_cubes), float(max_cubes), drive)))
 
 
 def _in_basin_cove(ix: int, iz: int, nx_cells: int, nz_cells: int) -> bool:
@@ -629,38 +742,65 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(v00, v01, v11, col_w, 2)
             _add_tri(v00, v11, v10, col_w, 2)
 
-    # 5. Waterfall Layer 1 (Base Layer): Non-rectangular 3-chute tapered silhouette into basin
-    fx_n, fy_n = 11, 18
+    # 5. Waterfall Layer 1 (Base Layer): Welded convex central crest sweep + 3-chute curtain
+    fx_n = 13
+    n_crest = 5  # rows 0..4 bend smoothly over the shelf (row 4 == u=0.0 shared ring)
+    n_fall = 18
+    fy_n = n_crest + n_fall - 1
     f_grid = np.zeros((fy_n, fx_n), dtype=np.int32)
     fall_v_indices: list[int] = []
     fall_v_u: list[float] = []
     for iy in range(fy_n):
-        u = iy / float(fy_n - 1)  # 0=uneven crest lip, 1=submerged below basin surface
-        half_w = _waterfall_half_width(u)
-        j_left = _waterfall_edge_jitter(u, -1.0)
-        j_right = _waterfall_edge_jitter(u, 1.0)
+        if iy < n_crest:
+            s_crest = iy / float(n_crest - 1)
+            u = 0.0
+            half_w = _waterfall_half_width(0.0) * (0.86 + 0.14 * s_crest)
+            j_left = _waterfall_edge_jitter(0.0, -1.0) * s_crest
+            j_right = _waterfall_edge_jitter(0.0, 1.0) * s_crest
+        else:
+            s_crest = 1.0
+            u = (iy - (n_crest - 1)) / float(n_fall - 1)
+            half_w = _waterfall_half_width(u)
+            j_left = _waterfall_edge_jitter(u, -1.0)
+            j_right = _waterfall_edge_jitter(u, 1.0)
+
         for ix in range(fx_n):
             frac_x = (ix / float(fx_n - 1)) * 2.0 - 1.0
             y_top = _waterfall_crest_y(frac_x)
-            y_val = _lerp(y_top, -0.7, u)
+            if iy < n_crest:
+                dy_b, dz_b = _waterfall_crest_bend(s_crest, frac_x)
+                y_val = y_top + dy_b
+                z_cur = _waterfall_surface_z(0.0, frac_x) + dz_b
+                u_anim = -(1.0 - s_crest) * 0.12
+            else:
+                y_val = _lerp(y_top, -0.7, u)
+                z_cur = _waterfall_surface_z(u, frac_x)
+                u_anim = u
             # Taper & displace side edges organically while preserving smooth center
             edge_w = abs(frac_x) ** 1.5
             jitter = (j_left if frac_x < 0.0 else j_right) * edge_w
             x_val = frac_x * half_w + jitter
-            z_cur = _waterfall_surface_z(u, frac_x)
             idx_v = len(verts_list)
             f_grid[iy, ix] = idx_v
             fall_v_indices.append(idx_v)
-            fall_v_u.append(u)
+            fall_v_u.append(u_anim)
             verts_list.append([x_val, y_val, z_cur])
 
     for iy in range(fy_n - 1):
-        u_mid = (iy + 0.5) / float(fy_n - 1)
+        is_crest_band = iy < (n_crest - 1)
+        s_mid = (iy + 0.5) / float(n_crest - 1) if is_crest_band else 1.0
+        u_mid = (
+            0.0
+            if is_crest_band
+            else ((iy - (n_crest - 1)) + 0.5) / float(n_fall - 1)
+        )
         for ix in range(fx_n - 1):
             frac_x = ((ix + 0.5) / float(fx_n - 1)) * 2.0 - 1.0
-            # Dark wet rock slivers peeking through between the 3 chutes near upper crest (u < 0.34)
-            in_left_sliver = (-0.42 < frac_x < -0.24) and (u_mid < 0.34)
-            in_right_sliver = (0.24 < frac_x < 0.42) and (u_mid < 0.32)
+            ax = abs(frac_x)
+            central_ch = max(0.0, 1.0 - (ax / 0.52) ** 2)
+            # Dark wet rock slivers peeking through between the 3 chutes near upper crest
+            in_left_sliver = (not is_crest_band) and (-0.46 < frac_x < -0.28) and (u_mid < 0.30)
+            in_right_sliver = (not is_crest_band) and (0.28 < frac_x < 0.46) and (u_mid < 0.29)
             v00 = int(f_grid[iy, ix])
             v10 = int(f_grid[iy, ix + 1])
             v01 = int(f_grid[iy + 1, ix])
@@ -670,15 +810,34 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
                 _add_tri(v00, v10, v11, col_sliver, 3)
                 _add_tri(v00, v11, v01, col_sliver, 3)
                 continue
-            center_glow = 1.0 - 0.32 * (frac_x * frac_x)
-            crest_hl = math.exp(-((u_mid / 0.16) ** 2))
-            plunge_hl = math.exp(-(((1.0 - u_mid) / 0.22) ** 2))
-            # Slate-teal to deep cerulean volume with brighter whitewater crest & plunge
-            col_f = (
-                (_lerp(24.0, 52.0, u_mid) + 74.0 * crest_hl + 68.0 * plunge_hl) * center_glow,
-                (_lerp(76.0, 126.0, u_mid) + 72.0 * crest_hl + 64.0 * plunge_hl) * center_glow,
-                (_lerp(98.0, 156.0, u_mid) + 60.0 * crest_hl + 56.0 * plunge_hl) * center_glow,
-            )
+
+            if is_crest_band:
+                # Smooth convex central curve: deep turquoise -> luminous cyan laminar sweep
+                # Outer lip edges: brighter aerated foam base beneath tumbling 3D crest clusters
+                c_r = _lerp(16.0, 34.0, s_mid)
+                c_g = _lerp(82.0, 134.0, s_mid)
+                c_b = _lerp(108.0, 162.0, s_mid)
+                edge_r = _lerp(116.0, 148.0, s_mid)
+                edge_g = _lerp(178.0, 206.0, s_mid)
+                edge_b = _lerp(198.0, 224.0, s_mid)
+                col_f = (
+                    _lerp(edge_r, c_r, central_ch),
+                    _lerp(edge_g, c_g, central_ch),
+                    _lerp(edge_b, c_b, central_ch),
+                )
+            else:
+                center_glow = 1.0 - 0.30 * (frac_x * frac_x)
+                # Keep central upper channel deeper turquoise-to-cyan; brighten outer foam flanks
+                crest_hl = math.exp(-((u_mid / 0.16) ** 2)) * (1.0 - 0.65 * central_ch)
+                plunge_hl = math.exp(-(((1.0 - u_mid) / 0.22) ** 2))
+                turq_r = _lerp(22.0, 48.0, u_mid) + 12.0 * (1.0 - central_ch)
+                turq_g = _lerp(86.0, 132.0, u_mid) + 14.0 * central_ch * (1.0 - u_mid)
+                turq_b = _lerp(112.0, 162.0, u_mid) + 16.0 * central_ch * (1.0 - u_mid)
+                col_f = (
+                    (turq_r + 74.0 * crest_hl + 68.0 * plunge_hl) * center_glow,
+                    (turq_g + 72.0 * crest_hl + 64.0 * plunge_hl) * center_glow,
+                    (turq_b + 60.0 * crest_hl + 56.0 * plunge_hl) * center_glow,
+                )
             _add_tri(v00, v10, v11, col_f, 3)
             _add_tri(v00, v11, v01, col_f, 3)
 
@@ -833,9 +992,16 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.last_section: str = "Intro: Gorge Mist"
 
         # Strictly photosensitive-safe slow-smoothed audio envelopes (< 1.5 Hz, zero flashing)
+        # Used EXCLUSIVELY for landscape, sky, basin, mist & sun-ray illumination.
         self._bass_smooth = _smooth_envelope(audio.bass_rms, alpha=0.05)
         self._horn_smooth = _smooth_envelope(audio.horn_open_rms, alpha=0.04)
         self._high_smooth = _smooth_envelope(audio.high_flux, alpha=0.05)
+
+        # Transient-driven fast-attack / smooth-decay color flash envelope restricted
+        # STRICTLY to falling 3D drops and erupting 3D splash particles.
+        self._particle_flash = compute_particle_flash_envelope(
+            audio.drums_rms, audio.bass_rms, audio.high_flux, audio.beat_1x, fps=audio.fps
+        )
 
         # 4 main churning splash pyramids: (x, z, rad_x, height, rad_z, phase_off, speed)
         self._main_splash_pyramids: tuple[
@@ -906,6 +1072,23 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._splash_puffs[:, 3] = rng.uniform(0.0, 2.0 * math.pi, n_puffs)
         self._splash_puffs[:, 4] = rng.uniform(0.95, 1.65, n_puffs)
 
+        # Top Crest Bubbling 3D White Water (Sides & Lip):
+        # 48 tumbling multi-faceted low-poly white/pale-cyan clusters churning over left &
+        # right outer cliff-edge lips and rolling down the outer flanks before breaking into drops.
+        # [side, lane_frac, cascade_u, speed, size, rot_phase, rot_speed, z_jit, shape_seed]
+        n_crest_foam = 48
+        self._crest_foam_clusters = np.zeros((n_crest_foam, 9), dtype=np.float32)
+        sides = np.where(np.arange(n_crest_foam) % 2 == 0, -1.0, 1.0).astype(np.float32)
+        self._crest_foam_clusters[:, 0] = sides
+        self._crest_foam_clusters[:, 1] = rng.uniform(0.0, 1.0, n_crest_foam)
+        self._crest_foam_clusters[:, 2] = rng.uniform(0.0, 1.0, n_crest_foam)
+        self._crest_foam_clusters[:, 3] = rng.uniform(0.36, 0.64, n_crest_foam)
+        self._crest_foam_clusters[:, 4] = rng.uniform(0.18, 0.36, n_crest_foam)
+        self._crest_foam_clusters[:, 5] = rng.uniform(0.0, 2.0 * math.pi, n_crest_foam)
+        self._crest_foam_clusters[:, 6] = rng.uniform(2.4, 5.4, n_crest_foam)
+        self._crest_foam_clusters[:, 7] = rng.uniform(-0.24, 0.08, n_crest_foam)
+        self._crest_foam_clusters[:, 8] = rng.uniform(0.0, 1.0, n_crest_foam)
+
         # Layer 4a (3D Falling Water Chunks): 64 tumbling 3D tetrahedrons falling down the falls
         # [frac_x, u_y, fall_speed, size, rot_phase, rot_speed, z_jitter]
         n_chunks = 64
@@ -918,19 +1101,22 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._falling_chunks[:, 5] = rng.uniform(2.5, 6.5, n_chunks)
         self._falling_chunks[:, 6] = rng.uniform(-0.32, -0.10, n_chunks)
 
-        # Layer 4b (High-Flying 3D White Splash Cubes): 84 tumbling cubes launching >= 2x pyramid H
+        # Layer 4b (High-Flying 3D Splash Cubes): pool of 140 cubes whose active erupting
+        # count & color flash scale dynamically with audio RMS and high-frequency transients.
         # [x, y, z, vx, vy, vz, size, rot, life]
-        n_cubes = 84
+        n_cubes = 140
         self._splash_cubes = np.zeros((n_cubes, 9), dtype=np.float32)
-        self._splash_cubes[:, 0] = rng.uniform(-3.0, 3.0, n_cubes)
-        self._splash_cubes[:, 1] = rng.uniform(0.2, 3.6, n_cubes)
-        self._splash_cubes[:, 2] = rng.uniform(18.8, 20.8, n_cubes)
-        self._splash_cubes[:, 3] = rng.uniform(-2.2, 2.2, n_cubes)
-        self._splash_cubes[:, 4] = rng.uniform(4.2, 8.2, n_cubes)
-        self._splash_cubes[:, 5] = rng.uniform(-3.0, -0.5, n_cubes)
-        self._splash_cubes[:, 6] = rng.uniform(0.11, 0.24, n_cubes)
-        self._splash_cubes[:, 7] = rng.uniform(0.0, 2.0 * math.pi, n_cubes)
-        self._splash_cubes[:, 8] = rng.uniform(0.05, 1.0, n_cubes)
+        self._splash_cubes[:, 1] = -1.0  # dormant until activated by target_splash_cube_count
+        init_active = 22
+        self._splash_cubes[:init_active, 0] = rng.uniform(-3.0, 3.0, init_active)
+        self._splash_cubes[:init_active, 1] = rng.uniform(0.2, 3.2, init_active)
+        self._splash_cubes[:init_active, 2] = rng.uniform(18.8, 20.8, init_active)
+        self._splash_cubes[:init_active, 3] = rng.uniform(-2.2, 2.2, init_active)
+        self._splash_cubes[:init_active, 4] = rng.uniform(4.2, 7.6, init_active)
+        self._splash_cubes[:init_active, 5] = rng.uniform(-3.0, -0.5, init_active)
+        self._splash_cubes[:init_active, 6] = rng.uniform(0.11, 0.24, init_active)
+        self._splash_cubes[:init_active, 7] = rng.uniform(0.0, 2.0 * math.pi, init_active)
+        self._splash_cubes[:init_active, 8] = rng.uniform(0.25, 1.0, init_active)
 
         # Billowing water vapor clouds rising from lower third of falls & rolling across basin
         # [x, y, z, phase, scale]
@@ -1000,43 +1186,81 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         verts[f_idx, 2] += (0.06 + 0.06 * bass_rms) * flow_wave
         return verts
 
-    def _update_drops(
-        self, dt: float, drums_raw: float, neuro_raw: float, high_raw: float
+    def _update_crest_foam(
+        self, dt: float, drums_raw: float, neuro_raw: float
     ) -> None:
-        """Step 3D falling water chunks & high-flying white splash cubes under gravity."""
+        """Advance tumbling white-water crest clusters along outer left/right lip & flanks."""
+        churn_boost = 1.0 + 0.40 * neuro_raw + 0.30 * drums_raw
+        cu = self._crest_foam_clusters[:, 2]
+        # Slower bubbling roll at the lip (cu < 0.32), accelerating down the outer flanks
+        accel = np.where(cu < 0.32, 0.65, 0.85 + 1.45 * (cu - 0.32))
+        self._crest_foam_clusters[:, 2] = (
+            cu + self._crest_foam_clusters[:, 3] * accel * dt * churn_boost
+        ) % 1.0
+        self._crest_foam_clusters[:, 5] += (
+            self._crest_foam_clusters[:, 6] * dt * (0.9 + 0.35 * drums_raw)
+        )
+
+    def _update_drops(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        self,
+        dt: float,
+        drums_raw: float,
+        bass_raw: float,
+        neuro_raw: float,
+        high_raw: float,
+        flash_intensity: float,
+    ) -> None:
+        """Step 3D falling water chunks & music-reactive count of erupting 3D splash cubes."""
         # 1) 3D falling chunks accelerate down the waterfall curtain under gravity
         fall_boost = 1.0 + 0.55 * neuro_raw + 0.35 * drums_raw
-        # Quadratic gravity acceleration feel as u_y increases from 0 -> 1
         u_cur = self._falling_chunks[:, 1]
         self._falling_chunks[:, 1] = (
             u_cur + self._falling_chunks[:, 2] * (0.45 + 1.35 * u_cur) * dt * fall_boost
         ) % 1.0
         self._falling_chunks[:, 4] += self._falling_chunks[:, 5] * dt
 
-        # 2) High-flying 3D white splash cubes erupting >= 2x pyramid height (~2.8 - 4.8 units)
-        burst_drive = max(drums_raw, high_raw, neuro_raw * 0.85)
-        self._splash_cubes[:, 0] += self._splash_cubes[:, 3] * dt
-        self._splash_cubes[:, 1] += self._splash_cubes[:, 4] * dt
-        self._splash_cubes[:, 2] += self._splash_cubes[:, 5] * dt
-        self._splash_cubes[:, 4] -= 9.6 * dt  # crisp ballistic arc gravity
-        self._splash_cubes[:, 7] += 4.8 * dt
-        self._splash_cubes[:, 8] -= dt * (0.68 + 0.35 * burst_drive)
+        # 2) High-flying 3D splash cubes: active count scales directly with RMS & high transients
+        burst_drive = max(drums_raw, high_raw, neuro_raw * 0.85, flash_intensity * 0.90)
+        active = self._splash_cubes[:, 8] > 0.0
+        if np.any(active):
+            self._splash_cubes[active, 0] += self._splash_cubes[active, 3] * dt
+            self._splash_cubes[active, 1] += self._splash_cubes[active, 4] * dt
+            self._splash_cubes[active, 2] += self._splash_cubes[active, 5] * dt
+            self._splash_cubes[active, 4] -= 9.6 * dt  # crisp ballistic arc gravity
+            self._splash_cubes[active, 7] += (4.6 + 2.2 * flash_intensity) * dt
+            self._splash_cubes[active, 8] -= dt * (0.68 + 0.35 * burst_drive)
 
-        dead = (self._splash_cubes[:, 8] <= 0.0) | (self._splash_cubes[:, 1] < -0.15)
-        n_dead = int(np.sum(dead))
-        if n_dead > 0:
-            # Launch speed yields apex y = vy^2 / (2 * 9.6) -> 2.4 to 4.8 units (>= 2x pyramid H!)
-            vy_lo = 6.2 + 1.4 * burst_drive
-            vy_hi = 8.4 + 2.2 * burst_drive
-            self._splash_cubes[dead, 0] = self._rng.uniform(-2.9, 2.9, n_dead)
-            self._splash_cubes[dead, 1] = self._rng.uniform(0.15, 0.85, n_dead)
-            self._splash_cubes[dead, 2] = self._rng.uniform(19.6, 20.9, n_dead)
-            self._splash_cubes[dead, 3] = self._rng.uniform(-2.6, 2.6, n_dead)
-            self._splash_cubes[dead, 4] = self._rng.uniform(vy_lo, vy_hi, n_dead)
-            self._splash_cubes[dead, 5] = self._rng.uniform(-3.4, -0.6, n_dead)
-            self._splash_cubes[dead, 6] = self._rng.uniform(0.11, 0.24, n_dead)
-            self._splash_cubes[dead, 7] = self._rng.uniform(0.0, 2.0 * math.pi, n_dead)
-            self._splash_cubes[dead, 8] = self._rng.uniform(0.65, 1.0, n_dead)
+        expired = (self._splash_cubes[:, 8] <= 0.0) | (self._splash_cubes[:, 1] < -0.15)
+        self._splash_cubes[expired, 8] = 0.0
+
+        active_now = self._splash_cubes[:, 8] > 0.0
+        n_active = int(np.sum(active_now))
+        target_n = target_splash_cube_count(
+            drums_raw,
+            bass_raw,
+            high_raw,
+            flash_intensity,
+            min_cubes=18,
+            max_cubes=int(self._splash_cubes.shape[0]),
+        )
+        n_to_spawn = max(0, target_n - n_active)
+        if n_to_spawn > 0:
+            dormant_idx = np.nonzero(~active_now)[0]
+            spawn_idx = dormant_idx[: min(n_to_spawn, dormant_idx.size)]
+            n_sp = int(spawn_idx.size)
+            if n_sp > 0:
+                # Launch speed yields apex y = vy^2 / (2 * 9.6) -> 2.4 to 5.0 units (>= 2x H)
+                vy_lo = 6.2 + 1.5 * burst_drive
+                vy_hi = 8.4 + 2.4 * burst_drive
+                self._splash_cubes[spawn_idx, 0] = self._rng.uniform(-3.0, 3.0, n_sp)
+                self._splash_cubes[spawn_idx, 1] = self._rng.uniform(0.15, 0.85, n_sp)
+                self._splash_cubes[spawn_idx, 2] = self._rng.uniform(19.6, 20.9, n_sp)
+                self._splash_cubes[spawn_idx, 3] = self._rng.uniform(-2.7, 2.7, n_sp)
+                self._splash_cubes[spawn_idx, 4] = self._rng.uniform(vy_lo, vy_hi, n_sp)
+                self._splash_cubes[spawn_idx, 5] = self._rng.uniform(-3.5, -0.6, n_sp)
+                self._splash_cubes[spawn_idx, 6] = self._rng.uniform(0.11, 0.25, n_sp)
+                self._splash_cubes[spawn_idx, 7] = self._rng.uniform(0.0, 2.0 * math.pi, n_sp)
+                self._splash_cubes[spawn_idx, 8] = self._rng.uniform(0.65, 1.0, n_sp)
 
     def _project_point(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -1057,7 +1281,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         sy = self.h * 0.5 - (cy / cz) * fov_scale
         return sx, sy, cz
 
-    def _draw_waterfall_flow_layer(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def _draw_waterfall_flow_layer(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         self,
         cam_pos: np.ndarray,
         right: np.ndarray,
@@ -1067,52 +1291,72 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         energy: float,
         outro_fade: float,
     ) -> None:
-        """Layer 2: High-contrast scrolling translucent vertical foam & slate-blue channels."""
+        """Layer 2: Longitudinal turquoise-cyan central flow ribbons & outer foam streaks."""
         fov_scale = float(self.w) * 0.72
         hw, hh = self.w * 0.5, self.h * 0.5
-        n_seg = 14
+        n_seg = 16
         for idx_s, (fx_c, hw_f, spd, ph0, a_w, is_dark) in enumerate(self._flow_strips):
             z_off = -0.07 - 0.010 * idx_s
             scroll = (self._flow_phase * spd + ph0) % 1.0
             y_top_c = _waterfall_crest_y(fx_c)
+            is_central = abs(fx_c) < 0.42
             for seg_i in range(n_seg):
-                u0 = seg_i / float(n_seg)
-                u1 = (seg_i + 1) / float(n_seg)
+                # Central ribbons begin up along the convex rounded lip (u_ext in [-0.14, 1.0])
+                u_start = -0.14 if is_central else 0.0
+                u0 = _lerp(u_start, 1.0, seg_i / float(n_seg))
+                u1 = _lerp(u_start, 1.0, (seg_i + 1) / float(n_seg))
                 u_mid = 0.5 * (u0 + u1)
-                # Crisp readable downward-scrolling foam streaks
+                # Crisp readable downward-scrolling longitudinal streaks
                 wave = (0.5 + 0.5 * math.sin((u_mid - scroll) * 2.0 * math.pi * 2.5)) ** 1.35
-                crest_boost = 0.42 * math.exp(-((u_mid / 0.22) ** 2))
+                crest_boost = 0.42 * math.exp(-((max(0.0, u_mid) / 0.22) ** 2))
                 edge_fade = 1.0 - 0.42 * (fx_c * fx_c)
                 if is_dark:
                     alpha = int(np.clip((38.0 + 48.0 * (1.0 - wave)) * a_w * outro_fade, 0, 118))
                 else:
                     alpha = int(
                         np.clip(
-                            (34.0 + 108.0 * wave + 46.0 * crest_boost + 28.0 * energy)
+                            (34.0 + 104.0 * wave + 38.0 * crest_boost + 26.0 * energy)
                             * a_w
                             * edge_fade
                             * outro_fade,
                             0,
-                            195,
+                            190,
                         )
                     )
                 if alpha < 8:
                     continue
 
-                y0 = _lerp(y_top_c, -0.35, u0)
-                y1 = _lerp(y_top_c, -0.35, u1)
-                w0 = _waterfall_half_width(u0)
-                w1 = _waterfall_half_width(u1)
+                def _ribbon_pt(
+                    u_val: float, fx_edge: float, y_top_val: float, z_off_val: float
+                ) -> np.ndarray:
+                    if u_val < 0.0:
+                        s_c = _clamp01(1.0 + u_val / 0.14)
+                        dy_b, dz_b = _waterfall_crest_bend(s_c, fx_edge)
+                        w_c = _waterfall_half_width(0.0) * (0.86 + 0.14 * s_c)
+                        return np.array(
+                            [
+                                fx_edge * w_c,
+                                y_top_val + dy_b,
+                                _waterfall_surface_z(0.0, fx_edge) + dz_b + z_off_val,
+                            ],
+                            dtype=np.float32,
+                        )
+                    w_c = _waterfall_half_width(u_val)
+                    return np.array(
+                        [
+                            fx_edge * w_c,
+                            _lerp(y_top_val, -0.35, u_val),
+                            _waterfall_surface_z(u_val, fx_edge) + z_off_val,
+                        ],
+                        dtype=np.float32,
+                    )
+
                 xl0, xr0 = max(-1.0, fx_c - hw_f), min(1.0, fx_c + hw_f)
-                z_l0 = _waterfall_surface_z(u0, xl0) + z_off
-                z_r0 = _waterfall_surface_z(u0, xr0) + z_off
-                z_r1 = _waterfall_surface_z(u1, xr0) + z_off
-                z_l1 = _waterfall_surface_z(u1, xl0) + z_off
                 quad_world = (
-                    np.array([xl0 * w0, y0, z_l0], dtype=np.float32),
-                    np.array([xr0 * w0, y0, z_r0], dtype=np.float32),
-                    np.array([xr0 * w1, y1, z_r1], dtype=np.float32),
-                    np.array([xl0 * w1, y1, z_l1], dtype=np.float32),
+                    _ribbon_pt(u0, xl0, y_top_c, z_off),
+                    _ribbon_pt(u0, xr0, y_top_c, z_off),
+                    _ribbon_pt(u1, xr0, y_top_c, z_off),
+                    _ribbon_pt(u1, xl0, y_top_c, z_off),
                 )
                 pts_2d: list[tuple[int, int]] = []
                 ok = True
@@ -1129,11 +1373,21 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                     continue
 
                 if is_dark:
-                    col_strip = (20, 58, 82, alpha)
+                    col_strip = (16, 62, 86, alpha)
+                elif is_central:
+                    # Distinct laminar turquoise-to-cyan longitudinal central ribbons
+                    u_pos = _clamp01(u_mid)
+                    r_raw = _lerp(66.0, 148.0, u_pos) + 46.0 * wave + 14.0 * sun_power
+                    g_raw = _lerp(186.0, 224.0, u_pos) + 28.0 * wave + 10.0 * sun_power
+                    r_c = int(np.clip(r_raw, 0, 255))
+                    g_c = int(np.clip(g_raw, 0, 255))
+                    b_c = int(np.clip(_lerp(214.0, 242.0, u_pos) + 14.0 * wave, 0, 255))
+                    col_strip = (r_c, g_c, b_c, alpha)
                 else:
-                    r_c = int(np.clip(198.0 + 54.0 * wave + 20.0 * sun_power, 0, 255))
-                    g_c = int(np.clip(234.0 + 21.0 * wave + 12.0 * sun_power, 0, 255))
-                    b_c = int(np.clip(244.0 + 11.0 * wave, 0, 255))
+                    # Brighter aerated white-cyan foam along outer flanks
+                    r_c = int(np.clip(208.0 + 44.0 * wave + 18.0 * sun_power, 0, 255))
+                    g_c = int(np.clip(238.0 + 17.0 * wave + 10.0 * sun_power, 0, 255))
+                    b_c = int(np.clip(246.0 + 9.0 * wave, 0, 255))
                     col_strip = (r_c, g_c, b_c, alpha)
                 self.pg.draw.polygon(self.overlay, col_strip, pts_2d)
 
@@ -1259,15 +1513,125 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             spr.set_alpha(int(np.clip((155.0 + 60.0 * bass_rms) * outro_fade, 30, 220)))
             self.overlay.blit(spr, (int(sx - diam * 0.5), int(sy - diam * 0.39)))
 
+    def _draw_crest_foam_clusters(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+        self,
+        cam_pos: np.ndarray,
+        right: np.ndarray,
+        up: np.ndarray,
+        fwd: np.ndarray,
+        drums_raw: float,
+        outro_fade: float,
+    ) -> None:
+        """Render tumbling multi-faceted white/pale-cyan 3D foam clusters on left/right crest."""
+        fov_scale = float(self.w) * 0.72
+        hw, hh = self.w * 0.5, self.h * 0.5
+        tris: list[tuple[float, tuple[int, int, int], tuple[tuple[int, int], ...]]] = []
+
+        def _cam_proj(pt: np.ndarray) -> tuple[float, float, float] | None:
+            rel_p = pt - cam_pos
+            cz = float(np.dot(rel_p, fwd))
+            if cz < Z_NEAR:
+                return None
+            sx = hw + (float(np.dot(rel_p, right)) / cz) * fov_scale
+            sy = hh - (float(np.dot(rel_p, up)) / cz) * fov_scale
+            return sx, sy, cz
+
+        for cl in self._crest_foam_clusters:
+            side = float(cl[0])
+            lane_f = float(cl[1])
+            cu = float(cl[2])
+            sz = float(cl[4]) * (1.0 - 0.30 * max(0.0, (cu - 0.65) / 0.35))
+            rot = float(cl[5])
+            z_jit = float(cl[7])
+            seed_v = float(cl[8])
+
+            frac_x = side * _lerp(0.46, 1.06, lane_f)
+            fx_clamped = max(-1.0, min(1.0, frac_x))
+            y_top = _waterfall_crest_y(fx_clamped)
+
+            if cu < 0.32:
+                # Churning & bubbling right over the outer cliff-edge rocks at the lip
+                s_lip = cu / 0.32
+                dy_b, dz_b = _waterfall_crest_bend(s_lip, fx_clamped)
+                hop = (0.16 + 0.14 * drums_raw) * math.sin(s_lip * math.pi)
+                w_lip = _waterfall_half_width(0.0) * (0.88 + 0.12 * s_lip)
+                px = frac_x * w_lip + side * 0.08 * math.sin(rot * 0.7)
+                py = y_top + dy_b + hop
+                pz = _waterfall_surface_z(0.0, fx_clamped) + dz_b - 0.16 + z_jit
+            else:
+                # Tumbling & rolling downward along the left/right outer flanks into drops
+                flank_t = (cu - 0.32) / 0.68
+                u_y = (flank_t ** 1.25) * 0.38
+                px = frac_x * _waterfall_half_width(u_y) + side * (0.14 * flank_t)
+                py = _lerp(y_top, -0.7, u_y)
+                pz = _waterfall_surface_z(u_y, fx_clamped) - 0.22 - 0.14 * flank_t + z_jit
+
+            # Build irregular 5-vertex multi-faceted low-poly bipyramid/pyramid cluster
+            sa = math.sin(rot)
+            tilt = 0.45 * math.sin(rot * 0.6 + seed_v * 6.28)
+            ct, st = math.cos(tilt), math.sin(tilt)
+            cen = np.array([px, py, pz], dtype=np.float32)
+
+            v_top = cen + np.array(
+                [sa * sz * 0.35, sz * (1.10 + 0.25 * seed_v), st * sz * 0.35],
+                dtype=np.float32,
+            )
+            v_bot = cen + np.array([-sa * sz * 0.30, -sz * 0.85, -st * sz * 0.25], dtype=np.float32)
+            eq_pts = []
+            for k in range(3):
+                ang = rot + k * (2.0 * math.pi / 3.0) + seed_v * 0.8
+                r_k = sz * (0.85 + 0.30 * ((k + int(seed_v * 5)) % 2))
+                ex = math.cos(ang) * r_k
+                ez = math.sin(ang) * r_k * ct
+                ey = math.sin(ang) * r_k * st * 0.6
+                eq_pts.append(cen + np.array([ex, ey, ez], dtype=np.float32))
+
+            p_top = _cam_proj(v_top)
+            p_bot = _cam_proj(v_bot)
+            p_eq = [_cam_proj(ep) for ep in eq_pts]
+            if p_top is None or p_bot is None or any(p is None for p in p_eq):
+                continue
+
+            # Crisp white and pale-cyan multi-faceted shading
+            facet_cols = (
+                (int(246 * outro_fade), int(253 * outro_fade), int(255 * outro_fade)),
+                (int(218 * outro_fade), int(244 * outro_fade), int(253 * outro_fade)),
+                (int(184 * outro_fade), int(230 * outro_fade), int(246 * outro_fade)),
+            )
+            for k in range(3):
+                p_a = p_eq[k]
+                p_b = p_eq[(k + 1) % 3]
+                assert p_a is not None and p_b is not None
+                z_up = (p_top[2] + p_a[2] + p_b[2]) / 3.0
+                z_dn = (p_bot[2] + p_a[2] + p_b[2]) / 3.0
+                tri_up = (
+                    (int(p_top[0]), int(p_top[1])),
+                    (int(p_a[0]), int(p_a[1])),
+                    (int(p_b[0]), int(p_b[1])),
+                )
+                tri_dn = (
+                    (int(p_bot[0]), int(p_bot[1])),
+                    (int(p_a[0]), int(p_a[1])),
+                    (int(p_b[0]), int(p_b[1])),
+                )
+                tris.append((z_up, facet_cols[k], tri_up))
+                tris.append((z_dn + 0.01, facet_cols[(k + 1) % 3], tri_dn))
+
+        tris.sort(key=lambda item: -item[0])
+        draw_poly = self.pg.draw.polygon
+        for _, col_p, pts_p in tris:
+            draw_poly(self.surf, col_p, pts_p)
+
     def _draw_drops_layer(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         self,
         cam_pos: np.ndarray,
         right: np.ndarray,
         up: np.ndarray,
         fwd: np.ndarray,
+        flash_intensity: float,
         outro_fade: float,
     ) -> None:
-        """Layer 4: Real 3D falling water chunks & high-flying white 3D splash cubes."""
+        """Layer 4: Music-reactive color-flashing 3D falling chunks & erupting 3D splash cubes."""
         fov_scale = float(self.w) * 0.72
         hw, hh = self.w * 0.5, self.h * 0.5
         tris_3d: list[tuple[float, tuple[int, int, int], tuple[tuple[int, int], ...]]] = []
@@ -1280,6 +1644,11 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             sx = hw + (float(np.dot(rel_p, right)) / cz) * fov_scale
             sy = hh - (float(np.dot(rel_p, up)) / cz) * fov_scale
             return sx, sy, cz
+
+        # Precompute transient-driven particle colors (electric white-cyan / light bright blue
+        # on hits, smoothly morphing to darker deep aquatic blue/teal as transients decay)
+        c_chunk_a = particle_flash_color(flash_intensity, variant=0.15, outro_fade=outro_fade)
+        c_chunk_b = particle_flash_color(flash_intensity, variant=0.78, outro_fade=outro_fade)
 
         # 1) 3D Tumbling Water Chunks (elongated tetrahedrons) falling down the curtain
         for ch in self._falling_chunks:
@@ -1301,8 +1670,6 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             if p_t is None or p_0 is None or p_1 is None or p_2 is None:
                 continue
             z_avg = (p_t[2] + p_0[2] + p_1[2]) / 3.0
-            c_a = (int(218 * outro_fade), int(244 * outro_fade), int(252 * outro_fade))
-            c_b = (int(176 * outro_fade), int(222 * outro_fade), int(240 * outro_fade))
             tri_a = (
                 (int(p_t[0]), int(p_t[1])),
                 (int(p_0[0]), int(p_0[1])),
@@ -1313,15 +1680,18 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 (int(p_1[0]), int(p_1[1])),
                 (int(p_2[0]), int(p_2[1])),
             )
-            tris_3d.append((z_avg, c_a, tri_a))
-            tris_3d.append((z_avg + 0.01, c_b, tri_b))
+            tris_3d.append((z_avg, c_chunk_a, tri_a))
+            tris_3d.append((z_avg + 0.01, c_chunk_b, tri_b))
 
-        # 2) High-Flying 3D White Splash Cubes erupting >= 2x pyramid height around splash zone
+        # 2) High-Flying 3D Splash Cubes erupting >= 2x pyramid height around splash zone
         for cb in self._splash_cubes:
+            life = float(cb[8])
+            if life <= 0.0:
+                continue
             px, py, pz = float(cb[0]), float(cb[1]), float(cb[2])
             if py < -0.05:
                 continue
-            hs, rot, life = float(cb[6]), float(cb[7]), float(cb[8])
+            hs, rot = float(cb[6]), float(cb[7])
             ca, sa = math.cos(rot), math.sin(rot)
             # Build 8 corners of a tumbling 3D cube (Y-axis + slight X-tilt rotation)
             rx_v = np.array([ca * hs, sa * hs * 0.35, sa * hs], dtype=np.float32)
@@ -1341,12 +1711,15 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             proj_c = [_cam_proj(c_pt) for c_pt in corners]
             if any(p is None for p in proj_c):
                 continue
-            # Render 3 visible cube faces (front, top, right) with crisp white/pale-cyan shading
-            fade_c = outro_fade * (0.55 + 0.45 * min(1.0, life * 1.4))
+            # Render 3 visible cube faces with transient-driven electric flash -> deep teal morph
+            fade_c = outro_fade * (0.60 + 0.40 * min(1.0, life * 1.4))
+            c_f0 = particle_flash_color(flash_intensity, variant=0.00, outro_fade=fade_c)
+            c_f1 = particle_flash_color(flash_intensity, variant=0.45, outro_fade=fade_c)
+            c_f2 = particle_flash_color(flash_intensity, variant=0.88, outro_fade=fade_c)
             cube_faces = (
-                ((0, 1, 2, 3), (int(242 * fade_c), int(250 * fade_c), int(255 * fade_c))),
-                ((3, 2, 6, 7), (int(228 * fade_c), int(244 * fade_c), int(252 * fade_c))),
-                ((1, 5, 6, 2), (int(196 * fade_c), int(228 * fade_c), int(244 * fade_c))),
+                ((0, 1, 2, 3), c_f0),
+                ((3, 2, 6, 7), c_f1),
+                ((1, 5, 6, 2), c_f2),
             )
             for (i0, i1, i2, i3), col_q in cube_faces:
                 q0, q1, q2, q3 = proj_c[i0], proj_c[i1], proj_c[i2], proj_c[i3]
@@ -1531,14 +1904,16 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
 
         bar_f = float(self.audio.bar_float[f])
         beat_1x = float(self.audio.beat_1x[f])
-        # Strictly photosensitive-safe slow-smoothed envelopes (< 1.5 Hz) for lighting ONLY
+        # Strictly photosensitive-safe slow-smoothed envelopes (< 1.5 Hz) for landscape/sky ONLY
         bass_rms = float(self._bass_smooth[f])
         horn_open = float(self._horn_smooth[f])
         high_flux = float(self._high_smooth[f])
-        # Raw snappy envelopes driving water geometry & 3D splash/chunk physics ONLY (zero flashing)
+        # Raw snappy envelopes driving water geometry, crest foam & 3D drop/splash particles ONLY
         drums_raw = float(self.audio.drums_rms[f])
+        bass_raw = float(self.audio.bass_rms[f])
         neuro_raw = float(self.audio.neuro_rms[f])
         high_raw = float(self.audio.high_flux[f])
+        flash_intensity = float(self._particle_flash[f])
 
         # Advance continuous waterfall flow phase (modulated smoothly by track energy)
         energy = _clamp01(0.55 * bass_rms + 0.45 * high_flux)
@@ -1683,12 +2058,16 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                         )
                         draw_poly(surf, c_rgb, pts)
 
-        # Snappy music-reactive splash pyramids (4 main + 7 secondary) & 3D falling/splash chunks
+        # Top crest tumbling white-water clusters along outer left/right lip & flanks
+        self._update_crest_foam(dt, drums_raw, neuro_raw)
+        self._draw_crest_foam_clusters(cam_pos, right, up, fwd, drums_raw, outro_fade)
+
+        # Snappy music-reactive splash pyramids (4 main + 7 secondary) & color-flashing 3D drops
         self._draw_animated_splash_pyramids(
             cam_pos, right, up, fwd, t_sec, drums_raw, neuro_raw, high_raw, outro_fade
         )
-        self._update_drops(dt, drums_raw, neuro_raw, high_raw)
-        self._draw_drops_layer(cam_pos, right, up, fwd, outro_fade)
+        self._update_drops(dt, drums_raw, bass_raw, neuro_raw, high_raw, flash_intensity)
+        self._draw_drops_layer(cam_pos, right, up, fwd, flash_intensity, outro_fade)
 
         # Depth-ordered translucent overlay:
         #   Basin ripples -> Layer 2 Flow -> Layer 3 Splash Puffs & Vapor -> Feathered Sun Rays

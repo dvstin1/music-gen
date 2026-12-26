@@ -7748,6 +7748,37 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     sm = serra_vis._smooth_envelope(spike, alpha=0.05)
     assert float(np.max(sm)) < 0.12
 
+    # Verify smooth convex central crest bend (center rounder than outer rock lip)
+    dy_c0, dz_c0 = serra_vis._waterfall_crest_bend(0.0, 0.0)
+    dy_c1, dz_c1 = serra_vis._waterfall_crest_bend(1.0, 0.0)
+    dy_e0, dz_e0 = serra_vis._waterfall_crest_bend(0.0, 1.0)
+    assert dy_c0 > dy_e0 > 0.0 and dz_c0 > dz_e0 > 0.0
+    assert abs(dy_c1) < 1e-5 and abs(dz_c1) < 1e-5
+
+    # Verify music-reactive water particle flash envelope, color morph & dynamic cube count
+    zeros_30 = np.zeros(30, dtype=np.float32)
+    beats_30 = np.linspace(0.0, 2.0, 30, dtype=np.float32)
+    quiet_env = serra_vis.compute_particle_flash_envelope(
+        zeros_30, zeros_30, zeros_30, beats_30, fps=30
+    )
+    assert float(np.max(quiet_env)) < 1e-5
+    hit_env = serra_vis.compute_particle_flash_envelope(
+        spike, zeros_30, spike, beats_30, fps=30
+    )
+    assert float(hit_env[10]) >= 0.90
+    assert float(hit_env[10]) > float(hit_env[13]) > float(hit_env[18]) > 0.0
+
+    col_quiet = serra_vis.particle_flash_color(0.0, variant=0.0)
+    col_flash_wc = serra_vis.particle_flash_color(1.0, variant=0.0)
+    col_flash_lb = serra_vis.particle_flash_color(1.0, variant=1.0)
+    assert col_quiet[0] < 40 and col_quiet[2] < 120
+    assert col_flash_wc[0] >= 235 and col_flash_wc[1] >= 250 and col_flash_wc[2] == 255
+    assert col_flash_lb[1] >= 220 and col_flash_lb[2] == 255
+
+    n_quiet = serra_vis.target_splash_cube_count(0.0, 0.0, 0.0, 0.0)
+    n_peak = serra_vis.target_splash_cube_count(0.95, 0.90, 0.95, 1.0)
+    assert n_peak > n_quiet * 4
+
     # Verify zero water/rain/mist noise in fx_risers during Intro (0-8) and Outro (72-78)
     bank = serra_patterns.build_drum_bank()
     fx_buf = serra_patterns.render_fx_risers_timeline(bank)
