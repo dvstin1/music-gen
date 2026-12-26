@@ -39,9 +39,9 @@ from tracks.boreal_night_watch import song as boreal_song  # noqa: E402
 from tracks.canopy_glitch import config as canopy_cfg  # noqa: E402
 from tracks.canopy_glitch import patterns as canopy_patterns  # noqa: E402
 from tracks.canopy_glitch import song as canopy_song  # noqa: E402
-from tracks.cobalt_atrium import config as cobalt_cfg  # noqa: E402
-from tracks.cobalt_atrium import patterns as cobalt_patterns  # noqa: E402
-from tracks.cobalt_atrium import song as cobalt_song  # noqa: E402
+from tracks.smelting_atrium import config as smelting_cfg  # noqa: E402
+from tracks.smelting_atrium import patterns as smelting_patterns  # noqa: E402
+from tracks.smelting_atrium import song as smelting_song  # noqa: E402
 from tracks.serra_breaker import config as serra_cfg  # noqa: E402
 from tracks.serra_breaker import patterns as serra_patterns  # noqa: E402
 from tracks.serra_breaker import song as serra_song  # noqa: E402
@@ -141,7 +141,7 @@ from tracks.when_the_ssh_drops_vocal import song as ssh_vox_song  # noqa: E402
 import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_boreal_night_watch as boreal_vis  # noqa: E402
 import visualizer_canopy_glitch as canopy_vis  # noqa: E402
-import visualizer_cobalt_atrium as cobalt_vis  # noqa: E402
+import visualizer_smelting_atrium as smelting_vis  # noqa: E402
 import visualizer_serra_breaker as serra_vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
@@ -197,7 +197,7 @@ def test_registry_and_cli_defaults():
         "canopy_glitch",
         "meridian_odyssey",
         "voronoi_prism",
-        "cobalt_atrium",
+        "smelting_atrium",
         "serra_breaker",
     }
     assert DEFAULT_TRACK == "bird_bath"
@@ -1340,7 +1340,7 @@ def test_split_licensing_and_spdx_headers():
         "visualizer_bird_bath.py",
         "visualizer_boreal_night_watch.py",
         "visualizer_canopy_glitch.py",
-        "visualizer_cobalt_atrium.py",
+        "visualizer_smelting_atrium.py",
         "visualizer_default.py",
         "visualizer_evening_bike_ride.py",
         "visualizer_forest_sprint.py",
@@ -7156,7 +7156,7 @@ def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
     # Compatibility with formant_filter_morph and FormantGrainMutator
     morphed = synth.formant_filter_morph(cl_a, start_state="oo", end_state="hollow", sample_rate=sr)
     mutated = synth.FormantGrainMutator(
-        samples_per_bar=cobalt_cfg.SAMPLES_PER_BAR, mutation_prob=0.8, seed=9953
+        samples_per_bar=smelting_cfg.SAMPLES_PER_BAR, mutation_prob=0.8, seed=9953
     ).process(cl_a)
     assert morphed.shape == cl_a.shape and np.all(np.isfinite(morphed))
     assert mutated.shape == (cl_a.shape[0], 2) and np.all(np.isfinite(mutated))
@@ -7174,14 +7174,14 @@ def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
     assert np.array_equal(slide_a, slide_b)
     assert float(np.max(np.abs(slide_a))) > 0.05
 
-    helper = groovebox.CloseGuitarInterludeHelper(cobalt_cfg.SAMPLES_PER_BAR, seed=9971)
+    helper = groovebox.CloseGuitarInterludeHelper(smelting_cfg.SAMPLES_PER_BAR, seed=9971)
     ev_pair = (
         groovebox.CloseGuitarEvent(0, 0.0, "D3", 4.0, 0.82),
         groovebox.CloseGuitarEvent(0, 6.0, "A3", 5.0, 0.84, slide_in=True),
     )
     phrase_a = helper.render_interlude(ev_pair, bars=1)
     phrase_b = helper.render_interlude(ev_pair, bars=1)
-    assert phrase_a.shape == (cobalt_cfg.SAMPLES_PER_BAR, 2)
+    assert phrase_a.shape == (smelting_cfg.SAMPLES_PER_BAR, 2)
     assert np.array_equal(phrase_a, phrase_b)
     assert float(np.sqrt(np.mean(phrase_a * phrase_a))) > 0.02
 
@@ -7198,28 +7198,28 @@ def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
     assert ob_h2 > ob_h1 * 0.40
 
     ramp_seq = groovebox.GateArticulationRampSequencer(
-        cobalt_cfg.SAMPLES_PER_BAR, gate_start=0.92, gate_end=0.26, seed=9983
+        smelting_cfg.SAMPLES_PER_BAR, gate_start=0.92, gate_end=0.26, seed=9983
     )
-    ramp_plan = ramp_seq.plan_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
-    assert len(ramp_plan) == len(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS)
+    ramp_plan = ramp_seq.plan_ramp(smelting_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    assert len(ramp_plan) == len(smelting_patterns.OBOE_INTRO_RAMP_EVENTS)
     assert ramp_plan[0].gate_ratio > 0.85 and ramp_plan[-1].gate_ratio < 0.35
     assert ramp_plan[0].attack_s > ramp_plan[-1].attack_s
-    ramp_buf_a = ramp_seq.render_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
-    ramp_buf_b = ramp_seq.render_ramp(cobalt_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
-    assert ramp_buf_a.shape == (4 * cobalt_cfg.SAMPLES_PER_BAR, 2)
+    ramp_buf_a = ramp_seq.render_ramp(smelting_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    ramp_buf_b = ramp_seq.render_ramp(smelting_patterns.OBOE_INTRO_RAMP_EVENTS, bars=4)
+    assert ramp_buf_a.shape == (4 * smelting_cfg.SAMPLES_PER_BAR, 2)
     assert np.array_equal(ramp_buf_a, ramp_buf_b)
 
     flutter_gen = groovebox.ConsonantFlutterWindGenerator(
-        cobalt_cfg.SAMPLES_PER_BAR, harmony=cobalt_cfg.HARMONY_TRACK, seed=9989
+        smelting_cfg.SAMPLES_PER_BAR, harmony=smelting_cfg.HARMONY_TRACK, seed=9989
     )
     fl_buf, fl_events = flutter_gen.render_flutters(4, trigger_bars=(0, 1, 2, 3), start_bar_global=1)
-    assert fl_buf.shape == (4 * cobalt_cfg.SAMPLES_PER_BAR, 2) and len(fl_events) >= 8
+    assert fl_buf.shape == (4 * smelting_cfg.SAMPLES_PER_BAR, 2) and len(fl_events) >= 8
     # Verify zero b2 (+/-1 semitone) rubs between consecutive fast flutter notes or against chord root
     for i in range(1, len(fl_events)):
         if fl_events[i].bar == fl_events[i - 1].bar:
             assert abs(fl_events[i].midi_note - fl_events[i - 1].midi_note) % 12 not in (1, 11)
     for ev in fl_events:
-        chord_pcs = cobalt_cfg.HARMONY_TRACK.chord_at(1 + ev.bar).chord_tones
+        chord_pcs = smelting_cfg.HARMONY_TRACK.chord_at(1 + ev.bar).chord_tones
         assert ((ev.pitch_class - chord_pcs[0]) % 12) not in (1, 11)
 
     # 4) SciPy-absent pure-NumPy fallback executes cleanly without errors
@@ -7232,16 +7232,16 @@ def test_clarinet_chalumeau_and_close_guitar_dsp(monkeypatch):
     assert np.all(np.isfinite(ob_np)) and float(np.max(np.abs(ob_np))) > 0.1
 
 
-def test_cobalt_atrium_timing_breakdowns_and_stems():
-    """Verify cobalt_atrium 124 BPM/155-bar timing, strict 0.0 bass dropouts, guitar windows & stems."""
-    assert cobalt_cfg.BPM == 124
-    assert cobalt_cfg.BEATS_PER_BAR == 4
-    assert cobalt_cfg.SAMPLES_PER_BEAT == 21338
-    assert cobalt_cfg.SAMPLES_PER_BAR == 85352
-    assert cobalt_cfg.TOTAL_BARS == 155
-    assert cobalt_cfg.TOTAL_SAMPLES == 85352 * 155
-    assert abs(cobalt_cfg.TOTAL_DURATION_SECONDS - 300.0) < 0.05
-    assert cobalt_cfg.TRACK_NAMES == (
+def test_smelting_atrium_timing_breakdowns_and_stems():
+    """Verify smelting_atrium 124 BPM/155-bar timing, strict 0.0 bass dropouts, guitar windows & stems."""
+    assert smelting_cfg.BPM == 124
+    assert smelting_cfg.BEATS_PER_BAR == 4
+    assert smelting_cfg.SAMPLES_PER_BEAT == 21338
+    assert smelting_cfg.SAMPLES_PER_BAR == 85352
+    assert smelting_cfg.TOTAL_BARS == 155
+    assert smelting_cfg.TOTAL_SAMPLES == 85352 * 155
+    assert abs(smelting_cfg.TOTAL_DURATION_SECONDS - 300.0) < 0.05
+    assert smelting_cfg.TRACK_NAMES == (
         "drums_ind",
         "bass_synth",
         "clarinet_lead",
@@ -7252,15 +7252,15 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     )
 
     # Registry, CLI visualizer mapping & distinct player.py colors
-    spec = get_track("cobalt_atrium")
-    assert spec.name == "cobalt_atrium"
-    assert cli_main.VISUALIZER_MODULES["cobalt_atrium"] == "visualizer_cobalt_atrium"
-    assert cli_main._load_visualizer("cobalt_atrium") is cobalt_vis
-    layer_colors = [player.TRACK_COLORS[layer] for layer in cobalt_cfg.TRACK_NAMES]
-    assert len(set(layer_colors)) == len(cobalt_cfg.TRACK_NAMES)
+    spec = get_track("smelting_atrium")
+    assert spec.name == "smelting_atrium"
+    assert cli_main.VISUALIZER_MODULES["smelting_atrium"] == "visualizer_smelting_atrium"
+    assert cli_main._load_visualizer("smelting_atrium") is smelting_vis
+    layer_colors = [player.TRACK_COLORS[layer] for layer in smelting_cfg.TRACK_NAMES]
+    assert len(set(layer_colors)) == len(smelting_cfg.TRACK_NAMES)
 
     # Arrangement map integrity & strict 0.0 bass_synth gain metadata during dropouts
-    amap = cobalt_song.build_arrangement_map()
+    amap = smelting_song.build_arrangement_map()
     assert amap["audio_file"] == "master.ogg"
     assert amap["total_bars"] == 155
     assert len(amap["bars"]) == 155
@@ -7275,17 +7275,17 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
             assert b_meta["tracks"]["bass_synth"]["gain"] == 0.0
 
     # Rendered bass_synth timeline: exact 0.0 in Bars 1-16, 45-60, 97-116, 149-155 & mono <120 Hz
-    bass_raw, macros = cobalt_patterns.render_bass_synth_timeline(seed=6451)
-    bass_clean = cobalt_song._enforce_zero_bass_windows(bass_raw)
+    bass_raw, macros = smelting_patterns.render_bass_synth_timeline(seed=6451)
+    bass_clean = smelting_song._enforce_zero_bass_windows(bass_raw)
     assert len(macros) >= 3
-    assert bass_clean.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
+    assert bass_clean.shape == (smelting_cfg.TOTAL_SAMPLES, 2)
     for b0, b1 in ((1, 16), (45, 60), (97, 116), (149, 155)):
-        s0 = cobalt_cfg.bar_to_sample(b0 - 1)
-        s1 = cobalt_cfg.bar_to_sample(b1)
+        s0 = smelting_cfg.bar_to_sample(b0 - 1)
+        s1 = smelting_cfg.bar_to_sample(b1)
         assert float(np.max(np.abs(bass_clean[s0:s1]))) == 0.0
 
     # Active Drive I bass (Bars 17-20) has strong mono <120 Hz energy
-    drive_seg = bass_clean[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(20)]
+    drive_seg = bass_clean[smelting_cfg.bar_to_sample(16) : smelting_cfg.bar_to_sample(20)]
     assert float(np.sqrt(np.mean(drive_seg * drive_seg))) > 0.08
     freqs = np.fft.rfftfreq(drive_seg.shape[0], d=1.0 / float(config.SAMPLE_RATE))
     sub_mask = (freqs >= 25.0) & (freqs < 120.0)
@@ -7297,52 +7297,52 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     assert sub_side_ratio < 0.02
 
     # Guitar interlude stem active in 9-12, 53-60, 69-72 (quiet), 105-112 (breathing solo), 125-128, 137-143 & 145-147
-    guitar_stem = cobalt_patterns.render_guitar_interlude_timeline(seed=6611)
-    assert guitar_stem.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
+    guitar_stem = smelting_patterns.render_guitar_interlude_timeline(seed=6611)
+    assert guitar_stem.shape == (smelting_cfg.TOTAL_SAMPLES, 2)
     for g0, g1 in ((9, 12), (53, 60), (69, 72), (105, 112), (125, 128), (137, 143), (145, 147)):
-        seg = guitar_stem[cobalt_cfg.bar_to_sample(g0 - 1) : cobalt_cfg.bar_to_sample(g1)]
+        seg = guitar_stem[smelting_cfg.bar_to_sample(g0 - 1) : smelting_cfg.bar_to_sample(g1)]
         assert float(np.sqrt(np.mean(seg * seg))) > 0.015
     # Bar 53 interlude richer than 2 notes/bar (>24); Bar 105 solo expressive & less dense (40..62)
-    assert len(cobalt_patterns.GUITAR_INTERLUDE_1_NOTES) >= 28
-    assert 40 <= len(cobalt_patterns.GUITAR_INTERLUDE_2_NOTES) <= 62
-    assert len(cobalt_patterns.GUITAR_DROP2_QUIET_NOTES) >= 10
-    assert len(cobalt_patterns.GUITAR_SPOT_1_NOTES) >= 20
-    assert len(cobalt_patterns.GUITAR_SPOT_2_NOTES) >= 25
+    assert len(smelting_patterns.GUITAR_INTERLUDE_1_NOTES) >= 28
+    assert 40 <= len(smelting_patterns.GUITAR_INTERLUDE_2_NOTES) <= 62
+    assert len(smelting_patterns.GUITAR_DROP2_QUIET_NOTES) >= 10
+    assert len(smelting_patterns.GUITAR_SPOT_1_NOTES) >= 20
+    assert len(smelting_patterns.GUITAR_SPOT_2_NOTES) >= 25
     # Clarinet mix gain trimmed ~10% and staggered out on Bar 61 for smooth Bar 60->61 transition
-    assert cobalt_song.TRACK_MIX_GAINS["clarinet_lead"] <= 0.78
+    assert smelting_song.TRACK_MIX_GAINS["clarinet_lead"] <= 0.78
     assert amap["bars"][60]["tracks"]["clarinet_lead"]["active"] is False
-    drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
+    drive_g = guitar_stem[smelting_cfg.bar_to_sample(16) : smelting_cfg.bar_to_sample(44)]
     assert float(np.max(np.abs(drive_g))) == 0.0
 
     # Pure D Phrygian checks across chords, clarinet, oboe ramps, pickups & guitar plucks
-    phryg_pcs = cobalt_cfg.D_PHRYGIAN_PITCH_CLASSES
-    assert cobalt_cfg.SCALE == "phrygian"
+    phryg_pcs = smelting_cfg.D_PHRYGIAN_PITCH_CLASSES
+    assert smelting_cfg.SCALE == "phrygian"
     assert phryg_pcs == frozenset({2, 3, 5, 7, 9, 10, 0})
-    for _c_name, c_notes in cobalt_cfg.CHORD_VOICINGS_PHRYGIAN + cobalt_cfg.CHORD_VOICINGS_BREAKDOWN:
+    for _c_name, c_notes in smelting_cfg.CHORD_VOICINGS_PHRYGIAN + smelting_cfg.CHORD_VOICINGS_BREAKDOWN:
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for n in c_notes)
     for motif in (
-        cobalt_patterns.CLARINET_OSTINATO_4BAR,
-        cobalt_patterns.CLARINET_DESC_B_4BAR,
-        cobalt_patterns.CLARINET_UPPER_LIFT_4BAR,
-        cobalt_patterns.CLARINET_SURGE_A_4BAR,
-        cobalt_patterns.CLARINET_ARCH_C_4BAR,
-        cobalt_patterns.CLARINET_OCTAVE_ALT_4BAR,
-        cobalt_patterns.CLARINET_CHAMBER_4BAR,
-        cobalt_patterns.CLARINET_CLIMAX_4BAR,
-        cobalt_patterns.CELLO_COUNTER_4BAR,
+        smelting_patterns.CLARINET_OSTINATO_4BAR,
+        smelting_patterns.CLARINET_DESC_B_4BAR,
+        smelting_patterns.CLARINET_UPPER_LIFT_4BAR,
+        smelting_patterns.CLARINET_SURGE_A_4BAR,
+        smelting_patterns.CLARINET_ARCH_C_4BAR,
+        smelting_patterns.CLARINET_OCTAVE_ALT_4BAR,
+        smelting_patterns.CLARINET_CHAMBER_4BAR,
+        smelting_patterns.CLARINET_CLIMAX_4BAR,
+        smelting_patterns.CELLO_COUNTER_4BAR,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _, _ in motif)
     for seq_ev in (
-        cobalt_patterns.OBOE_INTRO_RAMP_EVENTS,
-        cobalt_patterns.OBOE_PRELOCK_EVENTS,
-        cobalt_patterns.CLARINET_PICKUP_DOUBLETS,
-        cobalt_patterns.GUITAR_INTRO_NOTES,
-        cobalt_patterns.GUITAR_INTERLUDE_1_NOTES,
-        cobalt_patterns.GUITAR_DROP2_QUIET_NOTES,
-        cobalt_patterns.GUITAR_INTERLUDE_2_NOTES,
-        cobalt_patterns.GUITAR_SPOT_1_NOTES,
-        cobalt_patterns.GUITAR_SPOT_2_NOTES,
-        cobalt_patterns.GUITAR_CODA_NOTES,
+        smelting_patterns.OBOE_INTRO_RAMP_EVENTS,
+        smelting_patterns.OBOE_PRELOCK_EVENTS,
+        smelting_patterns.CLARINET_PICKUP_DOUBLETS,
+        smelting_patterns.GUITAR_INTRO_NOTES,
+        smelting_patterns.GUITAR_INTERLUDE_1_NOTES,
+        smelting_patterns.GUITAR_DROP2_QUIET_NOTES,
+        smelting_patterns.GUITAR_INTERLUDE_2_NOTES,
+        smelting_patterns.GUITAR_SPOT_1_NOTES,
+        smelting_patterns.GUITAR_SPOT_2_NOTES,
+        smelting_patterns.GUITAR_CODA_NOTES,
     ):
         assert all((config.note_to_midi(n) % 12) in phryg_pcs for _, _, n, _, _ in seq_ev)
     # 8-bar sub-phases cover Bars 20-44, 65-96 & 121-144 with >=2 distinct changes per transition
@@ -7363,8 +7363,8 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
             assert diffs >= 2
 
     # Audible wide-stereo atrium_pads (>135 Hz) & evolving Bars 1-16 ambience bed
-    pads_stem = cobalt_patterns.render_atrium_pads_timeline(seed=6811)
-    pad_drive = pads_stem[cobalt_cfg.bar_to_sample(20) : cobalt_cfg.bar_to_sample(24)]
+    pads_stem = smelting_patterns.render_atrium_pads_timeline(seed=6811)
+    pad_drive = pads_stem[smelting_cfg.bar_to_sample(20) : smelting_cfg.bar_to_sample(24)]
     assert float(np.sqrt(np.mean(pad_drive * pad_drive))) > 0.035
     p_freqs = np.fft.rfftfreq(pad_drive.shape[0], d=1.0 / float(config.SAMPLE_RATE))
     hi_mask = (p_freqs >= 180.0) & (p_freqs <= 3500.0)
@@ -7376,38 +7376,38 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     assert pad_side_ratio > 0.15
 
     # Wind-free Bars 1-16 fx_cuts: Bars 2-15 have zero continuous wind noise (only Bar 1 stab & Bar 16 swell)
-    bank = cobalt_patterns.build_industrial_drum_bank(seed=6411)
-    fx_stem = cobalt_patterns.render_fx_cuts_timeline(
-        bank, np.zeros((cobalt_cfg.TOTAL_SAMPLES, 2), dtype=np.float32), seed=6911
+    bank = smelting_patterns.build_industrial_drum_bank(seed=6411)
+    fx_stem = smelting_patterns.render_fx_cuts_timeline(
+        bank, np.zeros((smelting_cfg.TOTAL_SAMPLES, 2), dtype=np.float32), seed=6911
     )
-    intro_mid_fx = fx_stem[cobalt_cfg.bar_to_sample(2) : cobalt_cfg.bar_to_sample(15)]
+    intro_mid_fx = fx_stem[smelting_cfg.bar_to_sample(2) : smelting_cfg.bar_to_sample(15)]
     assert float(np.max(np.abs(intro_mid_fx))) < 1e-4
-    assert not hasattr(cobalt_patterns, "_render_evolving_intro_ambience")
+    assert not hasattr(smelting_patterns, "_render_evolving_intro_ambience")
 
-    # Guitar finger-slide coupling is removed from cobalt_atrium patterns
-    pat_src = Path(cobalt_patterns.__file__).read_text(encoding="utf-8")
+    # Guitar finger-slide coupling is removed from smelting_atrium patterns
+    pat_src = Path(smelting_patterns.__file__).read_text(encoding="utf-8")
     assert "synth_guitar_finger_slide" not in pat_src
     assert "CloseGuitarInterludeHelper" not in pat_src
     assert len(cobalt_atrium_v1_patterns.CLARINET_DORIAN_V1_4BAR) > 0
 
 
-def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
+def test_smelting_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     """Verify Smelting Atrium foundry bots, passby carrier, persistent queues, no HUD & dimming."""
-    assert cobalt_vis.DISPLAY_TITLE == "Smelting Atrium"
-    assert get_track("cobalt_atrium").title.startswith("Smelting Atrium")
-    assert (cobalt_vis.EXPORT_W, cobalt_vis.EXPORT_H, cobalt_vis.FPS) == (1280, 960, 30)
-    bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=6.5)
+    assert smelting_vis.DISPLAY_TITLE == "Smelting Atrium"
+    assert get_track("smelting_atrium").title.startswith("Smelting Atrium")
+    assert (smelting_vis.EXPORT_W, smelting_vis.EXPORT_H, smelting_vis.FPS) == (1280, 960, 30)
+    bmap = smelting_vis.build_bayer_dither_map(16, 16, strength=6.5)
     assert bmap.shape == (16, 16)
     assert np.allclose(bmap[:4, :4], bmap[4:8, 4:8])  # Exact 4x4 periodic Bayer tiling
     grad = np.tile(np.linspace(20, 180, 16, dtype=np.uint8)[:, None, None], (1, 16, 3))
-    dith = cobalt_vis.apply_bayer_dither_rgb(grad, bmap, levels=24)
+    dith = smelting_vis.apply_bayer_dither_rgb(grad, bmap, levels=24)
     assert dith.shape == (16, 16, 3) and dith.dtype == np.uint8
 
     # Camera beats cover Bars 1-155 continuously with all 6 shot types (>=4 bars each)
     covered = set()
     seen_modes = set()
-    for cb in cobalt_vis.CAMERA_BEATS:
-        assert cb.mode in cobalt_vis.CAMERA_BEAT_MODES
+    for cb in smelting_vis.CAMERA_BEATS:
+        assert cb.mode in smelting_vis.CAMERA_BEAT_MODES
         assert (cb.end_bar - cb.start_bar + 1) >= 4
         seen_modes.add(cb.mode)
         covered.update(range(cb.start_bar, cb.end_bar + 1))
@@ -7434,7 +7434,7 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     bag_low_lift = []
     for k in range(80):
         bf = 17.0 + k * 0.1
-        hs = cobalt_vis.compute_hoist_cycle(
+        hs = smelting_vis.compute_hoist_cycle(
             bf, k * 0.4, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
         )
         hoist_phases.add(hs.phase)
@@ -7443,14 +7443,14 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         assert abs(hs.load_chain_len_px - (hs.latch_y - 90.0)) < 1e-4
         assert abs(
             hs.trolley_wheel_angle_rad
-            - (hs.trolley_x - 120.0) / cobalt_vis.TROLLEY_WHEEL_RADIUS_PX
+            - (hs.trolley_x - 120.0) / smelting_vis.TROLLEY_WHEEL_RADIUS_PX
         ) < 1e-4
         assert abs(
             hs.trolley_hand_chain_px
-            - (hs.trolley_x - 120.0) * cobalt_vis.TROLLEY_HAND_CHAIN_RATIO
+            - (hs.trolley_x - 120.0) * smelting_vis.TROLLEY_HAND_CHAIN_RATIO
         ) < 1e-4
         assert abs(
-            hs.hoist_hand_chain_px - hs.chain_travel_px * cobalt_vis.HOIST_HAND_CHAIN_RATIO
+            hs.hoist_hand_chain_px - hs.chain_travel_px * smelting_vis.HOIST_HAND_CHAIN_RATIO
         ) < 1e-4
         if hs.phase == "translate":
             assert hs.brake_locked is True and hs.hoist_vy == 0.0
@@ -7477,19 +7477,19 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     # Exact single-source unlatch alignment: payload_xy matches release_xy with zero teleport
     rel_cyc = 3
     bar_rel = 1.0 + (
-        float(rel_cyc) + cobalt_vis.HOIST_RELEASE_U - cobalt_vis.HOIST_CYCLE_PHASE_OFFSET
-    ) * cobalt_vis.HOIST_CYCLE_BARS
-    hs_pre = cobalt_vis.compute_hoist_cycle(
+        float(rel_cyc) + smelting_vis.HOIST_RELEASE_U - smelting_vis.HOIST_CYCLE_PHASE_OFFSET
+    ) * smelting_vis.HOIST_CYCLE_BARS
+    hs_pre = smelting_vis.compute_hoist_cycle(
         bar_rel - 1e-4, 1.5, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
     )
-    hs_post = cobalt_vis.compute_hoist_cycle(
+    hs_post = smelting_vis.compute_hoist_cycle(
         bar_rel + 1e-4, 1.5, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
     )
     assert hs_pre.carrying_billet is True and hs_post.carrying_billet is False
     assert hs_pre.brake_locked is True and hs_pre.hoist_vy == 0.0
     assert abs(hs_pre.payload_x - hs_pre.release_x) < 1e-2
     assert abs(hs_pre.payload_y - hs_pre.release_y) < 0.25
-    h_at_rel, _ = cobalt_vis.compute_dropoff_queues(bar_rel + 1e-4)
+    h_at_rel, _ = smelting_vis.compute_dropoff_queues(bar_rel + 1e-4)
     assert h_at_rel[-1].slot_index == hs_pre.target_slot_index
     assert h_at_rel[-1].drop_progress < 0.05
 
@@ -7497,24 +7497,24 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     smith_stages = set()
     min_smith_x_off = 0.0
     for k in range(160):
-        st = cobalt_vis.compute_smith_cycle(17.0 + k * 0.1, k * 0.2, in_breakdown=False)
+        st = smelting_vis.compute_smith_cycle(17.0 + k * 0.1, k * 0.2, in_breakdown=False)
         smith_stages.add(st.stage)
         min_smith_x_off = min(min_smith_x_off, st.bot_x_offset)
     assert smith_stages == {"forge", "clear_aside", "fetch_next", "place_resume"}
     assert min_smith_x_off < -35.0
 
     # Persistent unlatch / drop-off queues: released payloads persist, cool, fade, and stay capped
-    h_early, _ = cobalt_vis.compute_dropoff_queues(12.7)
-    assert len(h_early) >= 1 and len(h_early) <= cobalt_vis.MAX_HOIST_DROPOFF_QUEUE
+    h_early, _ = smelting_vis.compute_dropoff_queues(12.7)
+    assert len(h_early) >= 1 and len(h_early) <= smelting_vis.MAX_HOIST_DROPOFF_QUEUE
     assert h_early[-1].drop_progress < 1.0  # freshly unlatched billet is still dropping
-    h_later, r_later = cobalt_vis.compute_dropoff_queues(38.0)
-    assert 1 <= len(h_later) <= cobalt_vis.MAX_HOIST_DROPOFF_QUEUE
-    assert 1 <= len(r_later) <= cobalt_vis.MAX_RACK_DROPOFF_QUEUE
+    h_later, r_later = smelting_vis.compute_dropoff_queues(38.0)
+    assert 1 <= len(h_later) <= smelting_vis.MAX_HOIST_DROPOFF_QUEUE
+    assert 1 <= len(r_later) <= smelting_vis.MAX_RACK_DROPOFF_QUEUE
     assert h_later[0].heat_glow < h_later[-1].heat_glow  # older dropped ingot has cooled more
     assert all(0.0 <= item.alpha <= 1.0 for item in h_later + r_later)
 
     # 2-bone arm IK aligns wrist accurately within reach
-    el, wr = cobalt_vis.solve_two_bone_ik((0.0, 0.0), (36.0, 12.0), 28.0, 26.0, bend_sign=-1.0)
+    el, wr = smelting_vis.solve_two_bone_ik((0.0, 0.0), (36.0, 12.0), 28.0, 26.0, bend_sign=-1.0)
     assert abs(math.hypot(wr[0] - 36.0, wr[1] - 12.0)) < 1e-3
     assert abs(math.hypot(el[0], el[1]) - 28.0) < 1e-3
 
@@ -7522,11 +7522,11 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     import pygame  # noqa: E402
 
-    amap = cobalt_song.build_arrangement_map()
+    amap = smelting_song.build_arrangement_map()
     fps = 30
-    total_frames = int(round(cobalt_cfg.TOTAL_DURATION_SECONDS * fps))
+    total_frames = int(round(smelting_cfg.TOTAL_DURATION_SECONDS * fps))
     t_arr = np.arange(total_frames, dtype=np.float32) / float(fps)
-    beat_1x = (t_arr * (cobalt_cfg.BPM / 60.0)).astype(np.float32)
+    beat_1x = (t_arr * (smelting_cfg.BPM / 60.0)).astype(np.float32)
     bar_f = (1.0 + beat_1x * 0.25).astype(np.float32)
     bass_env = np.full(total_frames, 0.85, dtype=np.float32)
     high_env = np.full(total_frames, 0.65, dtype=np.float32)
@@ -7534,12 +7534,12 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         m = (bar_f >= float(b0)) & (bar_f < float(b1 + 1))
         bass_env[m] = 0.0
         high_env[m] = 0.08
-    ad = cobalt_vis.CobaltAtriumAudioData(
-        duration_sec=cobalt_cfg.TOTAL_DURATION_SECONDS,
+    ad = smelting_vis.SmeltingAtriumAudioData(
+        duration_sec=smelting_cfg.TOTAL_DURATION_SECONDS,
         total_frames=total_frames,
         fps=fps,
-        bpm=float(cobalt_cfg.BPM),
-        total_bars=cobalt_cfg.TOTAL_BARS,
+        bpm=float(smelting_cfg.BPM),
+        total_bars=smelting_cfg.TOTAL_BARS,
         beat_1x=beat_1x,
         beat_2x=(beat_1x * 2.0).astype(np.float32),
         bar_float=bar_f,
@@ -7551,34 +7551,37 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         harp_rms=np.full(total_frames, 0.35, dtype=np.float32),
         pads_rms=np.full(total_frames, 0.52, dtype=np.float32),
         high_flux=high_env,
-        sections=cobalt_vis._parse_sections(amap, cobalt_cfg.TOTAL_DURATION_SECONDS),
+        sections=smelting_vis._parse_sections(amap, smelting_cfg.TOTAL_DURATION_SECONDS),
     )
 
     pygame.init()
     try:
         # Static silhouette props stay dark charcoal (strictly zero head lamps)
-        bank = cobalt_vis.build_foundry_sprite_bank(pygame)
+        bank = smelting_vis.build_foundry_sprite_bank(pygame)
         for prop in (bank.bot_passby, bank.ingot_stack, bank.anvil_prop):
             px_rgb = pygame.surfarray.array3d(prop.base_surf)
             px_a = pygame.surfarray.array_alpha(prop.base_surf)
             assert int(np.sum(px_a > 128)) > 400
             assert int(px_rgb[px_a > 128].max()) <= 32
 
-        r = cobalt_vis.CobaltAtriumRenderer(pygame, ad, width=320, height=240)
-        f_wide = int(round(cobalt_cfg.bar_to_seconds(20) * fps))
-        f_hoist = int(round(cobalt_cfg.bar_to_seconds(25) * fps))
-        f_bot = int(round(cobalt_cfg.bar_to_seconds(29) * fps))
-        f_anvil = int(round(cobalt_cfg.bar_to_seconds(32) * fps))
-        f_furn = int(round(cobalt_cfg.bar_to_seconds(40) * fps))
-        f_bd1 = int(round(cobalt_cfg.bar_to_seconds(48) * fps))
-        f_bd2 = int(round(cobalt_cfg.bar_to_seconds(100) * fps))
-        f_out = int(round(cobalt_cfg.bar_to_seconds(151) * fps))
+        r = smelting_vis.SmeltingAtriumRenderer(pygame, ad, width=320, height=240)
+        f_wide = int(round(smelting_cfg.bar_to_seconds(20) * fps))
+        f_hoist = int(round(smelting_cfg.bar_to_seconds(25) * fps))
+        f_bot = int(round(smelting_cfg.bar_to_seconds(29) * fps))
+        f_anvil = int(round(smelting_cfg.bar_to_seconds(32) * fps))
+        f_furn = int(round(smelting_cfg.bar_to_seconds(40) * fps))
+        f_bd1 = int(round(smelting_cfg.bar_to_seconds(48) * fps))
+        f_bd2 = int(round(smelting_cfg.bar_to_seconds(100) * fps))
+        f_out = int(round(smelting_cfg.bar_to_seconds(151) * fps))
 
         s_wide = r.render_frame(f_wide)
         assert s_wide.get_size() == (320, 240)
         assert r.last_camera_beat == "wide_hall"
         assert r.last_in_breakdown is False
         assert len(r.last_bot_poses) == 2
+        # Upper crane/hoist hardware reflections stay dark cobalt/slate (never orange furnace bounce)
+        hr, hg, hb = r.last_hoist_upper_rim
+        assert hb > hg > hr and hr <= 60
         # Verify bottom HUD readout is removed (no bright HUD text along bottom-left strip)
         arr_wide = pygame.surfarray.array3d(s_wide).copy()
         bottom_left = arr_wide[:180, -24:, :]
@@ -7592,6 +7595,8 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         r.render_frame(f_hoist)
         assert r.last_camera_beat == "chain_hoist"
         assert r.last_hoist_state is not None
+        hr2, hg2, hb2 = r.last_hoist_upper_rim
+        assert hb2 > hg2 > hr2 and hr2 <= 60
 
         r.render_frame(f_bot)
         assert r.last_camera_beat == "bot_task"
@@ -7599,13 +7604,13 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         assert pose_a.tread_phase != pose_b.tread_phase
 
         # At exact downbeat on Bar 18 (forge stage), forging hammer contacts glowing workpiece cleanly
-        r.render_frame(int(round(cobalt_cfg.bar_to_seconds(18) * fps)))
+        r.render_frame(int(round(smelting_cfg.bar_to_seconds(18) * fps)))
         assert r.last_smith_stage == "forge"
         assert r.last_bot_poses[0].contact_dist_px < 10.0
         assert r.last_smoke_count >= 18
 
         # Dedicated Bar 105-112 guitar-solo treatment: closer framing, heat arcs, zero HUD
-        f_solo = int(round(cobalt_cfg.bar_to_seconds(108) * fps))
+        f_solo = int(round(smelting_cfg.bar_to_seconds(108) * fps))
         s_solo = r.render_frame(f_solo)
         assert r.last_camera_beat == "guitar_solo"
         assert r.last_solo_alpha > 0.90
@@ -7619,12 +7624,16 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         assert not np.array_equal(arr_wide, pygame.surfarray.array3d(s_furn))
 
         # Breakdown I (45-60), Breakdown II (97-116) & Late Outro (149-155) visibly dim furnace
+        # Foreground pass-by carrier stays locked to cool cobalt/slate across the furnace pass
         for f_dim, exp_facing in ((f_bd1, 1), (f_bd2, -1), (f_out, 1)):
             s_dim = r.render_frame(f_dim)
             assert r.last_in_breakdown is True
             assert r.last_camera_beat == "passby"
             assert r.last_passby_telemetry.active is True
             assert r.last_passby_telemetry.facing == exp_facing
+            assert r.last_passby_telemetry.furnace_rim_side == 0
+            pr, pg_c, pb = r.last_passby_rim
+            assert pb > pg_c > pr and pr <= 75
             billet_lead = (
                 r.last_passby_telemetry.billet_xy[0] - r.last_passby_telemetry.center_x
             ) * float(exp_facing)

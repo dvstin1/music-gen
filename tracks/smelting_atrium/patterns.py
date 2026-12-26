@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Cobalt Atrium patterns: dark cinematic / IDM-hybrid pacing with 8-bar sub-phases."""
+"""Smelting Atrium patterns: dark cinematic / IDM-hybrid pacing with 8-bar sub-phases."""
 # pylint: disable=too-many-lines
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ from synth import (
     to_stereo,
     transient_shaper,
 )
-from tracks.cobalt_atrium.config import (
+from tracks.smelting_atrium.config import (
     BASS_ROOTS_PHRYGIAN,
     CHORD_VOICINGS_BREAKDOWN,
     CHORD_VOICINGS_PHRYGIAN,
@@ -182,7 +182,7 @@ SUB_PHASE_SPECS: tuple[dict[str, object], ...] = (
 
 @dataclass(frozen=True)
 class IndustrialDrumBank:  # pylint: disable=too-many-instance-attributes
-    """Deterministic cinematic-IDM percussion sample bank for Cobalt Atrium."""
+    """Deterministic cinematic-IDM percussion sample bank for Smelting Atrium."""
 
     kick_heavy: np.ndarray
     kick_ghost: np.ndarray

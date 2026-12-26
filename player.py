@@ -211,7 +211,7 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "lead": (68, 226, 212),
     "voices": (232, 178, 88),
     "fx": (132, 168, 238),
-    # Cobalt Atrium (124 BPM D Dorian / Phrygian Industrial)
+    # Smelting Atrium (124 BPM Pure D Phrygian Industrial)
     "drums_ind": (246, 98, 76),
     "bass_synth": (74, 128, 255),
     "clarinet_lead": (78, 226, 206),

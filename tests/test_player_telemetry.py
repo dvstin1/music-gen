@@ -204,7 +204,7 @@ def test_five_zone_layout_drawer_toggle_and_ab_loop(monkeypatch):
 
     # Headless render smoke test on tricky tracks
     rendered = set(player.list_rendered_tracks())
-    for trk in ("meridian_odyssey", "cobalt_atrium", "trackside_farewell", "voronoi_prism"):
+    for trk in ("meridian_odyssey", "smelting_atrium", "trackside_farewell", "voronoi_prism"):
         if trk not in rendered:
             continue
         app = player.StudioDeckApp(pygame, trk)

@@ -401,14 +401,14 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "voronoi_prism" / "song.py",
         ),
     ),
-    "cobalt_atrium": TrackSpec(
-        name="cobalt_atrium",
+    "smelting_atrium": TrackSpec(
+        name="smelting_atrium",
         title="Smelting Atrium (124 BPM Pure D Phrygian Industrial)",
-        module_path="tracks.cobalt_atrium.song",
+        module_path="tracks.smelting_atrium.song",
         source_files=(
-            _TRACKS_DIR / "cobalt_atrium" / "config.py",
-            _TRACKS_DIR / "cobalt_atrium" / "patterns.py",
-            _TRACKS_DIR / "cobalt_atrium" / "song.py",
+            _TRACKS_DIR / "smelting_atrium" / "config.py",
+            _TRACKS_DIR / "smelting_atrium" / "patterns.py",
+            _TRACKS_DIR / "smelting_atrium" / "song.py",
         ),
     ),
     "serra_breaker": TrackSpec(

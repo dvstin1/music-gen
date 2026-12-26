@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Cobalt Atrium: 155-bar (~300s / 05:00) 124 BPM Pure D Phrygian Industrial renderer."""
+"""Smelting Atrium: 155-bar (~300s / 05:00) 124 BPM Pure D Phrygian Industrial renderer."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from synth import (
     stereo_reverb_swell,
     stereo_width_sculpt,
 )
-from tracks.cobalt_atrium.config import (
+from tracks.smelting_atrium.config import (
     ARRANGEMENT_MAP_PATH,
     BASS_DROPOUT_RANGES,
     BEATS_PER_BAR,
@@ -49,7 +49,7 @@ from tracks.cobalt_atrium.config import (
     format_timestamp,
     mode_for_bar,
 )
-from tracks.cobalt_atrium.patterns import (
+from tracks.smelting_atrium.patterns import (
     SUB_PHASE_SPECS,
     build_industrial_drum_bank,
     render_atrium_pads_timeline,
@@ -340,7 +340,7 @@ def _enforce_zero_bass_windows(audio: np.ndarray) -> np.ndarray:
 
 
 def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:  # pylint: disable=too-many-locals
-    """Build the JSON-serializable 155-bar arrangement_map.json timeline for Cobalt Atrium."""
+    """Build the JSON-serializable 155-bar arrangement_map.json timeline for Smelting Atrium."""
     sections_meta = [
         {
             "name": sec.name,
@@ -448,11 +448,11 @@ def build_arrangement_map(macro_telemetry: Optional[list[dict]] = None) -> dict:
 
 
 def print_summary_table(arrangement_map: dict) -> None:
-    """Print the 8-section CLI arrangement summary table for Cobalt Atrium."""
+    """Print the 8-section CLI arrangement summary table for Smelting Atrium."""
     print()
     print("=" * 108)
     print(
-        f"  COBALT ATRIUM — {BPM} BPM | Pure D Phrygian | "
+        f"  SMELTING ATRIUM — {BPM} BPM | Pure D Phrygian | "
         f"{TOTAL_BARS} Bars | {arrangement_map['duration_seconds']:.2f}s "
         f"({arrangement_map['duration_formatted']})"
     )
@@ -472,7 +472,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     export_stems: bool = False,
     quiet: bool = False,
 ) -> dict:
-    """Render Cobalt Atrium to master.ogg, optional stems (+ stem_bass.ogg) & map."""
+    """Render Smelting Atrium to master.ogg, optional stems (+ stem_bass.ogg) & map."""
     out_dir = Path(output_dir) if output_dir is not None else OUTPUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     say = (lambda *_a, **_k: None) if quiet else print
@@ -657,7 +657,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the 155-bar (~05:00) 124 BPM Pure D Phrygian Cobalt Atrium track."
+        description="Render the 155-bar (~05:00) 124 BPM Pure D Phrygian Smelting Atrium track."
     )
     parser.add_argument(
         "--stems",
@@ -668,7 +668,7 @@ def _parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """CLI entrypoint when running tracks/cobalt_atrium/song.py directly."""
+    """CLI entrypoint when running tracks/smelting_atrium/song.py directly."""
     args = _parse_args()
     render_track(output_dir=OUTPUT_DIR, export_stems=args.stems, quiet=False)
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Cobalt Atrium config: 124 BPM, 155 bars (~300s), pure D Phrygian & HarmonyTrack."""
+"""Smelting Atrium config: 124 BPM, 155 bars (~300s), pure D Phrygian & HarmonyTrack."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ from config import (
 )
 from groovebox import HarmonyTrack
 
-TRACK_ID: str = "cobalt_atrium"
-TRACK_NAME: str = "cobalt_atrium"
-TRACK_TITLE: str = "Cobalt Atrium (124 BPM Pure D Phrygian Industrial)"
+TRACK_ID: str = "smelting_atrium"
+TRACK_NAME: str = "smelting_atrium"
+TRACK_TITLE: str = "Smelting Atrium (124 BPM Pure D Phrygian Industrial)"
 
 BPM: int = 124
 BEATS_PER_BAR: int = 4
