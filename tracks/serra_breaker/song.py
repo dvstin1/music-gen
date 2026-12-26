@@ -1,0 +1,442 @@
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# Copyright 2026 Dustin Massop
+"""Serra Breaker: 78-bar (137.64s / 02:18) 136 BPM Brazilian Phonk x Big-Beat renderer."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from audio_io import write_ogg
+from groovebox import PumpTarget, SidechainPumpMatrix
+from synth import bus_soft_clip, soft_clip
+from tracks.serra_breaker.config import (
+    BEATS_PER_BAR,
+    BPM,
+    OUTPUT_DIR,
+    ROOT_NOTE,
+    SAMPLE_RATE,
+    SAMPLES_PER_BAR,
+    SAMPLES_PER_BEAT,
+    SCALE,
+    TOTAL_BARS,
+    TOTAL_DURATION_SECONDS,
+    TOTAL_SAMPLES,
+    TRACK_NAME,
+    TRACK_NAMES,
+    TRACK_TITLE,
+    bar_to_sample,
+    bar_to_seconds,
+    format_timestamp,
+)
+from tracks.serra_breaker.patterns import (
+    build_drum_bank,
+    render_c7_piano_timeline,
+    render_drums_timeline,
+    render_fx_risers_timeline,
+    render_horn_open_timeline,
+    render_horn_stopped_timeline,
+    render_neuro_bass_timeline,
+    render_sub_bass_timeline,
+    render_vocal_chops_timeline,
+)
+
+MASTER_PEAK_DBFS: float = -0.8
+
+
+@dataclass(frozen=True)
+class SectionSpec:
+    """Named structural section spanning 1-based inclusive bars [start_bar, end_bar]."""
+
+    name: str
+    start_bar: int
+    end_bar: int
+    knob_focus: str
+    scene_morph: str
+    description: str
+
+
+@dataclass(frozen=True)
+class TrackBlock:
+    """Declarative arrangement block over 1-based inclusive bars."""
+
+    start_bar: int
+    end_bar: int
+    clip: str
+    gain_start: float = 1.0
+    gain_end: float = 1.0
+    lp_cutoff_hz: Optional[float] = None
+
+
+# 7 Sections spanning exact 78 bars (137.64s / 02:18 at 136 BPM)
+SECTIONS: tuple[SectionSpec, ...] = (
+    SectionSpec(
+        "Intro — Early Hint",
+        1,
+        8,
+        "Filtered C7 Motif Hint + Stopped Horn + Mist",
+        "gorge_mist -> build_filter_open",
+        "Sparse filtered Yamaha C7 hints main melody phrase 1 with distant stopped horn & rain",
+    ),
+    SectionSpec(
+        "Build-Up",
+        9,
+        16,
+        "Filtered Big-Beat Break + Carioca Pocket + Reverse Swell",
+        "build_filter_open -> verse_pocket",
+        "LP-swept breakbeat, Carioca micro-swing percussion & reverse swell into Verse A",
+    ),
+    SectionSpec(
+        "Verse A — Secondary Melody",
+        17,
+        32,
+        "Syncopated C7 Chords + Vocal Chops + Stopped Horn + Neuro Fills",
+        "verse_pocket -> breakdown_space",
+        "Main melody hidden; rhythmic secondary chords, Baile vocal chops & stopped horn stabs",
+    ),
+    SectionSpec(
+        "Breakdown — Tension & Space",
+        33,
+        40,
+        "Drum LPF Strip -> Open French Horn Swells + C7 Arp + Reverse Swell",
+        "breakdown_space -> full_reveal_drop",
+        "Drums strip out via LPF sweep; wide open French horn swells & C7 arpeggio build tension",
+    ),
+    SectionSpec(
+        "Full Reveal / Main Drop",
+        41,
+        64,
+        "Full C7 + Open Horn Main Melody + Stopped Call/Response + Neuro Snarl",
+        "full_reveal_drop -> peak_variation",
+        "Complete main melody unleashed over slamming phonk x big-beat drums & pumping neuro bass",
+    ),
+    SectionSpec(
+        "Peak Variation",
+        65,
+        72,
+        "PatternMutator Drum Fills + Round-Robin Perc + Max Neuro Drive",
+        "peak_variation -> outro_winddown",
+        "Half-bar neuro variations, mutated drum fills & octave-lifted C7/horn climax",
+    ),
+    SectionSpec(
+        "Outro Wind-Down",
+        73,
+        78,
+        "Raw C7 Motif Echo + Fading Open Horn + Sub Tail",
+        "outro_winddown -> cloud_fade",
+        "Strips back to raw C7 grand piano, fading open horn echo, sub tail & gorge mist",
+    ),
+)
+
+# Declarative arrangement grid (1-based inclusive bar ranges)
+ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
+    "drums": (
+        TrackBlock(7, 8, "intro_tom_breath", 0.35, 0.50),
+        TrackBlock(9, 16, "filtered_build_break", 0.65, 0.96, lp_cutoff_hz=4200.0),
+        TrackBlock(17, 32, "verse_phonk_groove", 0.98, 1.00),
+        TrackBlock(33, 34, "breakdown_lpf_strip", 0.85, 0.10, lp_cutoff_hz=850.0),
+        TrackBlock(40, 40, "drop_pickup_fill", 0.72, 1.00),
+        TrackBlock(41, 64, "main_drop_slam", 1.02, 1.04),
+        TrackBlock(65, 72, "peak_mutated_fills", 1.04, 1.06),
+    ),
+    "sub_bass": (
+        TrackBlock(13, 16, "build_sub_enter", 0.58, 0.78),
+        TrackBlock(17, 32, "verse_sub_pocket", 0.94, 0.96),
+        TrackBlock(41, 64, "drop_sub_anchor", 1.00, 1.02),
+        TrackBlock(65, 72, "peak_sub_anchor", 1.02, 1.00),
+        TrackBlock(73, 76, "outro_sub_tail", 0.70, 0.14),
+    ),
+    "neuro_bass": (
+        TrackBlock(17, 32, "verse_neuro_fills", 0.78, 0.86),
+        TrackBlock(41, 64, "drop_neuro_snarl", 0.98, 1.02),
+        TrackBlock(65, 72, "peak_neuro_overdrive", 1.04, 1.00),
+    ),
+    "c7_piano": (
+        TrackBlock(1, 8, "intro_early_hint", 0.82, 0.88, lp_cutoff_hz=1800.0),
+        TrackBlock(9, 16, "build_chords_pulse", 0.68, 0.86),
+        TrackBlock(17, 32, "verse_secondary_chords", 0.86, 0.90),
+        TrackBlock(33, 40, "breakdown_breathing_arp", 0.76, 0.88),
+        TrackBlock(41, 64, "drop_main_melody_full", 1.00, 1.04),
+        TrackBlock(65, 72, "peak_main_melody_lift", 1.04, 1.02),
+        TrackBlock(73, 78, "outro_raw_motif_echo", 0.86, 0.34),
+    ),
+    "horn_open": (
+        TrackBlock(33, 40, "breakdown_cinematic_swells", 0.84, 0.98),
+        TrackBlock(41, 64, "drop_heroic_lead", 0.96, 1.00),
+        TrackBlock(65, 72, "peak_heroic_lead", 1.02, 0.98),
+        TrackBlock(73, 76, "outro_fading_echo", 0.74, 0.20),
+    ),
+    "horn_stopped": (
+        TrackBlock(1, 8, "intro_distant_stabs", 0.48, 0.56),
+        TrackBlock(17, 32, "verse_punchy_stabs", 0.88, 0.92),
+        TrackBlock(41, 64, "drop_call_response", 0.90, 0.94),
+        TrackBlock(65, 72, "peak_call_response", 0.94, 0.90),
+    ),
+    "vocal_chops": (
+        TrackBlock(17, 32, "verse_baile_hooks", 0.86, 0.90),
+        TrackBlock(49, 64, "drop_vocal_accents", 0.68, 0.74),
+        TrackBlock(65, 72, "peak_vocal_accents", 0.76, 0.70),
+    ),
+    "fx_risers": (
+        TrackBlock(1, 10, "gorge_rain_mist", 0.88, 0.45),
+        TrackBlock(15, 16, "build_reverse_swell", 0.70, 0.98),
+        TrackBlock(33, 40, "breakdown_mist_and_swell", 0.72, 1.00),
+        TrackBlock(64, 64, "peak_reverse_swell", 0.76, 0.94),
+        TrackBlock(73, 78, "outro_mist_fade", 0.78, 0.22),
+    ),
+}
+
+# Mixing bus levels
+STEM_BUS_GAINS: dict[str, float] = {
+    "drums": 0.94,
+    "sub_bass": 0.92,
+    "neuro_bass": 0.62,
+    "c7_piano": 0.76,
+    "horn_open": 0.66,
+    "horn_stopped": 0.62,
+    "vocal_chops": 0.52,
+    "fx_risers": 0.60,
+}
+
+
+def _section_for_bar(bar_num: int) -> SectionSpec:
+    for sec in SECTIONS:
+        if sec.start_bar <= bar_num <= sec.end_bar:
+            return sec
+    return SECTIONS[-1]
+
+
+def _block_for_bar(track_name: str, bar_num: int) -> Optional[TrackBlock]:
+    for blk in ARRANGEMENT_GRID.get(track_name, ()):
+        if blk.start_bar <= bar_num <= blk.end_bar:
+            return blk
+    return None
+
+
+def build_arrangement_map() -> dict:
+    """Build arrangement_map.json with exact bar/section markers for player & visualizer."""
+    sections_json = [
+        {
+            "name": sec.name,
+            "start_bar": sec.start_bar,
+            "end_bar": sec.end_bar,
+            "start_sec": round(bar_to_seconds(sec.start_bar - 1), 4),
+            "end_sec": round(bar_to_seconds(sec.end_bar), 4),
+            "knob_focus": sec.knob_focus,
+            "scene_morph": sec.scene_morph,
+            "description": sec.description,
+        }
+        for sec in SECTIONS
+    ]
+
+    bars_json: list[dict] = []
+    for bar_idx in range(TOTAL_BARS):
+        bar_num = bar_idx + 1
+        sec = _section_for_bar(bar_num)
+        tracks_state: dict[str, dict] = {}
+        for tname in TRACK_NAMES:
+            blk = _block_for_bar(tname, bar_num)
+            if blk is None:
+                tracks_state[tname] = {
+                    "active": False,
+                    "clip": None,
+                    "gain": 0.0,
+                    "gain_start": 0.0,
+                    "gain_end": 0.0,
+                    "lp_cutoff_hz": None,
+                }
+            else:
+                span = max(1, blk.end_bar - blk.start_bar)
+                frac = (bar_num - blk.start_bar) / float(span)
+                gain_now = blk.gain_start + (blk.gain_end - blk.gain_start) * frac
+                tracks_state[tname] = {
+                    "active": True,
+                    "clip": blk.clip,
+                    "gain": round(gain_now, 4),
+                    "gain_start": blk.gain_start,
+                    "gain_end": blk.gain_end,
+                    "lp_cutoff_hz": blk.lp_cutoff_hz,
+                }
+
+        bars_json.append(
+            {
+                "bar": bar_num,
+                "section": sec.name,
+                "start_sample": bar_to_sample(bar_idx),
+                "end_sample": bar_to_sample(bar_idx + 1),
+                "start_sec": round(bar_to_seconds(bar_idx), 4),
+                "end_sec": round(bar_to_seconds(bar_idx + 1), 4),
+                "tracks": tracks_state,
+            }
+        )
+
+    return {
+        "track_name": TRACK_NAME,
+        "title": TRACK_TITLE,
+        "audio_file": "master.ogg",
+        "bpm": BPM,
+        "bpm_display": f"{BPM} BPM",
+        "beats_per_bar": BEATS_PER_BAR,
+        "sample_rate": SAMPLE_RATE,
+        "samples_per_beat": SAMPLES_PER_BEAT,
+        "samples_per_bar": SAMPLES_PER_BAR,
+        "total_bars": TOTAL_BARS,
+        "total_samples": TOTAL_SAMPLES,
+        "duration_seconds": round(TOTAL_DURATION_SECONDS, 4),
+        "duration_formatted": format_timestamp(TOTAL_DURATION_SECONDS),
+        "root_note": ROOT_NOTE,
+        "scale": SCALE,
+        "key": "D minor / Phrygian",
+        "tracks": list(TRACK_NAMES),
+        "sections": sections_json,
+        "bars": bars_json,
+    }
+
+
+def _guard_stem(buf: np.ndarray) -> np.ndarray:
+    """Prevent clipping on individual stems (soft_clip(drive=1.1) * 0.95 if peak > 0.98)."""
+    peak = float(np.max(np.abs(buf)))
+    if peak > 0.98:
+        return (soft_clip(buf, drive=1.1) * np.float32(0.95)).astype(np.float32)
+    return buf.astype(np.float32)
+
+
+def _normalize_dbfs(audio: np.ndarray, target_dbfs: float = MASTER_PEAK_DBFS) -> np.ndarray:
+    """Normalize stereo audio peak to target_dbfs."""
+    peak = float(np.max(np.abs(audio)))
+    if peak <= 1e-8:
+        return audio.astype(np.float32)
+    target_amp = 10.0 ** (float(target_dbfs) / 20.0)
+    return (audio * np.float32(target_amp / peak)).astype(np.float32)
+
+
+def render_stems() -> dict[str, np.ndarray]:
+    """Render all 8 stems with SidechainPumpMatrix pumping and stem clip guards."""
+    bank = build_drum_bank()
+    drums, kick_trig, snare_trig = render_drums_timeline(bank)
+    raw_stems: dict[str, np.ndarray] = {
+        "drums": drums,
+        "sub_bass": render_sub_bass_timeline(),
+        "neuro_bass": render_neuro_bass_timeline(),
+        "c7_piano": render_c7_piano_timeline(),
+        "horn_open": render_horn_open_timeline(),
+        "horn_stopped": render_horn_stopped_timeline(),
+        "vocal_chops": render_vocal_chops_timeline(),
+        "fx_risers": render_fx_risers_timeline(bank),
+    }
+
+    # Multi-stem SidechainPumpMatrix driven by kick + snare
+    pump_matrix = SidechainPumpMatrix(
+        targets=(
+            PumpTarget("sub_bass", depth=0.62, release_ms=95.0, slope=1.1, band_mode="full"),
+            PumpTarget("neuro_bass", depth=0.58, release_ms=105.0, slope=1.15, band_mode="full"),
+            PumpTarget("c7_piano", depth=0.28, release_ms=90.0, slope=1.0, band_mode="mid_high"),
+            PumpTarget("horn_open", depth=0.34, release_ms=120.0, slope=1.0, band_mode="full"),
+            PumpTarget("vocal_chops", depth=0.32, release_ms=85.0, slope=1.0, band_mode="full"),
+        ),
+        kick_weight=1.0,
+        snare_weight=0.55,
+        sample_rate=SAMPLE_RATE,
+    )
+    pumped, _ = pump_matrix.process_stems(raw_stems, kick_trig, snare_trig)
+
+    # Apply bus gains and stem clip protection
+    final_stems: dict[str, np.ndarray] = {}
+    for name in TRACK_NAMES:
+        scaled = pumped[name] * np.float32(STEM_BUS_GAINS[name])
+        final_stems[name] = _guard_stem(scaled)
+    return final_stems
+
+
+def mix_master(stems: dict[str, np.ndarray]) -> np.ndarray:
+    """Glue sub_bass against mids_and_highs via bus_soft_clip and normalize to -0.8 dBFS."""
+    sub_bus = stems["sub_bass"]
+    mids_and_highs = np.zeros_like(sub_bus)
+    for name in TRACK_NAMES:
+        if name != "sub_bass":
+            mids_and_highs += stems[name]
+
+    glued = bus_soft_clip(
+        sub_bus,
+        mids_and_highs,
+        sub_gain=1.22,
+        mid_gain=0.92,
+        drive=1.36,
+    )
+    # Smooth 250 ms closing fade to zero at end of Bar 78
+    fade_n = min(TOTAL_SAMPLES, int(round(0.25 * SAMPLE_RATE)))
+    if fade_n >= 2:
+        fade = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, fade_n, dtype=np.float32)))
+        glued[-fade_n:] *= fade[:, np.newaxis]
+
+    return _normalize_dbfs(glued, target_dbfs=MASTER_PEAK_DBFS)
+
+
+def print_arrangement_summary(amap: dict) -> None:
+    """Print concise CLI arrangement table."""
+    print(f"\n=== {amap['title']} ===")
+    print(
+        f"BPM: {amap['bpm']} | Bars: {amap['total_bars']} | "
+        f"Duration: {amap['duration_formatted']} ({amap['duration_seconds']:.2f}s) | "
+        f"Key: {amap['key']}"
+    )
+    print(f"{'Section':<30} {'Bars':<9} {'Time':<15} Focus")
+    print("-" * 88)
+    for sec in amap["sections"]:
+        t0 = format_timestamp(sec["start_sec"])
+        t1 = format_timestamp(sec["end_sec"])
+        bars_str = f"{sec['start_bar']}-{sec['end_bar']}"
+        print(f"{sec['name']:<30} {bars_str:<9} {t0}-{t1:<9} {sec['knob_focus']}")
+
+
+def render_track(
+    output_dir: Path | None = None,
+    export_stems: bool = False,
+    quiet: bool = False,
+) -> dict:
+    """Render master.ogg, optional stem_*.ogg files, and arrangement_map.json."""
+    out_dir = Path(output_dir) if output_dir is not None else OUTPUT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    stems = render_stems()
+    master = mix_master(stems)
+    amap = build_arrangement_map()
+
+    master_path = out_dir / "master.ogg"
+    map_path = out_dir / "arrangement_map.json"
+    write_ogg(master_path, master, sample_rate=SAMPLE_RATE)
+
+    if export_stems:
+        for name in TRACK_NAMES:
+            write_ogg(out_dir / f"stem_{name}.ogg", stems[name], sample_rate=SAMPLE_RATE)
+
+    map_path.write_text(json.dumps(amap, indent=2), encoding="utf-8")
+
+    if not quiet:
+        print_arrangement_summary(amap)
+        print(f"Wrote master: {master_path}")
+        if export_stems:
+            print(f"Wrote {len(TRACK_NAMES)} stems in {out_dir}")
+        print(f"Wrote map:    {map_path}")
+
+    return amap
+
+
+def main() -> int:
+    """Standalone CLI entrypoint."""
+    parser = argparse.ArgumentParser(description="Render Serra Breaker (136 BPM)")
+    parser.add_argument("--stems", action="store_true", help="Also export stem_*.ogg")
+    parser.add_argument("--quiet", action="store_true", help="Suppress table output")
+    args = parser.parse_args()
+    render_track(export_stems=args.stems, quiet=args.quiet)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

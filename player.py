@@ -219,6 +219,12 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "harp_plucks": (146, 222, 255),
     "atrium_pads": (98, 118, 232),
     "fx_cuts": (182, 148, 228),
+    # Serra Breaker (136 BPM Brazilian Phonk x Big-Beat; shares drums, sub_bass,
+    # neuro_bass, vocal_chops above)
+    "c7_piano": (248, 224, 118),
+    "horn_open": (255, 164, 72),
+    "horn_stopped": (236, 94, 152),
+    "fx_risers": (106, 202, 246),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

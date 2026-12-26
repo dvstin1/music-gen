@@ -7826,5 +7826,269 @@ def synth_oboe(  # pylint: disable=too-many-arguments,too-many-locals
     return out.astype(np.float32)
 
 
+def synth_c7_grand_piano(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+    freq: float,
+    duration: float,
+    velocity: float = 0.85,
+    brightness: float = 1.0,
+    sample_rate: int = SAMPLE_RATE,
+    seed: int = 0,
+) -> np.ndarray:
+    """Yamaha C7 concert grand piano with stiff-string inharmonicity & stereo unison detune.
+
+    Brighter, punchier, and more percussive than ``synth_upright_piano``: models stiff-string
+    partials (``f_k = k * f0 * sqrt(1 + B * k^2)``), a crisp felt-hammer transient burst in
+    the first ~12 ms, velocity-scaled upper harmonic brilliance, subtle ``±1.5``-cent stereo
+    dual-string detuning, and a clear percussive attack with natural sympathetic decay.
+    Returns a stereo ``(N, 2)`` ``np.float32`` buffer.
+    """
+    dur = max(0.05, float(duration))
+    n = max(32, int(round(dur * float(sample_rate))))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = max(27.5, float(freq))
+    vel = float(np.clip(velocity, 0.08, 1.35))
+    bright_ctrl = float(np.clip(brightness, 0.15, 1.60))
+    rng = np.random.default_rng(int(seed))
+
+    # Concert grand stiff-string inharmonicity B (slightly tighter/stiffer than upright)
+    b_coeff = 0.00042 * ((f0 / 261.63) ** 0.80)
+    nyq_limit = 0.45 * float(sample_rate)
+
+    # Register-dependent concert grand sustain with dual-stage decay (prompt + sympathetic tail)
+    base_tau = float(np.clip(2.65 * ((261.63 / max(55.0, f0)) ** 0.46), 0.34, 5.2))
+    bright_idx = float(np.clip((0.38 + 0.62 * vel) * bright_ctrl, 0.18, 1.45))
+    rolloff_exp = float(np.clip(1.42 - 0.50 * min(1.2, bright_idx), 0.78, 1.75))
+
+    # ±1.5 cents stereo dual-string detuning
+    det_up = 2.0 ** (1.5 / 1200.0)
+    det_dn = 2.0 ** (-1.5 / 1200.0)
+
+    left_h = np.zeros(n, dtype=np.float64)
+    right_h = np.zeros(n, dtype=np.float64)
+    n_partials = 16
+    for k in range(1, n_partials + 1):
+        fk = f0 * float(k) * math.sqrt(1.0 + b_coeff * float(k * k))
+        if fk >= nyq_limit:
+            break
+        # Velocity-scaled upper harmonic brilliance (k >= 4 blooms strongly on hard strikes)
+        upper_scale = 1.0 if k <= 3 else (0.42 + 0.72 * min(1.35, bright_idx))
+        amp = (1.0 / (float(k) ** rolloff_exp)) * upper_scale
+        tau_k = max(0.032, base_tau / (float(k) ** 0.76))
+        # Percussive prompt decay + longer sympathetic string bloom
+        env_k = 0.72 * np.exp(-t / tau_k) + 0.28 * np.exp(-t / (tau_k * 2.35))
+
+        ph0 = float(rng.uniform(0.0, 2.0 * math.pi))
+        ph_l = ph0 + float(rng.uniform(-0.22, 0.22))
+        ph_r = ph0 + float(rng.uniform(-0.22, 0.22))
+
+        s_center = np.sin(2.0 * math.pi * fk * t + ph0)
+        if k <= 8:
+            s_lo = np.sin(2.0 * math.pi * (fk * det_dn) * t + ph_l)
+            s_hi = np.sin(2.0 * math.pi * (fk * det_up) * t + ph_r)
+            left_h += amp * (0.48 * s_center + 0.36 * s_lo + 0.16 * s_hi) * env_k
+            right_h += amp * (0.48 * s_center + 0.16 * s_lo + 0.36 * s_hi) * env_k
+        else:
+            pan_bias = 0.5 + 0.14 * (1.0 if (k % 2 == 0) else -1.0)
+            sig_k = amp * s_center * env_k
+            left_h += sig_k * pan_bias * 2.0 * 0.5
+            right_h += sig_k * (1.0 - pan_bias) * 2.0 * 0.5
+
+    # Subtle sympathetic octave/fifth shimmer ring from open grand harp
+    symp_f = f0 * 2.0 * math.sqrt(1.0 + b_coeff * 4.0)
+    if symp_f < nyq_limit:
+        symp_env = (1.0 - np.exp(-t / 0.035)) * np.exp(-t / max(0.35, base_tau * 1.45))
+        symp_ph = float(rng.uniform(0.0, 2.0 * math.pi))
+        symp_wave = 0.055 * symp_env * np.sin(2.0 * math.pi * symp_f * t + symp_ph)
+        left_h += symp_wave * 0.95
+        right_h += symp_wave * 1.05
+
+    stereo_body = np.column_stack((left_h, right_h)).astype(np.float32)
+
+    # Crisp felt-hammer transient noise burst in the first ~12 ms
+    noise_l = rng.standard_normal(n).astype(np.float32)
+    noise_r = rng.standard_normal(n).astype(np.float32)
+    noise_st = np.column_stack((noise_l, noise_r))
+    hammer_body = bandpass_filter(noise_st, 650.0, 3200.0, order=2, sample_rate=sample_rate)
+    hammer_snap = bandpass_filter(noise_st, 2800.0, 8200.0, order=2, sample_rate=sample_rate)
+    env_12ms = np.exp(-t / 0.0042).astype(np.float32)
+    env_snap = np.exp(-t / 0.0020).astype(np.float32)
+    # Gate noise cleanly after ~15 ms so tail remains crystal-clear
+    gate_win = np.where(t < 0.015, 1.0, np.exp(-(t - 0.015) / 0.003)).astype(np.float32)
+    hammer_sig = (
+        hammer_body * (env_12ms * gate_win)[:, np.newaxis] * np.float32(0.24)
+        + hammer_snap * (env_snap * gate_win)[:, np.newaxis] * np.float32(0.18 * bright_idx)
+    ) * np.float32(0.55 + 0.65 * vel)
+
+    raw = (stereo_body + hammer_sig).astype(np.float32)
+
+    # Concert grand spruce soundboard & cast-iron harp brilliance resonances
+    board_lo = biquad_bandpass(raw, center_hz=165.0, q_factor=2.0, sample_rate=sample_rate)
+    board_mid = biquad_bandpass(raw, center_hz=440.0, q_factor=2.4, sample_rate=sample_rate)
+    harp_hi = biquad_bandpass(raw, center_hz=2350.0, q_factor=2.8, sample_rate=sample_rate)
+    shaped = (
+        raw
+        + board_lo * np.float32(0.16)
+        + board_mid * np.float32(0.14)
+        + harp_hi * np.float32(0.12 * min(1.3, bright_idx))
+    ).astype(np.float32)
+
+    lp_hz = float(
+        np.clip(3200.0 + 7800.0 * min(1.35, bright_idx), 2200.0, float(sample_rate) * 0.45)
+    )
+    shaped = lowpass_filter(shaped, cutoff_hz=lp_hz, order=2, sample_rate=sample_rate)
+    shaped = highpass_filter(shaped, cutoff_hz=32.0, order=2, sample_rate=sample_rate)
+
+    # Crisp percussive attack (~1.8 ms) and smooth damper release
+    att_n = min(n // 8, max(2, int(round(0.0018 * float(sample_rate)))))
+    rel_n = min(n // 3, max(8, int(round(min(0.055, dur * 0.18) * float(sample_rate)))))
+    env = np.ones(n, dtype=np.float32)
+    if att_n >= 2:
+        env[:att_n] = np.linspace(0.0, 1.0, att_n, dtype=np.float32)
+    if rel_n >= 2:
+        env[-rel_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, rel_n, dtype=np.float32)))
+
+    out = soft_clip(shaped * env[:, np.newaxis] * np.float32(0.76 * vel), drive=1.18)
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+def synth_french_horn(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+    freq: float,
+    duration: float,
+    velocity: float = 0.8,
+    stopped: bool = False,
+    vibrato_depth: float = 0.004,
+    sample_rate: int = SAMPLE_RATE,
+    seed: int = 0,
+) -> np.ndarray:
+    """French horn voice supporting warm open swells and nasal hand-stopped stabs.
+
+    - ``stopped=False`` (Open): Warm brass harmonic stack with a soft lip-chiff attack blip,
+      gentle delayed lip-vibrato, and a velocity-controlled low-pass envelope opening smoothly
+      during swells.
+    - ``stopped=True`` (Stopped / "stuffed"): Hand-muted nasal, metallic timbre with a tight
+      resonant bandpass/formant peak around ``1.2–2.2 kHz``, low-end rolloff below ``~250 Hz``,
+      sharper attack transient, and subtle ``soft_clip`` saturation so stabs cut cleanly
+      through heavy drums.
+    Returns a mono ``(N,)`` ``np.float32`` buffer.
+    """
+    dur = max(0.04, float(duration))
+    n = max(64, int(round(dur * float(sample_rate))))
+    f0 = max(65.0, float(freq))
+    vel = float(np.clip(velocity, 0.10, 1.35))
+    vib_d = float(np.clip(vibrato_depth, 0.0, 0.03))
+    rng = np.random.default_rng(int(seed))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+
+    # Subtle onset lip-slur settle (+18 cents settling to pitch in ~22 ms)
+    slur_cents = 24.0 if stopped else 16.0
+    slur_tau = 0.012 if stopped else 0.022
+    slur_mult = np.power(2.0, (slur_cents * np.exp(-t / slur_tau)) / 1200.0)
+
+    # Gentle delayed lip-vibrato (less vibrato on tight stopped stabs)
+    vib_delay = 0.09 if stopped else 0.16
+    vib_ramp = np.clip((t - vib_delay) / max(0.08, dur * 0.28), 0.0, 1.0)
+    vib_ramp = 0.5 * (1.0 - np.cos(np.pi * vib_ramp))
+    vib_hz = 5.6 if stopped else 4.9
+    vib_ph = float(rng.uniform(0.0, 2.0 * math.pi))
+    eff_vib = vib_d * (0.45 if stopped else 1.0)
+    f_inst = f0 * slur_mult * (1.0 + eff_vib * vib_ramp * np.sin(2.0 * np.pi * vib_hz * t + vib_ph))
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / float(sample_rate)
+
+    # Amplitude envelope: sharper percussive brass bite when stopped, smooth swell when open
+    if stopped:
+        att_s = min(0.012, dur * 0.20)
+        dec_s = min(0.09, dur * 0.30)
+        sus = 0.72
+        rel_s = min(0.045, dur * 0.28)
+    else:
+        att_s = min(0.068, dur * 0.30)
+        dec_s = min(0.14, dur * 0.25)
+        sus = 0.86
+        rel_s = min(0.095, dur * 0.32)
+    env = adsr_envelope(
+        n,
+        attack_s=att_s,
+        decay_s=dec_s,
+        sustain=sus,
+        release_s=rel_s,
+        sample_rate=sample_rate,
+    ).astype(np.float64)
+
+    # Brass lip-reed harmonic stack with velocity-controlled upper partial bloom
+    nyq = float(sample_rate) * 0.44
+    n_harm = 14 if stopped else 12
+    # Swell brightness curve opens smoothly across open horn notes
+    swell_bloom = (1.0 - np.exp(-t / max(0.06, min(0.28, dur * 0.42)))) if not stopped else np.ones(
+        n, dtype=np.float64
+    )
+    brass = np.zeros(n, dtype=np.float64)
+    for k in range(1, n_harm + 1):
+        if f0 * float(k) >= nyq:
+            break
+        if stopped:
+            # Stopped horn suppresses fundamental slightly and pushes metallic upper partials
+            k_weight = (0.58 if k == 1 else (1.0 / (float(k) ** 0.78))) * (0.75 + 0.45 * vel)
+            harm_env = 1.0
+        else:
+            # Warm French horn conical bell: rich 1st-4th harmonics, smooth high bloom
+            k_weight = (1.0 / (float(k) ** (1.08 - 0.22 * min(1.0, vel)))) * (
+                1.0 if k <= 3 else (0.55 + 0.55 * vel)
+            )
+            harm_env = 1.0 if k <= 2 else (0.35 + 0.65 * swell_bloom)
+        ph_k = 0.14 * float(k - 1)
+        brass += k_weight * harm_env * np.sin(float(k) * phase + ph_k)
+
+    # Soft lip-chiff / brass-tonguing attack blip
+    noise = rng.standard_normal(n).astype(np.float32)
+    chiff_lo, chiff_hi = (1100.0, 4200.0) if stopped else (450.0, 2200.0)
+    chiff_bp = bandpass_filter(noise, chiff_lo, chiff_hi, order=2, sample_rate=sample_rate)
+    chiff_tau = 0.008 if stopped else 0.016
+    chiff_env = np.exp(-t / chiff_tau) * np.minimum(1.0, t / 0.0015)
+    chiff_gain = 0.20 if stopped else 0.13
+
+    raw = (brass * env + chiff_bp.astype(np.float64) * (chiff_gain * vel * chiff_env)).astype(
+        np.float32
+    )
+
+    if stopped:
+        # Hand-muted nasal, metallic timbre: roll off < ~250 Hz & boost 1.2-2.2 kHz formants
+        hp = highpass_filter(raw, cutoff_hz=255.0, order=3, sample_rate=sample_rate)
+        f_nasal1 = biquad_bandpass(hp, center_hz=1380.0, q_factor=3.6, sample_rate=sample_rate)
+        f_nasal2 = biquad_bandpass(hp, center_hz=2050.0, q_factor=4.2, sample_rate=sample_rate)
+        muted = (
+            hp * np.float32(0.38)
+            + f_nasal1 * np.float32(0.64)
+            + f_nasal2 * np.float32(0.52)
+        ).astype(np.float32)
+        shaped = lowpass_filter(muted, cutoff_hz=4400.0, order=3, sample_rate=sample_rate)
+        out = soft_clip(shaped * np.float32(1.05 * vel), drive=1.85)
+        out = highpass_filter(out, cutoff_hz=250.0, order=2, sample_rate=sample_rate)
+    else:
+        # Warm open French horn bell resonance + velocity-controlled smooth LP swell opening
+        hp = highpass_filter(raw, cutoff_hz=72.0, order=2, sample_rate=sample_rate)
+        bell_warm = biquad_bandpass(hp, center_hz=340.0, q_factor=1.8, sample_rate=sample_rate)
+        bell_sing = biquad_bandpass(hp, center_hz=920.0, q_factor=2.4, sample_rate=sample_rate)
+        bodied = (
+            hp * np.float32(0.76)
+            + bell_warm * np.float32(0.30)
+            + bell_sing * np.float32(0.22 * vel)
+        ).astype(np.float32)
+        start_lp = float(np.clip(780.0 + 620.0 * vel, 650.0, 2200.0))
+        end_lp = float(np.clip(1750.0 + 2100.0 * vel, 1500.0, 5200.0))
+        shaped = lowpass_sweep(
+            bodied, start_hz=start_lp, end_hz=end_lp, order=3, sample_rate=sample_rate
+        )
+        out = soft_clip(shaped * np.float32(0.88 * vel), drive=1.16)
+
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.94:
+        out = (out * np.float32(0.94 / peak)).astype(np.float32)
+    return out.astype(np.float32)
+
+
+
 
 

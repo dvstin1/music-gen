@@ -411,6 +411,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "cobalt_atrium" / "song.py",
         ),
     ),
+    "serra_breaker": TrackSpec(
+        name="serra_breaker",
+        title="Serra Breaker (136 BPM Brazilian Phonk x Big-Beat)",
+        module_path="tracks.serra_breaker.song",
+        source_files=(
+            _TRACKS_DIR / "serra_breaker" / "config.py",
+            _TRACKS_DIR / "serra_breaker" / "patterns.py",
+            _TRACKS_DIR / "serra_breaker" / "song.py",
+        ),
+    ),
 }
 
 

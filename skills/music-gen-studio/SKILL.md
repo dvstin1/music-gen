@@ -23,7 +23,7 @@ Load these detailed references as needed before authoring code or prompts:
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`,
   `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`,
-  `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`), archived motifs, `player.py` deck controls, and all 3D/pixel-art visualizers/MP4 exporters.
+  `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`, `serra_breaker`), archived motifs, `player.py` deck controls, and all 3D/pixel-art visualizers/MP4 exporters.
 
 ---
 
@@ -31,7 +31,7 @@ Load these detailed references as needed before authoring code or prompts:
 
 ### 1. Sample-Accurate Timing (`SAMPLE_RATE = 44100`)
 - Global sample rate is `SAMPLE_RATE = 44100` (`config.py`).
-- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`, `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `voronoi_prism`, `cobalt_atrium`) compute exact integer
+- **Grid-based tracks** (`sunset`, `sunset_remastered`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`, `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`, `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`, `carioca_bounce_slowed`, `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `voronoi_prism`, `cobalt_atrium`, `serra_breaker`) compute exact integer
   `SAMPLES_PER_BEAT` and `SAMPLES_PER_BAR`, and convert step/bar offsets with integer math
   (`step_to_sample`, `bar_to_sample`) so loops never accumulate floating-point drift.
   - `sunset` / `sunset_remastered` (130 BPM): `SAMPLES_PER_BEAT = 20353`, `SAMPLES_PER_BAR = 81412`, 160 bars (`295.37s`).
@@ -67,6 +67,7 @@ Load these detailed references as needed before authoring code or prompts:
   - `meridian_odyssey` (multi-tempo 8-act `116 -> 116 -> 128 -> 104 -> 140 -> 172 -> 112 -> 116 BPM` via `TempoBridgeRamp`): 282 bars (`540.00s` / `09:00` exact, `TOTAL_SAMPLES = 23,814,000`).
   - `voronoi_prism` (152 BPM): `SAMPLES_PER_BEAT = 17407`, `SAMPLES_PER_BAR = 69628`, 114 bars (`179.99s` / `03:00`).
   - `cobalt_atrium` (124 BPM): `SAMPLES_PER_BEAT = 21338`, `SAMPLES_PER_BAR = 85352`, 155 bars (`299.99s` / `05:00`).
+  - `serra_breaker` (136 BPM): `SAMPLES_PER_BEAT = 19455`, `SAMPLES_PER_BAR = 77820`, 78 bars (`137.64s` / `02:17`).
 - **Continuous tempo-curve tracks** (`bird_bath`) use an exact analytical phase integral
   $\phi(t) = \int_0^t \frac{\text{BPM}(\tau)}{60}\,d\tau$ and analytical inverse $t(\phi)$
   (`phase_at`, `time_for_phase`) so Risset octave layers (`0.5x`, `1x`, `2x`, `4x`) and melodic
@@ -94,7 +95,7 @@ Load these detailed references as needed before authoring code or prompts:
   `evening_bike_ride`, `skeleton`, `skeleton_extended`, `sunlit_cruise`, `baile_phonk`,
   `baile_phonk_slow`, `baile_phonk_extended`, `crimson_horizon`, `submerged_signal`, `abyssal_pulse`,
   `hearthvale_village`, `hearthvale_ashes`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `carioca_bounce`, `carioca_bounce_slowed`,
-  `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`) unless the user explicitly names that track to edit.
+  `carioca_bounce_ultra_slowed`, `carioca_bounce_extended`, `fractured_revelation`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`, `serra_breaker`) unless the user explicitly names that track to edit.
 - Every new track gets its own package under `tracks/<new_track>/` (`__init__.py`, `config.py`,
   `patterns.py`, `song.py`) and is registered in `tracks/__init__.py` (`TRACKS` dict).
 - Add distinct track colors for the new track's layer names in `player.py` (`TRACK_COLORS`).
@@ -148,7 +149,7 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      `synth_opl_fm_bell`, `synth_fm_bass`, `synth_didgeridoo_drone`, `synth_kalimba_tine`,
      `synth_wood_xylophone`, `synth_upright_piano`, `synth_supersaw_pad`, `synth_cello_legato`,
      `synth_vocal_pad_choir`, `synth_clarinet_chalumeau`, `synth_close_guitar_note`,
-     `synth_guitar_finger_slide`, and `synth_oboe` for humanized pockets, tempo-synced wobbles, note-repeat builds,
+     `synth_guitar_finger_slide`, `synth_oboe`, `synth_c7_grand_piano`, and `synth_french_horn` for humanized pockets, tempo-synced wobbles, note-repeat builds,
      call-and-response alternation, multiband stereo sculpting, scene morphs, chord-locked
      harmonies, organic rock/metal guitar, amp/cab, double-kick, acoustic drum-room & odd-meter
      sequencing, and funky Carioca gliding 808s, asymmetric micro-swing, vocal-formant chops,
@@ -162,7 +163,7 @@ When designing a new track, DSP upgrade, or visualizer—or drafting an implemen
      table (`song.py`).
    - Register the new `TrackSpec` in `tracks/__init__.py` and add layer colors in `player.py`.
 3. **Visualizer & Video Export (`visualizer_<track_name>.py` / `visualizer_default.py` + `main.py`):**
-   - Wire custom track visualizers into `main.py` `VISUALIZER_MODULES` (`sunset_remastered`, `bird_bath`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`) so `--track <name> --visualize` and
+   - Wire custom track visualizers into `main.py` `VISUALIZER_MODULES` (`sunset_remastered`, `bird_bath`, `evening_bike_ride`, `skeleton`, `skeleton_extended`, `when_the_ssh_drops`, `when_the_ssh_drops_vocal`, `trackside_farewell`, `cold_dominion`, `forest_sprint`, `keygen_horizon`, `obsidian_dune`, `boreal_night_watch`, `thunder_surge`, `thunder_surge_slowed`, `thunder_surge_ultra_slowed`, `pacific_meadow`, `canopy_glitch`, `meridian_odyssey`, `voronoi_prism`, `cobalt_atrium`, `serra_breaker`) so `--track <name> --visualize` and
      `--export-video` / `--render-video` use them; any track without a dedicated entry automatically falls back via
      `resolve_visualizer_module()` to `visualizer_default.py` (Harmonic Interference Orbs).
    - Read audio via `audio_io.load_audio_stereo_and_mono()` from `track_master_ogg()` and any

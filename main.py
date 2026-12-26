@@ -39,6 +39,7 @@ VISUALIZER_MODULES: dict[str, str] = {
     "meridian_odyssey": "visualizer_meridian_odyssey",
     "voronoi_prism": "visualizer_voronoi_prism",
     "cobalt_atrium": "visualizer_cobalt_atrium",
+    "serra_breaker": "visualizer_serra_breaker",
 }
 
 
@@ -153,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
                     "meridian_odyssey",
                     "voronoi_prism",
                     "cobalt_atrium",
+                    "serra_breaker",
                 )
                 and do_visual
             )

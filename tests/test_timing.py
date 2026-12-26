@@ -42,6 +42,9 @@ from tracks.canopy_glitch import song as canopy_song  # noqa: E402
 from tracks.cobalt_atrium import config as cobalt_cfg  # noqa: E402
 from tracks.cobalt_atrium import patterns as cobalt_patterns  # noqa: E402
 from tracks.cobalt_atrium import song as cobalt_song  # noqa: E402
+from tracks.serra_breaker import config as serra_cfg  # noqa: E402
+from tracks.serra_breaker import patterns as serra_patterns  # noqa: E402
+from tracks.serra_breaker import song as serra_song  # noqa: E402
 from tracks.cold_dominion import config as cold_cfg  # noqa: E402
 from tracks.cold_dominion import patterns as cold_patterns  # noqa: E402
 from tracks.cold_dominion import song as cold_song  # noqa: E402
@@ -139,6 +142,7 @@ import visualizer_bird_bath as vis  # noqa: E402
 import visualizer_boreal_night_watch as boreal_vis  # noqa: E402
 import visualizer_canopy_glitch as canopy_vis  # noqa: E402
 import visualizer_cobalt_atrium as cobalt_vis  # noqa: E402
+import visualizer_serra_breaker as serra_vis  # noqa: E402
 import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
@@ -194,6 +198,7 @@ def test_registry_and_cli_defaults():
         "meridian_odyssey",
         "voronoi_prism",
         "cobalt_atrium",
+        "serra_breaker",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -7578,5 +7583,112 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
             assert r.last_furnace_heat < heat_drive * 0.50
             assert float(np.mean(pygame.surfarray.array3d(s_dim))) < float(np.mean(arr_wide)) * 0.70
             assert r.last_active_sparks < sparks_drive
+    finally:
+        pygame.quit()
+
+
+def test_c7_grand_piano_and_french_horn_dsp():
+    sr = config.SAMPLE_RATE
+    f_d4 = config.note_to_freq("D4")
+
+    # 1) Yamaha C7 concert grand piano: deterministic stereo (N, 2), velocity brightness, unison detune
+    p_loud_a = synth.synth_c7_grand_piano(f_d4, 0.85, velocity=1.0, brightness=1.1, seed=42)
+    p_loud_b = synth.synth_c7_grand_piano(f_d4, 0.85, velocity=1.0, brightness=1.1, seed=42)
+    p_soft = synth.synth_c7_grand_piano(f_d4, 0.85, velocity=0.35, brightness=0.75, seed=42)
+    assert np.array_equal(p_loud_a, p_loud_b)
+    assert p_loud_a.dtype == np.float32 and p_loud_a.ndim == 2 and p_loud_a.shape[1] == 2
+    assert np.isfinite(p_loud_a).all() and float(np.max(np.abs(p_loud_a))) > 0.15
+    # Dual-string stereo unison detune creates real L/R difference
+    assert float(np.max(np.abs(p_loud_a[:, 0] - p_loud_a[:, 1]))) > 0.01
+
+    # Higher velocity + brightness produces stronger upper harmonic centroid
+    def _centroid(sig: np.ndarray) -> float:
+        m = sig.mean(axis=1) if sig.ndim == 2 else sig
+        sp = np.abs(np.fft.rfft(m))
+        fr = np.fft.rfftfreq(m.size, d=1.0 / float(sr))
+        return float(np.sum(fr * sp) / max(1e-8, float(np.sum(sp))))
+
+    assert _centroid(p_loud_a) > _centroid(p_soft) * 1.15
+
+    # 2) French horn: open warm swell vs stopped nasal metallic stab
+    h_open_a = synth.synth_french_horn(f_d4, 1.1, velocity=0.85, stopped=False, seed=7)
+    h_open_b = synth.synth_french_horn(f_d4, 1.1, velocity=0.85, stopped=False, seed=7)
+    h_stop = synth.synth_french_horn(f_d4, 0.45, velocity=0.90, stopped=True, seed=7)
+    assert np.array_equal(h_open_a, h_open_b)
+    for arr in (h_open_a, h_stop):
+        assert arr.dtype == np.float32 and arr.ndim == 1
+        assert np.isfinite(arr).all() and float(np.max(np.abs(arr))) > 0.15
+
+    # Stopped horn is significantly brighter/nasal (1.2-2.2 kHz formant) than open horn
+    assert _centroid(h_stop) > _centroid(h_open_a) * 1.35
+
+    # Stopped horn rolls off low end below 250 Hz relative to 1.2-2.2 kHz formant band
+    sp_st = np.abs(np.fft.rfft(h_stop)) ** 2
+    fr_st = np.fft.rfftfreq(h_stop.size, d=1.0 / float(sr))
+    low_e = float(np.mean(sp_st[fr_st < 220.0]))
+    nasal_e = float(np.mean(sp_st[(fr_st >= 1200.0) & (fr_st <= 2200.0)]))
+    assert nasal_e > low_e * 3.0
+
+
+def test_serra_breaker_timing_arrangement_and_visualizer():
+    # Exact 136 BPM integer timing & 78-bar (137.64s / 02:18) duration
+    assert serra_cfg.BPM == 136
+    assert serra_cfg.SAMPLES_PER_BEAT == 19455
+    assert serra_cfg.SAMPLES_PER_BAR == 77820
+    assert serra_cfg.TOTAL_BARS == 78
+    assert serra_cfg.TOTAL_SAMPLES == 77820 * 78
+    assert 120.0 <= serra_cfg.TOTAL_DURATION_SECONDS <= 150.0
+    assert math.isclose(serra_cfg.TOTAL_DURATION_SECONDS, 137.640816, abs_tol=1e-4)
+    assert serra_cfg.step_to_sample(4) == serra_cfg.SAMPLES_PER_BEAT
+    assert serra_cfg.bar_to_sample(40) == 40 * serra_cfg.SAMPLES_PER_BAR
+
+    # Registry, CLI & distinct layer colors in player.TRACK_COLORS
+    assert get_track("serra_breaker").name == "serra_breaker"
+    assert cli_main.VISUALIZER_MODULES["serra_breaker"] == "visualizer_serra_breaker"
+    serra_colors = [player.TRACK_COLORS[name] for name in serra_cfg.TRACK_NAMES]
+    assert len(serra_colors) == 8
+    assert len(set(serra_colors)) == 8
+
+    # Arrangement map integrity
+    amap = serra_song.build_arrangement_map()
+    assert amap["track_name"] == "serra_breaker"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 78
+    assert amap["duration_formatted"] == "02:17"
+    assert len(amap["bars"]) == 78
+    assert len(amap["sections"]) == 7
+    assert amap["tracks"] == list(serra_cfg.TRACK_NAMES)
+
+    # Verify early-hint -> Verse A -> Breakdown -> Full Reveal -> Outro motif declarations
+    assert len(serra_patterns.MAIN_MELODY_HINT) >= 4
+    assert len(serra_patterns.MAIN_MELODY_FULL) >= 16
+
+    # Headless 3D visualizer mesh, camera choreography & multi-rate audio data
+    mesh = serra_vis.build_gorge_scene()
+    assert mesh.verts.ndim == 2 and mesh.verts.shape[1] == 3
+    assert mesh.faces.shape[0] > 400
+    assert mesh.water_v_idx.size > 0 and mesh.fall_v_idx.size > 0
+
+    for bar_probe in (2.0, 12.0, 24.0, 36.0, 52.0, 68.0, 75.0):
+        cam, tgt, lbl = serra_vis.camera_pose_for_bar(bar_probe, bar_probe * 4.0, 0.6)
+        assert cam.shape == (3,) and tgt.shape == (3,) and bool(lbl)
+
+    import os as _os  # pylint: disable=import-outside-toplevel
+    _os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    _os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    import pygame  # pylint: disable=import-outside-toplevel
+
+    sr_fast = 1000
+    dummy = np.zeros(int(round(serra_cfg.TOTAL_DURATION_SECONDS * sr_fast)), dtype=np.float32)
+    adata = serra_vis.extract_serra_audio_data(dummy, sr_fast, amap, fps=30)
+    assert np.allclose(adata.beat_2x, adata.beat_1x * 2.0)
+
+    pygame.init()
+    try:
+        rend = serra_vis.SerraBreakerRenderer(pygame, adata, width=240, height=180)
+        s0 = rend.render_frame(10)
+        s_drop = rend.render_frame(int(serra_cfg.bar_to_seconds(45) * 30))
+        assert s0.get_size() == (240, 180)
+        assert s_drop.get_size() == (240, 180)
     finally:
         pygame.quit()
