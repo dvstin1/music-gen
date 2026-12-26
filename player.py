@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
+import copy
 from dataclasses import dataclass, field
 import json
 import math
@@ -144,7 +145,7 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "modern_pulse_arp": (108, 174, 255),
     "sub_cello_anchor": (166, 86, 228),
     "suspense_perc_fx": (238, 102, 134),
-    # Trackside Farewell (108 BPM Jazz-Fusion / Texas Blues Retirement Tribute; shares sub_bass & mid_bass)
+    # Trackside Farewell (108 BPM Jazz-Fusion / Blues; shares sub_bass & mid_bass)
     "drums_groove": (255, 136, 78),
     "rhodes_keys": (255, 206, 88),
     "brass_strings": (116, 198, 255),
@@ -183,11 +184,11 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "rhodes_chords": (212, 170, 120),
     "wistful_lead": (132, 190, 186),
     "hand_drum": (194, 146, 114),
-    # Thunder Surge suite (144 BPM D Phrygian Agro Phonk; shares perc_industrial, sub_bass, cowbell_lead)
+    # Thunder Surge suite (144 BPM D Phrygian Agro Phonk; shares perc_industrial/sub_bass/cowbell)
     "drums_agro": (255, 68, 78),
     "reese_mid": (172, 74, 255),
     "dark_choir_synth": (96, 182, 255),
-    # Pacific Meadow (112 BPM F Lydian / Dorian synth-driven electronica; shares drums_groove, sub_bass)
+    # Pacific Meadow (112 BPM F Lydian/Dorian electronica; shares drums_groove & sub_bass)
     "perc_air": (132, 224, 138),
     "groove_bass": (178, 114, 246),
     "synth_lead": (255, 208, 86),
@@ -229,14 +230,17 @@ FALLBACK_PALETTE = (
 )
 SECTION_SHADES = ((34, 37, 56), (25, 27, 42))
 
-# Analyzer defaults
+# Analyzer & roll defaults
 FFT_SIZE = 2048
 FFT_BANDS = 48
 FFT_FMIN = 20.0
 FFT_FMAX = 18000.0
 DB_FLOOR = -48.0
 STEM_ENV_RATE_HZ = 60.0
+BAR_ENV_POINTS = 8
+ROLL_ZOOM_LEVELS = (8.0, 16.0, 32.0)
 ROLL_HALF_WINDOW = 16.0
+MAX_VISIBLE_LAYERS = 8
 
 _HANN_CACHE: dict[int, np.ndarray] = {}
 
@@ -254,7 +258,7 @@ def load_audio(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
 
 @dataclass(frozen=True)
 class DeckLayout:  # pylint: disable=too-many-instance-attributes
-    """Named pygame.Rect layout regions for the 4-band studio playback deck."""
+    """Named pygame.Rect layout regions for the 5-zone studio telemetry deck."""
 
     window: Any
     header: Any
@@ -263,8 +267,13 @@ class DeckLayout:  # pylint: disable=too-many-instance-attributes
     matrix_lanes: Any
     matrix_footer: Any
     arrangement_roll: Any
+    tempo_lane: Any
+    harmony_lane: Any
+    event_lane: Any
     roll_lanes: Any
     fx_strip: Any
+    macro_drawer: Any
+    drawer_open: bool
     analyzer_strip: Any
     spectrum: Any
     oscilloscope: Any
@@ -277,7 +286,7 @@ class DeckLayout:  # pylint: disable=too-many-instance-attributes
 
     def layer_row_geometry(self, n_tracks: int) -> tuple[int, int, int]:
         """Return (top_y, row_step, row_h) shared identically by matrix & DAW roll."""
-        count = max(1, n_tracks)
+        count = max(1, min(MAX_VISIBLE_LAYERS, n_tracks))
         avail = max(count * 16, self.matrix_lanes.height)
         row_step = max(16, avail // count)
         gap = 4 if row_step >= 30 else 2
@@ -285,45 +294,77 @@ class DeckLayout:  # pylint: disable=too-many-instance-attributes
         return self.matrix_lanes.y, row_step, row_h
 
 
-def compute_layout(width: int, height: int) -> DeckLayout:  # pylint: disable=too-many-locals
+def compute_layout(  # pylint: disable=too-many-locals,too-many-statements
+    width: int,
+    height: int,
+    drawer_open: bool = True,
+) -> DeckLayout:
     """Compute responsive named pygame.Rect panels for any window size >= 1024x640."""
     import pygame  # pylint: disable=import-outside-toplevel
 
     w = max(MIN_WIDTH, int(width))
     h = max(MIN_HEIGHT, int(height))
 
-    pad = 12
-    gap = 8
+    pad = 12 if h >= 760 else 10
+    gap = 7 if h >= 760 else 6
     inner_w = w - 2 * pad
 
-    header_h = 88 if h >= 760 else 80
-    footer_h = 115 if h >= 760 else 106
-    analyzer_h = min(220, max(168, int(round(h * 0.25))))
-    mid_h = max(190, h - 2 * pad - header_h - analyzer_h - footer_h - 3 * gap)
+    header_h = 74 if h >= 760 else 68
+    footer_h = 98 if h >= 760 else 92
+    analyzer_h = min(196, max(144, int(round(h * 0.22))))
+    drawer_h = (76 if h >= 760 else 64) if drawer_open else 0
+    n_gaps = 4 if drawer_open else 3
+    mid_h = max(190, h - 2 * pad - header_h - drawer_h - analyzer_h - footer_h - n_gaps * gap)
 
     y_header = pad
     y_mid = y_header + header_h + gap
-    y_an = y_mid + mid_h + gap
+    if drawer_open:
+        y_drawer = y_mid + mid_h + gap
+        y_an = y_drawer + drawer_h + gap
+    else:
+        y_drawer = y_mid + mid_h
+        y_an = y_mid + mid_h + gap
     y_foot = y_an + analyzer_h + gap
 
-    # Middle split: ~45% Layer Matrix (left), ~55% Arrangement Roll (right)
-    left_w = int(round((inner_w - gap) * 0.45))
+    # Zone 2 split: ~35% Layer Matrix (left), ~65% Arrangement Roll + Automation Lanes (right)
+    left_w = int(round((inner_w - gap) * 0.35))
     right_w = inner_w - gap - left_w
     right_x = pad + left_w + gap
 
-    ruler_h = 24
-    fx_h = 46 if mid_h >= 290 else 38
-    lanes_h = max(110, mid_h - ruler_h - fx_h - 6)
+    # Top automation lanes aligned horizontally with the scrolling roll
+    ruler_h = 18
+    tempo_h = 16 if h >= 760 else 14
+    harm_h = 18 if h >= 760 else 15
+    ev_h = 24 if h >= 760 else 20
+    top_stack_h = ruler_h + tempo_h + harm_h + ev_h + 6
+    mat_foot_h = 22 if h >= 760 else 18
+    lanes_h = max(112, mid_h - top_stack_h - mat_foot_h - 6)
 
     matrix_rect = pygame.Rect(pad, y_mid, left_w, mid_h)
-    matrix_lanes = pygame.Rect(pad + 6, y_mid + ruler_h, left_w - 12, lanes_h)
-    matrix_footer = pygame.Rect(pad + 6, y_mid + ruler_h + lanes_h + 4, left_w - 12, fx_h - 4)
+    matrix_lanes = pygame.Rect(pad + 6, y_mid + top_stack_h, left_w - 12, lanes_h)
+    matrix_footer = pygame.Rect(
+        pad + 6,
+        matrix_lanes.bottom + 4,
+        left_w - 12,
+        max(16, matrix_rect.bottom - matrix_lanes.bottom - 8),
+    )
 
-    roll_rect = pygame.Rect(right_x, y_mid, right_w, mid_h - fx_h - 6)
-    roll_lanes = pygame.Rect(right_x + 4, y_mid + ruler_h, right_w - 8, lanes_h)
-    fx_rect = pygame.Rect(right_x, y_mid + mid_h - fx_h, right_w, fx_h)
+    roll_rect = pygame.Rect(right_x, y_mid, right_w, mid_h)
+    lane_x = right_x + 4
+    lane_w = right_w - 8
+    y_tempo = y_mid + ruler_h + 1
+    tempo_rect = pygame.Rect(lane_x, y_tempo, lane_w, tempo_h)
+    harmony_rect = pygame.Rect(lane_x, tempo_rect.bottom + 2, lane_w, harm_h)
+    event_rect = pygame.Rect(lane_x, harmony_rect.bottom + 2, lane_w, ev_h)
+    roll_lanes = pygame.Rect(lane_x, y_mid + top_stack_h, lane_w, lanes_h)
+    # Keep fx_strip rect pointing at the bottom strip of the roll box
+    fx_h_bot = max(16, roll_rect.bottom - roll_lanes.bottom - 8)
+    fx_rect = pygame.Rect(lane_x, roll_lanes.bottom + 4, lane_w, fx_h_bot)
 
-    # Signal analyzer strip (4 sub-panels)
+    # Zone 3: Collapsible Live Telemetry & Macro Drawer
+    drawer_rect = pygame.Rect(pad, y_drawer, inner_w, drawer_h)
+
+    # Zone 4: Signal analyzer strip (4 sub-panels)
     an_rect = pygame.Rect(pad, y_an, inner_w, analyzer_h)
     an_gap = 8
     avail_an = inner_w - 3 * an_gap
@@ -337,11 +378,11 @@ def compute_layout(width: int, height: int) -> DeckLayout:  # pylint: disable=to
     gonio_rect = pygame.Rect(osc_rect.right + an_gap, y_an, gonio_w, analyzer_h)
     meter_rect = pygame.Rect(gonio_rect.right + an_gap, y_an, meter_w, analyzer_h)
 
-    # Footer band: section pills + full-song waveform timeline + shortcut bar
+    # Zone 5: Footer band: section pills + full-song waveform timeline + shortcut bar
     foot_rect = pygame.Rect(pad, y_foot, inner_w, footer_h)
-    pills_h = 24
-    short_h = 22
-    tl_h = max(44, footer_h - pills_h - short_h - 10)
+    pills_h = 22
+    short_h = 18
+    tl_h = max(40, footer_h - pills_h - short_h - 10)
     pills_rect = pygame.Rect(pad + 6, y_foot + 4, inner_w - 12, pills_h)
     timeline_rect = pygame.Rect(pad + 6, pills_rect.bottom + 3, inner_w - 12, tl_h)
     shortcuts_rect = pygame.Rect(pad + 6, foot_rect.bottom - short_h - 2, inner_w - 12, short_h)
@@ -354,8 +395,13 @@ def compute_layout(width: int, height: int) -> DeckLayout:  # pylint: disable=to
         matrix_lanes=matrix_lanes,
         matrix_footer=matrix_footer,
         arrangement_roll=roll_rect,
+        tempo_lane=tempo_rect,
+        harmony_lane=harmony_rect,
+        event_lane=event_rect,
         roll_lanes=roll_lanes,
         fx_strip=fx_rect,
+        macro_drawer=drawer_rect,
+        drawer_open=bool(drawer_open),
         analyzer_strip=an_rect,
         spectrum=spec_rect,
         oscilloscope=osc_rect,
@@ -575,16 +621,65 @@ def compute_stem_envelopes(
     return envelopes
 
 
+def compute_bar_envelopes(  # pylint: disable=too-many-locals
+    stem_envelopes: dict[str, np.ndarray],
+    bars: list[dict],
+    sample_rate: int = SAMPLE_RATE,
+    rate_hz: float = STEM_ENV_RATE_HZ,
+    points_per_bar: int = BAR_ENV_POINTS,
+) -> dict[str, np.ndarray]:
+    """Precompute per-bar downsampled stem envelopes (n_bars, points_per_bar) in [0, 1]."""
+    n_bars = len(bars)
+    pts = max(2, int(points_per_bar))
+    if not stem_envelopes or n_bars == 0:
+        return {}
+
+    sr_f = float(max(1, sample_rate))
+    rate_f = float(max(1.0, rate_hz))
+    bar_bounds: list[tuple[int, int]] = []
+    for entry in bars:
+        s0 = int(entry.get("start_sample", round(float(entry.get("start_sec", 0.0)) * sr_f)))
+        s1 = int(entry.get("end_sample", round(float(entry.get("end_sec", 0.0)) * sr_f)))
+        if s1 <= s0:
+            s1 = s0 + int(sr_f)
+        bar_bounds.append((s0, s1))
+
+    out: dict[str, np.ndarray] = {}
+    for name, env in stem_envelopes.items():
+        grid = np.zeros((n_bars, pts), dtype=np.float32)
+        env_len = int(env.size)
+        if env_len == 0:
+            out[name] = grid
+            continue
+        for b_idx, (s0, s1) in enumerate(bar_bounds):
+            i0 = max(0, min(env_len - 1, int(round((s0 / sr_f) * rate_f))))
+            i1 = max(i0 + 1, min(env_len, int(round((s1 / sr_f) * rate_f))))
+            seg = env[i0:i1]
+            if seg.size == 0:
+                continue
+            if seg.size >= pts:
+                edges = np.linspace(0, seg.size, pts + 1).astype(np.int64)
+                for p in range(pts):
+                    a, b = int(edges[p]), max(int(edges[p]) + 1, int(edges[p + 1]))
+                    grid[b_idx, p] = float(np.max(seg[a:b]))
+            else:
+                src_x = np.linspace(0.0, 1.0, seg.size)
+                dst_x = np.linspace(0.0, 1.0, pts)
+                grid[b_idx] = np.interp(dst_x, src_x, seg).astype(np.float32)
+        out[name] = grid
+    return out
+
+
 # ---------------------------------------------------------------------------
-# Arrangement Metadata & Timeline Event Helpers
+# Arrangement Metadata Normalization & Timeline Event Helpers
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class TimelineEvent:  # pylint: disable=too-many-instance-attributes
-    """Normalized knob automation, cutout, or turnaround marker."""
+    """Normalized knob automation, cutout, turnaround, or flanger macro marker."""
 
-    kind: str  # "automation", "cutout", "turnaround"
+    kind: str  # "automation", "cutout", "turnaround", "macro"
     label: str
     detail: str
     start_bar: float
@@ -592,6 +687,251 @@ class TimelineEvent:  # pylint: disable=too-many-instance-attributes
     start_sec: float
     end_sec: float
     color: tuple[int, int, int]
+
+
+def _find_section_for_bar(sections: list[dict], bar_num: int) -> dict | None:
+    for sec in sections:
+        sb = int(sec.get("start_bar", 1))
+        eb = int(sec.get("end_bar", sb))
+        if sb <= bar_num <= eb:
+            return sec
+    return sections[-1] if sections else None
+
+
+def normalize_arrangement_map(data: dict) -> dict:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    """Normalize arrangement_map.json across all track schema generations without mutating input."""
+    amap = copy.deepcopy(data) if isinstance(data, dict) else {}
+    sr = int(amap.get("sample_rate", SAMPLE_RATE))
+    amap["sample_rate"] = sr
+    bpb = max(1, int(amap.get("beats_per_bar", 4)))
+    amap["beats_per_bar"] = bpb
+
+    tracks = list(amap.get("tracks") or amap.get("track_order") or [])
+    amap["tracks"] = tracks
+
+    sections = list(amap.get("sections", []))
+    raw_bars = list(amap.get("bars") or [])
+
+    total_samples = int(amap.get("total_samples") or 0)
+    dur_sec = float(amap.get("duration_seconds") or 0.0)
+    if dur_sec <= 0.0 < total_samples:
+        dur_sec = total_samples / float(sr)
+    elif dur_sec <= 0.0 and sections:
+        dur_sec = max(float(s.get("end_sec", 0.0)) for s in sections)
+    if dur_sec <= 0.0:
+        dur_sec = 1.0
+    if total_samples <= 0:
+        total_samples = int(round(dur_sec * sr))
+
+    amap["duration_seconds"] = dur_sec
+    amap["total_samples"] = total_samples
+    if not amap.get("duration_formatted"):
+        amap["duration_formatted"] = format_timestamp(dur_sec)
+
+    if not amap.get("unit_label"):
+        amap["unit_label"] = "BAR"
+
+    # Key / root_note / scale reconciliation
+    if not amap.get("key"):
+        root = str(amap.get("root_note", "")).strip()
+        scale = str(amap.get("scale", "")).strip()
+        amap["key"] = f"{root} {scale}".strip()
+    elif not amap.get("root_note"):
+        parts = str(amap["key"]).split(None, 1)
+        amap["root_note"] = parts[0] if parts else ""
+        if len(parts) > 1 and not amap.get("scale"):
+            amap["scale"] = parts[1]
+
+    if not amap.get("bpm_display"):
+        bpm_val = amap.get("bpm")
+        amap["bpm_display"] = f"{float(bpm_val):g} BPM" if bpm_val is not None else ""
+
+    # Synthesize bars when absent (e.g. trackside_farewell)
+    total_bars = int(amap.get("total_bars") or 0)
+    if total_bars <= 0:
+        if raw_bars:
+            total_bars = len(raw_bars)
+        elif sections:
+            total_bars = max(int(s.get("end_bar", 1)) for s in sections)
+        else:
+            total_bars = 1
+    amap["total_bars"] = total_bars
+
+    spb_bar = int(amap.get("samples_per_bar") or max(1, total_samples // max(1, total_bars)))
+    if not raw_bars:
+        synthesized: list[dict] = []
+        for idx in range(total_bars):
+            bar_num = idx + 1
+            s0 = min(total_samples, idx * spb_bar)
+            s1 = min(total_samples, (idx + 1) * spb_bar if idx + 1 < total_bars else total_samples)
+            if s1 <= s0:
+                s1 = min(total_samples, s0 + spb_bar)
+            sec = _find_section_for_bar(sections, bar_num)
+            sec_name = sec.get("name", "Section") if sec else "Section"
+            trk_map = {
+                t: {
+                    "active": True,
+                    "clip": None,
+                    "gain": 0.85,
+                    "gain_start": 0.85,
+                    "gain_end": 0.85,
+                    "lp_cutoff_hz": None,
+                }
+                for t in tracks
+            }
+            synthesized.append(
+                {
+                    "bar": bar_num,
+                    "section": sec_name,
+                    "start_sample": s0,
+                    "end_sample": s1,
+                    "start_sec": round(s0 / float(sr), 4),
+                    "end_sec": round(s1 / float(sr), 4),
+                    "tracks": trk_map,
+                }
+            )
+        raw_bars = synthesized
+
+    # Normalize every bar entry (e.g. voronoi_prism active_tracks & missing start_sample)
+    norm_bars: list[dict] = []
+    for idx, bar_raw in enumerate(raw_bars):
+        b = dict(bar_raw)
+        bar_num = int(b.get("bar", idx + 1))
+        b["bar"] = bar_num
+
+        if "start_sample" not in b or b["start_sample"] is None:
+            if "start_sec" in b and b["start_sec"] is not None:
+                b["start_sample"] = int(round(float(b["start_sec"]) * sr))
+            else:
+                b["start_sample"] = min(total_samples, idx * spb_bar)
+        else:
+            b["start_sample"] = int(b["start_sample"])
+
+        if "end_sample" not in b or b["end_sample"] is None:
+            if "end_sec" in b and b["end_sec"] is not None:
+                b["end_sample"] = int(round(float(b["end_sec"]) * sr))
+            elif idx + 1 < len(raw_bars) and "start_sample" in raw_bars[idx + 1]:
+                b["end_sample"] = int(raw_bars[idx + 1]["start_sample"])
+            else:
+                b["end_sample"] = min(total_samples, b["start_sample"] + spb_bar)
+        else:
+            b["end_sample"] = int(b["end_sample"])
+
+        if "start_sec" not in b or b["start_sec"] is None:
+            b["start_sec"] = b["start_sample"] / float(sr)
+        if "end_sec" not in b or b["end_sec"] is None:
+            b["end_sec"] = b["end_sample"] / float(sr)
+
+        if not b.get("section"):
+            sec = _find_section_for_bar(sections, bar_num)
+            b["section"] = sec.get("name", "Section") if sec else "Section"
+
+        # Synthesize per-layer dict if missing (voronoi_prism uses active_tracks list)
+        trk_dict = b.get("tracks")
+        if not isinstance(trk_dict, dict):
+            active_set = set(b.get("active_tracks") or [])
+            trk_dict = {
+                t: {
+                    "active": t in active_set,
+                    "clip": None,
+                    "gain": 0.85 if t in active_set else 0.0,
+                    "gain_start": 0.85 if t in active_set else 0.0,
+                    "gain_end": 0.85 if t in active_set else 0.0,
+                    "lp_cutoff_hz": None,
+                }
+                for t in tracks
+            }
+        else:
+            fixed_trks: dict[str, dict] = {}
+            for t in tracks:
+                tv = trk_dict.get(t)
+                if isinstance(tv, dict):
+                    entry = dict(tv)
+                    entry.setdefault("active", False)
+                    entry.setdefault("gain", 0.85 if entry["active"] else 0.0)
+                    entry.setdefault("gain_start", entry["gain"])
+                    entry.setdefault("gain_end", entry["gain"])
+                    entry.setdefault("clip", None)
+                    entry.setdefault("lp_cutoff_hz", None)
+                    fixed_trks[t] = entry
+                else:
+                    fixed_trks[t] = {
+                        "active": False,
+                        "clip": None,
+                        "gain": 0.0,
+                        "gain_start": 0.0,
+                        "gain_end": 0.0,
+                        "lp_cutoff_hz": None,
+                    }
+            trk_dict = fixed_trks
+        b["tracks"] = trk_dict
+        norm_bars.append(b)
+
+    amap["bars"] = norm_bars
+    amap["total_bars"] = max(total_bars, len(norm_bars))
+
+    # Ensure sections have start_sec / end_sec
+    if not sections:
+        sections = [
+            {
+                "name": str(amap.get("title", "Track")),
+                "start_bar": 1,
+                "end_bar": len(norm_bars),
+                "start_sec": 0.0,
+                "end_sec": dur_sec,
+            }
+        ]
+    else:
+        norm_secs: list[dict] = []
+        for s in sections:
+            sc = dict(s)
+            sb = int(sc.get("start_bar", 1))
+            eb = int(sc.get("end_bar", sb))
+            if "start_sec" not in sc and norm_bars:
+                i0 = max(0, min(len(norm_bars) - 1, sb - 1))
+                sc["start_sec"] = float(norm_bars[i0]["start_sec"])
+            if "end_sec" not in sc and norm_bars:
+                i1 = max(0, min(len(norm_bars) - 1, eb - 1))
+                sc["end_sec"] = float(norm_bars[i1]["end_sec"])
+            norm_secs.append(sc)
+        sections = norm_secs
+    amap["sections"] = sections
+
+    # Normalize event lists (label/name, bar/start_bar, label/kind)
+    norm_autos: list[dict] = []
+    for auto in amap.get("knob_automations", []):
+        a = dict(auto)
+        if not a.get("name"):
+            a["name"] = str(a.get("label") or a.get("param") or "Automation")
+        if not a.get("range") and not a.get("curve") and ("from_val" in a or "to_val" in a):
+            a["range"] = f"{a.get('from_val', '')} -> {a.get('to_val', '')}".strip()
+        norm_autos.append(a)
+    if norm_autos:
+        amap["knob_automations"] = norm_autos
+
+    norm_cuts: list[dict] = []
+    for cut in amap.get("cutouts", []):
+        c = dict(cut)
+        if "start_bar" not in c and "bar" in c:
+            c["start_bar"] = int(c["bar"])
+        if "end_bar" not in c:
+            c["end_bar"] = int(c.get("start_bar", 1))
+        if not c.get("kind"):
+            c["kind"] = str(c.get("label") or "cutout")
+        norm_cuts.append(c)
+    if norm_cuts:
+        amap["cutouts"] = norm_cuts
+
+    norm_turns: list[dict] = []
+    for turn in amap.get("turnarounds", []):
+        t_ev = dict(turn)
+        if not t_ev.get("kind"):
+            t_ev["kind"] = str(t_ev.get("label") or "fill")
+        norm_turns.append(t_ev)
+    if norm_turns:
+        amap["turnarounds"] = norm_turns
+
+    return amap
 
 
 def _bar_bounds_to_sec(amap: dict, start_bar: int, end_bar: int) -> tuple[float, float]:
@@ -605,16 +945,54 @@ def _bar_bounds_to_sec(amap: dict, start_bar: int, end_bar: int) -> tuple[float,
 
 
 def _sec_to_bar_float(amap: dict, sec: float) -> float:
-    """Approximate 1-based bar/frame index from timestamp in seconds."""
+    """Exact 1-based continuous bar/frame index from timestamp in seconds (multi-tempo safe)."""
     bars = amap.get("bars", [])
     if not bars:
         return 1.0
-    total_dur = max(0.001, float(amap.get("duration_seconds", 1.0)))
-    return 1.0 + (sec / total_dur) * len(bars)
+    starts = [float(b.get("start_sec", 0.0)) for b in bars]
+    idx = bisect_right(starts, sec) - 1
+    idx = max(0, min(len(bars) - 1, idx))
+    s0 = float(bars[idx].get("start_sec", 0.0))
+    s1 = float(bars[idx].get("end_sec", s0 + 1.0))
+    frac = max(0.0, min(1.0, (sec - s0) / max(1e-6, s1 - s0)))
+    return 1.0 + idx + frac
 
 
-def extract_timeline_events(amap: dict) -> list[TimelineEvent]:
-    """Normalize knob_automations, cutouts, and turnarounds across all track schemas."""
+def compute_beat_phase(
+    amap: dict,
+    sample: int,
+    frame_info: dict,
+    sample_rate: int = SAMPLE_RATE,
+) -> tuple[int, int, float]:
+    """Return (beat_0_to_bpb-1, step16_0_to_4*bpb-1, bar_progress_0_to_1) multi-tempo safely."""
+    bpb = max(1, int(amap.get("beats_per_bar", 4)))
+    s0 = int(frame_info.get("start_sample", 0))
+    s1 = int(frame_info.get("end_sample", 0))
+    bar_len = (s1 - s0) if s1 > s0 else int(amap.get("samples_per_bar") or sample_rate)
+    bar_len = max(1, bar_len)
+    bar_frac = max(0.0, min(0.9999, (sample - s0) / float(bar_len)))
+
+    # Continuous-tempo cycle mode (e.g., bird_bath where bars are 1-second frames)
+    if amap.get("unit_label") == "CYCLE":
+        live_bpm = float(frame_info.get("bpm", 100.0))
+        beat_f = (sample / float(max(1, sample_rate))) * (live_bpm / 60.0)
+        return int(beat_f) % 4, int(beat_f * 4.0) % 16, bar_frac
+
+    # Derive exact per-bar samples-per-beat so multi-tempo tracks & ramps never desync
+    if s1 > s0:
+        spb = bar_len / float(bpb)
+    else:
+        raw_spb = amap.get("samples_per_beat")
+        spb = float(raw_spb) if raw_spb and float(raw_spb) > 0 else bar_len / float(bpb)
+
+    beat_f = max(0.0, (sample - s0) / max(1.0, spb))
+    beat_idx = min(bpb - 1, int(beat_f))
+    step16 = min(bpb * 4 - 1, int(beat_f * 4.0))
+    return beat_idx, step16, bar_frac
+
+
+def extract_timeline_events(amap: dict) -> list[TimelineEvent]:  # pylint: disable=too-many-locals
+    """Normalize knob_automations, cutouts, turnarounds, and flanger_macros across all schemas."""
     events: list[TimelineEvent] = []
 
     for auto in amap.get("knob_automations", []):
@@ -627,11 +1005,14 @@ def extract_timeline_events(amap: dict) -> list[TimelineEvent]:
             s1 = float(auto.get("end_sec", s0 + 4.0))
             sb = _sec_to_bar_float(amap, s0)
             eb = _sec_to_bar_float(amap, s1)
+        label = str(auto.get("name") or auto.get("label") or auto.get("param") or "Automation")
         detail = auto.get("range") or auto.get("curve") or auto.get("target", "")
+        if not detail and ("from_val" in auto or "to_val" in auto):
+            detail = f"{auto.get('from_val', '')}->{auto.get('to_val', '')}"
         events.append(
             TimelineEvent(
                 kind="automation",
-                label=str(auto.get("name", "Automation")),
+                label=label,
                 detail=str(detail),
                 start_bar=float(sb),
                 end_bar=float(eb),
@@ -642,14 +1023,23 @@ def extract_timeline_events(amap: dict) -> list[TimelineEvent]:
         )
 
     for cut in amap.get("cutouts", []):
-        sb = int(cut.get("start_bar", 1))
+        sb = int(cut.get("start_bar", cut.get("bar", 1)))
         eb = int(cut.get("end_bar", sb))
         s0, s1 = _bar_bounds_to_sec(amap, sb, eb)
-        kind = str(cut.get("kind", "cutout"))
+        if "start_sec" in cut and "end_sec" in cut:
+            s0, s1 = float(cut["start_sec"]), float(cut["end_sec"])
+        kind = str(cut.get("kind") or cut.get("label") or "cutout")
+        lbl = str(cut.get("label") or f"CUTOUT: {kind}")
+        if (
+            not lbl.upper().startswith("CUTOUT")
+            and "cut" not in lbl.lower()
+            and "drop" not in lbl.lower()
+        ):
+            lbl = f"CUTOUT: {lbl}"
         events.append(
             TimelineEvent(
                 kind="cutout",
-                label=f"CUTOUT: {kind}",
+                label=lbl,
                 detail=f"Bars {sb}-{eb}" if eb > sb else f"Bar {sb}",
                 start_bar=float(sb),
                 end_bar=float(eb),
@@ -662,7 +1052,7 @@ def extract_timeline_events(amap: dict) -> list[TimelineEvent]:
     for turn in amap.get("turnarounds", []):
         bar_num = int(turn.get("bar", 1))
         s0, s1 = _bar_bounds_to_sec(amap, bar_num, bar_num)
-        kind = str(turn.get("kind", "fill"))
+        kind = str(turn.get("kind") or turn.get("label") or "fill")
         events.append(
             TimelineEvent(
                 kind="turnaround",
@@ -673,6 +1063,27 @@ def extract_timeline_events(amap: dict) -> list[TimelineEvent]:
                 start_sec=s0,
                 end_sec=s1,
                 color=AMBER,
+            )
+        )
+
+    for mac in amap.get("flanger_macros", []):
+        sb = int(mac.get("start_bar", 1))
+        eb = int(mac.get("end_bar", sb))
+        s0 = float(mac.get("start_sec", _bar_bounds_to_sec(amap, sb, eb)[0]))
+        s1 = float(mac.get("end_sec", _bar_bounds_to_sec(amap, sb, eb)[1]))
+        lbl = str(mac.get("label") or mac.get("param") or "Flanger Macro")
+        dr = mac.get("drive_range")
+        detail = f"Drive {dr[0]:.2f}->{dr[1]:.2f}" if isinstance(dr, list) and len(dr) >= 2 else ""
+        events.append(
+            TimelineEvent(
+                kind="macro",
+                label=lbl,
+                detail=detail,
+                start_bar=float(sb),
+                end_bar=float(eb),
+                start_sec=s0,
+                end_sec=s1,
+                color=GREEN,
             )
         )
 
@@ -962,7 +1373,7 @@ class Deck:  # pylint: disable=too-many-instance-attributes
 
 @dataclass
 class TrackAssets:  # pylint: disable=too-many-instance-attributes
-    """Loaded audio, arrangement metadata, stems, stem envelopes, and timeline events."""
+    """Loaded audio, normalized arrangement metadata, stems, envelopes, and timeline events."""
 
     track_name: str
     amap: dict
@@ -971,7 +1382,39 @@ class TrackAssets:  # pylint: disable=too-many-instance-attributes
     sample_rate: int
     stems: dict[str, np.ndarray] = field(default_factory=dict)
     stem_envelopes: dict[str, np.ndarray] = field(default_factory=dict)
+    bar_envelopes: dict[str, np.ndarray] = field(default_factory=dict)
     events: list[TimelineEvent] = field(default_factory=list)
+    note_events_by_bar: dict[int, list[dict]] = field(default_factory=dict)
+    has_any_lpf: bool = False
+    drum_layers: tuple[str, ...] = ()
+
+
+def _detect_drum_layers(tracks: list[str]) -> tuple[str, ...]:
+    """Identify primary kick/drum stem layers for sidechain-duck pulse estimation."""
+    keywords = ("drum", "kick", "timpani", "perc")
+    found = [t for t in tracks if any(k in t.lower() for k in keywords)]
+    if not found and tracks:
+        return (tracks[0],)
+    return tuple(found[:2])
+
+
+def _index_note_events(amap: dict) -> dict[int, list[dict]]:
+    """Group optional arrangement_map['note_events'] by 1-based bar index for roll rendering."""
+    grouped: dict[int, list[dict]] = {}
+    for ev in amap.get("note_events", []):
+        bar_num = int(ev.get("bar", 0))
+        if bar_num > 0:
+            grouped.setdefault(bar_num, []).append(ev)
+    return grouped
+
+
+def _track_has_any_lpf(amap: dict) -> bool:
+    """True if any bar/layer entry defines a numeric lp_cutoff_hz."""
+    for bar_entry in amap.get("bars", []):
+        for tv in bar_entry.get("tracks", {}).values():
+            if tv.get("lp_cutoff_hz") is not None:
+                return True
+    return False
 
 
 def _load_stems_parallel(
@@ -997,11 +1440,12 @@ def _load_stems_parallel(
 
 
 def _load_track_assets(track_name: str) -> tuple[dict, np.ndarray, list[int]]:
-    """Load arrangement_map.json, master.ogg, and frame start offsets for track_name."""
+    """Load normalized arrangement_map.json, master.ogg, and frame start offsets for track_name."""
     map_path = track_map_path(track_name)
     audio_path = track_master_ogg(track_name)
     with map_path.open(encoding="utf-8") as fh:
-        amap = json.load(fh)
+        raw_amap = json.load(fh)
+    amap = normalize_arrangement_map(raw_amap)
     sr = int(amap.get("sample_rate", SAMPLE_RATE))
     audio = load_audio(audio_path, sample_rate=sr)
     starts = [int(entry["start_sample"]) for entry in amap["bars"]]
@@ -1009,15 +1453,23 @@ def _load_track_assets(track_name: str) -> tuple[dict, np.ndarray, list[int]]:
 
 
 def load_studio_assets(track_name: str, load_stems: bool = True) -> TrackAssets:
-    """Load master audio, arrangement map, optional per-layer stems, envelopes & events."""
+    """Load master audio, normalized map, optional per-layer stems, envelopes & events."""
     amap, audio, starts = _load_track_assets(track_name)
     sr = int(amap.get("sample_rate", SAMPLE_RATE))
     stems: dict[str, np.ndarray] = {}
     stem_envs: dict[str, np.ndarray] = {}
+    bar_envs: dict[str, np.ndarray] = {}
     if load_stems:
         stems = _load_stems_parallel(track_name, list(amap.get("tracks", [])), sr)
         if stems:
             stem_envs = compute_stem_envelopes(stems, sample_rate=sr, rate_hz=STEM_ENV_RATE_HZ)
+            bar_envs = compute_bar_envelopes(
+                stem_envs,
+                amap.get("bars", []),
+                sample_rate=sr,
+                rate_hz=STEM_ENV_RATE_HZ,
+                points_per_bar=BAR_ENV_POINTS,
+            )
     events = extract_timeline_events(amap)
     return TrackAssets(
         track_name=track_name,
@@ -1027,7 +1479,11 @@ def load_studio_assets(track_name: str, load_stems: bool = True) -> TrackAssets:
         sample_rate=sr,
         stems=stems,
         stem_envelopes=stem_envs,
+        bar_envelopes=bar_envs,
         events=events,
+        note_events_by_bar=_index_note_events(amap),
+        has_any_lpf=_track_has_any_lpf(amap),
+        drum_layers=_detect_drum_layers(list(amap.get("tracks", []))),
     )
 
 
@@ -1130,6 +1586,34 @@ def _truncate_text(font, text: str, max_px: int) -> str:
     return trimmed + "..."
 
 
+def _wrap_text(font, text: str, max_px: int, max_lines: int = 3) -> list[str]:
+    """Word-wrap text into up to max_lines lines fitting within max_px."""
+    if max_px <= 16 or not text:
+        return []
+    words = text.split()
+    lines: list[str] = []
+    cur = ""
+    for word in words:
+        cand = f"{cur} {word}".strip() if cur else word
+        if font.size(cand)[0] <= max_px:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+                if len(lines) >= max_lines:
+                    lines[-1] = _truncate_text(font, lines[-1] + " " + word, max_px)
+                    return lines
+                cur = word
+            else:
+                lines.append(_truncate_text(font, word, max_px))
+                if len(lines) >= max_lines:
+                    return lines
+                cur = ""
+    if cur and len(lines) < max_lines:
+        lines.append(_truncate_text(font, cur, max_px))
+    return lines
+
+
 def _scale_color(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
     """Scale an RGB color tuple cleanly into [0, 255]."""
     return (
@@ -1165,13 +1649,16 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             (win_w, win_h),
             self.pg.RESIZABLE,  # pylint: disable=no-member
         )
-        self.layout = compute_layout(win_w, win_h)
+        self.drawer_open = True
+        self.roll_zoom_idx = 1  # ±16 bars default
+        self.layer_scroll_offset = 0
+        self.layout = compute_layout(win_w, win_h, drawer_open=self.drawer_open)
         self.clock = self.pg.time.Clock()
 
-        self.font_xl = self.pg.font.SysFont("monospace", 34, bold=True)
-        self.font_lg = self.pg.font.SysFont("monospace", 20, bold=True)
-        self.font_md = self.pg.font.SysFont("monospace", 15, bold=True)
-        self.font_sm = self.pg.font.SysFont("monospace", 13)
+        self.font_xl = self.pg.font.SysFont("monospace", 28, bold=True)
+        self.font_lg = self.pg.font.SysFont("monospace", 18, bold=True)
+        self.font_md = self.pg.font.SysFont("monospace", 14, bold=True)
+        self.font_sm = self.pg.font.SysFont("monospace", 12)
         self.font_xs = self.pg.font.SysFont("monospace", 11)
 
         self.deck = Deck(
@@ -1184,23 +1671,33 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         self.analyzer = AnalyzerState()
         self.status = "Press SPACE to play"
         self.scrubbing = False
+        self.scrubbing_roll = False
+        self._dragging_loop_handle: str | None = None
         self.running = True
 
         # Interactive hitboxes refreshed during rendering
         self._mute_rects: dict[str, Any] = {}
         self._solo_rects: dict[str, Any] = {}
         self._section_pill_rects: list[tuple[Any, int]] = []
+        self._loop_handle_a_rect: Any = None
+        self._loop_handle_b_rect: Any = None
+        self._sc_duck_pulse: dict[str, float] = {}
 
         # Cached waveform/timeline background surface
         self._timeline_surface: Any = None
         self._update_caption()
         self._rebuild_timeline_cache()
 
+    @property
+    def roll_half_window(self) -> float:
+        """Current arrangement roll half-window in bars (±8, ±16, or ±32)."""
+        return float(ROLL_ZOOM_LEVELS[self.roll_zoom_idx])
+
     def _update_caption(self) -> None:
         title = self.assets.amap.get("title", self.track_name)
         self.pg.display.set_caption(f"Studio Playback Deck — {title}")
 
-    def _rebuild_timeline_cache(self) -> None:  # pylint: disable=too-many-locals
+    def _rebuild_timeline_cache(self) -> None:  # pylint: disable=too-many-locals,too-many-statements
         """Pre-render the full-song waveform, section tints, and event ticks to a surface."""
         tl = self.layout.timeline
         surf = self.pg.Surface((max(1, tl.width), max(1, tl.height)))
@@ -1217,6 +1714,24 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             self.pg.draw.rect(surf, SECTION_SHADES[idx % 2], (x0, 0, w, tl.height))
             if x0 > 0:
                 self.pg.draw.line(surf, BORDER, (x0, 0), (x0, tl.height), 1)
+
+        # 1b. Tempo bridge bands & bass dropout shading on timeline
+        for bridge in amap.get("tempo_bridges", []):
+            f0 = max(0.0, min(1.0, float(bridge.get("start_sec", 0.0)) / total_dur))
+            f1 = max(0.0, min(1.0, float(bridge.get("end_sec", 0.0)) / total_dur))
+            bx0, bx1 = int(tl.width * f0), int(tl.width * f1)
+            bw = max(3, bx1 - bx0)
+            self.pg.draw.rect(surf, (44, 54, 48), (bx0, 0, bw, tl.height))
+            self.pg.draw.rect(surf, AMBER, (bx0, 0, bw, 2))
+
+        for drop in amap.get("bass_dropouts", []):
+            d_sb = int(drop.get("start_bar", 1))
+            d_eb = int(drop.get("end_bar", d_sb))
+            ds0, ds1 = _bar_bounds_to_sec(amap, d_sb, d_eb)
+            dx0 = int(tl.width * max(0.0, min(1.0, ds0 / total_dur)))
+            dx1 = int(tl.width * max(0.0, min(1.0, ds1 / total_dur)))
+            dw = max(3, dx1 - dx0)
+            self.pg.draw.rect(surf, (42, 24, 34), (dx0, 0, dw, tl.height))
 
         # 2. Full-song stereo/mono waveform silhouette
         n_cols = max(1, tl.width)
@@ -1243,13 +1758,15 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         # Center hairline
         self.pg.draw.line(surf, (45, 52, 74), (0, mid_y), (tl.width, mid_y), 1)
 
-        # 3. Event ticks (automations top strip, cutouts/turnarounds bottom ticks)
+        # 3. Event ticks (automations/macros top strip, cutouts/turnarounds bottom ticks)
         for ev in self.assets.events:
             x0 = int(tl.width * max(0.0, min(1.0, ev.start_sec / total_dur)))
             x1 = int(tl.width * max(0.0, min(1.0, ev.end_sec / total_dur)))
             span = max(3, x1 - x0)
             if ev.kind == "automation":
-                self.pg.draw.rect(surf, CYAN, (x0, 1, span, 3))
+                self.pg.draw.rect(surf, CYAN, (x0, 2, span, 3))
+            elif ev.kind == "macro":
+                self.pg.draw.rect(surf, GREEN, (x0, 5, span, 2))
             elif ev.kind == "cutout":
                 self.pg.draw.rect(surf, ACCENT, (x0, tl.height - 5, span, 4))
             else:
@@ -1277,6 +1794,8 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             stems=self.assets.stems,
         )
         self.analyzer.reset()
+        self.layer_scroll_offset = 0
+        self._sc_duck_pulse.clear()
         self._update_caption()
         self._rebuild_timeline_cache()
         if resume_sample is not None:
@@ -1348,6 +1867,78 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         frac = min(max(frac, 0.0), 1.0)
         self.deck.seek_sample(int(frac * max(0, self.deck.total - 1)))
 
+    def _scrub_roll_to_mouse(self, mouse_x: int) -> None:  # pylint: disable=too-many-locals
+        lanes = self.layout.roll_lanes
+        bars = self.assets.amap["bars"]
+        if not bars or lanes.width <= 0:
+            return
+        cur_sample = self.deck.current_sample()
+        frame_idx = self.deck.current_frame_index()
+        frame_info = bars[frame_idx]
+        _, _, bar_frac = self._compute_beat_phase(cur_sample, frame_info)
+        center_bar_f = float(frame_idx) + bar_frac
+        px_per_bar = lanes.width / (2.0 * self.roll_half_window)
+        center_x = lanes.x + lanes.width * 0.5
+        target_bar_f = center_bar_f + (mouse_x - center_x) / max(1.0, px_per_bar)
+        target_bar_f = max(0.0, min(float(len(bars)) - 0.001, target_bar_f))
+        b_idx = int(math.floor(target_bar_f))
+        b_frac = target_bar_f - b_idx
+        b_info = bars[max(0, min(len(bars) - 1, b_idx))]
+        s0 = int(b_info["start_sample"])
+        s1 = int(b_info.get("end_sample", s0 + self.sr))
+        target_sample = int(round(s0 + b_frac * max(1, s1 - s0)))
+        self.deck.seek_sample(target_sample)
+
+    def _update_loop_handle_drag(self, mouse_x: int) -> None:
+        tl = self.layout.timeline
+        frac = min(max((mouse_x - tl.x) / float(max(1, tl.width)), 0.0), 1.0)
+        target = int(frac * max(1, self.deck.total))
+        min_span = max(self.sr // 2, int(self.assets.amap.get("samples_per_bar") or self.sr))
+        if self._dragging_loop_handle == "a":
+            new_start = max(0, min(self.deck.loop_end - min_span, target))
+            self.deck.set_loop_range(new_start, self.deck.loop_end, enabled=True)
+            self.status = f"Loop A -> {format_timestamp(new_start / float(self.sr))}"
+        elif self._dragging_loop_handle == "b":
+            new_end = min(self.deck.total, max(self.deck.loop_start + min_span, target))
+            self.deck.set_loop_range(self.deck.loop_start, new_end, enabled=True)
+            self.status = f"Loop B -> {format_timestamp(new_end / float(self.sr))}"
+
+    def _set_loop_marker(self, which: str) -> None:
+        cur = self.deck.current_sample()
+        min_span = max(self.sr // 2, int(self.assets.amap.get("samples_per_bar") or self.sr))
+        if which == "a":
+            if self.deck.loop_enabled and self.deck.loop_end > cur + min_span:
+                end = self.deck.loop_end
+            else:
+                end = min(self.deck.total, cur + 4 * min_span)
+            self.deck.set_loop_range(cur, max(cur + min_span, end), enabled=True)
+            self.status = f"Loop A set @ {format_timestamp(cur / float(self.sr))}"
+        else:
+            if self.deck.loop_enabled and self.deck.loop_start + min_span < cur:
+                start = self.deck.loop_start
+            else:
+                start = max(0, cur - 4 * min_span)
+            self.deck.set_loop_range(start, max(start + min_span, cur), enabled=True)
+            self.status = f"Loop B set @ {format_timestamp(cur / float(self.sr))}"
+
+    def _toggle_macro_drawer(self) -> None:
+        self.drawer_open = not self.drawer_open
+        w, h = self.layout.window.size
+        self.layout = compute_layout(w, h, drawer_open=self.drawer_open)
+        self._rebuild_timeline_cache()
+        self.status = f"Telemetry drawer {'ON' if self.drawer_open else 'OFF'}"
+
+    def _adjust_roll_zoom(self, delta: int) -> None:
+        nxt = max(0, min(len(ROLL_ZOOM_LEVELS) - 1, self.roll_zoom_idx + delta))
+        if nxt != self.roll_zoom_idx:
+            self.roll_zoom_idx = nxt
+            self.status = f"Roll zoom: ±{int(self.roll_half_window)} bars"
+
+    def _scroll_layers(self, delta: int) -> None:
+        n_tracks = len(self.assets.amap.get("tracks", []))
+        max_off = max(0, n_tracks - MAX_VISIBLE_LAYERS)
+        self.layer_scroll_offset = max(0, min(max_off, self.layer_scroll_offset + delta))
+
     def _handle_number_key(self, num: int, mods: int) -> None:
         tracks = self.assets.amap.get("tracks", [])
         is_shift = bool(mods & self.pg.KMOD_SHIFT)  # pylint: disable=no-member
@@ -1383,6 +1974,16 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             self.deck.seek_frame(cur_idx + 16)
         elif key == pg.K_l:  # pylint: disable=no-member
             self._toggle_section_loop()
+        elif key == pg.K_t:  # pylint: disable=no-member
+            self._toggle_macro_drawer()
+        elif key == pg.K_a:  # pylint: disable=no-member
+            self._set_loop_marker("a")
+        elif key == pg.K_b:  # pylint: disable=no-member
+            self._set_loop_marker("b")
+        elif key in (pg.K_MINUS, pg.K_KP_MINUS):  # pylint: disable=no-member
+            self._adjust_roll_zoom(1)
+        elif key in (pg.K_EQUALS, pg.K_PLUS, pg.K_KP_PLUS):  # pylint: disable=no-member
+            self._adjust_roll_zoom(-1)
         elif key == pg.K_LEFTBRACKET:  # pylint: disable=no-member
             self._cycle_track(-1)
         elif key == pg.K_RIGHTBRACKET:  # pylint: disable=no-member
@@ -1395,9 +1996,18 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         elif pg.K_1 <= key <= pg.K_9:  # pylint: disable=no-member
             self._handle_number_key(key - pg.K_0, event.mod)  # pylint: disable=no-member
 
-    def _handle_click(self, pos: tuple[int, int]) -> None:
+    def _handle_click(self, pos: tuple[int, int]) -> None:  # pylint: disable=too-many-branches,too-many-return-statements
+        # 0. Draggable A/B loop handles on timeline
+        if self.deck.loop_enabled:
+            ha, hb = self._loop_handle_a_rect, self._loop_handle_b_rect
+            if ha and ha.inflate(8, 8).collidepoint(pos):
+                self._dragging_loop_handle = "a"
+                return
+            if hb and hb.inflate(8, 8).collidepoint(pos):
+                self._dragging_loop_handle = "b"
+                return
         # 1. Timeline scrub
-        if self.layout.timeline.inflate(0, 10).collidepoint(pos):
+        if self.layout.timeline.inflate(0, 8).collidepoint(pos):
             self.scrubbing = True
             self._scrub_to_mouse(pos[0])
             return
@@ -1417,8 +2027,13 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
                 if self.deck.toggle_solo(layer):
                     self.status = f"Solo: {layer}"
                 return
+        # 4. Direct click/scrub on scrolling DAW arrangement roll & top automation lanes
+        if self.layout.arrangement_roll.collidepoint(pos):
+            self.scrubbing_roll = True
+            self._scrub_roll_to_mouse(pos[0])
+            return
 
-    def _handle_event(self, event) -> None:
+    def _handle_event(self, event) -> None:  # pylint: disable=too-many-branches
         pg = self.pg
         if event.type == pg.QUIT:  # pylint: disable=no-member
             self.running = False
@@ -1429,41 +2044,38 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
                 (new_w, new_h),
                 pg.RESIZABLE,  # pylint: disable=no-member
             )
-            self.layout = compute_layout(new_w, new_h)
+            self.layout = compute_layout(new_w, new_h, drawer_open=self.drawer_open)
             self._rebuild_timeline_cache()
         elif event.type == pg.KEYDOWN:  # pylint: disable=no-member
             self._handle_keydown(event)
-        elif event.type == pg.MOUSEBUTTONDOWN and event.button == 1:  # pylint: disable=no-member
-            self._handle_click(event.pos)
+        elif event.type == pg.MOUSEBUTTONDOWN:  # pylint: disable=no-member
+            if event.button == 1:
+                self._handle_click(event.pos)
+            elif event.button == 4:
+                self._scroll_layers(-1)
+            elif event.button == 5:
+                self._scroll_layers(1)
+        elif event.type == pg.MOUSEWHEEL:  # pylint: disable=no-member
+            self._scroll_layers(-int(event.y))
         elif event.type == pg.MOUSEBUTTONUP and event.button == 1:  # pylint: disable=no-member
             self.scrubbing = False
-        elif event.type == pg.MOUSEMOTION and self.scrubbing:  # pylint: disable=no-member
-            self._scrub_to_mouse(event.pos[0])
+            self.scrubbing_roll = False
+            self._dragging_loop_handle = None
+        elif event.type == pg.MOUSEMOTION:  # pylint: disable=no-member
+            if self._dragging_loop_handle is not None:
+                self._update_loop_handle_drag(event.pos[0])
+            elif self.scrubbing:
+                self._scrub_to_mouse(event.pos[0])
+            elif self.scrubbing_roll:
+                self._scrub_roll_to_mouse(event.pos[0])
 
     # ------------------------------------------------------------------
     # Frame Timing & Beat Pulse Helpers
     # ------------------------------------------------------------------
 
     def _compute_beat_phase(self, sample: int, frame_info: dict) -> tuple[int, int, float]:
-        """Return (beat_0_to_3, step16_0_to_15, bar_progress_0_to_1)."""
-        amap = self.assets.amap
-        bpb = int(amap.get("beats_per_bar", 4))
-        spb = amap.get("samples_per_beat")
-        s0 = int(frame_info.get("start_sample", 0))
-        s1 = int(frame_info.get("end_sample", s0 + self.sr))
-        bar_len = max(1, s1 - s0)
-        bar_frac = max(0.0, min(0.9999, (sample - s0) / float(bar_len)))
-
-        if spb and int(spb) > 0:
-            beat_f = max(0.0, (sample - s0) / float(spb))
-            beat_idx = int(beat_f) % max(1, bpb)
-            step16 = int(beat_f * 4.0) % max(4, bpb * 4)
-            return beat_idx, step16, bar_frac
-
-        # Continuous-tempo fallback (e.g., bird_bath)
-        live_bpm = float(frame_info.get("bpm", 100.0))
-        beat_f = (sample / float(self.sr)) * (live_bpm / 60.0)
-        return int(beat_f) % 4, int(beat_f * 4.0) % 16, bar_frac
+        """Return (beat_0_to_3, step16_0_to_15, bar_progress_0_to_1) multi-tempo safely."""
+        return compute_beat_phase(self.assets.amap, sample, frame_info, sample_rate=self.sr)
 
     def _layer_activity(self, layer: str, sample: int, bar_track_info: dict) -> float:
         """Return [0, 1] live activity level (60 Hz stem RMS if loaded, else scheduled gain)."""
@@ -1477,13 +2089,70 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             return float(env[idx])
         return sched
 
+    def _active_sub_phase(self, bar_num: int) -> dict | None:
+        for sp in self.assets.amap.get("sub_phases", []):
+            if int(sp.get("start_bar", 0)) <= bar_num <= int(sp.get("end_bar", 0)):
+                return sp
+        return None
+
+    def _active_tempo_bridge(self, secs: float) -> dict | None:
+        for br in self.assets.amap.get("tempo_bridges", []):
+            if float(br.get("start_sec", 0.0)) <= secs <= float(br.get("end_sec", 0.0)):
+                return br
+        return None
+
+    def _estimate_sidechain_duck(  # pylint: disable=too-many-locals
+        self, layer: str, sample: int, active: bool
+    ) -> float:
+        """Estimate subtle sidechain-duck pulse [0, 1] from drum transient vs layer RMS dip."""
+        prev = self._sc_duck_pulse.get(layer, 0.0)
+        if not self.deck.playing or not active or layer in self.assets.drum_layers:
+            val = prev * 0.78
+            self._sc_duck_pulse[layer] = val
+            return val
+        env = self.assets.stem_envelopes.get(layer)
+        if env is None or env.size < 8 or not self.assets.drum_layers:
+            return 0.0
+        idx = max(0, min(env.size - 1, int((sample / float(self.sr)) * STEM_ENV_RATE_HZ)))
+        drum_lvl = 0.0
+        for d_name in self.assets.drum_layers:
+            d_env = self.assets.stem_envelopes.get(d_name)
+            if d_env is not None and d_env.size > 0:
+                di = max(0, min(d_env.size - 1, idx))
+                drum_lvl = max(drum_lvl, float(d_env[di]))
+        lo = max(0, idx - 12)
+        recent_mean = float(np.mean(env[lo : idx + 1])) if idx > lo else float(env[idx])
+        cur_lvl = float(env[idx])
+        if drum_lvl > 0.45 and recent_mean > 0.12 and cur_lvl < recent_mean * 0.86:
+            pulse = min(1.0, (recent_mean - cur_lvl) / max(0.08, recent_mean) * 2.2)
+            val = max(prev * 0.82, pulse)
+        else:
+            val = prev * 0.82
+        self._sc_duck_pulse[layer] = val
+        return val
+
     # ------------------------------------------------------------------
-    # Panel Renderers (4-Band Studio Deck)
+    # Panel Renderers (5-Zone Studio Telemetry Deck)
     # ------------------------------------------------------------------
 
     def _draw_panel_box(self, rect, fill=PANEL) -> None:
         self.pg.draw.rect(self.screen, fill, rect, border_radius=6)
         self.pg.draw.rect(self.screen, BORDER, rect, 1, border_radius=6)
+
+    def _draw_pill(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        x: int,
+        y: int,
+        text: str,
+        color: tuple[int, int, int],
+        height: int = 16,
+    ) -> Any:
+        pw = self.font_xs.size(text)[0] + 10
+        rect = self.pg.Rect(x, y, pw, height)
+        self.pg.draw.rect(self.screen, _scale_color(color, 0.22), rect, border_radius=4)
+        self.pg.draw.rect(self.screen, color, rect, 1, border_radius=4)
+        self.screen.blit(self.font_xs.render(text, True, color), (rect.x + 5, rect.y + 2))
+        return rect
 
     def _render_header(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self,
@@ -1499,77 +2168,74 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         sections = amap["sections"]
         sec = sections[sec_idx]
         secs = sample / float(self.sr)
+        cur_bar_num = int(frame_info.get("bar", frame_idx + 1))
 
-        # Left column: BAR/CYCLE headline + 4-beat pulse LEDs + 16th ticker
+        # --- LEFT COLUMN: BAR/CYCLE + Beat/16th LEDs + Live Tempo/Meter ---
         unit_label = amap.get("unit_label", "BAR")
         if unit_label == "CYCLE":
             cur_cycle = frame_info.get("cycle", 1)
             total_cycles = amap.get("total_cycles", 1)
-            headline = f"CYCLE {cur_cycle:02d}/{total_cycles:02d}"
+            headline = f"CYC {cur_cycle:02d}/{total_cycles:02d}"
         else:
-            cur_bar = frame_info.get("bar", frame_idx + 1)
-            headline = f"{unit_label} {cur_bar:03d}/{amap['total_bars']}"
+            headline = f"{unit_label} {cur_bar_num:03d}/{amap['total_bars']}"
 
         head_surf = self.font_xl.render(headline, True, FG)
-        self.screen.blit(head_surf, (box.x + 14, box.y + 8))
+        self.screen.blit(head_surf, (box.x + 12, box.y + 6))
 
         beat_idx, step16, _ = self._compute_beat_phase(sample, frame_info)
-        led_x = box.x + 18 + head_surf.get_width()
-        led_y = box.y + 20
-        for b in range(4):
+        led_x = box.x + 16 + head_surf.get_width()
+        led_y = box.y + 16
+        bpb = max(1, min(8, int(amap.get("beats_per_bar", 4))))
+        for b in range(bpb):
             active = self.deck.playing and b == beat_idx
             col = ACCENT if (active and b == 0) else (CYAN if active else (46, 52, 72))
-            self.pg.draw.circle(self.screen, col, (led_x + b * 18, led_y), 6)
-        # Compact 16th-note ticker directly under beat LEDs
+            self.pg.draw.circle(self.screen, col, (led_x + b * 15, led_y), 5)
         for s in range(16):
-            sx = led_x - 4 + s * 4
+            sx = led_x - 3 + s * 4
             scol = CYAN if (self.deck.playing and s == step16) else (44, 48, 66)
-            self.pg.draw.rect(self.screen, scol, (sx, led_y + 11, 3, 4))
+            self.pg.draw.rect(self.screen, scol, (sx, led_y + 9, 3, 4))
 
-        # Section title + description (middle column)
-        sec_x = led_x + 84
-        right_reserve = 320
-        mid_max_w = max(140, box.right - right_reserve - sec_x)
-        sec_title = _truncate_text(self.font_lg, sec["name"].upper(), mid_max_w)
-        self.screen.blit(self.font_lg.render(sec_title, True, ACCENT), (sec_x, box.y + 10))
-
-        desc = str(sec.get("description", ""))
-        desc_fit = _truncate_text(self.font_sm, desc, mid_max_w)
-        self.screen.blit(self.font_sm.render(desc_fit, True, DIM), (sec_x, box.y + 36))
-
-        # Next section preview badge on bottom line of header
-        if sec_idx + 1 < len(sections):
-            nxt = sections[sec_idx + 1]
-            cur_bar_num = int(frame_info.get("bar", frame_idx + 1))
-            nxt_bar = int(nxt.get("start_bar", cur_bar_num))
-            rem = max(0, nxt_bar - cur_bar_num)
-            unit_word = "s" if unit_label == "CYCLE" else "bars"
-            if unit_label == "CYCLE":
-                rem_val = max(0, int(round(float(nxt["start_sec"]) - secs)))
-                nxt_txt = f"NEXT (in {rem_val}{unit_word}): {nxt['name']}"
-            else:
-                nxt_txt = f"NEXT (in {rem} {unit_word}): {nxt['name']}"
+        # Bottom-left tempo/meter badges (BPM, Ramp, Swing, Varispeed)
+        live_bpm = frame_info.get("bpm")
+        if live_bpm is None:
+            live_bpm = sec.get("bpm", amap.get("bpm"))
+        if live_bpm is not None:
+            bpm_txt = f"{float(live_bpm):5.1f} BPM"
         else:
-            nxt_txt = "FINAL SECTION"
-        nxt_fit = _truncate_text(self.font_xs, nxt_txt, box.width - right_reserve - 24)
-        self.screen.blit(self.font_xs.render(nxt_fit, True, AMBER), (box.x + 14, box.bottom - 20))
+            bpm_txt = str(amap.get("bpm_display", ""))[:12]
+        tx = box.x + 12
+        ty = box.bottom - 22
+        bpm_surf = self.font_md.render(bpm_txt, True, CYAN)
+        self.screen.blit(bpm_surf, (tx, ty))
+        tx += bpm_surf.get_width() + 8
 
-        # Right column: MM:SS clock, BPM/key badge, and state pill
+        bridge = self._active_tempo_bridge(secs)
+        if frame_info.get("is_ramp") or bridge is not None:
+            arrow = "↗"
+            if bridge is not None:
+                if float(bridge.get("end_bpm", 0)) < float(bridge.get("start_bpm", 0)):
+                    arrow = "↘"
+            pr = self._draw_pill(tx, ty - 1, f"RAMP {arrow}", AMBER)
+            tx = pr.right + 6
+
+        swing = amap.get("swing")
+        if swing is not None and float(swing) > 0.505:
+            pr = self._draw_pill(tx, ty - 1, f"SWG {int(round(float(swing) * 100))}%", GREEN)
+            tx = pr.right + 6
+
+        v_ratio = amap.get("varispeed_ratio") or amap.get("speed_ratio")
+        if v_ratio is not None and abs(float(v_ratio) - 1.0) > 0.01:
+            pr = self._draw_pill(tx, ty - 1, f"{float(v_ratio):.2f}x", ACCENT)
+            tx = pr.right + 6
+
+        left_end = max(led_x + 68, tx + 6)
+
+        # --- RIGHT COLUMN (computed first so center column never overlaps) ---
         stamp = f"{format_timestamp(secs)} / {amap['duration_formatted']}"
         stamp_surf = self.font_lg.render(stamp, True, FG)
-        self.screen.blit(stamp_surf, (box.right - 14 - stamp_surf.get_width(), box.y + 8))
+        stamp_x = box.right - 12 - stamp_surf.get_width()
+        self.screen.blit(stamp_surf, (stamp_x, box.y + 6))
 
-        live_bpm = frame_info.get("bpm")
-        if live_bpm is not None:
-            bpm_str = f"{live_bpm:5.1f} BPM"
-        else:
-            bpm_str = str(amap.get("bpm_display", ""))
-        key_str = f"{amap.get('root_note', '')} {amap.get('scale', '')}".strip()
-        meta = f"{bpm_str}  |  {key_str}"
-        meta_surf = self.font_sm.render(meta, True, CYAN)
-        self.screen.blit(meta_surf, (box.right - 14 - meta_surf.get_width(), box.y + 36))
-
-        # Status pill (PLAYING / LOOPING / PAUSED) + track counter
         if self.deck.loop_enabled and self.deck.playing:
             pill_txt, pill_col = "LOOPING", AMBER
         elif self.deck.playing:
@@ -1579,17 +2245,96 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         else:
             pill_txt, pill_col = "PAUSED", DIM
 
-        pill_w = self.font_xs.size(pill_txt)[0] + 16
-        pill_rect = self.pg.Rect(box.right - 14 - pill_w, box.bottom - 24, pill_w, 18)
-        self.pg.draw.rect(self.screen, _scale_color(pill_col, 0.25), pill_rect, border_radius=4)
-        self.pg.draw.rect(self.screen, pill_col, pill_rect, 1, border_radius=4)
-        self.screen.blit(
-            self.font_xs.render(pill_txt, True, pill_col),
-            (pill_rect.x + 8, pill_rect.y + 3),
+        pill_w = self.font_xs.size(pill_txt)[0] + 12
+        pill_rect = self._draw_pill(
+            box.right - 12 - pill_w, box.bottom - 22, pill_txt, pill_col, height=17
         )
-        stat_fit = _truncate_text(self.font_xs, self.status, 200)
-        stat_surf = self.font_xs.render(stat_fit, True, DIM)
-        self.screen.blit(stat_surf, (pill_rect.x - 10 - stat_surf.get_width(), box.bottom - 20))
+
+        # Live Harmony Card (Key / Modal shift + Live Chord readout)
+        live_chord = frame_info.get("chord")
+        live_mode = frame_info.get("mode") or sec.get("mode")
+        root_note = str(amap.get("root_note", "")).strip()
+        if live_mode and root_note:
+            key_lbl = f"{root_note} {str(live_mode).capitalize()}"
+        else:
+            key_lbl = str(amap.get("key") or f"{root_note} {amap.get('scale', '')}").strip()
+        key_lbl = _truncate_text(self.font_xs, key_lbl, 150)
+
+        chord_w = (self.font_md.size(str(live_chord))[0] + 14) if live_chord else 0
+        harm_text_w = max(86, self.font_xs.size(f"KEY: {key_lbl}")[0] + 12)
+        harm_w = harm_text_w + (chord_w + 6 if chord_w else 0)
+        harm_x = min(stamp_x, pill_rect.x) - harm_w - 10
+        harm_rect = self.pg.Rect(harm_x, box.y + 8, harm_w, box.height - 16)
+        self.pg.draw.rect(self.screen, (17, 19, 30), harm_rect, border_radius=5)
+        self.pg.draw.rect(self.screen, BORDER, harm_rect, 1, border_radius=5)
+        self.screen.blit(
+            self.font_xs.render("HARMONY", True, DIM), (harm_rect.x + 6, harm_rect.y + 5)
+        )
+        self.screen.blit(
+            self.font_xs.render(key_lbl or "—", True, CYAN), (harm_rect.x + 6, harm_rect.y + 22)
+        )
+        if amap.get("modal_arc"):
+            arc_fit = _truncate_text(self.font_xs, str(amap["modal_arc"]), harm_rect.width - 10)
+            self.screen.blit(
+                self.font_xs.render(arc_fit, True, DIM), (harm_rect.x + 6, harm_rect.bottom - 15)
+            )
+        if live_chord:
+            cr = self.pg.Rect(harm_rect.right - chord_w - 4, harm_rect.y + 6, chord_w, 26)
+            self.pg.draw.rect(self.screen, _scale_color(AMBER, 0.22), cr, border_radius=4)
+            self.pg.draw.rect(self.screen, AMBER, cr, 1, border_radius=4)
+            cs = self.font_md.render(str(live_chord), True, AMBER)
+            self.screen.blit(cs, (cr.x + (cr.width - cs.get_width()) // 2, cr.y + 5))
+
+        stat_space = max(0, pill_rect.x - harm_rect.right - 14)
+        if stat_space >= 48:
+            stat_fit = _truncate_text(self.font_xs, self.status, stat_space)
+            ss = self.font_xs.render(stat_fit, True, DIM)
+            self.screen.blit(ss, (pill_rect.x - 8 - ss.get_width(), box.bottom - 19))
+
+        # --- CENTER COLUMN: Act/Section + Sub-Phase/Biome Pill + Description + NEXT ---
+        sec_x = left_end + 8
+        mid_max_w = max(120, harm_rect.x - sec_x - 10)
+
+        # Optional sub_phase or biome/energy context pill on right edge of title line
+        ctx_tag = ""
+        sub_p = self._active_sub_phase(cur_bar_num)
+        if sub_p is not None:
+            ctx_tag = f"SUB {sub_p.get('id', '')}"
+        elif sec.get("biome"):
+            biome_lbl = str(sec["biome"]).replace("_", " ").upper()
+            energy_lbl = str(sec.get("energy", "")).upper()
+            ctx_tag = f"{biome_lbl} • {energy_lbl}" if energy_lbl else biome_lbl
+
+        tag_w = (self.font_xs.size(ctx_tag)[0] + 14) if ctx_tag else 0
+        title_w = max(80, mid_max_w - (tag_w + 8 if ctx_tag else 0))
+        sec_title = _truncate_text(self.font_lg, sec["name"].upper(), title_w)
+        title_surf = self.font_lg.render(sec_title, True, ACCENT)
+        self.screen.blit(title_surf, (sec_x, box.y + 6))
+        if ctx_tag and title_surf.get_width() + tag_w + 6 <= mid_max_w:
+            self._draw_pill(sec_x + title_surf.get_width() + 8, box.y + 8, ctx_tag, CYAN)
+
+        # Description with graceful fallback to scene_morph or sub_phase melody
+        desc = str(sec.get("description") or "").strip()
+        if not desc:
+            if sub_p is not None and sub_p.get("cutoff_trajectory"):
+                desc = f"{sub_p.get('melody', '')} | {sub_p.get('cutoff_trajectory', '')}"
+            elif sec.get("scene_morph"):
+                desc = str(sec["scene_morph"])
+        desc_fit = _truncate_text(self.font_sm, desc, mid_max_w)
+        self.screen.blit(self.font_sm.render(desc_fit, True, DIM), (sec_x, box.y + 30))
+
+        if sec_idx + 1 < len(sections):
+            nxt = sections[sec_idx + 1]
+            if unit_label == "CYCLE":
+                rem_val = max(0, int(round(float(nxt["start_sec"]) - secs)))
+                nxt_txt = f"NEXT (in {rem_val}s): {nxt['name']}"
+            else:
+                rem = max(0, int(nxt.get("start_bar", cur_bar_num)) - cur_bar_num)
+                nxt_txt = f"NEXT (in {rem} bars): {nxt['name']}"
+        else:
+            nxt_txt = "FINAL SECTION"
+        nxt_fit = _truncate_text(self.font_xs, nxt_txt, mid_max_w)
+        self.screen.blit(self.font_xs.render(nxt_fit, True, AMBER), (sec_x, box.bottom - 18))
 
     def _render_layer_matrix(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self,
@@ -1602,25 +2347,48 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         self._solo_rects.clear()
 
         tracks: list[str] = self.assets.amap["tracks"]
-        # Header label inside matrix box
-        hdr = f"LIVE LAYER MATRIX ({len(tracks)} layers)"
-        self.screen.blit(self.font_xs.render(hdr, True, CYAN), (box.x + 10, box.y + 6))
+        n_total = len(tracks)
+        max_off = max(0, n_total - MAX_VISIBLE_LAYERS)
+        self.layer_scroll_offset = max(0, min(max_off, self.layer_scroll_offset))
+        visible = tracks[self.layer_scroll_offset : self.layer_scroll_offset + MAX_VISIBLE_LAYERS]
+
+        # Header area inside matrix box (aligned with top automation stack)
+        hdr = f"CHANNEL STRIP ({n_total} layers)"
+        self.screen.blit(self.font_xs.render(hdr, True, CYAN), (box.x + 10, box.y + 5))
         if self.deck.has_stems:
-            tag = "LIVE STEMS"
-            tag_surf = self.font_xs.render(tag, True, GREEN)
-            self.screen.blit(tag_surf, (box.right - 10 - tag_surf.get_width(), box.y + 6))
+            tag_surf = self.font_xs.render("LIVE STEMS", True, GREEN)
+            self.screen.blit(tag_surf, (box.right - 10 - tag_surf.get_width(), box.y + 5))
+        elif n_total > MAX_VISIBLE_LAYERS:
+            lo_i = self.layer_scroll_offset + 1
+            hi_i = self.layer_scroll_offset + len(visible)
+            sc_surf = self.font_xs.render(f"{lo_i}-{hi_i}/{n_total}", True, AMBER)
+            self.screen.blit(sc_surf, (box.right - 10 - sc_surf.get_width(), box.y + 5))
 
-        top_y, row_step, row_h = self.layout.layer_row_geometry(len(tracks))
+        # Compact column legend right above matrix_lanes
+        col_y = self.layout.matrix_lanes.y - 16
+        self.screen.blit(self.font_xs.render("LAYER", True, DIM), (box.x + 22, col_y))
+        self.screen.blit(
+            self.font_xs.render("CLIP", True, DIM), (box.x + int(box.width * 0.28), col_y)
+        )
+        self.screen.blit(
+            self.font_xs.render("RMS / SC", True, DIM), (box.x + int(box.width * 0.50), col_y)
+        )
+        flt_lbl = "LPF" if self.assets.has_any_lpf else "PK dB"
+        flt_hdr_x = box.right - (96 if self.deck.has_stems else 52)
+        self.screen.blit(self.font_xs.render(flt_lbl, True, DIM), (flt_hdr_x, col_y))
+
+        top_y, row_step, row_h = self.layout.layer_row_geometry(len(visible))
         lx = self.layout.matrix_lanes.x
-        lw = self.layout.matrix_lanes.width
+        lw = self.layout.matrix_lanes.width - (6 if n_total > MAX_VISIBLE_LAYERS else 0)
 
-        for idx, name in enumerate(tracks):
-            y = top_y + idx * row_step
+        for v_idx, name in enumerate(visible):
+            abs_idx = self.layer_scroll_offset + v_idx
+            y = top_y + v_idx * row_step
             row_rect = self.pg.Rect(lx, y, lw, row_h)
             st = frame_info["tracks"][name]
             active = bool(st["active"])
             audible = self.deck.is_layer_audible(name)
-            color = TRACK_COLORS.get(name, FALLBACK_PALETTE[idx % len(FALLBACK_PALETTE)])
+            color = TRACK_COLORS.get(name, FALLBACK_PALETTE[abs_idx % len(FALLBACK_PALETTE)])
 
             bg_col = PANEL_ALT if (active and audible) else (18, 19, 28)
             self.pg.draw.rect(self.screen, bg_col, row_rect, border_radius=4)
@@ -1628,53 +2396,41 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
             cy = y + row_h // 2
             # 1. Status LED
             led_col = color if (active and audible) else (52, 56, 72)
-            self.pg.draw.circle(self.screen, led_col, (lx + 11, cy), 5)
+            self.pg.draw.circle(self.screen, led_col, (lx + 9, cy), 4)
 
             # 2. Layer name
-            name_w = min(132, int(lw * 0.25))
+            name_w = min(116, max(72, int(lw * 0.24)))
             name_col = color if (active and audible) else DIM
             name_txt = _truncate_text(self.font_sm, name, name_w)
-            self.screen.blit(self.font_sm.render(name_txt, True, name_col), (lx + 22, cy - 7))
+            self.screen.blit(self.font_sm.render(name_txt, True, name_col), (lx + 18, cy - 6))
 
             # 3. Active clip pill
-            clip_x = lx + 26 + name_w
-            clip_w = min(118, int(lw * 0.21))
+            clip_x = lx + 22 + name_w
+            clip_w = min(98, max(52, int(lw * 0.20)))
             clip_name = st.get("clip") or "—"
-            clip_rect = self.pg.Rect(clip_x, y + 3, clip_w, max(12, row_h - 6))
+            clip_rect = self.pg.Rect(clip_x, y + 2, clip_w, max(11, row_h - 4))
             if active and st.get("clip"):
                 self.pg.draw.rect(
                     self.screen, _scale_color(color, 0.22), clip_rect, border_radius=3
                 )
-                clip_lbl = _truncate_text(self.font_xs, str(clip_name), clip_w - 8)
+                clip_lbl = _truncate_text(self.font_xs, str(clip_name), clip_w - 6)
                 self.screen.blit(
                     self.font_xs.render(clip_lbl, True, FG if audible else DIM),
-                    (clip_rect.x + 4, cy - 6),
+                    (clip_rect.x + 3, cy - 5),
                 )
             else:
-                self.screen.blit(self.font_xs.render("—", True, (62, 66, 86)), (clip_x + 6, cy - 6))
+                self.screen.blit(self.font_xs.render("—", True, (62, 66, 86)), (clip_x + 4, cy - 5))
 
-            # 4. Gain ramp indicator (↗ / ↘ / —)
-            ramp_x = clip_rect.right + 6
-            g_start = float(st.get("gain_start", st.get("gain", 0.0)))
-            g_end = float(st.get("gain_end", st.get("gain", 0.0)))
-            if not active:
-                ramp_sym, ramp_col = "·", DIM
-            elif g_end > g_start + 0.005:
-                ramp_sym, ramp_col = "↗", GREEN
-            elif g_end < g_start - 0.005:
-                ramp_sym, ramp_col = "↘", AMBER
-            else:
-                ramp_sym, ramp_col = "—", DIM
-            self.screen.blit(self.font_sm.render(ramp_sym, True, ramp_col), (ramp_x, cy - 7))
-
-            # 5. Interactive [M] / [S] buttons on far right when stems exist
-            right_cursor = lx + lw - 4
+            # 4. Interactive [M] / [S] buttons on far right when stems exist
+            right_cursor = lx + lw - 3
             if self.deck.has_stems:
-                btn_s = self.pg.Rect(right_cursor - 20, y + 3, 20, max(12, row_h - 6))
-                btn_m = self.pg.Rect(btn_s.x - 23, y + 3, 20, max(12, row_h - 6))
+                btn_h = max(12, min(20, row_h - 4))
+                btn_y = cy - btn_h // 2
+                btn_s = self.pg.Rect(right_cursor - 18, btn_y, 18, btn_h)
+                btn_m = self.pg.Rect(btn_s.x - 20, btn_y, 18, btn_h)
                 self._solo_rects[name] = btn_s
                 self._mute_rects[name] = btn_m
-                right_cursor = btn_m.x - 6
+                right_cursor = btn_m.x - 5
 
                 is_muted = name in self.deck.muted
                 is_solo = name in self.deck.soloed
@@ -1684,55 +2440,89 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
                 self.pg.draw.rect(self.screen, s_bg, btn_s, border_radius=3)
                 self.screen.blit(
                     self.font_xs.render("M", True, BG if is_muted else DIM),
-                    (btn_m.x + 6, cy - 6),
+                    (btn_m.x + 5, cy - 5),
                 )
                 self.screen.blit(
                     self.font_xs.render("S", True, BG if is_solo else DIM),
-                    (btn_s.x + 6, cy - 6),
+                    (btn_s.x + 5, cy - 5),
                 )
 
-            # 6. Visual LPF cutoff bar
-            lpf_w = 54
-            lpf_x = right_cursor - lpf_w
-            right_cursor = lpf_x - 6
+            # 5. Compact LPF/HPF filter pill (or live peak-dB fallback when LPF unused)
+            flt_w = 48
+            flt_x = right_cursor - flt_w
+            right_cursor = flt_x - 5
+            lvl = self._layer_activity(name, sample, st)
             lpf_hz = st.get("lp_cutoff_hz")
-            if active and lpf_hz:
+            hpf_hz = st.get("hp_cutoff_hz")
+            if active and (lpf_hz or hpf_hz):
+                hz_val = float(lpf_hz or hpf_hz)
+                tag_p = "LP" if lpf_hz else "HP"
                 lpf_norm = max(
-                    0.0,
-                    min(1.0, (math.log10(max(120.0, float(lpf_hz))) - 2.08) / (4.20 - 2.08)),
+                    0.0, min(1.0, (math.log10(max(120.0, hz_val)) - 2.08) / (4.20 - 2.08))
                 )
-                bar_r = self.pg.Rect(lpf_x, cy + 2, lpf_w, 5)
-                self.pg.draw.rect(self.screen, (38, 42, 60), bar_r, border_radius=2)
-                self.pg.draw.rect(
-                    self.screen, CYAN, (lpf_x, cy + 2, int(lpf_w * lpf_norm), 5), border_radius=2
-                )
-                hz_txt = f"{lpf_hz / 1000.0:.1f}k" if lpf_hz >= 1000 else f"{int(lpf_hz)}"
-                self.screen.blit(self.font_xs.render(f"LP {hz_txt}", True, CYAN), (lpf_x, cy - 10))
-            else:
+                hz_txt = f"{hz_val / 1000.0:.1f}k" if hz_val >= 1000 else f"{int(hz_val)}"
+                pill_r = self.pg.Rect(flt_x, cy - 7, flt_w, 14)
+                self.pg.draw.rect(self.screen, (24, 34, 48), pill_r, border_radius=3)
+                fill_r = (flt_x, cy - 7, int(flt_w * lpf_norm), 14)
+                self.pg.draw.rect(self.screen, _scale_color(CYAN, 0.35), fill_r, border_radius=3)
+                lbl_s = self.font_xs.render(f"{tag_p}{hz_txt}", True, CYAN)
+                self.screen.blit(lbl_s, (flt_x + 2, cy - 6))
+            elif self.assets.has_any_lpf:
                 self.screen.blit(
-                    self.font_xs.render("FULL", True, (62, 66, 86)),
-                    (lpf_x + 8, cy - 6),
+                    self.font_xs.render("FULL", True, (62, 66, 86)), (flt_x + 8, cy - 5)
                 )
+            else:
+                has_sig = active and audible and lvl > 0.005
+                db_est = 20.0 * math.log10(max(1e-3, lvl)) if has_sig else -60.0
+                db_txt = f"{db_est:4.0f}dB" if db_est > -58.0 else "  -∞"
+                self.screen.blit(
+                    self.font_xs.render(db_txt, True, DIM if active else (54, 58, 76)),
+                    (flt_x + 4, cy - 5),
+                )
+
+            # 6. Subtle sidechain-duck pulse LED ("SC")
+            sc_w = 18
+            sc_x = right_cursor - sc_w
+            right_cursor = sc_x - 4
+            sc_val = self._estimate_sidechain_duck(name, sample, active and audible)
+            if sc_val > 0.15:
+                sc_col = _scale_color(AMBER, 0.45 + 0.55 * sc_val)
+                sc_bg = _scale_color(AMBER, 0.22)
+                self.pg.draw.rect(self.screen, sc_bg, (sc_x, cy - 6, sc_w, 12), border_radius=2)
+                self.screen.blit(self.font_xs.render("SC", True, sc_col), (sc_x + 2, cy - 5))
+            else:
+                self.pg.draw.circle(self.screen, (36, 40, 56), (sc_x + sc_w // 2, cy), 2)
 
             # 7. Live activity meter (stem RMS or scheduled gain)
-            meter_x = ramp_x + 18
-            meter_w = max(30, right_cursor - meter_x)
-            meter_h = min(12, max(6, row_h - 14))
+            meter_x = clip_rect.right + 6
+            meter_w = max(24, right_cursor - meter_x)
+            meter_h = min(11, max(6, row_h - 10))
             meter_y = cy - meter_h // 2
             self.pg.draw.rect(
                 self.screen, (34, 38, 54), (meter_x, meter_y, meter_w, meter_h), border_radius=3
             )
-            lvl = self._layer_activity(name, sample, st)
             fill_w = int(round(meter_w * max(0.0, min(1.0, lvl))))
             if fill_w > 0:
                 self.pg.draw.rect(
                     self.screen, color, (meter_x, meter_y, fill_w, meter_h), border_radius=3
                 )
-            # Subtle scheduled-gain tick when using live stem RMS
             if self.deck.has_stems and active:
                 sched = min(1.0, float(st["gain"]) / 1.15)
-                tx = meter_x + int(round(meter_w * sched))
-                self.pg.draw.line(self.screen, FG, (tx, meter_y - 1), (tx, meter_y + meter_h), 1)
+                tx_m = meter_x + int(round(meter_w * sched))
+                self.pg.draw.line(
+                    self.screen, FG, (tx_m, meter_y - 1), (tx_m, meter_y + meter_h), 1
+                )
+
+        # Scrollbar indicator if > 8 layers
+        if n_total > MAX_VISIBLE_LAYERS:
+            sb_x = self.layout.matrix_lanes.right - 4
+            sb_y = self.layout.matrix_lanes.y
+            sb_h = self.layout.matrix_lanes.height
+            self.pg.draw.rect(self.screen, (28, 32, 46), (sb_x, sb_y, 3, sb_h), border_radius=2)
+            thumb_h = max(18, int(sb_h * (MAX_VISIBLE_LAYERS / float(n_total))))
+            s_frac = self.layer_scroll_offset / float(max(1, max_off))
+            thumb_y = sb_y + int((sb_h - thumb_h) * s_frac)
+            self.pg.draw.rect(self.screen, CYAN, (sb_x, thumb_y, 3, thumb_h), border_radius=2)
 
         # Left footer strip: Stem mixer summary
         mf = self.layout.matrix_footer
@@ -1740,21 +2530,109 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         self.pg.draw.rect(self.screen, BORDER, mf, 1, border_radius=4)
         if self.deck.has_stems:
             m_cnt, s_cnt = len(self.deck.muted), len(self.deck.soloed)
-            info = (
-                f"STEM MIXER: {len(self.deck.stems)}/{len(tracks)} loaded  |  "
-                f"Muted: {m_cnt}  Solo: {s_cnt}  |  [0] Clear"
-            )
+            info = f"STEMS {len(self.deck.stems)}/{n_total} | M:{m_cnt} S:{s_cnt} | [0] Clear"
             col = AMBER if (m_cnt or s_cnt) else GREEN
         else:
-            info = "MASTER MIX MODE  (run --stems for live per-layer mute/solo & stem RMS)"
+            info = "MASTER MODE (--stems for mute/solo & RMS)"
             col = DIM
-        info_fit = _truncate_text(self.font_xs, info, mf.width - 14)
+        info_fit = _truncate_text(self.font_xs, info, mf.width - 12)
         self.screen.blit(
-            self.font_xs.render(info_fit, True, col),
-            (mf.x + 8, mf.y + mf.height // 2 - 6),
+            self.font_xs.render(info_fit, True, col), (mf.x + 6, mf.y + mf.height // 2 - 5)
         )
 
-    def _render_arrangement_roll(  # pylint: disable=too-many-locals,too-many-statements
+    def _render_top_automation_lanes(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
+        self,
+        bars: list[dict],
+        b_min: int,
+        b_max: int,
+        center_bar_f: float,
+        center_x: float,
+        px_per_bar: float,
+    ) -> None:
+        """Render Tempo/Bridge, Harmony/Mode, and stacked FX/Event lanes above the DAW roll."""
+        amap = self.assets.amap
+        default_bpm = float(amap.get("bpm") or 120.0)
+
+        # 1. Tempo / Bridge Lane
+        tl = self.layout.tempo_lane
+        self.pg.draw.rect(self.screen, (16, 18, 28), tl, border_radius=3)
+        bpms = [float(bars[i].get("bpm") or default_bpm) for i in range(b_min, b_max + 1)]
+        b_lo = min(bpms) - 4.0 if bpms else 60.0
+        b_hi = max(bpms) + 4.0 if bpms else 180.0
+        if b_hi - b_lo < 12.0:
+            mid_b = 0.5 * (b_lo + b_hi)
+            b_lo, b_hi = mid_b - 6.0, mid_b + 6.0
+
+        # Highlight tempo_bridges ramp spans
+        for br in amap.get("tempo_bridges", []):
+            sb = _sec_to_bar_float(amap, float(br.get("start_sec", 0.0))) - 1.0
+            eb = _sec_to_bar_float(amap, float(br.get("end_sec", 0.0))) - 1.0
+            if eb < b_min or sb > b_max + 1:
+                continue
+            x0 = int(round(center_x + (sb - center_bar_f) * px_per_bar))
+            x1 = int(round(center_x + (eb - center_bar_f) * px_per_bar))
+            br_r = (x0, tl.y + 1, max(3, x1 - x0), tl.height - 2)
+            self.pg.draw.rect(self.screen, _scale_color(AMBER, 0.28), br_r)
+
+        pts: list[tuple[int, int]] = []
+        for idx_offset, b_idx in enumerate(range(b_min, b_max + 1)):
+            bx = int(round(center_x + (b_idx + 0.5 - center_bar_f) * px_per_bar))
+            norm = (bpms[idx_offset] - b_lo) / max(1.0, b_hi - b_lo)
+            by = tl.bottom - 2 - int(round(norm * (tl.height - 4)))
+            pts.append((bx, by))
+        if len(pts) >= 2:
+            self.pg.draw.aalines(self.screen, CYAN, False, pts)
+        self.screen.blit(self.font_xs.render("TEMPO", True, DIM), (tl.x + 4, tl.y + 1))
+
+        # 2. Harmony / Mode Lane
+        hl = self.layout.harmony_lane
+        self.pg.draw.rect(self.screen, (16, 18, 28), hl, border_radius=3)
+        prev_mode = bars[b_min].get("mode") if b_min < len(bars) else None
+        has_chords = False
+        for b_idx in range(b_min, b_max + 1):
+            bar_entry = bars[b_idx]
+            x0 = int(round(center_x + (b_idx - center_bar_f) * px_per_bar))
+            x1 = int(round(center_x + (b_idx + 1 - center_bar_f) * px_per_bar))
+            bw = max(2, x1 - x0 - 1)
+            chord = bar_entry.get("chord")
+            mode = bar_entry.get("mode")
+            if chord:
+                has_chords = True
+                cr = (x0, hl.y + 1, bw, hl.height - 2)
+                self.pg.draw.rect(self.screen, (26, 30, 46), cr, border_radius=2)
+                self.pg.draw.rect(self.screen, (52, 62, 90), cr, 1, border_radius=2)
+                if bw >= 22:
+                    c_fit = _truncate_text(self.font_xs, str(chord), bw - 4)
+                    self.screen.blit(self.font_xs.render(c_fit, True, AMBER), (x0 + 2, hl.y + 2))
+            if mode and mode != prev_mode:
+                self.pg.draw.line(self.screen, GREEN, (x0, hl.y), (x0, hl.bottom), 2)
+                self.screen.blit(self.font_xs.render(f"→{mode}", True, GREEN), (x0 + 3, hl.y + 2))
+            prev_mode = mode
+        if not has_chords:
+            k_lbl = _truncate_text(self.font_xs, f"HARMONY: {amap.get('key', '')}", hl.width - 12)
+            self.screen.blit(self.font_xs.render(k_lbl, True, DIM), (hl.x + 4, hl.y + 2))
+
+        # 3. Stacked FX / Event Lane (Top row: automation/macro, Bottom row: cutout/turnaround)
+        el = self.layout.event_lane
+        self.pg.draw.rect(self.screen, (16, 18, 28), el, border_radius=3)
+        half_h = max(8, (el.height - 3) // 2)
+        for ev in self.assets.events:
+            eb0 = ev.start_bar - 1.0
+            eb1 = max(eb0 + 0.35, ev.end_bar)
+            if eb1 < b_min or eb0 > b_max + 1:
+                continue
+            x0 = int(round(center_x + (eb0 - center_bar_f) * px_per_bar))
+            x1 = int(round(center_x + (eb1 - center_bar_f) * px_per_bar))
+            bw = max(4, x1 - x0)
+            row_y = el.y + 1 if ev.kind in ("automation", "macro") else el.y + half_h + 2
+            ev_r = (x0, row_y, bw, half_h)
+            self.pg.draw.rect(self.screen, _scale_color(ev.color, 0.32), ev_r, border_radius=2)
+            self.pg.draw.rect(self.screen, ev.color, ev_r, 1, border_radius=2)
+            if bw >= 34:
+                lbl_fit = _truncate_text(self.font_xs, ev.label, bw - 4)
+                self.screen.blit(self.font_xs.render(lbl_fit, True, FG), (x0 + 2, row_y - 1))
+
+    def _render_arrangement_roll(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self,
         sample: int,
         frame_idx: int,
@@ -1766,59 +2644,62 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         amap = self.assets.amap
         bars = amap["bars"]
         tracks: list[str] = amap["tracks"]
+        visible = tracks[self.layer_scroll_offset : self.layer_scroll_offset + MAX_VISIBLE_LAYERS]
         _, _, bar_frac = self._compute_beat_phase(sample, frame_info)
-        center_bar_f = float(frame_idx) + bar_frac  # 0-based continuous index
+        center_bar_f = float(frame_idx) + bar_frac
 
         lanes = self.layout.roll_lanes
-        top_y, row_step, row_h = self.layout.layer_row_geometry(len(tracks))
-        px_per_bar = lanes.width / (2.0 * ROLL_HALF_WINDOW)
+        top_y, row_step, row_h = self.layout.layer_row_geometry(len(visible))
+        half_win = self.roll_half_window
+        px_per_bar = lanes.width / (2.0 * half_win)
         center_x = lanes.x + lanes.width * 0.5
 
-        # Header ruler
-        self.screen.blit(
-            self.font_xs.render("SCROLLING DAW ARRANGEMENT ROLL (±16 bars)", True, CYAN),
-            (box.x + 10, box.y + 6),
-        )
+        # Ruler header
+        hdr = f"DAW TIMELINE (±{int(half_win)} bars  •  Click/Drag Scrub  •  -/= Zoom)"
+        self.screen.blit(self.font_xs.render(hdr, True, CYAN), (box.x + 8, box.y + 4))
 
-        # Visible bar range
-        b_min = max(0, int(math.floor(center_bar_f - ROLL_HALF_WINDOW)) - 1)
-        b_max = min(len(bars) - 1, int(math.ceil(center_bar_f + ROLL_HALF_WINDOW)) + 1)
+        b_min = max(0, int(math.floor(center_bar_f - half_win)) - 1)
+        b_max = min(len(bars) - 1, int(math.ceil(center_bar_f + half_win)) + 1)
 
-        # Set clip rect for clean scrolling edges
         prev_clip = self.screen.get_clip()
-        clip_r = self.pg.Rect(lanes.x, box.y + 18, lanes.width, lanes.bottom - box.y - 16)
+        clip_r = self.pg.Rect(lanes.x, box.y + 16, lanes.width, lanes.bottom - box.y - 14)
         self.screen.set_clip(clip_r)
 
+        # Top pinned automation lanes (Tempo, Harmony, Stacked FX/Events)
+        self._render_top_automation_lanes(bars, b_min, b_max, center_bar_f, center_x, px_per_bar)
+
         # Subtle lane backgrounds
-        for t_idx in range(len(tracks)):
+        for t_idx in range(len(visible)):
             ly = top_y + t_idx * row_step
             shade = (18, 20, 30) if t_idx % 2 == 0 else (15, 17, 26)
             self.pg.draw.rect(self.screen, shade, (lanes.x, ly, lanes.width, row_h))
 
-        # Vertical bar gridlines + bar numbers + section boundaries
+        # Vertical bar gridlines + section boundaries
         prev_sec = bars[b_min]["section"] if b_min < len(bars) else ""
         for b_idx in range(b_min, b_max + 1):
             bx = int(round(center_x + (b_idx - center_bar_f) * px_per_bar))
             is_major = (b_idx % 4) == 0
             sec_change = b_idx > 0 and bars[b_idx]["section"] != prev_sec
             prev_sec = bars[b_idx]["section"]
-
-            line_col = ACCENT if sec_change else ((50, 56, 78) if is_major else (28, 32, 46))
+            line_col = ACCENT if sec_change else ((46, 52, 72) if is_major else (26, 30, 44))
             self.pg.draw.line(self.screen, line_col, (bx, lanes.y), (bx, lanes.bottom), 1)
             if is_major or sec_change:
                 bar_num = bars[b_idx].get("bar", b_idx + 1)
-                lbl_col = ACCENT if sec_change else DIM
                 self.screen.blit(
-                    self.font_xs.render(str(bar_num), True, lbl_col),
-                    (bx + 2, box.y + 12),
+                    self.font_xs.render(str(bar_num), True, ACCENT if sec_change else DIM),
+                    (bx + 2, lanes.y + 1),
                 )
 
-        # Per-lane clip blocks scaled by gain_start -> gain_end
-        for t_idx, name in enumerate(tracks):
+        # Per-lane clip blocks: 8-point sub-bar RMS silhouettes when stems exist, else trapezoid
+        for t_idx, name in enumerate(visible):
+            abs_idx = self.layer_scroll_offset + t_idx
             ly = top_y + t_idx * row_step
-            color = TRACK_COLORS.get(name, FALLBACK_PALETTE[t_idx % len(FALLBACK_PALETTE)])
+            color = TRACK_COLORS.get(name, FALLBACK_PALETTE[abs_idx % len(FALLBACK_PALETTE)])
             audible = self.deck.is_layer_audible(name)
-            draw_col = color if audible else _scale_color(color, 0.3)
+            draw_col = color if audible else _scale_color(color, 0.28)
+            bar_env_arr = self.assets.bar_envelopes.get(name)
+            y_bot = ly + row_h - 2
+            avail_h = max(4, row_h - 4)
 
             for b_idx in range(b_min, b_max + 1):
                 st = bars[b_idx]["tracks"][name]
@@ -1827,115 +2708,190 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
                 x0 = int(round(center_x + (b_idx - center_bar_f) * px_per_bar))
                 x1 = int(round(center_x + (b_idx + 1 - center_bar_f) * px_per_bar))
                 bw = max(2, x1 - x0 - 1)
-                g0 = min(1.0, max(0.15, float(st.get("gain_start", st["gain"])) / 1.15))
-                g1 = min(1.0, max(0.15, float(st.get("gain_end", st["gain"])) / 1.15))
-                h0 = max(3, int(round((row_h - 4) * g0)))
-                h1 = max(3, int(round((row_h - 4) * g1)))
-                y_bot = ly + row_h - 2
-                # Draw trapezoid reflecting gain ramp across the bar
-                pts = [
-                    (x0, y_bot),
-                    (x0, y_bot - h0),
-                    (x0 + bw, y_bot - h1),
-                    (x0 + bw, y_bot),
-                ]
-                fill_col = _scale_color(draw_col, 0.45 + 0.45 * ((g0 + g1) * 0.5))
-                self.pg.draw.polygon(self.screen, fill_col, pts)
-                self.pg.draw.line(self.screen, draw_col, (x0, y_bot - h0), (x0 + bw, y_bot - h1), 2)
 
-        # Cutout / turnaround highlights on roll
-        for ev in self.assets.events:
-            if ev.kind == "automation":
-                continue
-            eb0 = ev.start_bar - 1.0
-            eb1 = ev.end_bar
-            if eb1 < b_min or eb0 > b_max + 1:
-                continue
-            x0 = int(round(center_x + (eb0 - center_bar_f) * px_per_bar))
-            x1 = int(round(center_x + (eb1 - center_bar_f) * px_per_bar))
-            self.pg.draw.rect(self.screen, ev.color, (x0, lanes.y, max(3, x1 - x0), 4))
+                if bar_env_arr is not None and b_idx < bar_env_arr.shape[0]:
+                    vals = bar_env_arr[b_idx]
+                    n_p = vals.shape[0]
+                    pts_poly = [(x0, y_bot)]
+                    top_pts = []
+                    for p_i in range(n_p):
+                        px_i = x0 + int(round((p_i / float(max(1, n_p - 1))) * bw))
+                        ph = max(2, int(round(float(vals[p_i]) * avail_h)))
+                        top_pts.append((px_i, y_bot - ph))
+                    pts_poly.extend(top_pts)
+                    pts_poly.append((x0 + bw, y_bot))
+                    mean_v = float(np.mean(vals))
+                    fill_col = _scale_color(draw_col, 0.30 + 0.55 * mean_v)
+                    self.pg.draw.polygon(self.screen, fill_col, pts_poly)
+                    if len(top_pts) >= 2:
+                        self.pg.draw.lines(self.screen, draw_col, False, top_pts, 1)
+                else:
+                    g0 = min(1.0, max(0.15, float(st.get("gain_start", st["gain"])) / 1.15))
+                    g1 = min(1.0, max(0.15, float(st.get("gain_end", st["gain"])) / 1.15))
+                    h0 = max(3, int(round(avail_h * g0)))
+                    h1 = max(3, int(round(avail_h * g1)))
+                    pts = [(x0, y_bot), (x0, y_bot - h0), (x0 + bw, y_bot - h1), (x0 + bw, y_bot)]
+                    fill_col = _scale_color(draw_col, 0.45 + 0.45 * ((g0 + g1) * 0.5))
+                    self.pg.draw.polygon(self.screen, fill_col, pts)
+                    self.pg.draw.line(
+                        self.screen, draw_col, (x0, y_bot - h0), (x0 + bw, y_bot - h1), 2
+                    )
 
-        # Fixed center playhead
+                # Optional note_events pitch dots (e.g. keygen_horizon)
+                bar_num = int(bars[b_idx].get("bar", b_idx + 1))
+                nev_list = self.assets.note_events_by_bar.get(bar_num)
+                if nev_list:
+                    for nev in nev_list:
+                        if nev.get("layer") != name:
+                            continue
+                        step_frac = max(0.0, min(0.98, float(nev.get("step", 0.0)) / 16.0))
+                        midi = float(nev.get("midi", 64))
+                        pitch_norm = max(0.0, min(1.0, (midi - 48.0) / 42.0))
+                        nx = x0 + int(round(step_frac * bw))
+                        ny = y_bot - 2 - int(round(pitch_norm * max(2, avail_h - 4)))
+                        self.pg.draw.circle(self.screen, FG if audible else DIM, (nx, ny), 2)
+
+        # Fixed center playhead spanning automation lanes + roll
         px = int(round(center_x))
-        self.pg.draw.line(self.screen, FG, (px, lanes.y - 2), (px, lanes.bottom + 2), 2)
+        ty_top = self.layout.tempo_lane.y
+        self.pg.draw.line(self.screen, FG, (px, ty_top), (px, lanes.bottom + 2), 2)
         self.pg.draw.polygon(
             self.screen,
             ACCENT,
-            [(px - 5, lanes.y - 4), (px + 5, lanes.y - 4), (px, lanes.y + 3)],
+            [(px - 5, ty_top - 2), (px + 5, ty_top - 2), (px, ty_top + 4)],
         )
         self.screen.set_clip(prev_clip)
 
-    def _render_fx_strip(  # pylint: disable=too-many-locals,too-many-statements
-        self,
-        sample: int,
-        sec_idx: int,
-    ) -> None:
-        box = self.layout.fx_strip
-        self._draw_panel_box(box, fill=(18, 20, 30))
-
+        # Bottom compact concurrent-event status bar inside roll panel
+        fx_bar = self.layout.fx_strip
+        self.pg.draw.rect(self.screen, (17, 19, 28), fx_bar, border_radius=4)
+        self.pg.draw.rect(self.screen, BORDER, fx_bar, 1, border_radius=4)
         secs = sample / float(self.sr)
-        sec = self.assets.amap["sections"][sec_idx]
-
-        # Section-level metadata badges (knob_focus, scene_morph, drive_range)
-        badges: list[tuple[str, tuple[int, int, int]]] = []
-        if sec.get("knob_focus"):
-            badges.append((f"KNOB: {sec['knob_focus']}", CYAN))
-        if sec.get("scene_morph"):
-            badges.append((f"MORPH: {sec['scene_morph']}", AMBER))
-        if sec.get("drive_range"):
-            dr = sec["drive_range"]
-            badges.append((f"DRIVE {dr[0]:.2f}→{dr[1]:.2f}", ACCENT))
-
-        # Active events + next upcoming event
         active_evs = [ev for ev in self.assets.events if ev.start_sec <= secs <= ev.end_sec]
         upcoming_evs = [ev for ev in self.assets.events if ev.start_sec > secs]
-
-        x = box.x + 8
-        y_top = box.y + 5
-        self.screen.blit(self.font_xs.render("FX / EVENTS:", True, DIM), (x, y_top))
-        x += 88
-
+        ex = fx_bar.x + 6
+        ey = fx_bar.y + fx_bar.height // 2 - 5
         if active_evs:
-            ev = active_evs[0]
-            dur = max(0.001, ev.end_sec - ev.start_sec)
-            prog = max(0.0, min(1.0, (secs - ev.start_sec) / dur))
-            ev_txt = f"{ev.label} ({ev.detail})" if ev.detail else ev.label
-            max_w = max(140, box.width // 2 - 40)
-            ev_fit = _truncate_text(self.font_xs, ev_txt, max_w)
-            self.screen.blit(self.font_xs.render(ev_fit, True, ev.color), (x, y_top))
-            # Live progress bar under active event
-            bar_w = min(max_w, max(90, self.font_xs.size(ev_fit)[0]))
-            pb_rect = self.pg.Rect(x, box.bottom - 12, bar_w, 6)
-            self.pg.draw.rect(self.screen, (36, 40, 58), pb_rect, border_radius=2)
-            self.pg.draw.rect(
-                self.screen,
-                ev.color,
-                (pb_rect.x, pb_rect.y, int(round(bar_w * prog)), pb_rect.height),
-                border_radius=2,
-            )
-            x += bar_w + 14
+            for ev in active_evs[:3]:
+                max_ew = max(90, (fx_bar.width - 20) // min(3, len(active_evs)) - 10)
+                txt = _truncate_text(self.font_xs, ev.label, max_ew - 10)
+                if ex + self.font_xs.size(txt)[0] + 12 > fx_bar.right - 4:
+                    break
+                ph_ev = max(14, fx_bar.height - 2)
+                pr = self._draw_pill(ex, fx_bar.y + 1, txt, ev.color, height=ph_ev)
+                ex = pr.right + 6
         elif upcoming_evs:
             nxt = upcoming_evs[0]
             eta = max(0.0, nxt.start_sec - secs)
-            up_txt = f"Next in {eta:4.1f}s: {nxt.label}"
-            up_fit = _truncate_text(self.font_xs, up_txt, max(140, box.width // 2 - 40))
-            self.screen.blit(self.font_xs.render(up_fit, True, DIM), (x, y_top))
-            x += self.font_xs.size(up_fit)[0] + 14
+            up_lbl = f"Next in {eta:4.1f}s: {nxt.label}"
+            up_txt = _truncate_text(self.font_xs, up_lbl, fx_bar.width - 14)
+            self.screen.blit(self.font_xs.render(up_txt, True, DIM), (ex, ey))
         else:
-            self.screen.blit(self.font_xs.render("Steady state", True, DIM), (x, y_top))
-            x += 96
+            idle_s = "Steady state — press [T] for telemetry drawer"
+            self.screen.blit(self.font_xs.render(idle_s, True, DIM), (ex, ey))
 
-        # Right-side section badges
-        bx = box.right - 8
-        for txt, col in reversed(badges):
-            bw = self.font_xs.size(txt)[0] + 12
-            if bx - bw < x:
+    def _render_macro_drawer(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+        self,
+        sample: int,
+        frame_info: dict,
+        sec_idx: int,
+    ) -> None:
+        """Zone 3: Collapsible Live Telemetry & Macro Drawer (toggled with T)."""
+        box = self.layout.macro_drawer
+        if not self.layout.drawer_open or box.height <= 0:
+            return
+        self._draw_panel_box(box, fill=(18, 20, 31))
+
+        amap = self.assets.amap
+        sec = amap["sections"][sec_idx]
+        secs = sample / float(self.sr)
+        s0 = float(sec.get("start_sec", 0.0))
+        s1 = float(sec.get("end_sec", max(s0 + 1.0, float(amap["duration_seconds"]))))
+        sec_prog = max(0.0, min(1.0, (secs - s0) / max(0.001, s1 - s0)))
+
+        # Left ~36%: Live interpolated Macro Gauges
+        gauge_w = int(box.width * 0.36)
+        gauge_box = self.pg.Rect(box.x + 8, box.y + 6, gauge_w - 12, box.height - 12)
+        self.screen.blit(
+            self.font_xs.render("LIVE MACROS [T]", True, CYAN), (gauge_box.x, gauge_box.y)
+        )
+
+        gauges: list[tuple[str, float, str, tuple[int, int, int]]] = []
+        if sec.get("drive_range") and len(sec["drive_range"]) >= 2:
+            d0, d1 = float(sec["drive_range"][0]), float(sec["drive_range"][1])
+            d_live = d0 + (d1 - d0) * sec_prog
+            d_norm = max(0.0, min(1.0, (d_live - 1.0) / 5.5))
+            gauges.append(("DRIVE", d_norm, f"{d_live:.2f}x", ACCENT))
+
+        # Active flanger macro override/addition
+        for fm in amap.get("flanger_macros", []):
+            fm_s0 = float(fm.get("start_sec", 0.0))
+            fm_s1 = float(fm.get("end_sec", 0.0))
+            if fm_s0 <= secs <= fm_s1:
+                f_prog = max(0.0, min(1.0, (secs - fm_s0) / max(0.001, fm_s1 - fm_s0)))
+                gauges.append(("FLANGE", f_prog, str(fm.get("rate_schedule", "LFO")), GREEN))
                 break
-            br = self.pg.Rect(bx - bw, box.y + (box.height - 20) // 2, bw, 20)
-            self.pg.draw.rect(self.screen, _scale_color(col, 0.18), br, border_radius=4)
-            self.pg.draw.rect(self.screen, col, br, 1, border_radius=4)
-            self.screen.blit(self.font_xs.render(txt, True, col), (br.x + 6, br.y + 4))
-            bx = br.x - 6
+
+        # Active LPF average across active layers
+        lpf_vals = [
+            float(tv["lp_cutoff_hz"])
+            for tv in frame_info["tracks"].values()
+            if tv.get("active") and tv.get("lp_cutoff_hz")
+        ]
+        if lpf_vals:
+            avg_lpf = sum(lpf_vals) / len(lpf_vals)
+            lpf_norm = max(0.0, min(1.0, (math.log10(max(120.0, avg_lpf)) - 2.08) / (4.20 - 2.08)))
+            lpf_lbl = f"{avg_lpf / 1000.0:.1f}k" if avg_lpf >= 1000 else f"{int(avg_lpf)}Hz"
+            gauges.append(("LPF", lpf_norm, lpf_lbl, CYAN))
+
+        if sec.get("scene_morph") or amap.get("lock_states"):
+            gauges.append(("MORPH", sec_prog, f"{int(round(sec_prog * 100))}%", AMBER))
+
+        if gauges:
+            g_start_y = gauge_box.y + 16
+            g_step = max(12, (gauge_box.height - 16) // len(gauges))
+            for idx, (g_lbl, g_val, g_txt, g_col) in enumerate(gauges[:3]):
+                gy = g_start_y + idx * g_step
+                self.screen.blit(self.font_xs.render(g_lbl, True, DIM), (gauge_box.x, gy))
+                bx = gauge_box.x + 48
+                bw = max(40, gauge_box.width - 104)
+                self.pg.draw.rect(self.screen, (32, 36, 52), (bx, gy + 2, bw, 8), border_radius=2)
+                g_fill = (bx, gy + 2, int(round(bw * g_val)), 8)
+                self.pg.draw.rect(self.screen, g_col, g_fill, border_radius=2)
+                self.screen.blit(self.font_xs.render(g_txt, True, g_col), (bx + bw + 6, gy))
+        else:
+            no_m = self.font_xs.render("No automated macros in section", True, DIM)
+            self.screen.blit(no_m, (gauge_box.x, gauge_box.y + 20))
+
+        # Vertical divider
+        div_x = box.x + gauge_w
+        self.pg.draw.line(self.screen, BORDER, (div_x, box.y + 6), (div_x, box.bottom - 6), 1)
+
+        # Right ~64%: Wrapped Active Event & Section Inspector (never drops long strings)
+        insp_x = div_x + 10
+        insp_w = max(120, box.right - insp_x - 10)
+        parts: list[str] = []
+        if sec.get("knob_focus"):
+            parts.append(f"KNOB: {sec['knob_focus']}")
+        if sec.get("scene_morph"):
+            parts.append(f"MORPH: {sec['scene_morph']}")
+        sub_p = self._active_sub_phase(int(frame_info.get("bar", 1)))
+        if sub_p is not None:
+            sp_desc = f"{sub_p.get('drum_mode', '')} | {sub_p.get('cutoff_trajectory', '')}"
+            parts.append(f"SUB {sub_p.get('id')}: {sp_desc}")
+        active_evs = [ev for ev in self.assets.events if ev.start_sec <= secs <= ev.end_sec]
+        if active_evs:
+            ev_items = [
+                f"{ev.label} ({ev.detail})" if ev.detail else ev.label for ev in active_evs[:3]
+            ]
+            parts.append(f"ACTIVE: {'; '.join(ev_items)}")
+        fallback_txt = str(sec.get("description") or "Steady-state playback")
+        full_text = "  •  ".join(parts) if parts else fallback_txt
+        max_lines = 4 if box.height >= 72 else 3
+        wrapped = _wrap_text(self.font_xs, full_text, insp_w, max_lines=max_lines)
+        for l_idx, line in enumerate(wrapped):
+            l_surf = self.font_xs.render(line, True, FG if l_idx == 0 else DIM)
+            self.screen.blit(l_surf, (insp_x, box.y + 7 + l_idx * 15))
 
     def _render_spectrum(self, sample: int) -> None:  # pylint: disable=too-many-locals
         box = self.layout.spectrum
@@ -2174,6 +3130,17 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
 
             self.screen.blit(self.font_xs.render(lbl, True, FG), (bx + bar_w // 2 - 3, bot_y + 3))
 
+        # Target ceiling marker from master_peak_dbfs when present
+        target_db = self.assets.amap.get("master_peak_dbfs")
+        if target_db is not None:
+            t_val = float(target_db)
+            ty = bot_y - int(round(_db_to_norm(t_val) * bar_h))
+            x_end = x_r + bar_w + 3
+            for dx in range(x_l - 3, x_end, 6):
+                self.pg.draw.line(self.screen, CYAN, (dx, ty), (min(x_end, dx + 3), ty), 1)
+            t_lbl = self.font_xs.render(f"CEIL {t_val:.1f}", True, CYAN)
+            self.screen.blit(t_lbl, (box.right - 8 - t_lbl.get_width(), box.y + 6))
+
         # Numeric Peak / RMS readout at bottom
         pk_max = max(self.analyzer.hold_l_db, self.analyzer.hold_r_db)
         rms_avg = 0.5 * (self.analyzer.rms_l_db + self.analyzer.rms_r_db)
@@ -2183,7 +3150,7 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         rs = self.font_xs.render(rms_str, True, DIM)
         self.screen.blit(rs, (box.right - 10 - rs.get_width(), box.bottom - 20))
 
-    def _render_timeline_and_footer(  # pylint: disable=too-many-locals
+    def _render_timeline_and_footer(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self,
         sample: int,
         sec_idx: int,
@@ -2197,41 +3164,73 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         pills = self.layout.section_pills
         tl = self.layout.timeline
 
-        # 1. Clickable section header pills aligned above timeline
+        # 1. Min-width-enforced clickable section pills aligned above timeline
         self._section_pill_rects.clear()
-        for idx, sec in enumerate(sections):
-            x0 = pills.x + int(pills.width * (float(sec["start_sec"]) / total_dur))
-            x1 = pills.x + int(pills.width * (float(sec["end_sec"]) / total_dur))
-            pw = max(14, x1 - x0 - 2)
-            pr = self.pg.Rect(x0, pills.y, pw, pills.height)
+        n_sec = max(1, len(sections))
+        min_pw = min(36, max(18, pills.width // max(1, n_sec) - 2))
+        raw_widths = []
+        for sec_item in sections:
+            sec_dur = float(sec_item["end_sec"]) - float(sec_item["start_sec"])
+            span_f = max(0.01, sec_dur / total_dur)
+            raw_widths.append(max(min_pw, int(round(pills.width * span_f)) - 2))
+        total_w = sum(raw_widths) + 2 * max(0, n_sec - 1)
+        if total_w > pills.width and total_w > 0:
+            scale = (pills.width - 2 * max(0, n_sec - 1)) / float(max(1, sum(raw_widths)))
+            raw_widths = [max(16, int(math.floor(rw * scale))) for rw in raw_widths]
+
+        cursor_x = pills.x
+        mouse_pos = self.pg.mouse.get_pos()
+        hovered_tip: tuple[Any, dict, int] | None = None
+        for idx, (sec, pw) in enumerate(zip(sections, raw_widths)):
+            if idx == n_sec - 1:
+                pw = max(16, pills.right - cursor_x)
+            pr = self.pg.Rect(cursor_x, pills.y, pw, pills.height)
             self._section_pill_rects.append((pr, idx))
+            cursor_x = pr.right + 2
 
             is_cur = idx == sec_idx
-            fill = _scale_color(ACCENT, 0.28) if is_cur else SECTION_SHADES[idx % 2]
-            bcol = ACCENT if is_cur else BORDER
+            is_hov = pr.collidepoint(mouse_pos)
+            if is_cur:
+                fill = _scale_color(ACCENT, 0.28)
+            else:
+                fill = PANEL_ALT if is_hov else SECTION_SHADES[idx % 2]
+            bcol = ACCENT if is_cur else (CYAN if is_hov else BORDER)
             self.pg.draw.rect(self.screen, fill, pr, border_radius=4)
             self.pg.draw.rect(self.screen, bcol, pr, 1, border_radius=4)
 
-            lbl = _truncate_text(self.font_xs, f"{idx + 1}. {sec['name']}", pw - 8)
+            lbl = _truncate_text(self.font_xs, f"{idx + 1}. {sec['name']}", pw - 6)
             if lbl:
                 self.screen.blit(
-                    self.font_xs.render(lbl, True, FG if is_cur else DIM),
-                    (pr.x + 4, pr.y + 5),
+                    self.font_xs.render(lbl, True, FG if (is_cur or is_hov) else DIM),
+                    (pr.x + 3, pr.y + 4),
                 )
+            if is_hov:
+                hovered_tip = (pr, sec, idx)
 
         # 2. Cached waveform timeline surface
         if self._timeline_surface is not None:
             self.screen.blit(self._timeline_surface, tl.topleft)
 
-        # 3. Section loop overlay highlight
+        # 3. Section / A-B loop overlay highlight + draggable A/B handles
+        self._loop_handle_a_rect = None
+        self._loop_handle_b_rect = None
         if self.deck.loop_enabled and self.deck.total > 0:
             lx0 = tl.x + int(tl.width * (self.deck.loop_start / float(self.deck.total)))
             lx1 = tl.x + int(tl.width * (self.deck.loop_end / float(self.deck.total)))
-            lw = max(3, lx1 - lx0)
+            lw = max(4, lx1 - lx0)
             loop_overlay = self.pg.Surface((lw, tl.height), self.pg.SRCALPHA)  # pylint: disable=no-member
             loop_overlay.fill((255, 196, 68, 42))
             self.screen.blit(loop_overlay, (lx0, tl.y))
             self.pg.draw.rect(self.screen, AMBER, (lx0, tl.y, lw, tl.height), 2)
+
+            ha = self.pg.Rect(max(tl.x, lx0 - 6), tl.y, 12, 14)
+            hb = self.pg.Rect(min(tl.right - 12, lx1 - 6), tl.y, 12, 14)
+            self._loop_handle_a_rect = ha
+            self._loop_handle_b_rect = hb
+            self.pg.draw.rect(self.screen, AMBER, ha, border_radius=2)
+            self.pg.draw.rect(self.screen, AMBER, hb, border_radius=2)
+            self.screen.blit(self.font_xs.render("A", True, BG), (ha.x + 3, ha.y + 1))
+            self.screen.blit(self.font_xs.render("B", True, BG), (hb.x + 3, hb.y + 1))
 
         # 4. Playhead progress bar + vertical cursor
         frac = min(1.0, sample / float(max(1, self.deck.total)))
@@ -2242,18 +3241,34 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         # 5. Single-line compact shortcut footer
         sb = self.layout.shortcuts_bar
         shortcuts = (
-            "SPACE Play/Pause  |  ←/→ ±4  |  ↑/↓ ±16  |  1-9 Section  |  L Loop Section  |  "
-            "[/] Switch Track  |  Shift/Ctrl+1-9 Mute/Solo  |  R Re-render  |  Q Quit"
+            "SPACE Play  |  ←/→ ±4  |  1-9 Section  |  L/A/B Loop  |  T Drawer  |  "
+            "-/= Zoom  |  [/] Track  |  Shift/Ctrl+1-9 Mute/Solo  |  R Reload  |  Q Quit"
         )
         s_fit = _truncate_text(self.font_xs, shortcuts, sb.width)
-        self.screen.blit(self.font_xs.render(s_fit, True, DIM), (sb.x, sb.y + 4))
+        self.screen.blit(self.font_xs.render(s_fit, True, DIM), (sb.x, sb.y + 3))
+
+        # 6. Hover tooltip above hovered section pill
+        if hovered_tip is not None:
+            pr, sec, idx = hovered_tip
+            dur_s = max(0.0, float(sec["end_sec"]) - float(sec["start_sec"]))
+            n_b = max(1, int(sec.get("end_bar", 1)) - int(sec.get("start_bar", 1)) + 1)
+            t0_s = format_timestamp(float(sec["start_sec"]))
+            t1_s = format_timestamp(float(sec["end_sec"]))
+            tip_txt = f"{idx + 1}. {sec['name']}  ({t0_s}-{t1_s}, {n_b} bars / {dur_s:.0f}s)"
+            tw = self.font_xs.size(tip_txt)[0] + 14
+            tx = max(foot.x + 4, min(foot.right - tw - 4, pr.centerx - tw // 2))
+            ty = max(4, pr.y - 24)
+            tr = self.pg.Rect(tx, ty, tw, 20)
+            self.pg.draw.rect(self.screen, (14, 16, 26), tr, border_radius=4)
+            self.pg.draw.rect(self.screen, CYAN, tr, 1, border_radius=4)
+            self.screen.blit(self.font_xs.render(tip_txt, True, FG), (tr.x + 7, tr.y + 4))
 
     # ------------------------------------------------------------------
     # Main Loop
     # ------------------------------------------------------------------
 
     def render_frame(self) -> None:
-        """Render a single complete frame of the Studio Playback Deck."""
+        """Render a single complete frame of the 5-Zone Studio Telemetry Deck."""
         if self.deck.update_playback():
             self.status = "Finished"
 
@@ -2266,7 +3281,7 @@ class StudioDeckApp:  # pylint: disable=too-many-instance-attributes
         self._render_header(sample, frame_idx, frame_info, sec_idx)
         self._render_layer_matrix(sample, frame_info)
         self._render_arrangement_roll(sample, frame_idx, frame_info)
-        self._render_fx_strip(sample, sec_idx)
+        self._render_macro_drawer(sample, frame_info, sec_idx)
         self._render_spectrum(sample)
         self._render_oscilloscope(sample)
         self._render_goniometer(sample)
