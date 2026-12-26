@@ -7422,18 +7422,45 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         "passby",
     }
 
-    # Overhead chain hoist executes full 6-phase cycle with 2:1 pulley chain speed & proximity glow
+    # Overhead roof-mounted chain crane: 6-phase cycle, geared trolley, brake/ratchet hold,
+    # inverse slack bag fill, 2:1 pulley math, proximity glow & single-source drop alignment
     hoist_phases = set()
+    hoist_modes = set()
     carried_xs = []
     prox_at_stack = []
     prox_near_furnace = []
+    translate_ys = []
+    bag_high_lift = []
+    bag_low_lift = []
     for k in range(80):
         bf = 17.0 + k * 0.1
         hs = cobalt_vis.compute_hoist_cycle(
             bf, k * 0.4, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
         )
         hoist_phases.add(hs.phase)
+        hoist_modes.add(hs.hoist_mode)
         assert abs(hs.chain_travel_px - 2.0 * (360.0 - hs.latch_y)) < 1e-4
+        assert abs(hs.load_chain_len_px - (hs.latch_y - 90.0)) < 1e-4
+        assert abs(
+            hs.trolley_wheel_angle_rad
+            - (hs.trolley_x - 120.0) / cobalt_vis.TROLLEY_WHEEL_RADIUS_PX
+        ) < 1e-4
+        assert abs(
+            hs.trolley_hand_chain_px
+            - (hs.trolley_x - 120.0) * cobalt_vis.TROLLEY_HAND_CHAIN_RATIO
+        ) < 1e-4
+        assert abs(
+            hs.hoist_hand_chain_px - hs.chain_travel_px * cobalt_vis.HOIST_HAND_CHAIN_RATIO
+        ) < 1e-4
+        if hs.phase == "translate":
+            assert hs.brake_locked is True and hs.hoist_vy == 0.0
+            translate_ys.append(hs.latch_y)
+        if hs.phase in ("lower", "latch", "raise", "charge_lower"):
+            assert hs.trolley_vx == 0.0
+        if hs.latch_y <= 175.0:
+            bag_high_lift.append(hs.slack_bag_fill)
+        elif hs.latch_y >= 340.0:
+            bag_low_lift.append(hs.slack_bag_fill)
         if hs.carrying_billet:
             carried_xs.append(hs.trolley_x)
             if hs.trolley_x < 140.0:
@@ -7441,8 +7468,30 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
             elif hs.trolley_x > 330.0:
                 prox_near_furnace.append(hs.furnace_proximity)
     assert hoist_phases == {"lower", "latch", "raise", "translate", "charge_lower", "return"}
+    assert hoist_modes == {"lowering", "hold", "raising"}
+    assert max(translate_ys) - min(translate_ys) < 1e-6  # Zero vertical drift under brake lock
+    assert min(bag_high_lift) > 0.90 and max(bag_low_lift) < 0.15  # Slack bag fills inversely
     assert min(carried_xs) <= 130.0 and max(carried_xs) >= 340.0
     assert max(prox_near_furnace) > max(prox_at_stack) * 2.0
+
+    # Exact single-source unlatch alignment: payload_xy matches release_xy with zero teleport
+    rel_cyc = 3
+    bar_rel = 1.0 + (
+        float(rel_cyc) + cobalt_vis.HOIST_RELEASE_U - cobalt_vis.HOIST_CYCLE_PHASE_OFFSET
+    ) * cobalt_vis.HOIST_CYCLE_BARS
+    hs_pre = cobalt_vis.compute_hoist_cycle(
+        bar_rel - 1e-4, 1.5, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
+    )
+    hs_post = cobalt_vis.compute_hoist_cycle(
+        bar_rel + 1e-4, 1.5, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
+    )
+    assert hs_pre.carrying_billet is True and hs_post.carrying_billet is False
+    assert hs_pre.brake_locked is True and hs_pre.hoist_vy == 0.0
+    assert abs(hs_pre.payload_x - hs_pre.release_x) < 1e-2
+    assert abs(hs_pre.payload_y - hs_pre.release_y) < 0.25
+    h_at_rel, _ = cobalt_vis.compute_dropoff_queues(bar_rel + 1e-4)
+    assert h_at_rel[-1].slot_index == hs_pre.target_slot_index
+    assert h_at_rel[-1].drop_progress < 0.05
 
     # Left track-bot executes 4-stage forge -> clear_aside -> fetch_next -> place_resume cycle
     smith_stages = set()

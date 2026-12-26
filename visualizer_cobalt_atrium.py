@@ -118,7 +118,7 @@ CAMERA_BEATS: tuple[CameraBeat, ...] = (
     CameraBeat(89, 96, "wide_hall", 1.04, 0.50, 0.51, 0, "WIDE HALL 2D"),
     # Section 5: Breakdown II — Zero Bass Dimmed + Guitar Solo (Bars 97-116)
     CameraBeat(97, 104, "passby", 1.16, 0.50, 0.54, -1, "DIMMED PASS-BY II"),
-    CameraBeat(105, 112, "guitar_solo", 1.94, 0.45, 0.53, 0, "GUITAR SOLO // HEAT ARCS"),
+    CameraBeat(105, 112, "guitar_solo", 1.94, 0.45, 0.53, 0, "GUITAR SOLO // HEAT SHIMMER"),
     CameraBeat(113, 116, "furnace_closeup", 1.64, 0.50, 0.52, 0, "RE-IGNITION"),
     # Section 6: Iron Atrium Climax (Bars 117-144)
     CameraBeat(117, 124, "wide_hall", 1.03, 0.50, 0.51, 0, "CLIMAX HALL 3A"),
@@ -467,11 +467,36 @@ HOIST_CYCLE_PHASE_OFFSET: float = 0.34
 HOIST_RELEASE_U: float = 0.792
 MAX_HOIST_DROPOFF_QUEUE: int = 3
 HOIST_DROPOFF_LIFETIME_BARS: float = 24.0
+TROLLEY_WHEEL_RADIUS_PX: float = 6.0
+TROLLEY_HAND_CHAIN_RATIO: float = 2.5
+HOIST_HAND_CHAIN_RATIO: float = 1.6
+HOIST_BILLET_W: int = 34
+HOIST_BILLET_H: int = 15
 
 SMITH_CYCLE_BARS: float = 16.0
 SMITH_RELEASE_U: float = 0.68
 MAX_RACK_DROPOFF_QUEUE: int = 4
 RACK_DROPOFF_LIFETIME_BARS: float = 52.0
+
+
+def _smoothstep_deriv(u: float) -> float:
+    """Exact derivative of ``_smoothstep(u)`` on ``[0, 1]``."""
+    x = float(np.clip(u, 0.0, 1.0))
+    return 6.0 * x * (1.0 - x)
+
+
+def hoist_cycle_index_for_bar(bar_f: float) -> int:
+    """Return deterministic integer hoist cycle index for 1-based floating-point bar."""
+    return int(math.floor(((float(bar_f) - 1.0) / HOIST_CYCLE_BARS) + HOIST_CYCLE_PHASE_OFFSET))
+
+
+def hoist_slot_offsets(mouth_w: int) -> tuple[tuple[int, int], ...]:
+    """Return canonical hearth-apron drop-off slot ``(dx, dy)`` offsets for hoist cycles."""
+    return (
+        (-int(mouth_w * 0.30), 0),
+        (-int(mouth_w * 0.12), -2),
+        (int(mouth_w * 0.24), 0),
+    )
 
 
 @dataclass(frozen=True)
@@ -565,18 +590,36 @@ def compute_dropoff_queues(  # pylint: disable=too-many-locals
 
 @dataclass(frozen=True)
 class HoistState:  # pylint: disable=too-many-instance-attributes
-    """Deterministic ceiling chain-hoist & billet latch state across an 8-bar cycle."""
+    """Deterministic roof-mounted chain-crane & unified payload state across an 8-bar cycle."""
 
-    phase: str               # "lower" | "latch" | "raise" | "translate" | "charge_lower" | "return"
-    trolley_x: float         # world X of overhead gantry trolley
-    latch_y: float           # world Y of scissor latch pivot
-    latch_open: float        # 0.0 = clamped tight on billet, 1.0 = open jaws
-    carrying_billet: bool    # True while billet is lifted/transported toward furnace
-    billet_heat: float       # 0.0..1.0 furnace heating glow on carried billet
-    sway_px: float           # subtle lateral pendulum sway
-    charge_flare: float      # 0.0..1.0 furnace spark/glow surge on billet release
-    chain_travel_px: float   # pulley-scaled (2x) chain scroll distance matching pulley kinematics
-    furnace_proximity: float # 0.0..1.0 proximity to furnace opening (scales chain/ingot brightness)
+    phase: str                  # "lower"|"latch"|"raise"|"translate"|"charge_lower"|"return"
+    trolley_x: float            # unified world X of overhead gantry trolley on I-beam
+    latch_y: float              # unified world Y of spreader/hook pivot
+    latch_open: float           # 0.0 = clamped tight on billet, 1.0 = open jaws
+    carrying_billet: bool       # True while billet is lifted/transported toward furnace
+    billet_heat: float          # 0.0..1.0 furnace heating glow on carried billet
+    sway_px: float              # damped lateral pendulum sway (0.0 at latch/release)
+    charge_flare: float         # 0.0..1.0 furnace spark/glow surge on billet release
+    chain_travel_px: float      # pulley-scaled (2x) load-chain scroll matching 2:1 kinematics
+    furnace_proximity: float    # 0.0..1.0 proximity to furnace opening (scales brightness)
+    cycle_index: int            # deterministic integer hoist cycle index
+    target_slot_index: int      # deterministic drop-off slot index (0..MAX_HOIST_DROPOFF_QUEUE-1)
+    hoist_mode: str             # "lowering" | "hold" | "raising"
+    brake_locked: bool          # True when hoist ratchet/brake holds hook with zero vertical drift
+    trolley_vx: float           # horizontal trolley velocity (px / bar) along overhead I-beam
+    hoist_vy: float             # vertical hook velocity (px / bar; 0.0 when brake_locked)
+    trolley_wheel_angle_rad: float  # geared trolley wheel rotation coupled to horizontal travel
+    trolley_hand_chain_px: float    # trolley hand-chain loop scroll coupled to horizontal travel
+    hoist_hand_chain_px: float      # hoist hand-chain loop scroll coupled to lift/lower travel
+    load_chain_len_px: float        # live load-chain length from hoist block to hook
+    slack_bag_fill: float           # 0.0..1.0 slack chain bag fill (inverse to load-chain length)
+    hook_x: float                   # unified world X of hook/spreader center (trolley_x + sway_px)
+    jaw_spread_px: float            # unified scissor jaw horizontal spread
+    jaw_drop_px: float              # unified scissor jaw vertical drop from latch_y
+    payload_x: float                # unified carried billet center X
+    payload_y: float                # unified carried billet bottom-center Y
+    release_x: float                # exact world X of payload at unlatch (u == HOIST_RELEASE_U)
+    release_y: float                # exact world bottom-center Y of payload at unlatch
 
 
 def furnace_proximity_at(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -594,7 +637,7 @@ def furnace_proximity_at(  # pylint: disable=too-many-arguments,too-many-positio
     return float(np.clip(math.exp(-dist_sq * 2.2), 0.10, 1.0))
 
 
-def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements,too-many-branches
     bar_f: float,
     beat_1x: float,
     x_load: float,
@@ -606,28 +649,49 @@ def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-position
     *,
     in_breakdown: bool = False,
 ) -> HoistState:
-    """Compute a complete 6-phase raise/lower/latch/translate billet cycle with 2:1 pulley math.
+    """Compute a unified 6-phase roof-mounted chain-crane state machine with 2:1 pulley math.
 
-    In a 2:1 block-and-tackle gantry hoist, the hauled chain links travel at ``2x`` the vertical
-    displacement speed of the lifted latch/ingot (``chain_travel_px = 2.0 * (y_stack_top - ly)``).
-    Reflection brightness on chains and lifted ingot scales smoothly with ``furnace_proximity``.
+    Models horizontal geared-trolley travel along the overhead I-beam (wheel angle + trolley
+    hand-chain loop coupled to horizontal velocity) and hoist raising, brake/ratchet holding
+    (zero vertical drift), and lowering (live load-chain length, hoist hand-chain scroll, and
+    slack chain bag fill inversely tracking live load-chain length). Carried payload and
+    unlatch release coordinates are computed from a single source of truth.
     """
     cycle_bars = HOIST_CYCLE_BARS
+    cyc_idx = hoist_cycle_index_for_bar(bar_f)
+    slot_idx = cyc_idx % MAX_HOIST_DROPOFF_QUEUE
+
     if in_breakdown:
         u = 0.04
     else:
         u = (((float(bar_f) - 1.0) / cycle_bars) + HOIST_CYCLE_PHASE_OFFSET) % 1.0
 
-    sway = math.sin(beat_1x * math.pi * 0.5) * (1.2 if in_breakdown else 3.2)
+    raw_sway = math.sin(beat_1x * math.pi * 0.5) * (0.8 if in_breakdown else 2.6)
+    sway_damp = 1.0
     charge_flare = 0.0
+    trolley_vx = 0.0
+    hoist_vy = 0.0
+    hoist_mode = "hold"
 
-    if u < 0.15:
-        p = _smoothstep(u / 0.15)
+    if in_breakdown:
+        phase = "lower"
+        tx = x_load
+        ly = y_travel
+        latch_open = 1.0
+        carrying = False
+        hoist_mode = "hold"
+        sway_damp = 0.35
+    elif u < 0.15:
+        s = u / 0.15
+        p = _smoothstep(s)
         phase = "lower"
         tx = x_load
         ly = y_travel + (y_stack_top - y_travel) * p
         latch_open = 1.0
         carrying = False
+        hoist_mode = "lowering"
+        hoist_vy = (y_stack_top - y_travel) * _smoothstep_deriv(s) / (0.15 * cycle_bars)
+        sway_damp = 1.0 - _smoothstep(max(0.0, (s - 0.65) / 0.35))
     elif u < 0.24:
         p = _smoothstep((u - 0.15) / 0.09)
         phase = "latch"
@@ -635,45 +699,105 @@ def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-position
         ly = y_stack_top
         latch_open = 1.0 - p
         carrying = p >= 0.45
+        hoist_mode = "hold"
+        sway_damp = 0.0
     elif u < 0.44:
-        p = _smoothstep((u - 0.24) / 0.20)
+        s = (u - 0.24) / 0.20
+        p = _smoothstep(s)
         phase = "raise"
         tx = x_load
         ly = y_stack_top + (y_travel - y_stack_top) * p
         latch_open = 0.0
         carrying = True
+        hoist_mode = "raising"
+        hoist_vy = (y_travel - y_stack_top) * _smoothstep_deriv(s) / (0.20 * cycle_bars)
+        sway_damp = _smoothstep(min(1.0, s / 0.35))
     elif u < 0.72:
-        p = _smoothstep((u - 0.44) / 0.28)
+        s = (u - 0.44) / 0.28
+        p = _smoothstep(s)
         phase = "translate"
         tx = x_load + (x_furnace - x_load) * p
-        ly = y_travel + 6.0 * math.sin(p * math.pi)
+        ly = y_travel  # Brake/ratchet locked: strictly zero vertical drift during horizontal travel
         latch_open = 0.0
         carrying = True
+        hoist_mode = "hold"
+        trolley_vx = (x_furnace - x_load) * _smoothstep_deriv(s) / (0.28 * cycle_bars)
+        sway_damp = 1.0 - _smoothstep(max(0.0, (s - 0.78) / 0.22))
     elif u < 0.84:
-        p = _smoothstep((u - 0.72) / 0.12)
         phase = "charge_lower"
         tx = x_furnace
-        ly = y_travel + (y_charge - y_travel) * min(1.0, p * 1.45)
+        if u < 0.78:
+            s_d = (u - 0.72) / 0.06
+            p_d = _smoothstep(s_d)
+            ly = y_travel + (y_charge - y_travel) * p_d
+            hoist_mode = "lowering"
+            hoist_vy = (y_charge - y_travel) * _smoothstep_deriv(s_d) / (0.06 * cycle_bars)
+        else:
+            ly = y_charge  # Brake locked at exact unlatch height
+            hoist_mode = "hold"
         latch_open = _smoothstep((u - (HOIST_RELEASE_U - 0.008)) / 0.048)
         carrying = u < HOIST_RELEASE_U
-        charge_flare = math.sin(max(0.0, (p - 0.50) / 0.50) * math.pi)
+        p_fl = _smoothstep((u - 0.72) / 0.12)
+        charge_flare = math.sin(max(0.0, (p_fl - 0.48) / 0.52) * math.pi)
+        sway_damp = 0.0
     else:
-        p = _smoothstep((u - 0.84) / 0.16)
+        s_x = (u - 0.84) / 0.16
+        p_x = _smoothstep(s_x)
         phase = "return"
-        tx = x_furnace + (x_load - x_furnace) * p
-        ly = y_charge + (y_travel - y_charge) * min(1.0, p * 1.8)
+        tx = x_furnace + (x_load - x_furnace) * p_x
+        trolley_vx = (x_load - x_furnace) * _smoothstep_deriv(s_x) / (0.16 * cycle_bars)
+        if u < 0.92:
+            s_y = (u - 0.84) / 0.08
+            p_y = _smoothstep(s_y)
+            ly = y_charge + (y_travel - y_charge) * p_y
+            hoist_mode = "raising"
+            hoist_vy = (y_travel - y_charge) * _smoothstep_deriv(s_y) / (0.08 * cycle_bars)
+        else:
+            ly = y_travel
+            hoist_mode = "hold"
         latch_open = 1.0
         carrying = False
+        sway_damp = _smoothstep(min(1.0, s_x / 0.25))
 
-    ly = max(y_rail + 28.0, ly)
-    # Exact 2:1 pulley kinematics: chain links scroll 2.0x faster than vertical latch lift/lower
+    ly = max(y_rail + 28.0, float(ly))
+    y_charge_clamped = max(y_rail + 28.0, float(y_charge))
+    sway = float(raw_sway * sway_damp)
+    brake_locked = hoist_mode == "hold"
+    if brake_locked:
+        hoist_vy = 0.0
+
+    # Exact 2:1 pulley kinematics: load-chain travel = 2x vertical lift displacement
     chain_travel_px = 2.0 * (float(y_stack_top) - float(ly))
-    # Smooth proximity radiance to furnace mouth (dim at left stack, brightest at furnace opening)
+    load_chain_len_px = max(14.0, float(ly) - (float(y_rail) + 10.0))
+    # Slack chain bag fills as hook rises (load chain shortens) & pays out as hook lowers
+    lift_span = max(1.0, float(y_stack_top) - float(y_travel))
+    slack_bag_fill = float(np.clip((float(y_stack_top) - float(ly)) / lift_span, 0.0, 1.0))
+
+    # Coupled trolley geared wheel + hand-chain & hoist hand-chain kinematics
+    trolley_disp = float(tx) - float(x_load)
+    trolley_wheel_angle_rad = trolley_disp / TROLLEY_WHEEL_RADIUS_PX
+    trolley_hand_chain_px = trolley_disp * TROLLEY_HAND_CHAIN_RATIO
+    hoist_hand_chain_px = chain_travel_px * HOIST_HAND_CHAIN_RATIO
+
+    # Unified hook, jaw, carried payload & exact unlatch release coordinates
+    latch_open_c = float(np.clip(latch_open, 0.0, 1.0))
+    hook_x = float(tx) + sway
+    jaw_spread_px = 12.0 + 12.0 * latch_open_c
+    jaw_drop_px = 24.0 - 4.0 * latch_open_c
+    payload_x = hook_x
+    payload_y = float(ly) + jaw_drop_px + float(HOIST_BILLET_H) * 0.5 - 2.0
+
+    rel_open = _smoothstep(0.008 / 0.048)
+    rel_jaw_drop = 24.0 - 4.0 * rel_open
+    release_x = float(x_furnace)
+    release_y = y_charge_clamped + rel_jaw_drop + float(HOIST_BILLET_H) * 0.5 - 2.0
+
+    # Smooth proximity radiance to furnace mouth using unified hook/payload coordinates
     prox = furnace_proximity_at(
-        tx,
+        payload_x,
         ly,
         x_furnace,
-        y_charge,
+        y_charge_clamped,
         span_x=max(60.0, abs(x_furnace - x_load) * 0.92),
         span_y=max(60.0, abs(y_stack_top - y_rail) * 0.95),
     )
@@ -683,13 +807,31 @@ def compute_hoist_cycle(  # pylint: disable=too-many-arguments,too-many-position
         phase=phase,
         trolley_x=float(tx),
         latch_y=float(ly),
-        latch_open=float(np.clip(latch_open, 0.0, 1.0)),
+        latch_open=latch_open_c,
         carrying_billet=carrying,
         billet_heat=b_heat,
-        sway_px=float(sway),
+        sway_px=sway,
         charge_flare=float(np.clip(charge_flare, 0.0, 1.0)),
         chain_travel_px=float(chain_travel_px),
         furnace_proximity=prox,
+        cycle_index=cyc_idx,
+        target_slot_index=slot_idx,
+        hoist_mode=hoist_mode,
+        brake_locked=brake_locked,
+        trolley_vx=float(trolley_vx),
+        hoist_vy=float(hoist_vy),
+        trolley_wheel_angle_rad=float(trolley_wheel_angle_rad),
+        trolley_hand_chain_px=float(trolley_hand_chain_px),
+        hoist_hand_chain_px=float(hoist_hand_chain_px),
+        load_chain_len_px=float(load_chain_len_px),
+        slack_bag_fill=slack_bag_fill,
+        hook_x=hook_x,
+        jaw_spread_px=float(jaw_spread_px),
+        jaw_drop_px=float(jaw_drop_px),
+        payload_x=payload_x,
+        payload_y=payload_y,
+        release_x=release_x,
+        release_y=release_y,
     )
 
 
@@ -1336,22 +1478,19 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             spandrel.append((ax_outer, arch_cy))
             self.pg.draw.polygon(shell, iron, spandrel)
 
-        # Thick cast-iron refractory arch rib ring + 9 stepped voussoir masonry ribs
-        arch_ring = self.pg.Rect(
-            fx - arch_rx - 12, arch_cy - arch_ry - 12, (arch_rx + 12) * 2, (arch_ry + 12) * 2
+        # Clean flush cast-iron refractory arch molding (no protruding radial spikes)
+        arch_outer_ring = self.pg.Rect(
+            fx - arch_rx - 8, arch_cy - arch_ry - 8, (arch_rx + 8) * 2, (arch_ry + 8) * 2
         )
-        self.pg.draw.arc(shell, iron_hi, arch_ring, 0.0, math.pi, 5)
-        for k_i in range(9):
-            k_ang = -1.28 + (2.56 * k_i / 8.0)
-            s_a, c_a = math.sin(k_ang), math.cos(k_ang)
-            p_in = (int(round(fx + (arch_rx + 1) * s_a)), int(round(arch_cy - arch_ry * c_a)))
-            p_out = (
-                int(round(fx + (arch_rx + 22) * s_a)),
-                int(round(arch_cy - (arch_ry + 22) * c_a)),
-            )
-            self.pg.draw.line(shell, rib_col, p_in, p_out, 7)
-            self.pg.draw.line(shell, iron_hi, p_in, p_out, 2)
-            self.pg.draw.circle(shell, rivet, p_out, 2)
+        arch_inner_bevel = self.pg.Rect(
+            fx - arch_rx - 3, arch_cy - arch_ry - 3, (arch_rx + 3) * 2, (arch_ry + 3) * 2
+        )
+        self.pg.draw.arc(shell, rib_col, arch_outer_ring, 0.0, math.pi, 6)
+        self.pg.draw.arc(shell, iron_hi, arch_inner_bevel, 0.0, math.pi, 2)
+        # Flush recessed rivet studs seated cleanly along the flat lintel fascia
+        lintel_rivet_y = mouth_top - 16
+        for rx_off in range(-int(fw * 0.36), int(fw * 0.37), 28):
+            self.pg.draw.circle(shell, rivet, (fx + rx_off, lintel_rivet_y), 2)
 
         # Lower furnace hearth plinth seated below floor deck
         self.pg.draw.rect(
@@ -1617,9 +1756,8 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         heat: float,
         parallax_x: float,
     ) -> None:
-        """Render pulley-matched dual chains with consistent proximity-scaled reflections."""
-        px_off = int(round(parallax_x * 0.48))
-        tx = int(round(hoist.trolley_x + px_off))
+        """Render roof-mounted I-beam geared trolley, hand-chains, slack bag & twin load chains."""
+        tx = int(round(hoist.trolley_x))
         rail_y = self._rail_y + 18
         ly = int(round(hoist.latch_y))
         sway = hoist.sway_px
@@ -1627,7 +1765,10 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         fy_world = float(self._fy)
 
         iron = (11, 11, 15)
-        iron_hi = (22, 20, 24)
+        iron_hi = (24, 22, 28)
+        bag_col = (15, 14, 19)
+        dx_f = fx_world - float(tx)
+        furn_dir = 1 if dx_f >= 14.0 else (-1 if dx_f <= -14.0 else 0)
 
         def _prox_rim(x_p: float, y_p: float) -> tuple[int, int, int]:
             """Scale furnace reflection smoothly by distance to furnace mouth."""
@@ -1641,33 +1782,143 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 int(np.clip(8 + 58 * (glow**1.45), 0, 255)),
             )
 
+        def _draw_hand_chain_loop(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+            cx_loop: float,
+            y_top_l: float,
+            loop_len: float,
+            scroll_px: float,
+            half_sep: float = 4.0,
+        ) -> None:
+            """Draw a scrolling 2-strand hanging hand-chain loop with furnace-facing reflections."""
+            pitch = 8.0
+            y_bot_l = y_top_l + loop_len
+            for strand_dir, x_s in ((1.0, cx_loop - half_sep), (-1.0, cx_loop + half_sep)):
+                s_mod = (strand_dir * scroll_px) % pitch
+                yc = y_top_l + s_mod
+                idx = int(math.floor((strand_dir * scroll_px) / pitch))
+                while yc < y_bot_l - 3.0:
+                    ix_s, iy_s = int(round(x_s)), int(round(yc))
+                    c_rim = _prox_rim(x_s, yc)
+                    if (idx % 2) == 0:
+                        self.pg.draw.ellipse(surf, iron, self.pg.Rect(ix_s - 2, iy_s - 3, 4, 6), 1)
+                    else:
+                        self.pg.draw.line(surf, iron_hi, (ix_s, iy_s - 3), (ix_s, iy_s + 3), 2)
+                    r_dx = furn_dir if furn_dir != 0 else (1 if strand_dir > 0 else -1)
+                    self.pg.draw.line(
+                        surf, c_rim, (ix_s + r_dx, iy_s - 2), (ix_s + r_dx, iy_s + 2), 1
+                    )
+                    yc += pitch
+                    idx += 1
+            # Bottom catenary U-bend connecting the two hand-chain strands
+            bot_rect = self.pg.Rect(
+                int(round(cx_loop - half_sep)),
+                int(round(y_bot_l - half_sep * 2.0)),
+                int(round(half_sep * 2.0)),
+                int(round(half_sep * 2.0)),
+            )
+            self.pg.draw.arc(surf, iron_hi, bot_rect, math.pi, math.tau, 2)
+            self.pg.draw.arc(surf, _prox_rim(cx_loop, y_bot_l), bot_rect, math.pi, math.tau, 1)
+
         trolley_rim = _prox_rim(float(tx), float(rail_y))
-        latch_rim = _prox_rim(float(tx) + sway, float(ly))
+        latch_rim = _prox_rim(hoist.hook_x, float(ly))
 
-        # 1) Rolling gantry trolley with twin rotating pulley sheaves matched to 2x chain travel
-        trolley = self.pg.Rect(tx - 26, rail_y - 10, 52, 20)
-        self.pg.draw.rect(surf, iron, trolley, border_radius=3)
-        self.pg.draw.rect(surf, iron_hi, trolley, 1, border_radius=3)
-        sheave_ang = hoist.chain_travel_px / 5.5
-        for side_s, wx in ((-1, tx - 14), (1, tx + 14)):
-            self.pg.draw.circle(surf, (19, 18, 22), (wx, rail_y - 1), 6)
-            self.pg.draw.circle(surf, trolley_rim, (wx, rail_y - 1), 6, 1)
-            sp_x = int(round(math.cos(sheave_ang * side_s) * 4.5))
-            sp_y = int(round(math.sin(sheave_ang * side_s) * 4.5))
-            p_sa = (wx - sp_x, rail_y - 1 - sp_y)
-            p_sb = (wx + sp_x, rail_y - 1 + sp_y)
-            self.pg.draw.line(surf, trolley_rim, p_sa, p_sb, 1)
+        # 1) Roof-mounted geared I-beam trolley carriage + rotating flanged trolley wheels
+        # Crisp lower flange rail highlight seated right under the trolley wheels
+        self.pg.draw.line(
+            surf,
+            iron_hi,
+            (max(0, tx - 44), rail_y + 2),
+            (min(self.world_w - 1, tx + 44), rail_y + 2),
+            2,
+        )
+        trolley_body = self.pg.Rect(tx - 28, rail_y - 9, 56, 20)
+        self.pg.draw.rect(surf, iron, trolley_body, border_radius=3)
+        self.pg.draw.rect(surf, iron_hi, trolley_body, 1, border_radius=3)
 
-        # 2) Twin pulley-scrolling hoist chains with CONSISTENT reflections on BOTH chains!
-        # Both chains scroll at 2x vertical latch speed (hoist.chain_travel_px), and each link's
-        # reflection faces the furnace mouth and scales smoothly by link proximity to the opening.
-        chain_top = float(rail_y + 10)
-        chain_bot = float(max(chain_top + 14.0, float(ly) - 6.0))
+        # Twin geared trolley wheels rolling along the overhead I-beam flange (coupled to trolley_x)
+        w_ang = hoist.trolley_wheel_angle_rad
+        for wx in (tx - 15, tx + 15):
+            wy = rail_y - 3
+            self.pg.draw.circle(surf, (19, 18, 23), (wx, wy), int(TROLLEY_WHEEL_RADIUS_PX))
+            self.pg.draw.circle(surf, trolley_rim, (wx, wy), int(TROLLEY_WHEEL_RADIUS_PX), 1)
+            for spoke_off in (0.0, math.pi * 0.5):
+                sa = w_ang + spoke_off
+                sp_x = int(round(math.cos(sa) * 4.5))
+                sp_y = int(round(math.sin(sa) * 4.5))
+                self.pg.draw.line(
+                    surf, trolley_rim, (wx - sp_x, wy - sp_y), (wx + sp_x, wy + sp_y), 1
+                )
+
+        # 2) Trolley travel hand-chain wheel & loop (left side, coupled to horizontal velocity)
+        th_x = float(tx - 24)
+        th_y = rail_y + 7
+        self.pg.draw.circle(surf, iron, (int(th_x), th_y), 5)
+        self.pg.draw.circle(surf, trolley_rim, (int(th_x), th_y), 5, 1)
+        th_ang = hoist.trolley_hand_chain_px / 5.0
+        self.pg.draw.line(
+            surf,
+            trolley_rim,
+            (int(round(th_x - math.cos(th_ang) * 4)), int(round(th_y - math.sin(th_ang) * 4))),
+            (int(round(th_x + math.cos(th_ang) * 4)), int(round(th_y + math.sin(th_ang) * 4))),
+            1,
+        )
+        _draw_hand_chain_loop(
+            th_x, float(th_y + 4), 74.0, hoist.trolley_hand_chain_px, half_sep=3.5
+        )
+
+        # 3) Chain-block hoist drum, ratchet brake pawl, hoist hand-chain & slack chain bag
+        block_rect = self.pg.Rect(tx - 13, rail_y + 9, 26, 16)
+        self.pg.draw.rect(surf, iron, block_rect, border_radius=4)
+        self.pg.draw.rect(surf, trolley_rim, block_rect, 1, border_radius=4)
+        # Brake/ratchet lock pawl indicator (locks cleanly during hold phases)
+        pawl_col = trolley_rim if hoist.brake_locked else (42, 48, 60)
+        self.pg.draw.rect(surf, pawl_col, self.pg.Rect(tx - 4, rail_y + 12, 8, 4), border_radius=1)
+
+        # Hoist hand-chain sprocket & loop (right side: scrolls on lift/lower, freezes on hold)
+        hh_x = float(tx + 22)
+        hh_y = rail_y + 14
+        self.pg.draw.circle(surf, iron, (int(hh_x), hh_y), 6)
+        self.pg.draw.circle(surf, trolley_rim, (int(hh_x), hh_y), 6, 1)
+        hh_ang = hoist.hoist_hand_chain_px / 5.5
+        for spoke_off in (0.0, math.pi * 0.5):
+            sa = hh_ang + spoke_off
+            sx = int(round(math.cos(sa) * 4.5))
+            sy = int(round(math.sin(sa) * 4.5))
+            self.pg.draw.line(
+                surf, trolley_rim, (int(hh_x) - sx, hh_y - sy), (int(hh_x) + sx, hh_y + sy), 1
+            )
+        _draw_hand_chain_loop(hh_x, float(hh_y + 5), 88.0, hoist.hoist_hand_chain_px, half_sep=4.0)
+
+        # Slack chain bag beside chain block: fills when hook rises, pays out when hook lowers
+        bag_x = tx - 14
+        bag_top = rail_y + 19
+        bag_h = int(round(14.0 + 24.0 * hoist.slack_bag_fill))
+        bag_w = int(round(12.0 + 10.0 * hoist.slack_bag_fill))
+        bag_rim = _prox_rim(float(bag_x), float(bag_top + bag_h * 0.5))
+        bag_pts = [
+            (bag_x - 5, bag_top),
+            (bag_x + 5, bag_top),
+            (bag_x + bag_w // 2, bag_top + bag_h - 4),
+            (bag_x + bag_w // 3, bag_top + bag_h),
+            (bag_x - bag_w // 3, bag_top + bag_h),
+            (bag_x - bag_w // 2, bag_top + bag_h - 4),
+        ]
+        self.pg.draw.polygon(surf, bag_col, bag_pts)
+        self.pg.draw.polygon(surf, iron_hi, bag_pts, 1)
+        # Furnace-facing rim on the slack chain bag & coiled chain links visible near the bag rim
+        rim_e0, rim_e1 = (bag_pts[1], bag_pts[2]) if furn_dir >= 0 else (bag_pts[0], bag_pts[5])
+        self.pg.draw.line(surf, bag_rim, rim_e0, rim_e1, 1)
+        n_coils = int(round(1 + 4 * hoist.slack_bag_fill))
+        for c_i in range(n_coils):
+            cy_c = bag_top + 3 + int(round((c_i / max(1.0, float(n_coils))) * (bag_h - 8)))
+            self.pg.draw.line(surf, bag_rim, (bag_x - 3, cy_c), (bag_x + 3, cy_c), 1)
+
+        # 4) Twin scrolling load chains with live length tracking hook height & dual reflections
+        chain_top = float(rail_y + 18)
+        chain_bot = float(max(chain_top + 10.0, float(ly) - 6.0))
         chain_span = chain_bot - chain_top
         link_pitch = 10.0
         scroll_mod = (-hoist.chain_travel_px) % link_pitch
-        dx_f = fx_world - float(tx)
-        furn_dir = 1 if dx_f >= 14.0 else (-1 if dx_f <= -14.0 else 0)
 
         for side_s in (-10, 10):
             y_cur = chain_top + scroll_mod
@@ -1689,13 +1940,13 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 y_cur += link_pitch
                 link_idx += 1
 
-        # 3) Heavy spreader crossbar & articulated scissor-jaw billet latch
-        lx = int(round(tx + sway))
+        # 5) Heavy spreader crossbar & articulated scissor-jaw billet latch (unified coordinates)
+        lx = int(round(hoist.hook_x))
         self.pg.draw.rect(surf, iron, self.pg.Rect(lx - 18, ly - 8, 36, 12), border_radius=2)
         self.pg.draw.line(surf, latch_rim, (lx - 17, ly + 4), (lx + 17, ly + 4), 2)
 
-        jaw_spread = int(round(12 + 12 * hoist.latch_open))
-        jaw_drop = int(round(24 - 4 * hoist.latch_open))
+        jaw_spread = int(round(hoist.jaw_spread_px))
+        jaw_drop = int(round(hoist.jaw_drop_px))
         for side_s in (-1, 1):
             p_top = (lx + side_s * 6, ly + 2)
             p_knuckle = (lx + side_s * (jaw_spread + 6), ly + jaw_drop // 2)
@@ -1704,15 +1955,16 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             self.pg.draw.line(surf, iron, p_knuckle, p_tip, 5)
             self.pg.draw.line(surf, latch_rim, p_knuckle, p_tip, 1)
 
-        # 4) Carried iron billet/ingot — dim at left pickup, smoothly brightening near furnace!
+        # 6) Carried iron billet/ingot drawn strictly at unified (payload_x, payload_y)
         if hoist.carrying_billet:
-            bw, bh = 34, 15
-            bx = lx - bw // 2
-            by = ly + jaw_drop - bh // 2 - 2
-            b_pts = [(bx, by + bh), (bx + bw, by + bh), (bx + bw - 4, by), (bx + 4, by)]
+            bw, bh = HOIST_BILLET_W, HOIST_BILLET_H
+            bx = int(round(hoist.payload_x - bw * 0.5))
+            by_bot = int(round(hoist.payload_y))
+            by = by_bot - bh
+            b_pts = [(bx, by_bot), (bx + bw, by_bot), (bx + bw - 4, by), (bx + 4, by)]
             ingot_prox = furnace_proximity_at(
-                float(lx),
-                float(by + bh),
+                hoist.payload_x,
+                hoist.payload_y,
                 fx_world,
                 fy_world,
                 self.world_w * 0.34,
@@ -1724,7 +1976,7 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 int(np.clip(10 + 74 * (bh_v**1.25), 7, 175)),
                 int(np.clip(12 + 22 * (bh_v**1.60), 8, 82)),
             )
-            ingot_rim = _prox_rim(float(lx), float(by + bh))
+            ingot_rim = _prox_rim(hoist.payload_x, hoist.payload_y)
             self.pg.draw.polygon(surf, b_col, b_pts)
             self.pg.draw.polygon(surf, ingot_rim, b_pts, 2)
 
@@ -1732,39 +1984,33 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self,
         surf,
         hoist_queue: tuple[DroppedIngot, ...],
+        hoist: HoistState,
         heat: float,
         parallax_x: float,
     ) -> int:
-        """Draw persistent unlatched hoist ingots dropping & cooling on the hearth apron ledge."""
+        """Draw persistent unlatched hoist ingots dropping vertically from exact jaw release."""
         if not hoist_queue:
             return 0
-        px_off = int(round(parallax_x * 0.42))
-        fx = float(self._fx + px_off)
+        fx = float(self._fx) + parallax_x * 0.42
         mouth_w = int(round(self._core_half_w * 1.46))
         mouth_bot = float(self._fy + int(round(self._core_half_h * 0.56)))
-        y_release = float(self._fy + int(round(self._core_half_h * 0.25)) + 15.0)
+        y_release = hoist.release_y
         y_shelf = mouth_bot + 1.0
-        # 3 non-overlapping hearth apron drop-off slots beside the central molten pour spout
-        slot_offsets = (
-            (-int(mouth_w * 0.34), 0),
-            (-int(mouth_w * 0.16), -2),
-            (int(mouth_w * 0.28), 0),
-        )
-        bw, bh = 30, 12
+        slot_offsets = hoist_slot_offsets(mouth_w)
+        bw, bh = HOIST_BILLET_W, HOIST_BILLET_H
         drawn = 0
 
         for item in hoist_queue:
             if item.alpha <= 0.02:
                 continue
             sx_off, sy_off = slot_offsets[item.slot_index % len(slot_offsets)]
-            # Smooth gravity drop from hoist unlatch point onto hearth charging shelf
+            # Strictly vertical gravity drop from exact jaw unlatch X onto matching hearth slot
+            bx_c = fx + float(sx_off)
             dp = item.drop_progress
             if dp < 1.0:
                 grav = dp * dp
-                bx_c = (fx - 12.0) + ((fx + float(sx_off)) - (fx - 12.0)) * _smoothstep(dp)
                 by_b = y_release + (y_shelf + float(sy_off) - y_release) * grav
             else:
-                bx_c = fx + float(sx_off)
                 by_b = y_shelf + float(sy_off)
 
             glow = float(np.clip(item.heat_glow * (0.38 + 0.62 * heat), 0.05, 1.0))
@@ -1783,7 +2029,7 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             pts = [(2, bh + 1), (bw + 2, bh + 1), (bw - 2, 2), (6, 2)]
             self.pg.draw.polygon(ingot_surf, (*body_rgb, a_u8), pts)
             self.pg.draw.polygon(ingot_surf, (*rim_rgb, a_u8), pts, 2)
-            surf.blit(ingot_surf, (int(round(bx_c - (bw + 4) * 0.5)), int(round(by_b - bh - 2))))
+            surf.blit(ingot_surf, (int(round(bx_c - (bw + 4) * 0.5)), int(round(by_b - bh - 1))))
             drawn += 1
         return drawn
 
@@ -2465,7 +2711,7 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         high_flux: float,
         parallax_x: float,
     ) -> float:
-        """Render dedicated Bar 105-112 guitar-solo heat-shimmer arcs & 2x rib/spark accents."""
+        """Render Bar 105-112 guitar-solo subtle convection shimmer, embers & flush inner rim."""
         if not 104.5 <= bar_f <= 113.2:
             return 0.0
         fade_in = float(np.clip((bar_f - 104.5) / 0.75, 0.0, 1.0))
@@ -2478,6 +2724,7 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         mouth_w = int(round(self._core_half_w * 1.46))
         mouth_top = self._fy - int(round(self._core_half_h * 0.80))
         mouth_bot = self._fy + int(round(self._core_half_h * 0.56))
+        cruc_top = mouth_bot - 22
         arch_rx = mouth_w // 2
         arch_ry = int(round(self._core_half_h * 0.56))
         arch_cy = mouth_top + arch_ry + 4
@@ -2485,48 +2732,76 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
         accent_raw = (0.35 + 0.65 * guitar_rms) * (0.45 + 0.55 * pulse_2x + 0.45 * high_flux)
         accent_2x = float(np.clip(accent_raw, 0.0, 1.0))
 
-        # 1) 6 vibrating heat-shimmer / harmonic arc lines curving above the molten lip
-        x_left = fx - mouth_w * 0.46
-        x_right = fx + mouth_w * 0.46
-        for s_i in range(6):
-            y_base = float(mouth_bot - 10 - s_i * 17)
-            bow = 10.0 + s_i * 3.5 + 9.0 * guitar_rms
-            vib_amp = (1.5 + 5.5 * guitar_rms + 2.5 * high_flux) * solo_a
-            pts: list[tuple[int, int]] = []
-            for k in range(15):
-                u = k / 14.0
-                px = x_left + (x_right - x_left) * u
-                arch_off = -math.sin(u * math.pi) * bow
-                w_ph = u * math.pi * (2.0 + s_i % 3) + t_sec * (14.0 + s_i * 3.2)
-                wave = math.sin(w_ph) * vib_amp * math.sin(u * math.pi)
-                pts.append((int(round(px)), int(round(y_base + arch_off + wave))))
-            bright = solo_a * (0.42 + 0.58 * accent_2x) * (1.0 - s_i * 0.08)
-            arc_c = (
-                int(np.clip(245 * bright, 24, 255)),
-                int(np.clip(162 * bright, 14, 232)),
-                int(np.clip(74 * bright, 8, 165)),
+        # 1) Subtle translucent convection heat-shimmer wisps strictly in upper hearth cavity
+        # (kept above crucible rim so crucible pot & molten lip stay completely unobstructed)
+        shimmer_h = max(24, int(cruc_top - mouth_top - 4))
+        shimmer_w = max(24, mouth_w - 8)
+        shimmer_surf = self.pg.Surface((shimmer_w, shimmer_h), self.pg.SRCALPHA)
+        for w_i in range(5):
+            u_col = (w_i + 0.5) / 5.0
+            drift_x = math.sin(t_sec * (2.6 + w_i * 0.45) + w_i * 1.7) * (4.0 + 3.0 * guitar_rms)
+            cx_w = shimmer_w * (0.18 + 0.64 * u_col) + drift_x
+            rise_u = (t_sec * (0.28 + 0.05 * w_i) + w_i * 0.21) % 1.0
+            cy_w = shimmer_h * (0.86 - 0.66 * rise_u)
+            rad_x = int(round(12 + 8 * math.sin(rise_u * math.pi)))
+            rad_y = int(round(14 + 10 * (0.5 + 0.5 * guitar_rms)))
+            w_alpha = int(
+                np.clip(math.sin(rise_u * math.pi) * solo_a * (14.0 + 20.0 * accent_2x), 0, 42)
             )
-            self.pg.draw.lines(surf, arc_c, False, pts, 1)
+            if w_alpha > 2:
+                self.pg.draw.ellipse(
+                    shimmer_surf,
+                    (255, 178, 86, w_alpha),
+                    self.pg.Rect(
+                        int(round(cx_w - rad_x)),
+                        int(round(cy_w - rad_y)),
+                        rad_x * 2,
+                        rad_y * 2,
+                    ),
+                )
+        surf.blit(shimmer_surf, (int(round(fx - shimmer_w * 0.5)), int(mouth_top + 4)))
 
-        # 2) 2x-reactive specular copper-gold accents pulsing along all 9 refractory arch ribs
-        rib_b = solo_a * (0.35 + 0.65 * accent_2x)
-        rib_c = (
-            int(np.clip(255 * rib_b, 20, 255)),
-            int(np.clip(174 * rib_b, 12, 235)),
-            int(np.clip(84 * rib_b, 8, 165)),
-        )
-        for k_i in range(9):
-            k_ang = -1.28 + (2.56 * k_i / 8.0)
-            s_a, c_a = math.sin(k_ang), math.cos(k_ang)
-            p_in = (int(round(fx + (arch_rx + 2) * s_a)), int(round(arch_cy - arch_ry * c_a)))
-            p_out = (
-                int(round(fx + (arch_rx + 20) * s_a)),
-                int(round(arch_cy - (arch_ry + 20) * c_a)),
+        # 2) Delicate rising copper-gold solo embers in upper cavity (2x-coupled, no crossing lines)
+        n_solo_embers = 18
+        for e_i in range(n_solo_embers):
+            e_spd = 0.24 + 0.03 * (e_i % 5) + 0.14 * guitar_rms
+            eu = (e_i * 0.137 + t_sec * e_spd) % 1.0
+            ex = (
+                fx
+                + math.sin(e_i * 2.31) * (mouth_w * 0.34)
+                + math.sin(t_sec * (3.1 + (e_i % 4)) + e_i) * (3.5 + 3.0 * eu)
             )
-            is_lit = ((k_i + int(math.floor(beat_2x))) % 2 == 0) or (high_flux > 0.25)
-            self.pg.draw.line(surf, rib_c, p_in, p_out, 2 if is_lit else 1)
-            if is_lit and accent_2x > 0.35:
-                self.pg.draw.circle(surf, (255, 224, 152), p_in, 2)
+            ey = float(cruc_top - 6) - eu * float(shimmer_h + 18)
+            ix, iy = int(round(ex)), int(round(ey))
+            if not (4 <= ix < self.world_w - 4 and 4 <= iy < self.world_h - 4):
+                continue
+            e_life = math.sin(eu * math.pi)
+            e_b = solo_a * e_life * (0.48 + 0.52 * accent_2x)
+            ec = (
+                int(np.clip(255 * e_b, 24, 255)),
+                int(np.clip(186 * e_b, 16, 240)),
+                int(np.clip(92 * e_b, 8, 175)),
+            )
+            tail = int(round(2.0 + 4.5 * e_life * (0.4 + 0.6 * accent_2x)))
+            self.pg.draw.line(surf, ec, (ix, iy), (ix, iy + tail), 1)
+            self.pg.draw.circle(
+                surf, (min(255, ec[0] + 20), min(255, ec[1] + 25), ec[2]), (ix, iy), 1
+            )
+
+        # 3) Clean flush inner-arch rim pulse on 2x beat (strictly flush, zero protruding spikes)
+        rim_b = solo_a * (0.30 + 0.60 * accent_2x)
+        rim_c = (
+            int(np.clip(255 * rim_b, 20, 255)),
+            int(np.clip(168 * rim_b, 12, 230)),
+            int(np.clip(78 * rim_b, 8, 155)),
+        )
+        flush_arch = self.pg.Rect(
+            int(round(fx - arch_rx - 1)),
+            int(round(arch_cy - arch_ry - 1)),
+            (arch_rx + 1) * 2,
+            (arch_ry + 1) * 2,
+        )
+        self.pg.draw.arc(surf, rim_c, flush_arch, 0.0, math.pi, 2)
 
         return float(solo_a)
 
@@ -2775,15 +3050,20 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             (0.45 if in_breakdown else 1.2 + 2.4 * bass_rms) * math.sin(beat_1x * math.pi)
         )
 
-        # Compute deterministic 6-phase overhead ceiling chain hoist cycle & persistent drop-offs
+        # Compute unified roof-mounted chain-crane state & persistent drop-offs (single source)
         p2_x = int(round(slow_drift_x * 0.78))
+        fx_world = float(self._fx) + slow_drift_x * 0.42
+        mouth_w = int(round(self._core_half_w * 1.46))
+        slot_offsets = hoist_slot_offsets(mouth_w)
+        cur_hoist_cyc = hoist_cycle_index_for_bar(bar_f)
+        cur_slot_dx, _ = slot_offsets[cur_hoist_cyc % len(slot_offsets)]
         stack_x = float(int(self.world_w * 0.105) + p2_x + self.sprites.ingot_stack.width * 0.5)
         deck_y = self._floor_y + 4
         hoist = compute_hoist_cycle(
             bar_f=bar_f,
             beat_1x=beat_1x,
             x_load=stack_x,
-            x_furnace=float(self._fx - 12),
+            x_furnace=fx_world + float(cur_slot_dx),
             y_rail=float(self._rail_y + 18),
             y_stack_top=float(deck_y - self.sprites.ingot_stack.height - 8),
             y_travel=float(self.world_h * 0.34),
@@ -2822,9 +3102,9 @@ class CobaltAtriumRenderer:  # pylint: disable=too-many-instance-attributes,too-
             self._world_surf, t_sec, bar_f, beat_2x, guitar_rms, high_flux, slow_drift_x
         )
 
-        # Animated ceiling chains & billet-carrying latch hoist + persistent hearth drop-off queue
+        # Animated roof-mounted chain crane & persistent hearth drop-off queue (unified coords)
         hoist_dropped_drawn = self._draw_hoist_dropoff_queue(
-            self._world_surf, hoist_queue, eff_heat, slow_drift_x
+            self._world_surf, hoist_queue, hoist, eff_heat, slow_drift_x
         )
         self._draw_overhead_chain_hoist(self._world_surf, hoist, eff_heat, slow_drift_x)
 
