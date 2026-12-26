@@ -7387,7 +7387,9 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
 
 
 def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
-    """Verify articulated foundry bots, hoist lift/translate cycle, no HUD, dimming & headless render."""
+    """Verify Smelting Atrium foundry bots, passby carrier, persistent queues, no HUD & dimming."""
+    assert cobalt_vis.DISPLAY_TITLE == "Smelting Atrium"
+    assert get_track("cobalt_atrium").title.startswith("Smelting Atrium")
     assert (cobalt_vis.EXPORT_W, cobalt_vis.EXPORT_H, cobalt_vis.FPS) == (1280, 960, 30)
     bmap = cobalt_vis.build_bayer_dither_map(16, 16, strength=6.5)
     assert bmap.shape == (16, 16)
@@ -7446,6 +7448,16 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         min_smith_x_off = min(min_smith_x_off, st.bot_x_offset)
     assert smith_stages == {"forge", "clear_aside", "fetch_next", "place_resume"}
     assert min_smith_x_off < -35.0
+
+    # Persistent unlatch / drop-off queues: released payloads persist, cool, fade, and stay capped
+    h_early, _ = cobalt_vis.compute_dropoff_queues(12.7)
+    assert len(h_early) >= 1 and len(h_early) <= cobalt_vis.MAX_HOIST_DROPOFF_QUEUE
+    assert h_early[-1].drop_progress < 1.0  # freshly unlatched billet is still dropping
+    h_later, r_later = cobalt_vis.compute_dropoff_queues(38.0)
+    assert 1 <= len(h_later) <= cobalt_vis.MAX_HOIST_DROPOFF_QUEUE
+    assert 1 <= len(r_later) <= cobalt_vis.MAX_RACK_DROPOFF_QUEUE
+    assert h_later[0].heat_glow < h_later[-1].heat_glow  # older dropped ingot has cooled more
+    assert all(0.0 <= item.alpha <= 1.0 for item in h_later + r_later)
 
     # 2-bone arm IK aligns wrist accurately within reach
     el, wr = cobalt_vis.solve_two_bone_ik((0.0, 0.0), (36.0, 12.0), 28.0, 26.0, bend_sign=-1.0)
@@ -7553,10 +7565,16 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         assert not np.array_equal(arr_wide, pygame.surfarray.array3d(s_furn))
 
         # Breakdown I (45-60), Breakdown II (97-116) & Late Outro (149-155) visibly dim furnace
-        for f_dim in (f_bd1, f_bd2, f_out):
+        for f_dim, exp_facing in ((f_bd1, 1), (f_bd2, -1), (f_out, 1)):
             s_dim = r.render_frame(f_dim)
             assert r.last_in_breakdown is True
             assert r.last_camera_beat == "passby"
+            assert r.last_passby_telemetry.active is True
+            assert r.last_passby_telemetry.facing == exp_facing
+            billet_lead = (
+                r.last_passby_telemetry.billet_xy[0] - r.last_passby_telemetry.center_x
+            ) * float(exp_facing)
+            assert billet_lead > 100.0
             assert r.last_furnace_heat < heat_drive * 0.50
             assert float(np.mean(pygame.surfarray.array3d(s_dim))) < float(np.mean(arr_wide)) * 0.70
             assert r.last_active_sparks < sparks_drive
