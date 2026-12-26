@@ -160,15 +160,12 @@ STOPPED_HORN_PEAK_STABS: tuple[tuple[int, int, str, float, float], ...] = (
 # Inverted Peak Variation bass roots (clearly shifts harmonic contour at Bar 64)
 BASS_ROOTS_PEAK: tuple[str, ...] = ("G1", "Bb1", "D1", "Eb1")
 
-# Intro closed hi-hat pattern (Bars 0-8): 4 single hits + 1 tight 32nd-note double-tap
-# Each tuple: (32nd_step_index, accent_slot) -> 5 rhythmic positions (last has tight bounce)
-INTRO_HAT_32ND_STEPS: tuple[tuple[int, bool], ...] = (
-    (0, False),   # Hit 1 (single)
-    (6, True),    # Hit 2 (single, accented on even bars)
-    (16, False),  # Hit 3 (single)
-    (22, True),   # Hit 4 (single, accented on odd bars)
-    (28, False),  # Hit 5a (double-tap lead)
-    (29, False),  # Hit 5b (tight 32nd-note bounce)
+# Intro closed hi-hat pattern (Bars 0-12): sparse 2-3 very light taps per bar
+# (32nd_step_index, is_accent, even_bars_only)
+INTRO_HAT_32ND_STEPS: tuple[tuple[int, bool, bool], ...] = (
+    (6, True, False),    # Gentle accent tap (~0.36-0.40)
+    (18, False, False),  # Soft ghost tap (~0.16-0.20)
+    (28, False, True),   # Occasional 3rd airy tap on even bars (~0.15-0.18)
 )
 
 # Baile vocal chop secondary hook (Verse A & Drop accents)
@@ -272,23 +269,16 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
     for bar_idx in range(TOTAL_BARS):
         bar_start = bar_to_sample(bar_idx)
 
-        # Intro (Bars 0-7): airy crisp closed hi-hat (4 single + 1 tight double-tap) + soft toms
+        # Intro (Bars 0-7): sparse 2-3 light closed hi-hat taps per bar + Bar 6-7 soft toms
         if bar_idx < 8:
-            accent_a = 6 if (bar_idx % 2 == 0) else 22
-            accent_b = 28 if (bar_idx % 4 == 3) else -1
-            for st32, _ in INTRO_HAT_32ND_STEPS:
+            for st32, is_acc, even_only in INTRO_HAT_32ND_STEPS:
+                if even_only and (bar_idx % 2 == 1):
+                    continue
                 pos = bar_start + step_to_sample(st32, steps_per_bar=32)
-                if st32 == accent_a:
-                    vel = 0.48
-                elif st32 == accent_b:
-                    vel = 0.43
-                elif st32 == 29:
-                    vel = 0.17
-                else:
-                    vel = 0.21 + 0.03 * ((bar_idx + st32) % 2)
+                vel = 0.38 if is_acc else (0.16 + 0.04 * ((bar_idx + st32) % 2))
                 h_hit = bank.rr_hat.hit(vel)
-                h_pan = -0.18 if (st32 % 4 == 0) else 0.18
-                hat_choke_events.append((pos, h_hit, vel * 0.46, h_pan))
+                h_pan = -0.16 if (st32 < 16) else 0.16
+                hat_choke_events.append((pos, h_hit, vel * 0.42, h_pan))
             if bar_idx >= 6:
                 for st in (0, 6, 12):
                     pos = bar_start + step_to_sample(st)
@@ -434,8 +424,25 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
                 pan=0.32,
             )
 
-        # Choked hi-hat groove (16th-note Carioca pocket + open hat on step 10)
-        hat_steps = list(range(0, 16, 2 if is_build else 1))
+        # Choked hi-hat groove:
+        # Bars 8-11 smoothly crossfade sparse Intro taps into full Build-Up 8th hats
+        if 8 <= bar_idx < 12:
+            blend = (bar_idx - 8) / 4.0  # 0.0 -> 0.75
+            intro_scale = (1.0 - 0.75 * blend) * 0.44
+            for st32, is_acc, even_only in INTRO_HAT_32ND_STEPS:
+                if even_only and (bar_idx % 2 == 1):
+                    continue
+                pos = bar_start + step_to_sample(st32, steps_per_bar=32)
+                vel = 0.38 if is_acc else 0.18
+                hat_choke_events.append(
+                    (pos, bank.rr_hat.hit(vel), vel * intro_scale, -0.16 if st32 < 16 else 0.16)
+                )
+            hat_steps = list(range(0, 16, 2))
+            build_hat_scale = 0.30 + 0.70 * blend
+        else:
+            hat_steps = list(range(0, 16, 2 if is_build else 1))
+            build_hat_scale = 1.0
+
         hat_pocket = carioca_groove_pocket(
             hat_steps,
             SAMPLES_PER_BAR,
@@ -446,7 +453,7 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
         for st_val, (offset, vel_m) in zip(hat_steps, hat_pocket):
             is_open = (st_val == 10) and not is_build
             h_audio = bank.hat_open if is_open else bank.rr_hat.hit(0.72 * vel_m)
-            h_gain = (0.30 if is_open else 0.22) * vel_m
+            h_gain = (0.30 if is_open else 0.22) * vel_m * build_hat_scale
             h_pan = -0.22 if (st_val % 2 == 0) else 0.22
             hat_choke_events.append((bar_start + offset, h_audio, h_gain, h_pan))
 
@@ -830,30 +837,43 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
                 )
                 mix_into(dry_main, c_note, bar_start, gain=0.26)
 
-        # Peak Variation (Bars 64-71): urgent octave-up staccato C7 hits trading w/ stopped horn
+        # Peak Variation (Bars 64-71): split-octave power voicing
+        # Anchor main motif one octave lower (full power, warm) + subtle octave-up edge on accents
         elif bar_idx < 72:
             for m_bar, step, note_name, dur_st, vel in MAIN_MELODY_FULL:
                 if m_bar != bar_in_4:
                     continue
-                f_oct_up = freq_of(note_name) * 2.0
-                stac_dur = step_duration_s(max(1.0, dur_st * 0.55))
-                p_top = synth_c7_grand_piano(
-                    f_oct_up,
+                f_base = freq_of(note_name)
+                stac_dur = step_duration_s(max(1.2, dur_st * 0.72))
+                # Low-mid power anchor (one octave lower than main melody)
+                p_anchor = synth_c7_grand_piano(
+                    f_base * 0.5,
                     duration=stac_dur,
-                    velocity=min(1.20, vel * 1.12),
-                    brightness=1.36,
-                    seed=7950 + bar_idx * 41 + step,
-                )
-                p_mid = synth_c7_grand_piano(
-                    freq_of(note_name),
-                    duration=stac_dur,
-                    velocity=vel * 0.96,
-                    brightness=1.22,
+                    velocity=min(1.05, vel),
+                    brightness=0.94,
                     seed=8050 + bar_idx * 41 + step,
                 )
+                # Mid unison body
+                p_mid = synth_c7_grand_piano(
+                    f_base,
+                    duration=stac_dur,
+                    velocity=vel * 0.72,
+                    brightness=0.96,
+                    seed=7950 + bar_idx * 41 + step,
+                )
                 pos = bar_start + step_to_sample(step)
-                mix_into(dry_main, p_top, pos, gain=0.76)
-                mix_into(dry_main, p_mid, pos, gain=0.58)
+                mix_into(dry_main, p_anchor, pos, gain=0.72)
+                mix_into(dry_main, p_mid, pos, gain=0.40)
+                # Subtle octave-higher shimmer ONLY on key accented hits (~0.38x velocity, soft)
+                if vel >= 0.94:
+                    p_hi = synth_c7_grand_piano(
+                        f_base * 2.0,
+                        duration=step_duration_s(max(0.9, dur_st * 0.45)),
+                        velocity=vel * 0.38,
+                        brightness=0.80,
+                        seed=8150 + bar_idx * 41 + step,
+                    )
+                    mix_into(dry_main, p_hi, pos, gain=0.28)
 
         # Outro Wind-Down (Bars 72-77): strip back to raw C7 grand piano motif echo
         else:
@@ -889,6 +909,9 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
         )
         n_copy = min(s_end - s_start, stut.shape[0])
         main_wet[s_start : s_start + n_copy] = stut[:n_copy]
+
+    # Slightly trim Peak Variation C7 level so it sits tightly with drums & bass
+    main_wet[bar_to_sample(64) : bar_to_sample(72)] *= np.float32(0.88)
 
     combined = (intro_wet + main_wet).astype(np.float32)
     return highpass_filter(combined, cutoff_hz=95.0, order=2).astype(np.float32)
@@ -948,6 +971,19 @@ def render_horn_open_timeline() -> np.ndarray:  # pylint: disable=too-many-local
                     seed=8400 + bar_idx * 23 + step,
                 )
                 mix_into(dry_horn, h_lead, bar_start + step_to_sample(step), gain=0.78, pan=-0.10)
+
+        # Peak Variation (Bars 64-71): low-register open horn downbeat hits reinforcing lower mids
+        elif 64 <= bar_idx < 72:
+            peak_horn_notes = ("G3", "Bb3", "D3", "Eb3")
+            h_low = synth_french_horn(
+                freq_of(peak_horn_notes[bar_in_4]),
+                duration=step_duration_s(6.0),
+                velocity=0.74,
+                stopped=False,
+                vibrato_depth=0.0030,
+                seed=8480 + bar_idx,
+            )
+            mix_into(dry_horn, h_low, bar_start, gain=0.58, pan=-0.12)
 
         # Outro Wind-Down (Bars 72-76): fading open horn echo
         elif 72 <= bar_idx < 76:

@@ -148,8 +148,29 @@ def _waterfall_surface_z(u_y: float, frac_x: float) -> float:
 
 
 def _waterfall_half_width(u_y: float) -> float:
-    """Half-width of the waterfall curtain from recessed basalt notch to plunge pool."""
-    return 2.30 + 0.55 * max(0.0, min(1.0, u_y))
+    """Organic width taper: narrower near the crest, widening ~32% toward the splash zone."""
+    u = max(0.0, min(1.0, float(u_y)))
+    return 1.98 + 0.72 * (u ** 1.15)
+
+
+def _waterfall_edge_jitter(u_y: float, side: float) -> float:
+    """Subtle vertical low-poly edge displacement so waterfall borders aren't straight lines."""
+    u = max(0.0, min(1.0, float(u_y)))
+    return (
+        0.16 * math.sin(u * 13.5 + side * 1.4)
+        + 0.09 * math.cos(u * 23.0 - side * 2.1)
+    ) * (0.35 + 0.65 * u)
+
+
+def _waterfall_crest_y(frac_x: float) -> float:
+    """Uneven notched crest with 3 distinct flow chutes (left, main center, right)."""
+    ax = abs(float(frac_x))
+    # Main center chute peaks highest; left/right chutes sit slightly lower with rock notches
+    if ax < 0.28:
+        return 14.65 - 0.35 * (ax / 0.28) ** 2
+    if frac_x < 0.0:
+        return 13.95 + 0.28 * math.cos((frac_x + 0.65) * 4.2)
+    return 13.65 + 0.28 * math.cos((frac_x - 0.65) * 4.2)
 
 
 # ---------------------------------------------------------------------------
@@ -484,6 +505,35 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock, 0)
             _add_tri(b_base + 5 + s_i, apex_i, b_base + 5 + sn, c_moss, 1)
 
+    # 2b. Irregular Cove Bank Promontories & Protruding Low-Poly Boulders framing the basin
+    # Breaks up straight water-plane edges into an organic rocky gorge cove
+    cove_boulders = (
+        (-5.6, 15.8, 2.3, 1.9, 2.2),
+        (5.8, 16.4, 2.4, 2.1, 2.1),
+        (-5.1, 10.6, 2.2, 1.5, 2.5),
+        (5.4, 11.2, 2.5, 1.7, 2.4),
+        (-4.8, 5.2, 2.4, 1.3, 2.3),
+        (5.0, 4.8, 2.3, 1.4, 2.5),
+        (-5.4, -0.6, 2.8, 1.6, 2.6),
+        (5.2, -1.2, 2.7, 1.5, 2.7),
+        (-3.6, 18.8, 1.6, 1.2, 1.4),
+        (3.8, 19.0, 1.5, 1.1, 1.4),
+    )
+    for idx_b, (bx, bz, bw, bh, bd) in enumerate(cove_boulders):
+        b_v = len(verts_list)
+        y_bot = -0.65
+        verts_list.append([bx + 0.15 * (idx_b % 3 - 1), bh, bz])  # apex
+        for s_i in range(6):
+            ang = s_i * (2.0 * math.pi / 6.0) + 0.25 * idx_b
+            r_scale = 0.85 + 0.22 * ((s_i + idx_b) % 2)
+            verts_list.append(
+                [bx + bw * r_scale * math.cos(ang), y_bot, bz + bd * r_scale * math.sin(ang)]
+            )
+        c_b = (24.0 + (idx_b % 3) * 4.0, 34.0 + (idx_b % 2) * 5.0, 37.0)
+        for s_i in range(6):
+            sn = (s_i + 1) % 6
+            _add_tri(b_v, b_v + 1 + s_i, b_v + 1 + sn, c_b, 0)
+
     # 3. Cloud-Forest Canopy Clusters seated slightly below rim terrain (y_ground - 0.22)
     rng = np.random.default_rng(4207)
     for _ in range(42):
@@ -542,18 +592,24 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(v00, v01, v11, col_w, 2)
             _add_tri(v00, v11, v10, col_w, 2)
 
-    # 5. Waterfall Layer 1 (Base Layer): Solid continuous curved sheet into basin (-0.7)
-    fx_n, fy_n = 9, 18
+    # 5. Waterfall Layer 1 (Base Layer): Non-rectangular 3-chute tapered silhouette into basin
+    fx_n, fy_n = 11, 18
     f_grid = np.zeros((fy_n, fx_n), dtype=np.int32)
     fall_v_indices: list[int] = []
     fall_v_u: list[float] = []
     for iy in range(fy_n):
-        u = iy / float(fy_n - 1)  # 0=recessed crest lip, 1=submerged below basin surface
-        y_val = _lerp(14.4, -0.7, u)
+        u = iy / float(fy_n - 1)  # 0=uneven crest lip, 1=submerged below basin surface
         half_w = _waterfall_half_width(u)
+        j_left = _waterfall_edge_jitter(u, -1.0)
+        j_right = _waterfall_edge_jitter(u, 1.0)
         for ix in range(fx_n):
             frac_x = (ix / float(fx_n - 1)) * 2.0 - 1.0
-            x_val = frac_x * half_w
+            y_top = _waterfall_crest_y(frac_x)
+            y_val = _lerp(y_top, -0.7, u)
+            # Taper & displace side edges organically while preserving smooth center
+            edge_w = abs(frac_x) ** 1.5
+            jitter = (j_left if frac_x < 0.0 else j_right) * edge_w
+            x_val = frac_x * half_w + jitter
             z_cur = _waterfall_surface_z(u, frac_x)
             idx_v = len(verts_list)
             f_grid[iy, ix] = idx_v
@@ -565,21 +621,47 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
         u_mid = (iy + 0.5) / float(fy_n - 1)
         for ix in range(fx_n - 1):
             frac_x = ((ix + 0.5) / float(fx_n - 1)) * 2.0 - 1.0
-            center_glow = 1.0 - 0.35 * (frac_x * frac_x)
-            # Dark slate-teal to deep cerulean gradient with crest & plunge illumination
+            # Dark wet rock slivers peeking through between the 3 chutes near upper crest (u < 0.34)
+            in_left_sliver = (-0.42 < frac_x < -0.24) and (u_mid < 0.34)
+            in_right_sliver = (0.24 < frac_x < 0.42) and (u_mid < 0.32)
             v00 = int(f_grid[iy, ix])
             v10 = int(f_grid[iy, ix + 1])
             v01 = int(f_grid[iy + 1, ix])
             v11 = int(f_grid[iy + 1, ix + 1])
+            if in_left_sliver or in_right_sliver:
+                col_sliver = (18.0, 26.0, 32.0)
+                _add_tri(v00, v10, v11, col_sliver, 3)
+                _add_tri(v00, v11, v01, col_sliver, 3)
+                continue
+            center_glow = 1.0 - 0.32 * (frac_x * frac_x)
             crest_hl = math.exp(-((u_mid / 0.16) ** 2))
-            plunge_hl = math.exp(-(((1.0 - u_mid) / 0.20) ** 2))
+            plunge_hl = math.exp(-(((1.0 - u_mid) / 0.22) ** 2))
+            # Slate-teal to deep cerulean volume with brighter whitewater crest & plunge
             col_f = (
-                (_lerp(28.0, 56.0, u_mid) + 65.0 * crest_hl + 58.0 * plunge_hl) * center_glow,
-                (_lerp(82.0, 128.0, u_mid) + 62.0 * crest_hl + 55.0 * plunge_hl) * center_glow,
-                (_lerp(104.0, 154.0, u_mid) + 52.0 * crest_hl + 48.0 * plunge_hl) * center_glow,
+                (_lerp(24.0, 52.0, u_mid) + 74.0 * crest_hl + 68.0 * plunge_hl) * center_glow,
+                (_lerp(76.0, 126.0, u_mid) + 72.0 * crest_hl + 64.0 * plunge_hl) * center_glow,
+                (_lerp(98.0, 156.0, u_mid) + 60.0 * crest_hl + 56.0 * plunge_hl) * center_glow,
             )
             _add_tri(v00, v10, v11, col_f, 3)
             _add_tri(v00, v11, v01, col_f, 3)
+
+    # 5b. Low-Poly Whitewater Boil Mounds anchored at the waterfall-to-basin impact line
+    boil_specs = (
+        (-2.1, 20.5, 1.05, 0.72, 0.85),
+        (-0.8, 20.3, 1.25, 0.92, 0.95),
+        (0.6, 20.2, 1.30, 0.96, 0.95),
+        (2.0, 20.5, 1.10, 0.74, 0.85),
+    )
+    for idx_m, (mx, mz, mw, mh, md) in enumerate(boil_specs):
+        mv = len(verts_list)
+        verts_list.append([mx, mh, mz])
+        for s_i in range(5):
+            ang = s_i * (2.0 * math.pi / 5.0) + 0.4 * idx_m
+            verts_list.append([mx + mw * math.cos(ang), -0.15, mz + md * math.sin(ang)])
+        col_m = (198.0 + (idx_m % 2) * 18.0, 232.0 + (idx_m % 2) * 10.0, 246.0)
+        for s_i in range(5):
+            sn = (s_i + 1) % 5
+            _add_tri(mv, mv + 1 + s_i, mv + 1 + sn, col_m, 3)
 
     return GorgeSceneMesh(
         verts=np.array(verts_list, dtype=np.float32),
@@ -731,79 +813,90 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.base_verts = self.mesh.verts.copy()
         self.last_section: str = "Intro: Gorge Mist"
 
-        # Pre-baked soft radial sprites for Splash Layer, Mist Plumes & Drops Layer
+        # Pre-baked soft radial sprites for Splash Layer, Billowing Vapor & Drops Layer
         self._mist_plume_sprite = _make_soft_radial_sprite(
-            self.pg, 96, (186, 212, 214), peak_alpha=68, power=2.2
+            self.pg, 112, (204, 228, 234), peak_alpha=88, power=2.0
         )
         self._splash_puff_sprite = _make_soft_radial_sprite(
-            self.pg, 64, (228, 246, 252), peak_alpha=125, power=1.9
+            self.pg, 72, (236, 250, 255), peak_alpha=150, power=1.75
         )
         self._drop_sprite_sm = _make_soft_radial_sprite(
-            self.pg, 8, (236, 248, 255), peak_alpha=190, power=1.7
+            self.pg, 10, (240, 252, 255), peak_alpha=215, power=1.55
         )
         self._drop_sprite_md = _make_soft_radial_sprite(
-            self.pg, 14, (226, 244, 255), peak_alpha=155, power=1.9
+            self.pg, 16, (232, 248, 255), peak_alpha=185, power=1.75
         )
 
-        # Layer 2 (Flow Layer): 11 overlapping translucent scrolling vertical current strips
-        # (frac_x_center, half_width_frac, speed, phase_offset, alpha_weight)
-        self._flow_strips: tuple[tuple[float, float, float, float, float], ...] = (
-            (-0.78, 0.24, 0.62, 0.11, 0.52),
-            (-0.56, 0.26, 0.74, 0.37, 0.68),
-            (-0.34, 0.28, 0.86, 0.62, 0.82),
-            (-0.14, 0.30, 0.94, 0.18, 0.92),
-            (0.00, 0.34, 1.02, 0.49, 1.00),
-            (0.16, 0.29, 0.91, 0.77, 0.90),
-            (0.36, 0.27, 0.82, 0.29, 0.80),
-            (0.58, 0.25, 0.71, 0.85, 0.66),
-            (0.79, 0.23, 0.60, 0.54, 0.50),
-            (-0.24, 0.20, 1.12, 0.91, 0.74),
-            (0.24, 0.20, 1.08, 0.05, 0.74),
+        # Layer 2 (Flow Layer): 15 high-contrast scrolling vertical foam & slate-channel ribbons
+        # (frac_x_center, half_width_frac, speed, phase_offset, alpha_weight, is_dark_channel)
+        self._flow_strips: tuple[tuple[float, float, float, float, float, bool], ...] = (
+            (-0.80, 0.20, 0.72, 0.11, 0.68, False),
+            (-0.62, 0.22, 0.90, 0.37, 0.88, False),
+            (-0.46, 0.16, 0.64, 0.22, 0.72, True),   # Dark slate-blue channel
+            (-0.24, 0.22, 1.04, 0.62, 0.96, False),
+            (-0.08, 0.24, 1.18, 0.18, 1.00, False),
+            (0.04, 0.26, 1.12, 0.49, 1.00, False),
+            (0.18, 0.22, 1.02, 0.77, 0.94, False),
+            (0.38, 0.16, 0.68, 0.41, 0.72, True),    # Dark slate-blue channel
+            (0.56, 0.22, 0.92, 0.29, 0.88, False),
+            (0.76, 0.20, 0.76, 0.85, 0.66, False),
+            (-0.70, 0.14, 1.24, 0.54, 0.80, False),
+            (-0.16, 0.15, 1.32, 0.91, 0.92, False),
+            (0.12, 0.15, 1.28, 0.05, 0.92, False),
+            (0.66, 0.14, 1.20, 0.66, 0.78, False),
+            (0.00, 0.14, 0.82, 0.33, 0.58, True),    # Subtle center depth trough
         )
         self._flow_phase: float = 0.0
 
-        # Layer 3 (Splash Layer): 18 billowy foam puffs anchored cleanly IN FRONT of impact line
+        # Layer 3 (Splash Layer): 22 churning billowy foam puffs anchored in front of impact seam
         rng = np.random.default_rng(13678)
         self._rng = rng
-        n_puffs = 18
+        n_puffs = 22
         self._splash_puffs = np.zeros((n_puffs, 5), dtype=np.float32)
-        self._splash_puffs[:, 0] = np.linspace(-3.1, 3.1, n_puffs) + rng.uniform(-0.2, 0.2, n_puffs)
-        self._splash_puffs[:, 1] = rng.uniform(0.05, 0.95, n_puffs)
-        self._splash_puffs[:, 2] = rng.uniform(19.9, 21.1, n_puffs)
+        self._splash_puffs[:, 0] = np.linspace(-3.3, 3.3, n_puffs) + rng.uniform(-0.2, 0.2, n_puffs)
+        self._splash_puffs[:, 1] = rng.uniform(0.05, 1.25, n_puffs)
+        self._splash_puffs[:, 2] = rng.uniform(19.6, 21.0, n_puffs)
         self._splash_puffs[:, 3] = rng.uniform(0.0, 2.0 * math.pi, n_puffs)
-        self._splash_puffs[:, 4] = rng.uniform(0.85, 1.45, n_puffs)
+        self._splash_puffs[:, 4] = rng.uniform(0.95, 1.65, n_puffs)
 
-        # Layer 4 (Drops Layer): 110 arcing splash droplets + 36 falling edge micro-droplets
-        n_arc = 110
+        # Layer 4 (Drops Layer): 140 legible arcing spray droplets + 55 sunlit drifting specks
+        n_arc = 140
         self._arc_drops = np.zeros((n_arc, 7), dtype=np.float32)
-        self._arc_drops[:, 0] = rng.uniform(-3.0, 3.0, n_arc)
-        self._arc_drops[:, 1] = rng.uniform(0.1, 3.2, n_arc)
-        self._arc_drops[:, 2] = rng.uniform(19.2, 21.2, n_arc)
-        self._arc_drops[:, 3] = rng.uniform(-1.3, 1.3, n_arc)
-        self._arc_drops[:, 4] = rng.uniform(1.2, 3.8, n_arc)
-        self._arc_drops[:, 5] = rng.uniform(-2.2, -0.4, n_arc)
+        self._arc_drops[:, 0] = rng.uniform(-3.2, 3.2, n_arc)
+        self._arc_drops[:, 1] = rng.uniform(0.1, 3.8, n_arc)
+        self._arc_drops[:, 2] = rng.uniform(18.8, 21.0, n_arc)
+        self._arc_drops[:, 3] = rng.uniform(-1.6, 1.6, n_arc)
+        self._arc_drops[:, 4] = rng.uniform(1.6, 4.4, n_arc)
+        self._arc_drops[:, 5] = rng.uniform(-2.6, -0.5, n_arc)
         self._arc_drops[:, 6] = rng.uniform(0.05, 1.0, n_arc)
 
-        n_edge = 36
+        n_edge = 55
         self._edge_drops = np.zeros((n_edge, 4), dtype=np.float32)
-        self._edge_drops[:, 0] = np.where(rng.random(n_edge) < 0.5, -1.0, 1.0) * rng.uniform(
-            0.82, 1.06, n_edge
-        )
-        self._edge_drops[:, 1] = rng.uniform(0.0, 1.0, n_edge)  # normalized u_y
-        self._edge_drops[:, 2] = rng.uniform(0.38, 0.65, n_edge)  # fall speed
-        self._edge_drops[:, 3] = rng.uniform(0.4, 1.0, n_edge)    # size/alpha weight
+        self._edge_drops[:, 0] = rng.uniform(-1.12, 1.12, n_edge)
+        self._edge_drops[:, 1] = rng.uniform(0.0, 1.0, n_edge)
+        self._edge_drops[:, 2] = rng.uniform(0.32, 0.62, n_edge)
+        self._edge_drops[:, 3] = rng.uniform(0.50, 1.0, n_edge)
 
-        # Soft drifting cloud plumes near the base of the falls
+        # Billowing water vapor clouds rising from lower third of falls & rolling across basin
+        # [x, y, z, phase, scale]
         self._mist_plumes = np.array(
             [
-                [-5.2, 1.2, 19.5, 0.0, 1.35],
-                [-2.4, 1.8, 20.6, 1.1, 1.50],
-                [0.4, 1.6, 21.0, 2.3, 1.60],
-                [3.0, 1.9, 20.2, 3.6, 1.45],
-                [5.5, 1.3, 19.2, 4.7, 1.30],
-                [-3.8, 3.2, 17.5, 0.7, 1.55],
-                [2.2, 3.6, 16.8, 2.8, 1.55],
-                [0.0, 2.5, 14.5, 5.1, 1.65],
+                [-4.8, 0.9, 19.2, 0.0, 1.55],
+                [-2.6, 1.5, 20.1, 0.8, 1.75],
+                [-0.8, 1.8, 20.3, 1.6, 1.85],
+                [1.0, 1.7, 20.2, 2.4, 1.85],
+                [2.8, 1.4, 19.9, 3.2, 1.70],
+                [4.9, 1.0, 19.0, 4.0, 1.50],
+                [-3.2, 3.4, 20.0, 0.5, 1.60],
+                [0.0, 3.8, 20.2, 1.9, 1.75],
+                [3.1, 3.3, 19.8, 3.5, 1.60],
+                [-4.2, 1.2, 16.5, 1.2, 1.70],
+                [-1.2, 1.1, 15.8, 2.7, 1.80],
+                [1.8, 1.2, 16.2, 4.4, 1.75],
+                [4.4, 1.1, 15.6, 5.3, 1.65],
+                [-2.4, 2.2, 13.0, 0.9, 1.75],
+                [2.2, 2.0, 12.6, 3.8, 1.75],
+                [0.0, 1.6, 10.5, 5.1, 1.85],
             ],
             dtype=np.float32,
         )
@@ -906,36 +999,40 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         energy: float,
         outro_fade: float,
     ) -> None:
-        """Layer 2: Overlapping translucent scrolling vertical foam/current strips."""
+        """Layer 2: High-contrast scrolling translucent vertical foam & slate-blue channels."""
         fov_scale = float(self.w) * 0.72
         hw, hh = self.w * 0.5, self.h * 0.5
-        n_seg = 12
-        for idx_s, (fx_c, hw_f, spd, ph0, a_w) in enumerate(self._flow_strips):
-            z_off = -0.07 - 0.012 * idx_s
+        n_seg = 14
+        for idx_s, (fx_c, hw_f, spd, ph0, a_w, is_dark) in enumerate(self._flow_strips):
+            z_off = -0.07 - 0.010 * idx_s
             scroll = (self._flow_phase * spd + ph0) % 1.0
+            y_top_c = _waterfall_crest_y(fx_c)
             for seg_i in range(n_seg):
                 u0 = seg_i / float(n_seg)
                 u1 = (seg_i + 1) / float(n_seg)
                 u_mid = 0.5 * (u0 + u1)
-                # Smooth scrolling pulse wave along each vertical ribbon
-                wave = 0.5 + 0.5 * math.sin((u_mid - scroll) * 2.0 * math.pi * 2.0)
-                crest_boost = 0.35 * math.exp(-((u_mid / 0.22) ** 2))
-                edge_fade = 1.0 - 0.55 * (fx_c * fx_c)
-                alpha = int(
-                    np.clip(
-                        (26.0 + 68.0 * wave + 38.0 * crest_boost + 24.0 * energy)
-                        * a_w
-                        * edge_fade
-                        * outro_fade,
-                        0,
-                        155,
+                # Crisp readable downward-scrolling foam streaks
+                wave = (0.5 + 0.5 * math.sin((u_mid - scroll) * 2.0 * math.pi * 2.5)) ** 1.35
+                crest_boost = 0.42 * math.exp(-((u_mid / 0.22) ** 2))
+                edge_fade = 1.0 - 0.42 * (fx_c * fx_c)
+                if is_dark:
+                    alpha = int(np.clip((38.0 + 48.0 * (1.0 - wave)) * a_w * outro_fade, 0, 118))
+                else:
+                    alpha = int(
+                        np.clip(
+                            (34.0 + 108.0 * wave + 46.0 * crest_boost + 28.0 * energy)
+                            * a_w
+                            * edge_fade
+                            * outro_fade,
+                            0,
+                            195,
+                        )
                     )
-                )
                 if alpha < 8:
                     continue
 
-                y0 = _lerp(14.3, -0.35, u0)
-                y1 = _lerp(14.3, -0.35, u1)
+                y0 = _lerp(y_top_c, -0.35, u0)
+                y1 = _lerp(y_top_c, -0.35, u1)
                 w0 = _waterfall_half_width(u0)
                 w1 = _waterfall_half_width(u1)
                 xl0, xr0 = max(-1.0, fx_c - hw_f), min(1.0, fx_c + hw_f)
@@ -963,10 +1060,14 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 if not ok:
                     continue
 
-                r_c = int(np.clip(182.0 + 55.0 * wave + 24.0 * sun_power, 0, 252))
-                g_c = int(np.clip(222.0 + 28.0 * wave + 16.0 * sun_power, 0, 254))
-                b_c = int(np.clip(236.0 + 18.0 * wave, 0, 255))
-                self.pg.draw.polygon(self.overlay, (r_c, g_c, b_c, alpha), pts_2d)
+                if is_dark:
+                    col_strip = (20, 58, 82, alpha)
+                else:
+                    r_c = int(np.clip(198.0 + 54.0 * wave + 20.0 * sun_power, 0, 255))
+                    g_c = int(np.clip(234.0 + 21.0 * wave + 12.0 * sun_power, 0, 255))
+                    b_c = int(np.clip(244.0 + 11.0 * wave, 0, 255))
+                    col_strip = (r_c, g_c, b_c, alpha)
+                self.pg.draw.polygon(self.overlay, col_strip, pts_2d)
 
     def _draw_basin_ripple_highlights(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self,
@@ -980,17 +1081,17 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         outro_fade: float,
     ) -> None:
         """Render soft horizontal ripple highlights & concentric splash rings on basin water."""
-        # 5 expanding concentric splash rings around impact zone (0, 0.04, 20.5)
-        for r_i in range(5):
-            phase = (t_sec * 0.42 + r_i * 0.20) % 1.0
-            rad_x = 2.6 + 4.4 * phase
-            rad_z = 0.8 + 2.4 * phase
-            alpha = int(np.clip((1.0 - phase) * (88.0 + 36.0 * bass_rms) * outro_fade, 0, 120))
+        # 7 animated bright-cyan/white concentric ripple rings expanding across pool surface
+        for r_i in range(7):
+            phase = (t_sec * 0.46 + r_i / 7.0) % 1.0
+            rad_x = 2.4 + 5.2 * phase
+            rad_z = 0.7 + 3.2 * phase
+            alpha = int(np.clip((1.0 - phase) * (112.0 + 44.0 * bass_rms) * outro_fade, 0, 155))
             if alpha < 6:
                 continue
             ring_pts: list[tuple[int, int]] = []
-            for k in range(14):
-                ang = k * (math.pi / 13.0)  # front semicircle facing camera
+            for k in range(16):
+                ang = k * (math.pi / 15.0)
                 px = math.cos(ang) * rad_x
                 pz = 20.6 - math.sin(ang) * rad_z
                 proj = self._project_point(
@@ -999,7 +1100,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 if proj is not None:
                     ring_pts.append((int(proj[0]), int(proj[1])))
             if len(ring_pts) >= 2:
-                self.pg.draw.lines(self.overlay, (218, 240, 248, alpha), False, ring_pts, 2)
+                self.pg.draw.lines(self.overlay, (226, 248, 255, alpha), False, ring_pts, 2)
 
         # Soft horizontal water shimmer highlights across basin
         for h_i in range(12):
@@ -1052,21 +1153,26 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                         (0, grad_top + i * sh, self.w, sh + 1),
                     )
 
-        # 2. Soft drifting overlapping cloud plumes near the base of the falls
+        # 2. Billowing water vapor clouds rising slowly from lower third & rolling over basin
         for pl in self._mist_plumes:
-            px = float(pl[0]) + 0.85 * math.sin(t_sec * 0.22 + float(pl[3]))
-            py = float(pl[1]) + 0.25 * math.cos(t_sec * 0.30 + float(pl[3]))
-            pz = float(pl[2]) + 0.40 * math.sin(t_sec * 0.18 + float(pl[3]))
+            rise_cycle = (t_sec * 0.14 + float(pl[3]) * 0.16) % 1.0
+            px = float(pl[0]) + 1.05 * math.sin(t_sec * 0.24 + float(pl[3]))
+            py = float(pl[1]) + 1.35 * rise_cycle + 0.18 * bass_rms
+            pz = float(pl[2]) - 1.15 * rise_cycle
             proj = self._project_point(
                 np.array([px, py, pz], dtype=np.float32), cam_pos, right, up, fwd
             )
             if proj is None:
                 continue
             sx, sy, cz = proj
-            diam = int(np.clip((float(pl[4]) * 1850.0) / cz, 28, 260))
-            spr = self.pg.transform.smoothscale(self._mist_plume_sprite, (diam, int(diam * 0.68)))
-            spr.set_alpha(int(np.clip((115.0 + 95.0 * fog_density) * outro_fade, 18, 210)))
-            self.overlay.blit(spr, (int(sx - diam * 0.5), int(sy - diam * 0.34)))
+            pulse = 1.0 + 0.10 * math.sin(t_sec * 1.1 + float(pl[3])) + 0.08 * bass_rms
+            diam = int(np.clip((float(pl[4]) * pulse * 1950.0) / cz, 34, 285))
+            spr = self.pg.transform.smoothscale(self._mist_plume_sprite, (diam, int(diam * 0.72)))
+            billow_env = math.sin(rise_cycle * math.pi)
+            raw_vp = (95.0 + 115.0 * fog_density) * (0.45 + 0.55 * billow_env) * outro_fade
+            a_vp = int(np.clip(raw_vp, 14, 215))
+            spr.set_alpha(a_vp)
+            self.overlay.blit(spr, (int(sx - diam * 0.5), int(sy - diam * 0.36)))
 
         # 3. Layer 3 (Splash Layer): billowy foam puffs anchored directly at the impact seam
         for pf in self._splash_puffs:
@@ -1110,14 +1216,14 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             sw, sh = spr.get_size()
             self.overlay.blit(spr, (int(sx - sw * 0.5), int(sy - sh * 0.5)))
 
-        # Sparse falling micro-droplets trailing along waterfall edges
+        # Layer 4b: Fine drifting spray specks catching canopy light along the waterfall
         for e_i in range(self._edge_drops.shape[0]):
             fx = float(self._edge_drops[e_i, 0])
             u_y = float(self._edge_drops[e_i, 1])
             w_w = float(self._edge_drops[e_i, 3])
             px = fx * _waterfall_half_width(u_y)
-            py = _lerp(14.0, 0.2, u_y)
-            pz = _waterfall_surface_z(u_y, max(-1.0, min(1.0, fx))) - 0.14
+            py = _lerp(13.8, 0.2, u_y)
+            pz = _waterfall_surface_z(u_y, max(-1.0, min(1.0, fx))) - 0.22
             proj = self._project_point(
                 np.array([px, py, pz], dtype=np.float32), cam_pos, right, up, fwd
             )
@@ -1126,9 +1232,11 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             sx, sy, _ = proj
             if not (0.0 <= sx < self.w and 0.0 <= sy < self.h):
                 continue
-            a_e = int(np.clip(w_w * (90.0 + 70.0 * high_flux) * outro_fade, 0, 175))
-            self._drop_sprite_sm.set_alpha(a_e)
-            self.overlay.blit(self._drop_sprite_sm, (int(sx - 4), int(sy - 4)))
+            a_e = int(np.clip(w_w * (115.0 + 85.0 * high_flux) * outro_fade, 0, 205))
+            spr_e = self._drop_sprite_md if (e_i % 4 == 0) else self._drop_sprite_sm
+            spr_e.set_alpha(a_e)
+            sw_e, sh_e = spr_e.get_size()
+            self.overlay.blit(spr_e, (int(sx - sw_e * 0.5), int(sy - sh_e * 0.5)))
 
     def _draw_feathered_sun_rays(  # pylint: disable=too-many-locals
         self, t_sec: float, sun_power: float, bass_rms: float, outro_fade: float

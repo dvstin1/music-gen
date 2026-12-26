@@ -7662,13 +7662,14 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     # Verify early-hint -> Verse A -> Breakdown -> Full Reveal -> Peak -> Outro declarations
     assert len(serra_patterns.MAIN_MELODY_HINT) >= 4
     assert len(serra_patterns.MAIN_MELODY_FULL) >= 16
-    assert len(serra_patterns.INTRO_HAT_32ND_STEPS) == 6  # 4 single hits + 1 tight double-tap
+    assert len(serra_patterns.INTRO_HAT_32ND_STEPS) == 3  # Sparse 2-3 light taps per bar
     assert len(serra_patterns.STOPPED_HORN_PEAK_STABS) >= 10
     assert serra_patterns.BASS_ROOTS_PEAK != serra_cfg.BASS_ROOTS_MAIN
-    # Verify live-looper automations & open horn resting during Peak Variation (Bars 65-72)
+    # Verify live-looper automations & Peak Variation low-register open horn + stopped stabs
     assert len(amap.get("knob_automations", [])) == 2
-    assert not amap["bars"][65]["tracks"]["horn_open"]["active"]
+    assert amap["bars"][65]["tracks"]["horn_open"]["clip"] == "peak_low_downbeats"
     assert amap["bars"][65]["tracks"]["horn_stopped"]["active"]
+    assert serra_vis._waterfall_half_width(1.0) > serra_vis._waterfall_half_width(0.0) * 1.25
 
     # Verify zero water/rain/mist noise in fx_risers during Intro (0-8) and Outro (72-78)
     bank = serra_patterns.build_drum_bank()

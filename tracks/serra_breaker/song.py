@@ -80,9 +80,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Intro — Early Hint",
         1,
         8,
-        "Filtered C7 Motif Hint + Crisp 5-Hit Hats + Stopped Horn",
+        "Filtered C7 Motif Hint + Sparse 2-3 Tap Hats + Stopped Horn",
         "gorge_mist -> build_filter_open",
-        "Sparse filtered Yamaha C7 hints motif 1 with airy 5-hit closed hats & stopped horn",
+        "Sparse filtered Yamaha C7 hints motif 1 with 2-3 light closed hat taps & stopped horn",
     ),
     SectionSpec(
         "Build-Up",
@@ -120,9 +120,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Peak Variation",
         65,
         72,
-        "Double-Time Break + Inverted Bass + Octave-Up Staccato C7 + Stopped Horn",
+        "Double-Time Break + Inverted Bass + Split-Octave C7 + Stopped/Low Horn",
         "peak_variation -> outro_winddown",
-        "Distinct Peak: double-time break, 2-bar snare rolls, octave C7 & stopped horn",
+        "Distinct Peak: double-time break, split-octave C7 power, stopped stabs & low horn weight",
     ),
     SectionSpec(
         "Outro Wind-Down",
@@ -169,6 +169,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "horn_open": (
         TrackBlock(33, 40, "breakdown_cinematic_swells", 0.84, 0.98),
         TrackBlock(41, 64, "drop_heroic_lead", 0.96, 1.00),
+        TrackBlock(65, 72, "peak_low_downbeats", 0.58, 0.54),
         TrackBlock(73, 76, "outro_fading_echo", 0.74, 0.20),
     ),
     "horn_stopped": (
