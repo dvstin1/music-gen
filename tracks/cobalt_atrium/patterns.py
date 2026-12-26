@@ -512,8 +512,10 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
         ChainSlot("IDM_DENSE", repeats=7, gain=1.02, fill_every=0),
         ChainSlot("STRIP_RIM", repeats=2, gain=0.74, fill_every=0),
         ChainSlot("BREAK_TICK", repeats=6, gain=0.40, fill_every=0),
-        ChainSlot("CUTOUT", repeats=10, fill_every=0),
-        ChainSlot("DRIVE_ENTRY", repeats=4, gain=1.00, fill_every=0),
+        ChainSlot("CUTOUT", repeats=9, fill_every=0),
+        ChainSlot("INTRO_PULSE", repeats=1, gain=0.44, fill_every=0),   # Bar 60 pre-inherited ramp
+        ChainSlot("INTRO_ANVIL", repeats=1, gain=0.80, fill_every=0),   # Bar 61 staggered entry
+        ChainSlot("DRIVE_ENTRY", repeats=3, gain=1.00, fill_every=0),   # Bars 62-64 full lock
         ChainSlot("IDM_TWOSTEP", repeats=7, gain=1.02, fill_every=0),
         ChainSlot("FILL", repeats=1, gain=0.98, fill_every=0),
         ChainSlot("CINEMATIC_HALF", repeats=8, gain=1.00, fill_every=0),
@@ -637,8 +639,9 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
         (17, 27, 0.58),
         (28, 35, 0.22),   # Sub-Phase 1B half-time: hats stripped back
         (36, 42, 0.68),   # Sub-Phase 1C dense lift
-        (59, 60, 0.52),
-        (61, 72, 0.64),
+        (59, 60, 0.36),
+        (61, 61, 0.42),   # Staggered Bar 61 entry before full Drive II hats on Bar 62
+        (62, 72, 0.64),
         (73, 80, 0.20),   # Sub-Phase 2B half-time: hats stripped back
         (81, 88, 0.76),   # Sub-Phase 2C kinetic double-time hats
         (89, 92, 0.40),   # Sub-Phase 2D dissolving
@@ -665,13 +668,20 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
         )
         if b0 == 9 and b1 == 12:
             seg_hats = lowpass_filter(seg_hats, cutoff_hz=6200.0, order=2, sample_rate=SAMPLE_RATE)
+        elif b0 == 59 and b1 == 60:
+            # Low-volume filtered Bar 59-60 pre-ramp into staggered Bar 61 entry
+            seg_hats = lowpass_sweep(
+                seg_hats, start_hz=1200.0, end_hz=4800.0, order=2, sample_rate=SAMPLE_RATE
+            )
+            ramp_h = np.linspace(0.28, 0.85, seg_hats.shape[0], dtype=np.float32)[:, np.newaxis]
+            seg_hats = (seg_hats * ramp_h).astype(np.float32)
         s0, s1 = bar_to_sample(b0 - 1), bar_to_sample(b1)
         hat_layer[s0:s1] += seg_hats * np.float32(gain_span)
 
     # Offbeat choked metallic hats only on active driving sub-phases (skipped in half-time/strip)
     choke_events: list[tuple[int, np.ndarray, float, float]] = []
     for bar_num in range(17, 141):
-        if is_bass_dropout_bar(bar_num):
+        if is_bass_dropout_bar(bar_num) or bar_num == 61:
             continue
         if (28 <= bar_num <= 35) or (73 <= bar_num <= 80) or (93 <= bar_num <= 96):
             continue
@@ -704,6 +714,25 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
         order=3,
         sample_rate=SAMPLE_RATE,
     )
+
+    # Smooth Bar 60 -> 61 transition: low-volume filtered Bar 60 pre-ramp + opening Bar 61 entry
+    s_b60_a, s_b60_b = bar_to_sample(59), bar_to_sample(60)
+    drums_raw[s_b60_a:s_b60_b] = lowpass_sweep(
+        drums_raw[s_b60_a:s_b60_b], start_hz=420.0, end_hz=3200.0, order=2, sample_rate=SAMPLE_RATE
+    )
+    b60_env = np.linspace(0.28, 0.72, s_b60_b - s_b60_a, dtype=np.float32)[:, np.newaxis]
+    drums_raw[s_b60_a:s_b60_b] = (drums_raw[s_b60_a:s_b60_b] * b60_env).astype(np.float32)
+
+    s_b61_a, s_b61_b = bar_to_sample(60), bar_to_sample(61)
+    drums_raw[s_b61_a:s_b61_b] = lowpass_sweep(
+        drums_raw[s_b61_a:s_b61_b],
+        start_hz=2200.0,
+        end_hz=14500.0,
+        order=2,
+        sample_rate=SAMPLE_RATE,
+    )
+    b61_env = np.linspace(0.76, 1.00, s_b61_b - s_b61_a, dtype=np.float32)[:, np.newaxis]
+    drums_raw[s_b61_a:s_b61_b] = (drums_raw[s_b61_a:s_b61_b] * b61_env).astype(np.float32)
 
     # Sub-phase HPF cutoff trajectories on pre-breakdown/pre-coda builds (1C, 2D, 3C)
     for b0, b1, hz_lo, hz_hi in (
@@ -739,6 +768,14 @@ def render_drums_ind_timeline(  # pylint: disable=too-many-locals,too-many-state
 
 def _bass_pattern_for_section(bar_num: int) -> tuple[tuple[int, float, int, float], ...]:
     """Return grid-locked (step, dur_steps, semi_shift, velocity) pure D Phrygian bass pulse."""
+    # Staggered Bar 61 entry: avoids abrupt downbeat slam after Breakdown I (strictly 0.0 on 45-60)
+    if bar_num == 61:
+        return (
+            (4, 3.2, 0, 0.72),
+            (8, 3.2, 0, 0.86),
+            (12, 2.2, 0, 0.94),
+            (14, 1.6, 7, 0.80),
+        )
     # Half-time cinematic sub-phases (1B: 28-35, 2B: 73-80, 3C: 137-144) breathe with long weight
     if (28 <= bar_num <= 35) or (73 <= bar_num <= 80) or (137 <= bar_num <= 144):
         return (
@@ -852,6 +889,7 @@ def render_bass_synth_timeline(  # pylint: disable=too-many-locals
         (20, 27, 680.0, 2100.0),   # 1A open
         (28, 35, 1950.0, 740.0),   # 1B darken for cello
         (36, 44, 780.0, 2400.0),   # 1C lift
+        (61, 62, 360.0, 1450.0),   # Staggered Bar 61->62 warm bass bloom
         (65, 72, 660.0, 2400.0),   # 2A open
         (73, 80, 2300.0, 720.0),   # 2B darken for cello
         (81, 88, 800.0, 2600.0),   # 2C brighten
@@ -915,16 +953,15 @@ def render_bass_synth_timeline(  # pylint: disable=too-many-locals
 # 4. Evolving Pure D Phrygian Clarinet, Oboe & Cello Counter-Lines (`clarinet_lead`)
 # ---------------------------------------------------------------------------
 
-# 1A / Core Ostinato (D4-Eb4-A3-F4)
+# 1A / Core Ostinato (D4-Eb4-A3-F4) — trimmed ~10% for extra breathing rests
 CLARINET_OSTINATO_4BAR: tuple[tuple[int, int, str, float, float, str | None], ...] = (
-    (0, 0, "D4", 3.5, 0.86, None),
-    (0, 8, "Eb4", 2.5, 0.82, "D4"),
-    (1, 0, "D4", 3.5, 0.84, None),
-    (1, 6, "A3", 4.0, 0.82, "D4"),
-    (2, 8, "Eb4", 3.0, 0.84, None),
-    (2, 12, "F4", 2.5, 0.80, "Eb4"),
-    (3, 0, "D4", 3.5, 0.86, None),
-    (3, 6, "A3", 4.5, 0.84, "D4"),
+    (0, 0, "D4", 3.2, 0.84, None),
+    (0, 8, "Eb4", 2.2, 0.80, "D4"),
+    (1, 0, "D4", 3.2, 0.82, None),
+    (1, 6, "A3", 3.6, 0.80, "D4"),
+    (2, 8, "Eb4", 2.8, 0.82, None),
+    (3, 0, "D4", 3.2, 0.84, None),
+    (3, 6, "A3", 3.8, 0.80, "D4"),
 )
 
 # 1B / 3C Descending B-Contour (F4 -> Eb4 -> D4 -> C4 -> A3)
@@ -949,16 +986,15 @@ CLARINET_UPPER_LIFT_4BAR: tuple[tuple[int, int, str, float, float, str | None], 
     (3, 0, "D4", 5.5, 0.88, None),
 )
 
-# 2A Syncopated Surge Contour (D4 -> F4 -> Eb4 -> D4 -> A3)
+# 2A Syncopated Surge Contour (D4 -> F4 -> Eb4 -> D4 -> A3, extra Bar 4 rest)
 CLARINET_SURGE_A_4BAR: tuple[tuple[int, int, str, float, float, str | None], ...] = (
-    (0, 0, "D4", 3.0, 0.88, None),
-    (0, 6, "F4", 3.5, 0.86, "D4"),
-    (1, 2, "Eb4", 3.2, 0.84, None),
-    (1, 8, "D4", 4.0, 0.86, "Eb4"),
-    (2, 0, "G4", 3.5, 0.88, None),
-    (2, 6, "Eb4", 3.5, 0.84, "G4"),
-    (3, 0, "A3", 5.5, 0.88, None),
-    (3, 10, "C4", 3.0, 0.80, "A3"),
+    (0, 0, "D4", 2.8, 0.86, None),
+    (0, 6, "F4", 3.2, 0.84, "D4"),
+    (1, 2, "Eb4", 3.0, 0.82, None),
+    (1, 8, "D4", 3.6, 0.84, "Eb4"),
+    (2, 0, "G4", 3.2, 0.86, None),
+    (2, 6, "Eb4", 3.2, 0.82, "G4"),
+    (3, 0, "A3", 4.8, 0.84, None),
 )
 
 # 2C Rising Arch Contour (A3 -> D4 -> Eb4 -> F4 -> G4 -> F4 -> D4)
@@ -1109,8 +1145,8 @@ def _render_clarinet_phrase(  # pylint: disable=too-many-arguments,too-many-loca
             if m_bar != cycle_bar:
                 continue
             start_s = b_s0 + step_to_sample(st)
-            gate_mult = float(rng.uniform(0.90, 1.08))
-            vel_mult = float(rng.uniform(0.96, 1.04))
+            gate_mult = float(rng.uniform(0.82, 0.98))
+            vel_mult = float(rng.uniform(0.94, 1.02))
             dur_s = max(0.08, step_duration_s(d_st * gate_mult))
             f0 = freq_of(note_name)
             slide_f = freq_of(slide_note) if slide_note is not None else None
@@ -1238,14 +1274,18 @@ def render_clarinet_lead_timeline(*, seed: int = 6511) -> np.ndarray:  # pylint:
         seed=seed + 200,
     )
 
-    # Drop II / Surge: Entry (61-64) + 4 distinct 8-bar sub-phases (2A, 2B, 2C, 2D)
+    # Drop II / Surge: Staggered Entry (clarinet enters Bar 62, rests 69-70 for quiet guitar)
     _render_clarinet_phrase(
-        buf, CLARINET_OSTINATO_4BAR, 61, 64,
-        reed_pressure=0.62, breathiness=0.14, gain=0.88, allow_pickups=False, seed=seed + 280,
+        buf, CLARINET_OSTINATO_4BAR, 62, 64,
+        reed_pressure=0.58, breathiness=0.14, gain=0.80, allow_pickups=False, seed=seed + 280,
     )
     _render_clarinet_phrase(
-        buf, CLARINET_SURGE_A_4BAR, 65, 72,
-        reed_pressure=0.62, breathiness=0.14, gain=0.86, allow_pickups=True, seed=seed + 300,
+        buf, CLARINET_SURGE_A_4BAR, 65, 68,
+        reed_pressure=0.58, breathiness=0.14, gain=0.80, allow_pickups=False, seed=seed + 300,
+    )
+    _render_clarinet_phrase(
+        buf, CLARINET_SURGE_A_4BAR, 71, 72,
+        reed_pressure=0.56, breathiness=0.15, gain=0.76, allow_pickups=True, seed=seed + 312,
     )
     _render_clarinet_phrase(
         buf, CLARINET_CHAMBER_4BAR, 73, 80,
@@ -1284,40 +1324,50 @@ def render_clarinet_lead_timeline(*, seed: int = 6511) -> np.ndarray:  # pylint:
         seed=seed + 460,
     )
 
-    # Iron Atrium Climax: Launch (117-120) + 3 distinct 8-bar sub-phases (3A, 3B, 3C)
+    # Iron Atrium Climax: Launch (117-120) + 3 sub-phases (rest pockets 125-126, 139-140)
     _render_clarinet_phrase(
         buf, CLARINET_OSTINATO_4BAR, 117, 120,
-        reed_pressure=0.64, breathiness=0.14, gain=0.88, allow_pickups=False, seed=seed + 490,
+        reed_pressure=0.60, breathiness=0.14, gain=0.82, allow_pickups=False, seed=seed + 490,
     )
     _render_clarinet_phrase(
-        buf, CLARINET_UPPER_LIFT_4BAR, 121, 128,
-        reed_pressure=0.66, breathiness=0.13, gain=0.88, pan=-0.12, allow_pickups=True,
+        buf, CLARINET_UPPER_LIFT_4BAR, 121, 124,
+        reed_pressure=0.62, breathiness=0.14, gain=0.82, pan=-0.12, allow_pickups=False,
         seed=seed + 500,
     )
-    _render_cello_counter(buf, 121, 128, gain=0.74, pan=0.26, seed=seed + 505)
+    _render_clarinet_phrase(
+        buf, CLARINET_UPPER_LIFT_4BAR, 127, 128,
+        reed_pressure=0.62, breathiness=0.14, gain=0.80, pan=-0.12, allow_pickups=True,
+        seed=seed + 516,
+    )
+    _render_cello_counter(buf, 121, 128, gain=0.72, pan=0.26, seed=seed + 505)
 
     _render_clarinet_phrase(
         buf, CLARINET_CLIMAX_4BAR, 129, 136,
-        reed_pressure=0.68, breathiness=0.13, gain=0.88, pan=-0.10, allow_pickups=True,
+        reed_pressure=0.64, breathiness=0.14, gain=0.82, pan=-0.10, allow_pickups=True,
         seed=seed + 540,
     )
     oboe_3b = GateArticulationRampSequencer(
-        SAMPLES_PER_BAR, gate_start=0.58, gate_end=0.26, vel_start=0.68, vel_end=0.82,
+        SAMPLES_PER_BAR, gate_start=0.58, gate_end=0.26, vel_start=0.66, vel_end=0.78,
         seed=seed + 548, sample_rate=SAMPLE_RATE,
     )
     buf[bar_to_sample(128) : bar_to_sample(132)] += oboe_3b.render_ramp(
-        OBOE_INTRO_RAMP_EVENTS, bars=4, gain=0.48, seed_offset=61
+        OBOE_INTRO_RAMP_EVENTS, bars=4, gain=0.44, seed_offset=61
     )
     buf[bar_to_sample(132) : bar_to_sample(136)] += oboe_3b.render_ramp(
-        OBOE_PRELOCK_EVENTS, bars=4, gain=0.46, seed_offset=73
+        OBOE_PRELOCK_EVENTS, bars=4, gain=0.42, seed_offset=73
     )
 
     _render_clarinet_phrase(
-        buf, CLARINET_DESC_B_4BAR, 137, 144,
-        reed_pressure=0.54, breathiness=0.16, gain=0.80, pan=-0.12, allow_pickups=False,
+        buf, CLARINET_DESC_B_4BAR, 137, 138,
+        reed_pressure=0.52, breathiness=0.16, gain=0.74, pan=-0.12, allow_pickups=False,
         seed=seed + 580,
     )
-    _render_cello_counter(buf, 137, 144, gain=0.68, pan=0.24, seed=seed + 585)
+    _render_clarinet_phrase(
+        buf, CLARINET_DESC_B_4BAR, 141, 144,
+        reed_pressure=0.50, breathiness=0.16, gain=0.74, pan=-0.12, allow_pickups=False,
+        seed=seed + 592,
+    )
+    _render_cello_counter(buf, 137, 144, gain=0.66, pan=0.24, seed=seed + 585)
 
     # Late Outro (Bars 149-153): fading solitary low chalumeau farewell
     _render_clarinet_phrase(
@@ -1340,6 +1390,8 @@ def render_clarinet_lead_timeline(*, seed: int = 6511) -> np.ndarray:  # pylint:
             sample_rate=SAMPLE_RATE,
         )
 
+    # Modest presence softening (<3.6 kHz) curbs reed fatigue across the 5-minute arc
+    buf = lowpass_filter(buf, cutoff_hz=3600.0, order=2, sample_rate=SAMPLE_RATE)
     return buf.astype(np.float32)
 
 
@@ -1360,132 +1412,124 @@ GUITAR_INTRO_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
     (3, 15, "D4", 1.2, 0.74),
 )
 
+# Breakdown I Guitar Interlude (Bars 53-60): richer than 2 notes/bar with uneven rests
 GUITAR_INTERLUDE_1_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
-    (0, 0, "D3", 6.0, 0.82),
-    (0, 8, "A3", 5.0, 0.76),
-    (1, 0, "D3", 6.0, 0.80),
-    (1, 8, "F4", 5.0, 0.78),
-    (2, 0, "Eb3", 6.0, 0.82),
-    (2, 8, "Bb3", 5.0, 0.76),
-    (3, 0, "A2", 6.2, 0.82),
-    (3, 8, "D4", 4.5, 0.76),
-    (3, 14, "C4", 1.2, 0.66),
-    (3, 15, "D4", 1.2, 0.74),
-    (4, 0, "D3", 6.0, 0.82),
-    (4, 8, "A3", 5.0, 0.76),
-    (5, 0, "F3", 6.0, 0.80),
-    (5, 8, "D4", 5.0, 0.78),
+    # Bar 53 (D5): syncopated 4-note cluster + trailing rest
+    (0, 0, "D3", 5.5, 0.82),
+    (0, 3, "A3", 3.0, 0.74),
+    (0, 6, "D4", 3.5, 0.78),
+    (0, 10, "F4", 4.0, 0.76),
+    # Bar 54 (Dm): sparse uneven answer with open beats 3-4
+    (1, 0, "D3", 5.5, 0.80),
+    (1, 5, "C4", 3.2, 0.74),
+    (1, 8, "A3", 4.5, 0.76),
+    # Bar 55 (Eb5): Phrygian b2 lift with uneven syncopation
+    (2, 0, "Eb3", 5.5, 0.82),
+    (2, 3, "Bb3", 2.8, 0.76),
+    (2, 7, "Eb4", 3.2, 0.78),
+    (2, 11, "G4", 2.8, 0.78),
+    (2, 14, "F4", 1.8, 0.70),
+    # Bar 56 (A5(D)): long resting suspension + gentle pickup
+    (3, 0, "A2", 6.5, 0.82),
+    (3, 6, "D4", 4.2, 0.76),
+    (3, 14, "C4", 1.3, 0.66),
+    (3, 15, "D4", 1.3, 0.72),
+    # Bar 57 (D5): warmer arpeggio cluster + rest
+    (4, 0, "D3", 5.5, 0.82),
+    (4, 4, "A3", 3.2, 0.76),
+    (4, 7, "F4", 3.4, 0.80),
+    (4, 12, "D4", 3.2, 0.74),
+    # Bar 58 (Dm): breathing descending phrase
+    (5, 0, "F3", 5.5, 0.80),
+    (5, 5, "D4", 3.6, 0.78),
+    (5, 10, "C4", 3.0, 0.72),
+    (5, 13, "A3", 2.6, 0.72),
+    # Bar 59 (Eb5): lingering Phrygian color with space
     (6, 0, "Eb3", 6.0, 0.82),
-    (6, 8, "G3", 5.0, 0.76),
-    (7, 0, "A2", 6.5, 0.82),
-    (7, 8, "D3", 5.0, 0.74),
-    (7, 14, "G3", 1.2, 0.66),
-    (7, 15, "A3", 1.2, 0.72),
+    (6, 4, "G3", 3.4, 0.74),
+    (6, 9, "Bb3", 4.2, 0.76),
+    # Bar 60 (A5(D)): tapering quietly into the Bar 60->61 pre-ramp
+    (7, 0, "A2", 6.5, 0.80),
+    (7, 6, "D3", 4.5, 0.72),
+    (7, 12, "A3", 3.4, 0.66),
 )
 
-# Elaborate multi-string pure D Phrygian solo for Breakdown II (Bars 105-112):
-# Alternates low bass-string pedals (D3/Eb3/A2) with rapid 8th/16th cross-string runs
+# Quiet Drop II Sub-Phase 2A Guitar Entrance (Bars 69-72): understated, breathing Phrygian motif
+GUITAR_DROP2_QUIET_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 0, "D3", 5.0, 0.72),
+    (0, 6, "A3", 3.5, 0.68),
+    (0, 10, "F4", 3.2, 0.70),
+    (1, 0, "D3", 5.0, 0.70),
+    (1, 4, "D4", 3.6, 0.68),
+    (1, 11, "C4", 2.8, 0.64),
+    (2, 0, "Eb3", 5.2, 0.72),
+    (2, 6, "Bb3", 3.4, 0.68),
+    (2, 10, "G4", 3.2, 0.70),
+    (3, 0, "A2", 5.5, 0.72),
+    (3, 6, "D4", 4.0, 0.68),
+    (3, 12, "A3", 3.0, 0.62),
+)
+
+# Breakdown II Multi-String Phrygian Solo (Bars 105-112):
+# Reshaped for expressive negative space — fast multi-string flurries alternating with open rests,
 # locked strictly to CHORD_VOICINGS_BREAKDOWN (D5 -> Dm -> Eb5 -> A5(D)) & {D,Eb,F,G,A,Bb,C}.
 GUITAR_INTERLUDE_2_NOTES: tuple[tuple[int, int, str, float, float], ...] = (
-    # Bar 105 (rel 0, D5: D-A-D) — thumb pedal + cascading multi-string ascent
-    (0, 0, "D3", 5.5, 0.86),
-    (0, 2, "A3", 2.2, 0.78),
-    (0, 4, "D4", 2.2, 0.82),
-    (0, 6, "F4", 2.0, 0.84),
-    (0, 8, "A4", 2.4, 0.88),
-    (0, 10, "F4", 1.8, 0.80),
-    (0, 11, "G4", 1.6, 0.82),
-    (0, 12, "A4", 2.0, 0.86),
-    (0, 14, "D5", 2.6, 0.90),
-    # Bar 106 (rel 1, Dm: D-A-F) — rapid 16th-note Phrygian filigree over D3/A3 strings
+    # Bar 105 (rel 0, D5): quick 4-note ascent then open breathing sustain
+    (0, 0, "D3", 6.0, 0.86),
+    (0, 2, "A3", 2.4, 0.78),
+    (0, 4, "D4", 2.4, 0.82),
+    (0, 6, "F4", 2.2, 0.84),
+    (0, 8, "A4", 5.5, 0.88),
+    # Bar 106 (rel 1, Dm): rest on beat 1.5, then crisp mid-bar 16th filigree + rest
     (1, 0, "D3", 5.0, 0.84),
-    (1, 2, "A3", 2.0, 0.76),
-    (1, 3, "D4", 1.8, 0.80),
-    (1, 4, "F4", 2.0, 0.84),
-    (1, 6, "G4", 1.6, 0.82),
-    (1, 7, "A4", 1.6, 0.86),
-    (1, 8, "Bb4", 2.0, 0.88),
-    (1, 10, "A4", 1.6, 0.84),
-    (1, 11, "G4", 1.5, 0.80),
-    (1, 12, "F4", 1.8, 0.84),
-    (1, 14, "D4", 2.0, 0.80),
-    (1, 15, "F4", 1.5, 0.78),
-    # Bar 107 (rel 2, Eb5: Eb-Bb-Eb) — cross-string Phrygian b2 arpeggio cascade
-    (2, 0, "Eb3", 5.5, 0.86),
-    (2, 2, "Bb3", 2.2, 0.80),
-    (2, 4, "Eb4", 2.2, 0.84),
-    (2, 6, "G4", 2.0, 0.86),
-    (2, 8, "Bb4", 2.4, 0.90),
-    (2, 10, "G4", 1.6, 0.82),
-    (2, 11, "Eb4", 1.6, 0.80),
-    (2, 12, "G4", 1.8, 0.84),
-    (2, 14, "Bb4", 1.8, 0.86),
-    (2, 15, "G4", 1.5, 0.80),
-    # Bar 108 (rel 3, A5(D): A-D-A) — fast 16th-note turnaround ascent & descent
-    (3, 0, "A2", 5.5, 0.86),
-    (3, 2, "D3", 2.2, 0.78),
-    (3, 4, "A3", 1.8, 0.82),
-    (3, 5, "D4", 1.6, 0.84),
-    (3, 6, "F4", 1.6, 0.86),
-    (3, 7, "G4", 1.5, 0.86),
-    (3, 8, "A4", 2.0, 0.90),
-    (3, 10, "C5", 1.6, 0.88),
-    (3, 11, "Bb4", 1.5, 0.86),
-    (3, 12, "A4", 1.6, 0.84),
-    (3, 13, "G4", 1.5, 0.82),
-    (3, 14, "F4", 1.6, 0.80),
-    (3, 15, "Eb4", 1.5, 0.78),
-    # Bar 109 (rel 4, D5) — high-register peak with open D3/A3 bass-string anchor
-    (4, 0, "D3", 5.5, 0.88),
-    (4, 0, "D4", 3.0, 0.82),
-    (4, 2, "A3", 2.0, 0.78),
-    (4, 4, "A4", 2.0, 0.86),
-    (4, 6, "D5", 2.2, 0.92),
-    (4, 8, "Eb5", 2.0, 0.90),
-    (4, 10, "D5", 1.8, 0.88),
-    (4, 11, "C5", 1.6, 0.84),
-    (4, 12, "Bb4", 1.8, 0.86),
-    (4, 14, "A4", 2.0, 0.84),
-    (4, 15, "G4", 1.5, 0.80),
-    # Bar 110 (rel 5, Dm) — cross-string pedal-point alternation (high melody vs D4 anchor)
-    (5, 0, "D3", 5.0, 0.86),
-    (5, 0, "F4", 2.4, 0.84),
-    (5, 2, "A4", 1.8, 0.86),
-    (5, 3, "D4", 1.5, 0.76),
-    (5, 4, "F5", 2.2, 0.92),
-    (5, 6, "D4", 1.5, 0.76),
-    (5, 7, "D5", 1.8, 0.88),
-    (5, 8, "C5", 2.0, 0.86),
-    (5, 10, "D4", 1.5, 0.76),
-    (5, 11, "Bb4", 1.8, 0.86),
-    (5, 12, "A4", 2.0, 0.86),
-    (5, 14, "F4", 1.8, 0.82),
-    (5, 15, "G4", 1.5, 0.80),
-    # Bar 111 (rel 6, Eb5) — soaring multi-string Phrygian Eb5 climax sweep
-    (6, 0, "Eb3", 5.5, 0.88),
-    (6, 0, "Bb3", 3.2, 0.80),
-    (6, 2, "Eb4", 2.0, 0.84),
-    (6, 4, "G4", 1.8, 0.86),
-    (6, 5, "Bb4", 1.8, 0.88),
-    (6, 6, "Eb5", 2.4, 0.92),
-    (6, 8, "D5", 1.8, 0.88),
-    (6, 9, "C5", 1.6, 0.84),
-    (6, 10, "Bb4", 1.8, 0.86),
-    (6, 12, "G4", 1.8, 0.84),
-    (6, 14, "Eb4", 1.8, 0.82),
-    (6, 15, "G4", 1.5, 0.80),
-    # Bar 112 (rel 7, A5(D)) — resolute multi-string cadence feeding into Bar 113 riser
-    (7, 0, "A2", 6.5, 0.88),
-    (7, 0, "A3", 3.5, 0.82),
-    (7, 2, "D4", 2.0, 0.84),
-    (7, 4, "F4", 1.8, 0.86),
-    (7, 6, "A4", 2.0, 0.88),
-    (7, 8, "G4", 1.8, 0.84),
-    (7, 9, "F4", 1.6, 0.82),
-    (7, 10, "Eb4", 1.8, 0.84),
-    (7, 12, "D4", 3.2, 0.86),
-    (7, 14, "A3", 2.2, 0.78),
-    (7, 15, "D4", 2.0, 0.82),
+    (1, 6, "F4", 1.8, 0.82),
+    (1, 7, "G4", 1.6, 0.84),
+    (1, 8, "A4", 2.0, 0.88),
+    (1, 10, "Bb4", 1.8, 0.86),
+    (1, 12, "A4", 3.2, 0.82),
+    # Bar 107 (rel 2, Eb5): Phrygian b2 arpeggio burst + open tail
+    (2, 0, "Eb3", 6.0, 0.86),
+    (2, 3, "Bb3", 2.4, 0.80),
+    (2, 5, "Eb4", 2.2, 0.84),
+    (2, 7, "G4", 2.2, 0.86),
+    (2, 9, "Bb4", 4.8, 0.90),
+    # Bar 108 (rel 3, A5(D)): rapid 16th turnaround into Bar 109 peak (beats 1-2 open!)
+    (3, 0, "A2", 6.0, 0.86),
+    (3, 8, "D4", 1.6, 0.82),
+    (3, 9, "F4", 1.5, 0.84),
+    (3, 10, "G4", 1.5, 0.86),
+    (3, 11, "A4", 1.8, 0.88),
+    (3, 13, "C5", 1.6, 0.86),
+    (3, 14, "Bb4", 1.5, 0.82),
+    (3, 15, "A4", 1.4, 0.80),
+    # Bar 109 (rel 4, D5): high D5->Eb5 peak dyad, then generous 2-beat space
+    (4, 0, "D3", 6.0, 0.88),
+    (4, 0, "D5", 4.2, 0.92),
+    (4, 4, "Eb5", 2.4, 0.90),
+    (4, 6, "D5", 2.6, 0.86),
+    (4, 10, "A4", 4.5, 0.84),
+    # Bar 110 (rel 5, Dm): cross-string pedal alternation with breathing gap on beats 3-4
+    (5, 0, "D3", 5.5, 0.86),
+    (5, 2, "F5", 2.2, 0.90),
+    (5, 4, "D4", 1.6, 0.76),
+    (5, 5, "D5", 2.0, 0.88),
+    (5, 7, "C5", 2.0, 0.86),
+    (5, 9, "Bb4", 2.2, 0.84),
+    (5, 12, "A4", 3.6, 0.82),
+    # Bar 111 (rel 6, Eb5): sweeping Phrygian Eb5 climax + lingering ring
+    (6, 0, "Eb3", 6.0, 0.88),
+    (6, 2, "Bb3", 2.4, 0.80),
+    (6, 4, "G4", 2.0, 0.84),
+    (6, 6, "Bb4", 2.0, 0.88),
+    (6, 8, "Eb5", 3.6, 0.92),
+    (6, 12, "D5", 2.0, 0.84),
+    (6, 14, "Bb4", 2.2, 0.82),
+    # Bar 112 (rel 7, A5(D)): unhurried multi-string resolution feeding into Bar 113 riser
+    (7, 0, "A2", 7.0, 0.88),
+    (7, 0, "A3", 4.2, 0.82),
+    (7, 4, "F4", 2.6, 0.84),
+    (7, 7, "Eb4", 2.4, 0.82),
+    (7, 10, "D4", 5.2, 0.86),
 )
 
 # Short Climax Guitar Spot I (Bars 125-128, back half of Sub-Phase 3A into 3B)
@@ -1602,12 +1646,15 @@ def _place_grid_guitar_segment(  # pylint: disable=too-many-arguments,too-many-l
 
 
 def render_guitar_interlude_timeline(*, seed: int = 6611) -> np.ndarray:
-    """Render dry grid-locked D Phrygian guitar interludes, solo (105-112) & climax spots."""
+    """Render dry grid-locked D Phrygian guitar interludes, quiet 69-72 entry, solo & spots."""
     buf = make_stereo_buffer(TOTAL_SAMPLES)
     _place_grid_guitar_segment(buf, GUITAR_INTRO_NOTES, 9, gain=0.84, seed=seed + 53)
     _place_grid_guitar_segment(buf, GUITAR_INTERLUDE_1_NOTES, 53, gain=0.88, seed=seed)
     _place_grid_guitar_segment(
-        buf, GUITAR_INTERLUDE_2_NOTES, 105, gain=0.94, pick_contact=0.32, seed=seed + 101
+        buf, GUITAR_DROP2_QUIET_NOTES, 69, gain=0.62, pick_contact=0.20, seed=seed + 79
+    )
+    _place_grid_guitar_segment(
+        buf, GUITAR_INTERLUDE_2_NOTES, 105, gain=0.92, pick_contact=0.30, seed=seed + 101
     )
     _place_grid_guitar_segment(
         buf, GUITAR_SPOT_1_NOTES, 125, gain=0.88, pick_contact=0.30, seed=seed + 149
@@ -1855,11 +1902,11 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
         )
         buf[bar_to_sample(g_bar - 1) : bar_to_sample(g_bar)] += fl_one
 
-    # 2) Pre-drop reverse metallic suction swells
+    # 2) Pre-drop reverse metallic suction swells (restrained on Bar 61 for smooth 60->61 entry)
     swell_dur = SAMPLES_PER_BEAT * 4
     for target_bar, src, gain in (
         (17, bank.clang_metal, 0.56),
-        (61, bank.clang_metal, 0.58),
+        (61, bank.clang_metal, 0.36),
         (117, bank.clang_metal, 0.64),
     ):
         swell = effect_reverse_swell(
@@ -1872,8 +1919,8 @@ def render_fx_cuts_timeline(  # pylint: disable=too-many-locals
         pos = max(0, bar_to_sample(target_bar - 1) - swell_dur)
         mix_into(buf, swell, pos, gain=gain)
 
-    # 3) Sparse consonant D3-A3 metallic structural downbeat stabs
-    impact_bars = (1, 17, 45, 61, 97, 117, 149)
+    # 3) Sparse consonant D3-A3 metallic structural downbeat stabs (omitted on Bar 61)
+    impact_bars = (1, 17, 45, 97, 117, 149)
     stab_freqs = (freq_of("D3"), freq_of("A3"), freq_of("D4"))
     for idx, bar_num in enumerate(impact_bars):
         stab = synth_eerie_stab(
@@ -1903,6 +1950,7 @@ __all__ = [
     "CLARINET_SURGE_A_4BAR",
     "CLARINET_UPPER_LIFT_4BAR",
     "GUITAR_CODA_NOTES",
+    "GUITAR_DROP2_QUIET_NOTES",
     "GUITAR_INTERLUDE_1_NOTES",
     "GUITAR_INTERLUDE_2_NOTES",
     "GUITAR_INTRO_NOTES",

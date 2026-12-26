@@ -60,8 +60,9 @@ BASS_DROPOUT_RANGES: tuple[tuple[int, int], ...] = (
 # Dry grid-locked guitar windows (1-based inclusive bars, zero finger slides)
 GUITAR_INTERLUDE_RANGES: tuple[tuple[int, int], ...] = (
     (9, 12),     # Intro Stage 3: Dry guitar plucks & anvil ticks (4 bars)
-    (53, 60),    # Breakdown I guitar interlude (8 bars)
-    (105, 112),  # Breakdown II elaborate multi-string Phrygian solo (8 bars)
+    (53, 60),    # Breakdown I guitar interlude (8 bars, richer uneven phrasing)
+    (69, 72),    # Drop II Sub-Phase 2A quiet guitar entrance (4 bars)
+    (105, 112),  # Breakdown II Phrygian solo (8 bars, expressive negative space)
     (125, 128),  # Climax 3A->3B short guitar spot (4 bars)
     (137, 143),  # Climax 3C taper guitar spot (7 bars)
     (145, 147),  # Brief Guitar Coda (3 bars)

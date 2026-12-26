@@ -7291,16 +7291,21 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
     )
     assert sub_side_ratio < 0.02
 
-    # Guitar interlude stem is active in 9-12, 53-60, 105-112 (elaborate solo), 125-128, 137-143 & 145-147
+    # Guitar interlude stem active in 9-12, 53-60, 69-72 (quiet), 105-112 (breathing solo), 125-128, 137-143 & 145-147
     guitar_stem = cobalt_patterns.render_guitar_interlude_timeline(seed=6611)
     assert guitar_stem.shape == (cobalt_cfg.TOTAL_SAMPLES, 2)
-    for g0, g1 in ((9, 12), (53, 60), (105, 112), (125, 128), (137, 143), (145, 147)):
+    for g0, g1 in ((9, 12), (53, 60), (69, 72), (105, 112), (125, 128), (137, 143), (145, 147)):
         seg = guitar_stem[cobalt_cfg.bar_to_sample(g0 - 1) : cobalt_cfg.bar_to_sample(g1)]
-        assert float(np.sqrt(np.mean(seg * seg))) > 0.02
-    # Elaborate multi-string Phrygian solo on Bars 105-112 is substantially denser than Interlude 1
-    assert len(cobalt_patterns.GUITAR_INTERLUDE_2_NOTES) >= 65
+        assert float(np.sqrt(np.mean(seg * seg))) > 0.015
+    # Bar 53 interlude richer than 2 notes/bar (>24); Bar 105 solo expressive & less dense (40..62)
+    assert len(cobalt_patterns.GUITAR_INTERLUDE_1_NOTES) >= 28
+    assert 40 <= len(cobalt_patterns.GUITAR_INTERLUDE_2_NOTES) <= 62
+    assert len(cobalt_patterns.GUITAR_DROP2_QUIET_NOTES) >= 10
     assert len(cobalt_patterns.GUITAR_SPOT_1_NOTES) >= 20
     assert len(cobalt_patterns.GUITAR_SPOT_2_NOTES) >= 25
+    # Clarinet mix gain trimmed ~10% and staggered out on Bar 61 for smooth Bar 60->61 transition
+    assert cobalt_song.TRACK_MIX_GAINS["clarinet_lead"] <= 0.78
+    assert amap["bars"][60]["tracks"]["clarinet_lead"]["active"] is False
     drive_g = guitar_stem[cobalt_cfg.bar_to_sample(16) : cobalt_cfg.bar_to_sample(44)]
     assert float(np.max(np.abs(drive_g))) == 0.0
 
@@ -7328,6 +7333,7 @@ def test_cobalt_atrium_timing_breakdowns_and_stems():
         cobalt_patterns.CLARINET_PICKUP_DOUBLETS,
         cobalt_patterns.GUITAR_INTRO_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_1_NOTES,
+        cobalt_patterns.GUITAR_DROP2_QUIET_NOTES,
         cobalt_patterns.GUITAR_INTERLUDE_2_NOTES,
         cobalt_patterns.GUITAR_SPOT_1_NOTES,
         cobalt_patterns.GUITAR_SPOT_2_NOTES,
@@ -7405,22 +7411,41 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         "bot_task",
         "workpiece_anvil",
         "chain_hoist",
+        "guitar_solo",
         "passby",
     }
 
-    # Overhead chain hoist executes full lower -> latch -> raise -> translate -> charge_lower -> return
+    # Overhead chain hoist executes full 6-phase cycle with 2:1 pulley chain speed & proximity glow
     hoist_phases = set()
     carried_xs = []
+    prox_at_stack = []
+    prox_near_furnace = []
     for k in range(80):
         bf = 17.0 + k * 0.1
         hs = cobalt_vis.compute_hoist_cycle(
             bf, k * 0.4, 120.0, 360.0, 80.0, 360.0, 170.0, 260.0, in_breakdown=False
         )
         hoist_phases.add(hs.phase)
+        assert abs(hs.chain_travel_px - 2.0 * (360.0 - hs.latch_y)) < 1e-4
         if hs.carrying_billet:
             carried_xs.append(hs.trolley_x)
+            if hs.trolley_x < 140.0:
+                prox_at_stack.append(hs.furnace_proximity)
+            elif hs.trolley_x > 330.0:
+                prox_near_furnace.append(hs.furnace_proximity)
     assert hoist_phases == {"lower", "latch", "raise", "translate", "charge_lower", "return"}
     assert min(carried_xs) <= 130.0 and max(carried_xs) >= 340.0
+    assert max(prox_near_furnace) > max(prox_at_stack) * 2.0
+
+    # Left track-bot executes 4-stage forge -> clear_aside -> fetch_next -> place_resume cycle
+    smith_stages = set()
+    min_smith_x_off = 0.0
+    for k in range(160):
+        st = cobalt_vis.compute_smith_cycle(17.0 + k * 0.1, k * 0.2, in_breakdown=False)
+        smith_stages.add(st.stage)
+        min_smith_x_off = min(min_smith_x_off, st.bot_x_offset)
+    assert smith_stages == {"forge", "clear_aside", "fetch_next", "place_resume"}
+    assert min_smith_x_off < -35.0
 
     # 2-bone arm IK aligns wrist accurately within reach
     el, wr = cobalt_vis.solve_two_bone_ik((0.0, 0.0), (36.0, 12.0), 28.0, 26.0, bend_sign=-1.0)
@@ -7507,10 +7532,21 @@ def test_cobalt_atrium_visualizer_bayer_cutaways_and_headless(monkeypatch):
         pose_b = r.last_bot_poses[0]
         assert pose_a.tread_phase != pose_b.tread_phase
 
-        # At exact downbeat on workpiece_anvil shot, forging hammer contacts glowing workpiece cleanly
+        # At exact downbeat on Bar 18 (forge stage), forging hammer contacts glowing workpiece cleanly
+        r.render_frame(int(round(cobalt_cfg.bar_to_seconds(18) * fps)))
+        assert r.last_smith_stage == "forge"
+        assert r.last_bot_poses[0].contact_dist_px < 10.0
+        assert r.last_smoke_count >= 18
+
+        # Dedicated Bar 105-112 guitar-solo treatment: closer framing, heat arcs, zero HUD
+        f_solo = int(round(cobalt_cfg.bar_to_seconds(108) * fps))
+        s_solo = r.render_frame(f_solo)
+        assert r.last_camera_beat == "guitar_solo"
+        assert r.last_solo_alpha > 0.90
+        assert not hasattr(r, "font_hud")
+
         r.render_frame(f_anvil)
         assert r.last_camera_beat == "workpiece_anvil"
-        assert r.last_bot_poses[0].contact_dist_px < 10.0
 
         s_furn = r.render_frame(f_furn)
         assert r.last_camera_beat == "furnace_closeup"
