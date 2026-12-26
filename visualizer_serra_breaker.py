@@ -815,7 +815,7 @@ def _make_soft_radial_sprite(  # pylint: disable=too-many-locals
 class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
     """Pure Pygame + NumPy 3D renderer for the Cloud-Forest Gorge & Waterfall."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-statements
         self,
         pygame_mod,
         audio: SerraAudioData,
@@ -906,23 +906,31 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._splash_puffs[:, 3] = rng.uniform(0.0, 2.0 * math.pi, n_puffs)
         self._splash_puffs[:, 4] = rng.uniform(0.95, 1.65, n_puffs)
 
-        # Layer 4 (Drops Layer): 140 legible arcing spray droplets + 55 sunlit drifting specks
-        n_arc = 140
-        self._arc_drops = np.zeros((n_arc, 7), dtype=np.float32)
-        self._arc_drops[:, 0] = rng.uniform(-3.2, 3.2, n_arc)
-        self._arc_drops[:, 1] = rng.uniform(0.1, 3.8, n_arc)
-        self._arc_drops[:, 2] = rng.uniform(18.8, 21.0, n_arc)
-        self._arc_drops[:, 3] = rng.uniform(-1.6, 1.6, n_arc)
-        self._arc_drops[:, 4] = rng.uniform(1.6, 4.4, n_arc)
-        self._arc_drops[:, 5] = rng.uniform(-2.6, -0.5, n_arc)
-        self._arc_drops[:, 6] = rng.uniform(0.05, 1.0, n_arc)
+        # Layer 4a (3D Falling Water Chunks): 64 tumbling 3D tetrahedrons falling down the falls
+        # [frac_x, u_y, fall_speed, size, rot_phase, rot_speed, z_jitter]
+        n_chunks = 64
+        self._falling_chunks = np.zeros((n_chunks, 7), dtype=np.float32)
+        self._falling_chunks[:, 0] = rng.uniform(-1.05, 1.05, n_chunks)
+        self._falling_chunks[:, 1] = rng.uniform(0.0, 1.0, n_chunks)
+        self._falling_chunks[:, 2] = rng.uniform(0.32, 0.58, n_chunks)
+        self._falling_chunks[:, 3] = rng.uniform(0.14, 0.28, n_chunks)
+        self._falling_chunks[:, 4] = rng.uniform(0.0, 2.0 * math.pi, n_chunks)
+        self._falling_chunks[:, 5] = rng.uniform(2.5, 6.5, n_chunks)
+        self._falling_chunks[:, 6] = rng.uniform(-0.32, -0.10, n_chunks)
 
-        n_edge = 55
-        self._edge_drops = np.zeros((n_edge, 4), dtype=np.float32)
-        self._edge_drops[:, 0] = rng.uniform(-1.12, 1.12, n_edge)
-        self._edge_drops[:, 1] = rng.uniform(0.0, 1.0, n_edge)
-        self._edge_drops[:, 2] = rng.uniform(0.32, 0.62, n_edge)
-        self._edge_drops[:, 3] = rng.uniform(0.50, 1.0, n_edge)
+        # Layer 4b (High-Flying 3D White Splash Cubes): 84 tumbling cubes launching >= 2x pyramid H
+        # [x, y, z, vx, vy, vz, size, rot, life]
+        n_cubes = 84
+        self._splash_cubes = np.zeros((n_cubes, 9), dtype=np.float32)
+        self._splash_cubes[:, 0] = rng.uniform(-3.0, 3.0, n_cubes)
+        self._splash_cubes[:, 1] = rng.uniform(0.2, 3.6, n_cubes)
+        self._splash_cubes[:, 2] = rng.uniform(18.8, 20.8, n_cubes)
+        self._splash_cubes[:, 3] = rng.uniform(-2.2, 2.2, n_cubes)
+        self._splash_cubes[:, 4] = rng.uniform(4.2, 8.2, n_cubes)
+        self._splash_cubes[:, 5] = rng.uniform(-3.0, -0.5, n_cubes)
+        self._splash_cubes[:, 6] = rng.uniform(0.11, 0.24, n_cubes)
+        self._splash_cubes[:, 7] = rng.uniform(0.0, 2.0 * math.pi, n_cubes)
+        self._splash_cubes[:, 8] = rng.uniform(0.05, 1.0, n_cubes)
 
         # Billowing water vapor clouds rising from lower third of falls & rolling across basin
         # [x, y, z, phase, scale]
@@ -992,30 +1000,43 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         verts[f_idx, 2] += (0.06 + 0.06 * bass_rms) * flow_wave
         return verts
 
-    def _update_drops(self, dt: float, high_flux: float, beat_2x: float) -> None:
-        """Update Layer-4 airborne splash droplets and falling edge micro-droplets."""
-        speed_m = 1.0 + 1.25 * high_flux + 0.30 * (0.5 + 0.5 * math.sin(beat_2x * math.pi * 2.0))
-        self._arc_drops[:, 0] += self._arc_drops[:, 3] * dt * speed_m
-        self._arc_drops[:, 1] += self._arc_drops[:, 4] * dt * speed_m
-        self._arc_drops[:, 2] += self._arc_drops[:, 5] * dt * speed_m
-        self._arc_drops[:, 4] -= 3.6 * dt
-        self._arc_drops[:, 6] -= dt * (0.48 + 0.45 * high_flux)
+    def _update_drops(
+        self, dt: float, drums_raw: float, neuro_raw: float, high_raw: float
+    ) -> None:
+        """Step 3D falling water chunks & high-flying white splash cubes under gravity."""
+        # 1) 3D falling chunks accelerate down the waterfall curtain under gravity
+        fall_boost = 1.0 + 0.55 * neuro_raw + 0.35 * drums_raw
+        # Quadratic gravity acceleration feel as u_y increases from 0 -> 1
+        u_cur = self._falling_chunks[:, 1]
+        self._falling_chunks[:, 1] = (
+            u_cur + self._falling_chunks[:, 2] * (0.45 + 1.35 * u_cur) * dt * fall_boost
+        ) % 1.0
+        self._falling_chunks[:, 4] += self._falling_chunks[:, 5] * dt
 
-        dead = (self._arc_drops[:, 6] <= 0.0) | (self._arc_drops[:, 1] < -0.1)
+        # 2) High-flying 3D white splash cubes erupting >= 2x pyramid height (~2.8 - 4.8 units)
+        burst_drive = max(drums_raw, high_raw, neuro_raw * 0.85)
+        self._splash_cubes[:, 0] += self._splash_cubes[:, 3] * dt
+        self._splash_cubes[:, 1] += self._splash_cubes[:, 4] * dt
+        self._splash_cubes[:, 2] += self._splash_cubes[:, 5] * dt
+        self._splash_cubes[:, 4] -= 9.6 * dt  # crisp ballistic arc gravity
+        self._splash_cubes[:, 7] += 4.8 * dt
+        self._splash_cubes[:, 8] -= dt * (0.68 + 0.35 * burst_drive)
+
+        dead = (self._splash_cubes[:, 8] <= 0.0) | (self._splash_cubes[:, 1] < -0.15)
         n_dead = int(np.sum(dead))
         if n_dead > 0:
-            self._arc_drops[dead, 0] = self._rng.uniform(-2.9, 2.9, n_dead)
-            self._arc_drops[dead, 1] = self._rng.uniform(0.05, 0.75, n_dead)
-            self._arc_drops[dead, 2] = self._rng.uniform(19.8, 21.1, n_dead)
-            self._arc_drops[dead, 3] = self._rng.uniform(-1.35, 1.35, n_dead)
-            self._arc_drops[dead, 4] = self._rng.uniform(1.6, 3.8 + 1.5 * high_flux, n_dead)
-            self._arc_drops[dead, 5] = self._rng.uniform(-2.4, -0.45, n_dead)
-            self._arc_drops[dead, 6] = self._rng.uniform(0.55, 1.0, n_dead)
-
-        # Edge micro-droplets falling softly along waterfall borders
-        self._edge_drops[:, 1] = (
-            self._edge_drops[:, 1] + self._edge_drops[:, 2] * dt * (1.0 + 0.35 * high_flux)
-        ) % 1.0
+            # Launch speed yields apex y = vy^2 / (2 * 9.6) -> 2.4 to 4.8 units (>= 2x pyramid H!)
+            vy_lo = 6.2 + 1.4 * burst_drive
+            vy_hi = 8.4 + 2.2 * burst_drive
+            self._splash_cubes[dead, 0] = self._rng.uniform(-2.9, 2.9, n_dead)
+            self._splash_cubes[dead, 1] = self._rng.uniform(0.15, 0.85, n_dead)
+            self._splash_cubes[dead, 2] = self._rng.uniform(19.6, 20.9, n_dead)
+            self._splash_cubes[dead, 3] = self._rng.uniform(-2.6, 2.6, n_dead)
+            self._splash_cubes[dead, 4] = self._rng.uniform(vy_lo, vy_hi, n_dead)
+            self._splash_cubes[dead, 5] = self._rng.uniform(-3.4, -0.6, n_dead)
+            self._splash_cubes[dead, 6] = self._rng.uniform(0.11, 0.24, n_dead)
+            self._splash_cubes[dead, 7] = self._rng.uniform(0.0, 2.0 * math.pi, n_dead)
+            self._splash_cubes[dead, 8] = self._rng.uniform(0.65, 1.0, n_dead)
 
     def _project_point(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -1238,52 +1259,111 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             spr.set_alpha(int(np.clip((155.0 + 60.0 * bass_rms) * outro_fade, 30, 220)))
             self.overlay.blit(spr, (int(sx - diam * 0.5), int(sy - diam * 0.39)))
 
-    def _draw_drops_layer(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def _draw_drops_layer(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         self,
         cam_pos: np.ndarray,
         right: np.ndarray,
         up: np.ndarray,
         fwd: np.ndarray,
-        high_flux: float,
         outro_fade: float,
     ) -> None:
-        """Layer 4: Soft alpha-blended arcing splash droplets & falling edge micro-droplets."""
-        # Arcing splash droplets
-        for p_i in range(self._arc_drops.shape[0]):
-            proj = self._project_point(self._arc_drops[p_i, :3], cam_pos, right, up, fwd)
-            if proj is None:
-                continue
-            sx, sy, cz = proj
-            if not (0.0 <= sx < self.w and 0.0 <= sy < self.h):
-                continue
-            life = float(self._arc_drops[p_i, 6])
-            spr = self._drop_sprite_md if (p_i % 3 == 0 and cz < 18.0) else self._drop_sprite_sm
-            a_val = int(np.clip(life * (125.0 + 95.0 * high_flux) * outro_fade, 0, 215))
-            spr.set_alpha(a_val)
-            sw, sh = spr.get_size()
-            self.overlay.blit(spr, (int(sx - sw * 0.5), int(sy - sh * 0.5)))
+        """Layer 4: Real 3D falling water chunks & high-flying white 3D splash cubes."""
+        fov_scale = float(self.w) * 0.72
+        hw, hh = self.w * 0.5, self.h * 0.5
+        tris_3d: list[tuple[float, tuple[int, int, int], tuple[tuple[int, int], ...]]] = []
 
-        # Layer 4b: Fine drifting spray specks catching canopy light along the waterfall
-        for e_i in range(self._edge_drops.shape[0]):
-            fx = float(self._edge_drops[e_i, 0])
-            u_y = float(self._edge_drops[e_i, 1])
-            w_w = float(self._edge_drops[e_i, 3])
+        def _cam_proj(pt: np.ndarray) -> tuple[float, float, float] | None:
+            rel_p = pt - cam_pos
+            cz = float(np.dot(rel_p, fwd))
+            if cz < Z_NEAR:
+                return None
+            sx = hw + (float(np.dot(rel_p, right)) / cz) * fov_scale
+            sy = hh - (float(np.dot(rel_p, up)) / cz) * fov_scale
+            return sx, sy, cz
+
+        # 1) 3D Tumbling Water Chunks (elongated tetrahedrons) falling down the curtain
+        for ch in self._falling_chunks:
+            fx, u_y, sz = float(ch[0]), float(ch[1]), float(ch[3])
+            rot, z_jit = float(ch[4]), float(ch[6])
             px = fx * _waterfall_half_width(u_y)
-            py = _lerp(13.8, 0.2, u_y)
-            pz = _waterfall_surface_z(u_y, max(-1.0, min(1.0, fx))) - 0.22
-            proj = self._project_point(
-                np.array([px, py, pz], dtype=np.float32), cam_pos, right, up, fwd
+            py = _lerp(_waterfall_crest_y(max(-1.0, min(1.0, fx))), 0.1, u_y)
+            pz = _waterfall_surface_z(u_y, max(-1.0, min(1.0, fx))) + z_jit
+            ca, sa = math.cos(rot), math.sin(rot)
+            # 4 vertices of an elongated tumbling 3D tetrahedron
+            v_top = np.array([px + sa * sz * 0.4, py + sz * 1.45, pz], dtype=np.float32)
+            v_b0 = np.array([px + ca * sz, py - sz * 0.9, pz + sa * sz], dtype=np.float32)
+            v_b1 = np.array([px - ca * sz, py - sz * 0.9, pz - sa * sz], dtype=np.float32)
+            v_b2 = np.array([px - sa * sz * 0.7, py - sz * 0.6, pz + ca * sz], dtype=np.float32)
+            p_t = _cam_proj(v_top)
+            p_0 = _cam_proj(v_b0)
+            p_1 = _cam_proj(v_b1)
+            p_2 = _cam_proj(v_b2)
+            if p_t is None or p_0 is None or p_1 is None or p_2 is None:
+                continue
+            z_avg = (p_t[2] + p_0[2] + p_1[2]) / 3.0
+            c_a = (int(218 * outro_fade), int(244 * outro_fade), int(252 * outro_fade))
+            c_b = (int(176 * outro_fade), int(222 * outro_fade), int(240 * outro_fade))
+            tri_a = (
+                (int(p_t[0]), int(p_t[1])),
+                (int(p_0[0]), int(p_0[1])),
+                (int(p_1[0]), int(p_1[1])),
             )
-            if proj is None:
+            tri_b = (
+                (int(p_t[0]), int(p_t[1])),
+                (int(p_1[0]), int(p_1[1])),
+                (int(p_2[0]), int(p_2[1])),
+            )
+            tris_3d.append((z_avg, c_a, tri_a))
+            tris_3d.append((z_avg + 0.01, c_b, tri_b))
+
+        # 2) High-Flying 3D White Splash Cubes erupting >= 2x pyramid height around splash zone
+        for cb in self._splash_cubes:
+            px, py, pz = float(cb[0]), float(cb[1]), float(cb[2])
+            if py < -0.05:
                 continue
-            sx, sy, _ = proj
-            if not (0.0 <= sx < self.w and 0.0 <= sy < self.h):
+            hs, rot, life = float(cb[6]), float(cb[7]), float(cb[8])
+            ca, sa = math.cos(rot), math.sin(rot)
+            # Build 8 corners of a tumbling 3D cube (Y-axis + slight X-tilt rotation)
+            rx_v = np.array([ca * hs, sa * hs * 0.35, sa * hs], dtype=np.float32)
+            ry_v = np.array([-sa * hs * 0.35, hs, ca * hs * 0.25], dtype=np.float32)
+            rz_v = np.array([-sa * hs, -ca * hs * 0.25, ca * hs], dtype=np.float32)
+            cen = np.array([px, py, pz], dtype=np.float32)
+            corners = (
+                cen - rx_v - ry_v - rz_v,
+                cen + rx_v - ry_v - rz_v,
+                cen + rx_v + ry_v - rz_v,
+                cen - rx_v + ry_v - rz_v,
+                cen - rx_v - ry_v + rz_v,
+                cen + rx_v - ry_v + rz_v,
+                cen + rx_v + ry_v + rz_v,
+                cen - rx_v + ry_v + rz_v,
+            )
+            proj_c = [_cam_proj(c_pt) for c_pt in corners]
+            if any(p is None for p in proj_c):
                 continue
-            a_e = int(np.clip(w_w * (115.0 + 85.0 * high_flux) * outro_fade, 0, 205))
-            spr_e = self._drop_sprite_md if (e_i % 4 == 0) else self._drop_sprite_sm
-            spr_e.set_alpha(a_e)
-            sw_e, sh_e = spr_e.get_size()
-            self.overlay.blit(spr_e, (int(sx - sw_e * 0.5), int(sy - sh_e * 0.5)))
+            # Render 3 visible cube faces (front, top, right) with crisp white/pale-cyan shading
+            fade_c = outro_fade * (0.55 + 0.45 * min(1.0, life * 1.4))
+            cube_faces = (
+                ((0, 1, 2, 3), (int(242 * fade_c), int(250 * fade_c), int(255 * fade_c))),
+                ((3, 2, 6, 7), (int(228 * fade_c), int(244 * fade_c), int(252 * fade_c))),
+                ((1, 5, 6, 2), (int(196 * fade_c), int(228 * fade_c), int(244 * fade_c))),
+            )
+            for (i0, i1, i2, i3), col_q in cube_faces:
+                q0, q1, q2, q3 = proj_c[i0], proj_c[i1], proj_c[i2], proj_c[i3]
+                assert q0 is not None and q1 is not None and q2 is not None and q3 is not None
+                zq = 0.25 * (q0[2] + q1[2] + q2[2] + q3[2])
+                quad_pts = (
+                    (int(q0[0]), int(q0[1])),
+                    (int(q1[0]), int(q1[1])),
+                    (int(q2[0]), int(q2[1])),
+                    (int(q3[0]), int(q3[1])),
+                )
+                tris_3d.append((zq, col_q, quad_pts))
+
+        tris_3d.sort(key=lambda item: -item[0])
+        draw_poly = self.pg.draw.polygon
+        for _, col_p, pts_p in tris_3d:
+            draw_poly(self.surf, col_p, pts_p)
 
     def _draw_feathered_sun_rays(  # pylint: disable=too-many-locals
         self, t_sec: float, sun_power: float, bass_rms: float, outro_fade: float
@@ -1323,10 +1403,12 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         up: np.ndarray,
         fwd: np.ndarray,
         t_sec: float,
-        bass_s: float,
+        drums_raw: float,
+        neuro_raw: float,
+        high_raw: float,
         outro_fade: float,
     ) -> None:
-        """Render the 4 lively churning main splash pyramids + 7 emerging secondary mounds."""
+        """Render snappy music-reactive 4 main splash pyramids + 7 secondary emerging mounds."""
         fov_scale = float(self.w) * 0.72
         hw, hh = self.w * 0.5, self.h * 0.5
         tris: list[tuple[float, tuple[int, int, int], tuple[tuple[int, int], ...]]] = []
@@ -1391,43 +1473,48 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 )
                 tris.append((z_m, c_sh, pts))
 
-        # 4 main churning splash pyramids: smooth bob, lateral sway, gentle tilt & scale pulse
+        # 4 main churning splash pyramids: snappy punchy vertical pops & brisk irregular wobble
         for idx_m, (mx, mz, rx, mh, rz, ph, spd) in enumerate(self._main_splash_pyramids):
-            ang = t_sec * spd + ph
-            bob = 0.24 * math.sin(ang) + 0.14 * bass_s
-            sway_x = 0.20 * math.sin(ang * 0.72 + 0.8)
-            tilt_x = 0.24 * math.cos(ang * 0.85)
-            tilt_z = 0.16 * math.sin(ang * 0.65)
-            sc = 0.94 + 0.12 * math.sin(ang * 1.15) + 0.06 * bass_s
+            ang_fast = t_sec * (spd * 3.8) + ph
+            pop = (
+                0.18 * math.sin(ang_fast)
+                + 0.12 * math.sin(ang_fast * 1.9 + idx_m)
+                + 0.52 * drums_raw
+                + 0.36 * high_raw
+            )
+            sway_x = (0.16 + 0.22 * neuro_raw) * math.sin(ang_fast * 0.85 + 0.7 * idx_m)
+            tilt_x = (0.24 + 0.32 * neuro_raw) * math.cos(ang_fast * 1.35 + idx_m)
+            tilt_z = (0.18 + 0.24 * drums_raw) * math.sin(ang_fast * 1.15)
+            sc = 0.90 + 0.14 * math.sin(ang_fast * 1.25) + 0.16 * drums_raw
             col_m = (206 + (idx_m % 2) * 14, 236 + (idx_m % 2) * 8, 248)
             _append_pyramid(
                 mx + sway_x,
                 mz,
                 -0.18,
-                (mx + sway_x + tilt_x, max(0.25, mh + bob), mz + tilt_z),
+                (mx + sway_x + tilt_x, max(0.32, mh + pop), mz + tilt_z),
                 (rx * sc, rz * sc),
-                0.4 * idx_m + 0.18 * math.sin(ang * 0.5),
+                0.4 * idx_m + 0.32 * math.sin(ang_fast * 0.6),
                 col_m,
             )
 
-        # 7 secondary emerging/subsiding splash pyramids around perimeter
+        # 7 secondary emerging/subsiding splash pyramids driven by turbulent drum/neuro energy
         for idx_s, (bx, bz, dx, dz, m_rad, m_h, ph0, cyc) in enumerate(self._sec_splash_pyramids):
-            u = ((t_sec / cyc) + ph0) % 1.0
-            emerge = math.sin(u * math.pi) ** 1.35
+            u = ((t_sec / (cyc * 0.65)) + ph0) % 1.0
+            emerge = math.sin(u * math.pi) ** 1.15
             if emerge < 0.04:
                 continue
             px = bx + dx * u
             pz = bz + dz * u
-            rad_cur = m_rad * (0.45 + 0.70 * emerge)
-            peak_y = -0.22 + (m_h + 0.22 + 0.12 * bass_s) * emerge
+            rad_cur = m_rad * (0.45 + 0.72 * emerge + 0.18 * drums_raw)
+            peak_y = -0.22 + (m_h + 0.24 + 0.38 * drums_raw + 0.25 * high_raw) * emerge
             col_s = (188 + (idx_s % 2) * 14, 226 + (idx_s % 2) * 10, 244)
             _append_pyramid(
                 px,
                 pz,
                 -0.25,
-                (px + 0.12 * math.sin(u * math.pi * 2.0), peak_y, pz - 0.10 * emerge),
+                (px + 0.18 * math.sin(u * math.pi * 4.0 + idx_s), peak_y, pz - 0.14 * emerge),
                 (rad_cur, rad_cur * 0.85),
-                0.7 * idx_s + u * 0.6,
+                0.7 * idx_s + u * 1.2,
                 col_s,
             )
 
@@ -1444,11 +1531,14 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
 
         bar_f = float(self.audio.bar_float[f])
         beat_1x = float(self.audio.beat_1x[f])
-        beat_2x = float(self.audio.beat_2x[f])
-        # Strictly photosensitive-safe slow-smoothed envelopes (< 1.5 Hz, zero flashing)
+        # Strictly photosensitive-safe slow-smoothed envelopes (< 1.5 Hz) for lighting ONLY
         bass_rms = float(self._bass_smooth[f])
         horn_open = float(self._horn_smooth[f])
         high_flux = float(self._high_smooth[f])
+        # Raw snappy envelopes driving water geometry & 3D splash/chunk physics ONLY (zero flashing)
+        drums_raw = float(self.audio.drums_rms[f])
+        neuro_raw = float(self.audio.neuro_rms[f])
+        high_raw = float(self.audio.high_flux[f])
 
         # Advance continuous waterfall flow phase (modulated smoothly by track energy)
         energy = _clamp01(0.55 * bass_rms + 0.45 * high_flux)
@@ -1593,13 +1683,15 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                         )
                         draw_poly(surf, c_rgb, pts)
 
-        # Animated churning splash pyramids (4 main + 7 emerging secondary) above basin water
+        # Snappy music-reactive splash pyramids (4 main + 7 secondary) & 3D falling/splash chunks
         self._draw_animated_splash_pyramids(
-            cam_pos, right, up, fwd, t_sec, bass_rms, outro_fade
+            cam_pos, right, up, fwd, t_sec, drums_raw, neuro_raw, high_raw, outro_fade
         )
+        self._update_drops(dt, drums_raw, neuro_raw, high_raw)
+        self._draw_drops_layer(cam_pos, right, up, fwd, outro_fade)
 
         # Depth-ordered translucent overlay:
-        #   Basin ripples -> Layer 2 Flow -> Layer 3 Splash & Mist -> Layer 4 Drops -> Sun Rays
+        #   Basin ripples -> Layer 2 Flow -> Layer 3 Splash Puffs & Vapor -> Feathered Sun Rays
         self.overlay.fill((0, 0, 0, 0))
         self._draw_basin_ripple_highlights(
             cam_pos, right, up, fwd, t_sec, sun_power, bass_rms, outro_fade
@@ -1610,8 +1702,6 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._draw_splash_and_mist_plumes(
             cam_pos, right, up, fwd, t_sec, fog_density, bass_rms, outro_fade
         )
-        self._update_drops(dt, high_flux, beat_2x)
-        self._draw_drops_layer(cam_pos, right, up, fwd, high_flux, outro_fade)
         self._draw_feathered_sun_rays(t_sec, sun_power, bass_rms, outro_fade)
 
         self.surf.blit(self.overlay, (0, 0))

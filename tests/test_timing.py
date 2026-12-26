@@ -7665,10 +7665,30 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     assert len(serra_patterns.INTRO_HAT_32ND_STEPS) == 3  # Sparse 2-3 light taps per bar
     assert len(serra_patterns.STOPPED_HORN_PEAK_STABS) >= 10
     assert serra_patterns.BASS_ROOTS_PEAK != serra_cfg.BASS_ROOTS_MAIN
-    # Verify live-looper automations & Peak Variation low-register open horn + stopped stabs
+    # Verify live-looper automations, Intro harmonic glue & Peak Variation consonant D-minor horn
     assert len(amap.get("knob_automations", [])) == 2
+    assert amap["bars"][0]["tracks"]["sub_bass"]["clip"] == "intro_warm_drone"
+    assert amap["bars"][0]["tracks"]["horn_open"]["clip"] == "intro_warm_breath"
     assert amap["bars"][65]["tracks"]["horn_open"]["clip"] == "peak_low_downbeats"
     assert amap["bars"][65]["tracks"]["horn_stopped"]["active"]
+
+    # Audit every Peak Variation horn_stopped stab: strictly D-minor chord tone & answers C7 rests
+    c7_steps_by_bar = {b: set() for b in range(4)}
+    for m_bar, m_step, _, _, _ in serra_patterns.MAIN_MELODY_FULL:
+        c7_steps_by_bar[m_bar].add(m_step)
+    peak_chord_pcs = {
+        0: {2, 5, 9, 0},    # Dm7: D, F, A, C
+        1: {5, 9, 0, 2},    # Fmaj7/Dm7: F, A, C, D
+        2: {7, 10, 2, 5},   # Gm7: G, Bb, D, F
+        3: {9, 0, 4, 7, 2}, # Am7/Dm: A, C, E, G, D
+    }
+    for h_bar, h_step, h_note, _, _ in serra_patterns.STOPPED_HORN_PEAK_STABS:
+        pc = config.note_to_midi(h_note) % 12
+        assert pc in peak_chord_pcs[h_bar], f"Clash: {h_note} on Peak bar {h_bar}"
+        assert h_step not in c7_steps_by_bar[h_bar], f"Stomps C7 step {h_step} on bar {h_bar}"
+        bass_pc = config.note_to_midi(serra_patterns.BASS_ROOTS_PEAK[h_bar]) % 12
+        interval = (pc - bass_pc) % 12
+        assert interval not in (1, 6, 11), f"Dissonant interval {interval} against bass on bar {h_bar}"
     assert serra_vis._waterfall_half_width(1.0) > serra_vis._waterfall_half_width(0.0) * 1.25
     # Verify Tetris-style corner removal on basin cove & photosensitive-safe envelope smoothing
     assert serra_vis._in_basin_cove(0, 0, 14, 21) is False

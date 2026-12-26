@@ -142,25 +142,29 @@ STOPPED_HORN_DROP_CALLS: tuple[tuple[int, int, str, float, float], ...] = (
     (3, 14, "A4", 1.6, 0.94),
 )
 
-# Aggressive stopped-horn trading stabs for Peak Variation (Bars 64-72)
+# Consonant D-minor stopped-horn answer stabs for Peak Variation (Bars 64-72)
+# Strictly locked to chord tones (root, m3, 5th, m7) in rests between C7 piano hits
 STOPPED_HORN_PEAK_STABS: tuple[tuple[int, int, str, float, float], ...] = (
-    (0, 2, "A4", 1.2, 0.94),
-    (0, 8, "F4", 1.2, 0.90),
-    (0, 13, "D5", 1.4, 0.98),
-    (1, 3, "Bb4", 1.2, 0.92),
-    (1, 10, "G4", 1.3, 0.90),
-    (1, 14, "A4", 1.2, 0.96),
-    (2, 2, "Bb4", 1.2, 0.96),
-    (2, 8, "G4", 1.2, 0.90),
-    (2, 13, "D5", 1.4, 1.00),
-    (3, 3, "Eb4", 1.4, 0.96),
-    (3, 7, "A4", 1.2, 0.94),
-    (3, 11, "Bb4", 1.2, 0.96),
-    (3, 14, "D5", 1.4, 1.00),
+    # Bar 0 (Dm7, bass D1): C7 hits at 0,3,6,10,12 -> horn answers at 4, 8, 14
+    (0, 4, "A4", 1.1, 0.90),
+    (0, 8, "F4", 1.1, 0.88),
+    (0, 14, "D4", 1.3, 0.94),
+    # Bar 1 (Fmaj7/Dm7, bass F1): C7 hits at 0,3,6,10,14 -> horn answers at 5, 8, 12
+    (1, 5, "A4", 1.1, 0.88),
+    (1, 8, "F4", 1.1, 0.90),
+    (1, 12, "C5", 1.2, 0.92),
+    # Bar 2 (Gm7, bass G1): C7 hits at 0,3,6,10,12 -> horn answers at 5, 8, 14
+    (2, 5, "D4", 1.1, 0.90),
+    (2, 8, "Bb4", 1.1, 0.92),
+    (2, 14, "G4", 1.3, 0.94),
+    # Bar 3 (Am7/Dm, bass A1): C7 hits at 0,3,6,9,13 -> horn answers at 5, 11, 15
+    (3, 5, "A4", 1.1, 0.92),
+    (3, 11, "C5", 1.1, 0.90),
+    (3, 15, "A4", 1.0, 0.94),
 )
 
-# Inverted Peak Variation bass roots (clearly shifts harmonic contour at Bar 64)
-BASS_ROOTS_PEAK: tuple[str, ...] = ("G1", "Bb1", "D1", "Eb1")
+# Rising D-minor inverted Peak Variation bass roots (zero Eb clashes against E5/A5)
+BASS_ROOTS_PEAK: tuple[str, ...] = ("D1", "F1", "G1", "A1")
 
 # Intro closed hi-hat pattern (Bars 0-12): sparse 2-3 very light taps per bar
 # (32nd_step_index, is_accent, even_bars_only)
@@ -282,12 +286,20 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
                 h_pan = -0.16 if (st32 < 16) else 0.16
                 hat_choke_events.append((pos, h_hit, vel * 0.42, h_pan))
 
-            # Subtle low-passed intro pulse anchor (beat 1 kick + every-2nd-bar ghost + soft snare)
+            # Subtle low-passed intro pulse anchor + quiet syncopated perc tick into Build-Up
             intro_bar = make_stereo_buffer(SAMPLES_PER_BAR)
             mix_into(intro_bar, bank.kick_tight, 0, gain=0.38)
             if bar_idx % 2 == 1:
                 mix_into(intro_bar, bank.kick_tight, step_to_sample(10), gain=0.22)
             mix_into(intro_bar, bank.rr_snare.hit(0.24), step_to_sample(8), gain=0.22, pan=0.10)
+            # Quiet filtered syncopated percussion tick on step 14 carrying momentum to Bar 8
+            mix_into(
+                intro_bar,
+                bank.rr_tom.hit(0.30),
+                step_to_sample(14),
+                gain=0.16,
+                pan=0.20 if (bar_idx % 2 == 0) else -0.20,
+            )
             if bar_idx >= 6:
                 for st in (6, 12):
                     mix_into(
@@ -540,13 +552,13 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
 # ---------------------------------------------------------------------------
 
 
-def render_sub_bass_timeline() -> np.ndarray:
+def render_sub_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-branches
     """Render strictly mono (< 120 Hz) sub-bass foundation across all 78 bars."""
     sub = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_idx in range(TOTAL_BARS):
-        # Silent in Intro (0-7), Build early (8-11), Breakdown (32-39), Bar 47 looper mute, Outro
-        if bar_idx < 12 or (32 <= bar_idx < 40) or bar_idx == 47 or bar_idx >= 76:
+        # Silent in Build early (8-11), Breakdown (32-39), Bar 47 looper mute, late Outro (76-77)
+        if (8 <= bar_idx < 12) or (32 <= bar_idx < 40) or bar_idx == 47 or bar_idx >= 76:
             continue
 
         if 64 <= bar_idx < 72:
@@ -559,7 +571,11 @@ def render_sub_bass_timeline() -> np.ndarray:
         f_root = freq_of(root_note)
         bar_start = bar_to_sample(bar_idx)
 
-        if 12 <= bar_idx < 16:
+        if bar_idx < 8:
+            # Soft, warm sub-bass root drone anchoring the Intro (Bars 0-7)
+            drone = synth_sub_bass(f_root, step_duration_s(15.5), attack_s=0.065)
+            mix_into(sub, drone, bar_start, gain=0.36)
+        elif 12 <= bar_idx < 16:
             # Gentle sub pulse entering in second half of Build-Up
             note = synth_sub_bass(
                 f_root,
@@ -1005,8 +1021,34 @@ def render_horn_open_timeline() -> np.ndarray:  # pylint: disable=too-many-local
         bar_start = bar_to_sample(bar_idx)
         bar_in_4 = bar_idx % 4
 
+        # Intro (Bars 0-7): soft, warm low-passed open-horn root/fifth breath under C7 hint
+        if bar_idx < 8:
+            if bar_idx % 2 == 0:
+                intro_idx = (bar_idx // 2) % 4
+                dur_i = step_duration_s(30.0)
+                h_root = synth_french_horn(
+                    freq_of(swell_roots[intro_idx]) * 0.5,
+                    duration=dur_i,
+                    velocity=0.52,
+                    stopped=False,
+                    vibrato_depth=0.0025,
+                    seed=8260 + bar_idx,
+                )
+                h_fifth = synth_french_horn(
+                    freq_of(swell_fifths[intro_idx]),
+                    duration=dur_i,
+                    velocity=0.44,
+                    stopped=False,
+                    vibrato_depth=0.0020,
+                    seed=8280 + bar_idx,
+                )
+                h_root = lowpass_filter(h_root, cutoff_hz=920.0, order=3)
+                h_fifth = lowpass_filter(h_fifth, cutoff_hz=920.0, order=3)
+                mix_into(dry_horn, h_root, bar_start, gain=0.34, pan=-0.18)
+                mix_into(dry_horn, h_fifth, bar_start, gain=0.26, pan=0.18)
+
         # Breakdown (Bars 32-39): wide cinematic open horn swells
-        if 32 <= bar_idx < 40:
+        elif 32 <= bar_idx < 40:
             dur_s = step_duration_s(15.5)
             h_top = synth_french_horn(
                 freq_of(swell_roots[bar_in_4]),
@@ -1045,9 +1087,9 @@ def render_horn_open_timeline() -> np.ndarray:  # pylint: disable=too-many-local
                 )
                 mix_into(dry_horn, h_lead, bar_start + step_to_sample(step), gain=0.78, pan=-0.10)
 
-        # Peak Variation (Bars 64-71): low-register open horn downbeat hits reinforcing lower mids
+        # Peak Variation (Bars 64-71): low-register open horn downbeat hits matching D minor roots
         elif 64 <= bar_idx < 72:
-            peak_horn_notes = ("G3", "Bb3", "D3", "Eb3")
+            peak_horn_notes = ("D3", "F3", "G3", "A3")
             h_low = synth_french_horn(
                 freq_of(peak_horn_notes[bar_in_4]),
                 duration=step_duration_s(6.0),

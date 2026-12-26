@@ -146,6 +146,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(65, 72, "peak_doubletime_break", 1.04, 1.06),
     ),
     "sub_bass": (
+        TrackBlock(1, 8, "intro_warm_drone", 0.36, 0.36),
         TrackBlock(13, 16, "build_sub_enter", 0.58, 0.78),
         TrackBlock(17, 32, "verse_sub_pocket", 0.94, 0.96),
         TrackBlock(41, 64, "drop_sub_anchor", 1.00, 1.02),
@@ -167,6 +168,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(73, 78, "outro_raw_motif_echo", 0.86, 0.34),
     ),
     "horn_open": (
+        TrackBlock(1, 8, "intro_warm_breath", 0.34, 0.38, lp_cutoff_hz=920.0),
         TrackBlock(33, 40, "breakdown_cinematic_swells", 0.84, 0.98),
         TrackBlock(41, 64, "drop_heroic_lead", 0.96, 1.00),
         TrackBlock(65, 72, "peak_low_downbeats", 0.58, 0.54),
