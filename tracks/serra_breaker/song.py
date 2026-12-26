@@ -80,9 +80,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Intro — Early Hint",
         1,
         8,
-        "Filtered C7 Motif Hint + Sparse 2-3 Tap Hats + Stopped Horn",
+        "Filtered C7 Motif + Sparse Hats + Soft LPF Pulse + Stopped Horn",
         "gorge_mist -> build_filter_open",
-        "Sparse filtered Yamaha C7 hints motif 1 with 2-3 light closed hat taps & stopped horn",
+        "Sparse C7 motif hint with 2-3 hat taps, soft opening LPF kick/snare pulse & stopped horn",
     ),
     SectionSpec(
         "Build-Up",
@@ -194,7 +194,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
 STEM_BUS_GAINS: dict[str, float] = {
     "drums": 0.94,
     "sub_bass": 0.92,
-    "neuro_bass": 0.62,
+    "neuro_bass": 0.78,
     "c7_piano": 0.76,
     "horn_open": 0.66,
     "horn_stopped": 0.62,

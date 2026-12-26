@@ -7670,6 +7670,14 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     assert amap["bars"][65]["tracks"]["horn_open"]["clip"] == "peak_low_downbeats"
     assert amap["bars"][65]["tracks"]["horn_stopped"]["active"]
     assert serra_vis._waterfall_half_width(1.0) > serra_vis._waterfall_half_width(0.0) * 1.25
+    # Verify Tetris-style corner removal on basin cove & photosensitive-safe envelope smoothing
+    assert serra_vis._in_basin_cove(0, 0, 14, 21) is False
+    assert serra_vis._in_basin_cove(13, 0, 14, 21) is False
+    assert serra_vis._in_basin_cove(7, 10, 14, 21) is True
+    spike = np.zeros(30, dtype=np.float32)
+    spike[10] = 1.0
+    sm = serra_vis._smooth_envelope(spike, alpha=0.05)
+    assert float(np.max(sm)) < 0.12
 
     # Verify zero water/rain/mist noise in fx_risers during Intro (0-8) and Outro (72-78)
     bank = serra_patterns.build_drum_bank()

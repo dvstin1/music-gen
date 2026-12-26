@@ -165,12 +165,40 @@ def _waterfall_edge_jitter(u_y: float, side: float) -> float:
 def _waterfall_crest_y(frac_x: float) -> float:
     """Uneven notched crest with 3 distinct flow chutes (left, main center, right)."""
     ax = abs(float(frac_x))
-    # Main center chute peaks highest; left/right chutes sit slightly lower with rock notches
     if ax < 0.28:
         return 14.65 - 0.35 * (ax / 0.28) ** 2
     if frac_x < 0.0:
         return 13.95 + 0.28 * math.cos((frac_x + 0.65) * 4.2)
     return 13.65 + 0.28 * math.cos((frac_x - 0.65) * 4.2)
+
+
+def _in_basin_cove(ix: int, iz: int, nx_cells: int, nz_cells: int) -> bool:
+    """Tetris-style irregular corner/edge mask so the basin water reads as a mountain cove."""
+    x_n = ((ix + 0.5) / float(nx_cells)) * 2.0 - 1.0
+    z_n = (iz + 0.5) / float(nz_cells)
+    ax = abs(x_n)
+
+    if z_n < 0.22 and ax > (0.48 + z_n * 1.4):
+        return False
+    if z_n > 0.84 and ax > (0.62 + (1.0 - z_n) * 1.8):
+        return False
+    max_x = 0.88 - 0.14 * math.sin(z_n * 9.5 + (0.6 if x_n > 0 else -0.4))
+    if z_n < 0.10 and ax > 0.52:
+        return False
+    return ax <= max_x
+
+
+def _smooth_envelope(arr: np.ndarray, alpha: float = 0.06) -> np.ndarray:
+    """Apply slow low-pass EMA (< 1.5 Hz at 30 FPS) for strictly photosensitive-safe motion."""
+    if arr.size == 0:
+        return arr.astype(np.float32)
+    out = np.empty_like(arr, dtype=np.float32)
+    cur = float(arr[0])
+    a = float(np.clip(alpha, 0.005, 0.25))
+    for i in range(arr.size):
+        cur = cur + a * (float(arr[i]) - cur)
+        out[i] = cur
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -505,19 +533,26 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock, 0)
             _add_tri(b_base + 5 + s_i, apex_i, b_base + 5 + sn, c_moss, 1)
 
-    # 2b. Irregular Cove Bank Promontories & Protruding Low-Poly Boulders framing the basin
-    # Breaks up straight water-plane edges into an organic rocky gorge cove
+    # 2b. Irregular Cove Bank Promontories & Protruding Low-Poly Boulders framing the stepped pool
+    # Tucks every carved corner & stepped water edge cleanly behind dark low-poly rocks
     cove_boulders = (
-        (-5.6, 15.8, 2.3, 1.9, 2.2),
-        (5.8, 16.4, 2.4, 2.1, 2.1),
-        (-5.1, 10.6, 2.2, 1.5, 2.5),
-        (5.4, 11.2, 2.5, 1.7, 2.4),
-        (-4.8, 5.2, 2.4, 1.3, 2.3),
-        (5.0, 4.8, 2.3, 1.4, 2.5),
-        (-5.4, -0.6, 2.8, 1.6, 2.6),
-        (5.2, -1.2, 2.7, 1.5, 2.7),
-        (-3.6, 18.8, 1.6, 1.2, 1.4),
-        (3.8, 19.0, 1.5, 1.1, 1.4),
+        (-5.6, 15.8, 2.4, 2.0, 2.3),
+        (5.8, 16.4, 2.5, 2.1, 2.2),
+        (-5.1, 10.6, 2.4, 1.6, 2.6),
+        (5.4, 11.2, 2.6, 1.8, 2.5),
+        (-4.9, 5.2, 2.5, 1.4, 2.4),
+        (5.1, 4.8, 2.4, 1.5, 2.6),
+        (-5.4, -0.6, 2.9, 1.7, 2.7),
+        (5.2, -1.2, 2.8, 1.6, 2.8),
+        (-3.6, 18.8, 1.7, 1.3, 1.5),
+        (3.8, 19.0, 1.6, 1.2, 1.5),
+        # Extra foreground & outer corner framing boulders hiding carved basin corners
+        (-6.2, -5.8, 3.2, 2.2, 3.0),
+        (6.0, -6.2, 3.1, 2.0, 3.1),
+        (-4.2, -9.8, 2.8, 1.6, 2.6),
+        (4.4, -10.2, 2.9, 1.7, 2.7),
+        (-6.6, 20.6, 2.6, 2.4, 2.4),
+        (6.6, 20.8, 2.5, 2.3, 2.4),
     )
     for idx_b, (bx, bz, bw, bh, bd) in enumerate(cove_boulders):
         b_v = len(verts_list)
@@ -577,12 +612,14 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
     for iz in range(wz_n - 1):
         z_mid = 0.5 * (float(w_zs[iz]) + float(w_zs[iz + 1]))
         for ix in range(wx_n - 1):
+            # Tetris-style corner & edge cutout so zoomed-out pool never looks rectangular
+            if not _in_basin_cove(ix, iz, wx_n - 1, wz_n - 1):
+                continue
             x_mid = 0.5 * (float(w_xs[ix]) + float(w_xs[ix + 1]))
             v00 = int(w_grid[iz, ix])
             v10 = int(w_grid[iz, ix + 1])
             v01 = int(w_grid[iz + 1, ix])
             v11 = int(w_grid[iz + 1, ix + 1])
-            # Subtle reflection tinting from waterfall center & sky
             refl = math.exp(-((x_mid / 4.2) ** 2)) * _smoothstep(4.0, 22.0, z_mid)
             col_w = (
                 22.0 + 34.0 * refl,
@@ -644,24 +681,6 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             )
             _add_tri(v00, v10, v11, col_f, 3)
             _add_tri(v00, v11, v01, col_f, 3)
-
-    # 5b. Low-Poly Whitewater Boil Mounds anchored at the waterfall-to-basin impact line
-    boil_specs = (
-        (-2.1, 20.5, 1.05, 0.72, 0.85),
-        (-0.8, 20.3, 1.25, 0.92, 0.95),
-        (0.6, 20.2, 1.30, 0.96, 0.95),
-        (2.0, 20.5, 1.10, 0.74, 0.85),
-    )
-    for idx_m, (mx, mz, mw, mh, md) in enumerate(boil_specs):
-        mv = len(verts_list)
-        verts_list.append([mx, mh, mz])
-        for s_i in range(5):
-            ang = s_i * (2.0 * math.pi / 5.0) + 0.4 * idx_m
-            verts_list.append([mx + mw * math.cos(ang), -0.15, mz + md * math.sin(ang)])
-        col_m = (198.0 + (idx_m % 2) * 18.0, 232.0 + (idx_m % 2) * 10.0, 246.0)
-        for s_i in range(5):
-            sn = (s_i + 1) % 5
-            _add_tri(mv, mv + 1 + s_i, mv + 1 + sn, col_m, 3)
 
     return GorgeSceneMesh(
         verts=np.array(verts_list, dtype=np.float32),
@@ -812,6 +831,34 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.mesh = build_gorge_scene()
         self.base_verts = self.mesh.verts.copy()
         self.last_section: str = "Intro: Gorge Mist"
+
+        # Strictly photosensitive-safe slow-smoothed audio envelopes (< 1.5 Hz, zero flashing)
+        self._bass_smooth = _smooth_envelope(audio.bass_rms, alpha=0.05)
+        self._horn_smooth = _smooth_envelope(audio.horn_open_rms, alpha=0.04)
+        self._high_smooth = _smooth_envelope(audio.high_flux, alpha=0.05)
+
+        # 4 main churning splash pyramids: (x, z, rad_x, height, rad_z, phase_off, speed)
+        self._main_splash_pyramids: tuple[
+            tuple[float, float, float, float, float, float, float], ...
+        ] = (
+            (-2.05, 20.45, 1.08, 0.82, 0.88, 0.0, 1.15),
+            (-0.72, 20.25, 1.28, 1.02, 0.96, 1.5, 1.05),
+            (0.68, 20.20, 1.32, 1.06, 0.96, 3.1, 1.22),
+            (2.02, 20.48, 1.10, 0.84, 0.88, 4.6, 1.10),
+        )
+        # 7 secondary emerging/subsiding splash pyramids around the perimeter
+        # (base_x, base_z, drift_x, drift_z, max_rad, max_h, phase_off, cycle_sec)
+        self._sec_splash_pyramids: tuple[
+            tuple[float, float, float, float, float, float, float, float], ...
+        ] = (
+            (-3.15, 20.30, -0.55, -0.55, 0.78, 0.56, 0.12, 3.6),
+            (-1.55, 19.65, -0.25, -0.80, 0.84, 0.62, 0.34, 4.1),
+            (-0.10, 19.45, 0.05, -0.90, 0.88, 0.66, 0.58, 3.8),
+            (1.45, 19.60, 0.25, -0.82, 0.82, 0.60, 0.77, 4.4),
+            (3.10, 20.25, 0.55, -0.58, 0.76, 0.54, 0.22, 3.9),
+            (-2.45, 19.40, -0.45, -0.75, 0.72, 0.50, 0.64, 4.6),
+            (2.40, 19.35, 0.45, -0.78, 0.74, 0.52, 0.91, 4.2),
+        )
 
         # Pre-baked soft radial sprites for Splash Layer, Billowing Vapor & Drops Layer
         self._mist_plume_sprite = _make_soft_radial_sprite(
@@ -1269,6 +1316,126 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 )
                 self.pg.draw.polygon(self.overlay, (242, 234, 192, alpha), poly)
 
+    def _draw_animated_splash_pyramids(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        self,
+        cam_pos: np.ndarray,
+        right: np.ndarray,
+        up: np.ndarray,
+        fwd: np.ndarray,
+        t_sec: float,
+        bass_s: float,
+        outro_fade: float,
+    ) -> None:
+        """Render the 4 lively churning main splash pyramids + 7 emerging secondary mounds."""
+        fov_scale = float(self.w) * 0.72
+        hw, hh = self.w * 0.5, self.h * 0.5
+        tris: list[tuple[float, tuple[int, int, int], tuple[tuple[int, int], ...]]] = []
+
+        def _cam_pt(pt: np.ndarray) -> np.ndarray:
+            rel_p = pt - cam_pos
+            return np.array(
+                [float(np.dot(rel_p, right)), float(np.dot(rel_p, up)), float(np.dot(rel_p, fwd))],
+                dtype=np.float32,
+            )
+
+        def _append_pyramid(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+            cx: float,
+            cz: float,
+            y_base: float,
+            peak_xyz: tuple[float, float, float],
+            rad_xz: tuple[float, float],
+            rot_ang: float,
+            col_rgb: tuple[int, int, int],
+        ) -> None:
+            apex = np.array(peak_xyz, dtype=np.float32)
+            rad_x, rad_z = rad_xz
+            ring = [
+                np.array(
+                    [
+                        cx + rad_x * math.cos(rot_ang + s_i * (2.0 * math.pi / 5.0)),
+                        y_base,
+                        cz + rad_z * math.sin(rot_ang + s_i * (2.0 * math.pi / 5.0)),
+                    ],
+                    dtype=np.float32,
+                )
+                for s_i in range(5)
+            ]
+            cv0 = _cam_pt(apex)
+            if cv0[2] < Z_NEAR:
+                return
+            for s_i in range(5):
+                cv1 = _cam_pt(ring[s_i])
+                cv2 = _cam_pt(ring[(s_i + 1) % 5])
+                if cv1[2] < Z_NEAR or cv2[2] < Z_NEAR:
+                    continue
+                z_m = (float(cv0[2]) + float(cv1[2]) + float(cv2[2])) / 3.0
+                shade = 0.86 + 0.14 * math.sin(s_i * 1.2 + 0.5)
+                c_sh = (
+                    int(np.clip(col_rgb[0] * shade * outro_fade, 0, 248)),
+                    int(np.clip(col_rgb[1] * shade * outro_fade, 0, 252)),
+                    int(np.clip(col_rgb[2] * shade * outro_fade, 0, 255)),
+                )
+                pts = (
+                    (
+                        int(hw + (cv0[0] / cv0[2]) * fov_scale),
+                        int(hh - (cv0[1] / cv0[2]) * fov_scale),
+                    ),
+                    (
+                        int(hw + (cv1[0] / cv1[2]) * fov_scale),
+                        int(hh - (cv1[1] / cv1[2]) * fov_scale),
+                    ),
+                    (
+                        int(hw + (cv2[0] / cv2[2]) * fov_scale),
+                        int(hh - (cv2[1] / cv2[2]) * fov_scale),
+                    ),
+                )
+                tris.append((z_m, c_sh, pts))
+
+        # 4 main churning splash pyramids: smooth bob, lateral sway, gentle tilt & scale pulse
+        for idx_m, (mx, mz, rx, mh, rz, ph, spd) in enumerate(self._main_splash_pyramids):
+            ang = t_sec * spd + ph
+            bob = 0.24 * math.sin(ang) + 0.14 * bass_s
+            sway_x = 0.20 * math.sin(ang * 0.72 + 0.8)
+            tilt_x = 0.24 * math.cos(ang * 0.85)
+            tilt_z = 0.16 * math.sin(ang * 0.65)
+            sc = 0.94 + 0.12 * math.sin(ang * 1.15) + 0.06 * bass_s
+            col_m = (206 + (idx_m % 2) * 14, 236 + (idx_m % 2) * 8, 248)
+            _append_pyramid(
+                mx + sway_x,
+                mz,
+                -0.18,
+                (mx + sway_x + tilt_x, max(0.25, mh + bob), mz + tilt_z),
+                (rx * sc, rz * sc),
+                0.4 * idx_m + 0.18 * math.sin(ang * 0.5),
+                col_m,
+            )
+
+        # 7 secondary emerging/subsiding splash pyramids around perimeter
+        for idx_s, (bx, bz, dx, dz, m_rad, m_h, ph0, cyc) in enumerate(self._sec_splash_pyramids):
+            u = ((t_sec / cyc) + ph0) % 1.0
+            emerge = math.sin(u * math.pi) ** 1.35
+            if emerge < 0.04:
+                continue
+            px = bx + dx * u
+            pz = bz + dz * u
+            rad_cur = m_rad * (0.45 + 0.70 * emerge)
+            peak_y = -0.22 + (m_h + 0.22 + 0.12 * bass_s) * emerge
+            col_s = (188 + (idx_s % 2) * 14, 226 + (idx_s % 2) * 10, 244)
+            _append_pyramid(
+                px,
+                pz,
+                -0.25,
+                (px + 0.12 * math.sin(u * math.pi * 2.0), peak_y, pz - 0.10 * emerge),
+                (rad_cur, rad_cur * 0.85),
+                0.7 * idx_s + u * 0.6,
+                col_s,
+            )
+
+        tris.sort(key=lambda item: -item[0])
+        draw_poly = self.pg.draw.polygon
+        for _, c_sh, pts in tris:
+            draw_poly(self.surf, c_sh, pts)
+
     def render_frame(self, frame_idx: int) -> object:  # pylint: disable=too-many-locals,too-many-statements
         """Render a single 3D frame at native resolution and return the Pygame Surface."""
         f = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
@@ -1278,27 +1445,23 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         bar_f = float(self.audio.bar_float[f])
         beat_1x = float(self.audio.beat_1x[f])
         beat_2x = float(self.audio.beat_2x[f])
-        bass_rms = float(self.audio.bass_rms[f])
-        c7_flux = float(self.audio.c7_flux[f])
-        horn_open = float(self.audio.horn_open_rms[f])
-        horn_stop = float(self.audio.horn_stopped_flux[f])
-        high_flux = float(self.audio.high_flux[f])
+        # Strictly photosensitive-safe slow-smoothed envelopes (< 1.5 Hz, zero flashing)
+        bass_rms = float(self._bass_smooth[f])
+        horn_open = float(self._horn_smooth[f])
+        high_flux = float(self._high_smooth[f])
 
         # Advance continuous waterfall flow phase (modulated smoothly by track energy)
         energy = _clamp01(0.55 * bass_rms + 0.45 * high_flux)
-        self._flow_phase += dt * (0.48 + 0.24 * energy)
+        self._flow_phase += dt * (0.48 + 0.18 * energy)
 
         drop_reveal = _smoothstep(39.5, 42.0, bar_f) * (1.0 - _smoothstep(71.5, 77.5, bar_f))
         breakdown_mist = _smoothstep(31.5, 34.0, bar_f) * (1.0 - _smoothstep(39.5, 41.2, bar_f))
         intro_mist = 1.0 - _smoothstep(6.0, 12.0, bar_f)
         outro_fade = 1.0 - 0.72 * _smoothstep(72.5, 78.0, bar_f)
 
-        sun_power = _clamp01(0.16 + 0.66 * drop_reveal + 0.18 * horn_open + 0.10 * bass_rms)
+        sun_power = _clamp01(0.18 + 0.62 * drop_reveal + 0.14 * horn_open + 0.06 * bass_rms)
         fog_density = _clamp01(
-            0.30 + 0.30 * intro_mist + 0.38 * breakdown_mist - 0.14 * drop_reveal + 0.06 * bass_rms
-        )
-        rim_flash = _clamp01(0.55 * horn_stop + 0.45 * c7_flux) * (
-            0.65 + 0.35 * math.sin(beat_2x * math.pi * 2.0)
+            0.30 + 0.30 * intro_mist + 0.38 * breakdown_mist - 0.14 * drop_reveal + 0.04 * bass_rms
         )
 
         self._draw_sky_backdrop(sun_power, outro_fade)
@@ -1370,21 +1533,16 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             lit_scale = (0.38 + 0.74 * ndotl * (0.65 + 0.48 * sun_power)) * outro_fade
             col_lit = base_col * lit_scale[:, np.newaxis]
 
-            rock_mask = (f_kind == 0) | (f_kind == 1)
-            if rim_flash > 0.02:
-                rim_boost = (rim_flash * (0.35 + 0.65 * ndotl))[:, np.newaxis]
-                rim_rgb = np.array([255.0, 174.0, 92.0], dtype=np.float32) * rim_boost * 0.36
-                col_lit = np.where(rock_mask[:, np.newaxis], col_lit + rim_rgb, col_lit)
-
+            # Zero abrupt rim-light flashes (strictly photosensitive-safe lighting)
             water_mask = f_kind == 2
             fall_mask = f_kind == 3
-            water_glow = np.array([18.0, 42.0, 44.0], dtype=np.float32) * (
-                sun_power * 0.68 + bass_rms * 0.25
+            water_glow = np.array([18.0, 40.0, 42.0], dtype=np.float32) * (
+                sun_power * 0.62 + bass_rms * 0.14
             )
             col_lit = np.where(water_mask[:, np.newaxis], col_lit + water_glow, col_lit)
             col_lit = np.where(
                 fall_mask[:, np.newaxis],
-                col_lit * (0.96 + 0.28 * sun_power + 0.16 * energy),
+                col_lit * (0.96 + 0.24 * sun_power + 0.08 * energy),
                 col_lit,
             )
 
@@ -1434,6 +1592,11 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                             ),
                         )
                         draw_poly(surf, c_rgb, pts)
+
+        # Animated churning splash pyramids (4 main + 7 emerging secondary) above basin water
+        self._draw_animated_splash_pyramids(
+            cam_pos, right, up, fwd, t_sec, bass_rms, outro_fade
+        )
 
         # Depth-ordered translucent overlay:
         #   Basin ripples -> Layer 2 Flow -> Layer 3 Splash & Mist -> Layer 4 Drops -> Sun Rays

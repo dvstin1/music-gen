@@ -21,6 +21,8 @@ from groovebox import (
     sync_lfo,
 )
 from synth import (
+    GranularMicroDelay,
+    biquad_bandpass,
     effect_beat_repeat,
     effect_dotted_delay,
     effect_reverse_swell,
@@ -269,7 +271,7 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
     for bar_idx in range(TOTAL_BARS):
         bar_start = bar_to_sample(bar_idx)
 
-        # Intro (Bars 0-7): sparse 2-3 light closed hi-hat taps per bar + Bar 6-7 soft toms
+        # Intro (Bars 0-7): sparse 2-3 light closed hi-hats + subtle LPF kick/snare pulse anchor
         if bar_idx < 8:
             for st32, is_acc, even_only in INTRO_HAT_32ND_STEPS:
                 if even_only and (bar_idx % 2 == 1):
@@ -279,11 +281,31 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
                 h_hit = bank.rr_hat.hit(vel)
                 h_pan = -0.16 if (st32 < 16) else 0.16
                 hat_choke_events.append((pos, h_hit, vel * 0.42, h_pan))
+
+            # Subtle low-passed intro pulse anchor (beat 1 kick + every-2nd-bar ghost + soft snare)
+            intro_bar = make_stereo_buffer(SAMPLES_PER_BAR)
+            mix_into(intro_bar, bank.kick_tight, 0, gain=0.38)
+            if bar_idx % 2 == 1:
+                mix_into(intro_bar, bank.kick_tight, step_to_sample(10), gain=0.22)
+            mix_into(intro_bar, bank.rr_snare.hit(0.24), step_to_sample(8), gain=0.22, pan=0.10)
             if bar_idx >= 6:
-                for st in (0, 6, 12):
-                    pos = bar_start + step_to_sample(st)
-                    hit = bank.rr_tom.hit(0.45)
-                    mix_into(drums, hit, pos, gain=0.20, pan=-0.18 if st == 6 else 0.14)
+                for st in (6, 12):
+                    mix_into(
+                        intro_bar,
+                        bank.rr_tom.hit(0.42),
+                        step_to_sample(st),
+                        gain=0.18,
+                        pan=-0.16 if st == 6 else 0.14,
+                    )
+            if bar_idx < 4:
+                intro_bar = lowpass_filter(intro_bar, cutoff_hz=260.0, order=3)
+            else:
+                # Gently open LPF across Bars 4-7 so intro flows naturally into Bar 8 Build-Up
+                u_open = (bar_idx - 4) / 4.0
+                c0 = 260.0 * ((1450.0 / 260.0) ** u_open)
+                c1 = 260.0 * ((1450.0 / 260.0) ** (u_open + 0.25))
+                intro_bar = lowpass_sweep(intro_bar, start_hz=c0, end_hz=c1, order=3)
+            mix_into(drums, intro_bar, bar_start, gain=1.0)
             continue
 
         # Breakdown (Bars 32-39): Bars 32-33 strip out via LPF sweep; 34-38 silent; 39 pickup
@@ -718,7 +740,10 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
 
     neuro_mid = highpass_filter(neuro_mid, cutoff_hz=122.0, order=3)
     neuro_mid = lowpass_filter(neuro_mid, cutoff_hz=4200.0, order=3)
-    return soft_clip(neuro_mid, drive=1.55).astype(np.float32)
+    # Subtle upper-mid growl presence bump around 600 Hz - 1.8 kHz
+    growl_presence = biquad_bandpass(neuro_mid, center_hz=1150.0, q_factor=1.15)
+    neuro_mid = (neuro_mid + growl_presence * np.float32(0.28)).astype(np.float32)
+    return soft_clip(neuro_mid, drive=1.72).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -803,7 +828,7 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
                 )
                 mix_into(dry_intro, p_note, bar_start + step_to_sample(step), gain=0.64)
 
-        # Full Reveal / Main Drop (Bars 40-63): FULL Main Melody!
+        # Full Reveal / Main Drop (Bars 40-63): FULL Main Melody (softened upper harshness)
         elif bar_idx < 64:
             for m_bar, step, note_name, dur_st, vel in MAIN_MELODY_FULL:
                 if m_bar != bar_in_4:
@@ -812,27 +837,27 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
                 p_hi = synth_c7_grand_piano(
                     f_hi,
                     duration=step_duration_s(dur_st),
-                    velocity=min(1.15, vel),
-                    brightness=1.12,
+                    velocity=min(1.08, vel),
+                    brightness=0.92,
                     seed=7900 + bar_idx * 41 + step,
                 )
                 p_lo = synth_c7_grand_piano(
                     f_hi * 0.5,
                     duration=step_duration_s(dur_st),
                     velocity=vel * 0.88,
-                    brightness=1.02,
+                    brightness=0.90,
                     seed=8000 + bar_idx * 41 + step,
                 )
                 pos = bar_start + step_to_sample(step)
-                mix_into(dry_main, p_hi, pos, gain=0.72)
-                mix_into(dry_main, p_lo, pos, gain=0.52)
+                mix_into(dry_main, p_hi, pos, gain=0.70)
+                mix_into(dry_main, p_lo, pos, gain=0.54)
 
             for n_idx, note_name in enumerate(chord_notes[:3]):
                 c_note = synth_c7_grand_piano(
                     freq_of(note_name),
                     duration=step_duration_s(4.0),
-                    velocity=0.78,
-                    brightness=0.96,
+                    velocity=0.76,
+                    brightness=0.88,
                     seed=8100 + bar_idx * 19 + n_idx,
                 )
                 mix_into(dry_main, c_note, bar_start, gain=0.26)
@@ -896,8 +921,56 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
     intro_wet = effect_dotted_delay(dry_intro, bpm=BPM, mix=0.38, feedback=0.44, cutoff_hz=2200.0)
     intro_wet = stereo_reverb_swell(intro_wet, wet_curve=0.34, feedback=0.80, damp=0.46)
 
-    main_wet = effect_dotted_delay(dry_main, bpm=BPM, mix=0.18, feedback=0.30, cutoff_hz=3200.0)
-    main_wet = stereo_reverb_swell(main_wet, wet_curve=0.18, feedback=0.74, damp=0.42)
+    main_wet = effect_dotted_delay(dry_main, bpm=BPM, mix=0.18, feedback=0.30, cutoff_hz=3000.0)
+    main_wet = stereo_reverb_swell(main_wet, wet_curve=0.18, feedback=0.74, damp=0.44)
+
+    # Sustained 24-bar C7 tone modulation & fatigue reduction on Full Reveal (Bars 40-64):
+    # 1) Soften 3.5-6 kHz transient harshness while keeping attack crisp
+    # 2) Slow 8-bar resonant formant/wah breathing arcs + slow LPF/open crossfade
+    # 3) Subtle GranularMicroDelay stereo shimmer evolution
+    b40, b64 = bar_to_sample(40), bar_to_sample(64)
+    drop_piano = lowpass_filter(main_wet[b40:b64], cutoff_hz=3900.0, order=2)
+    drop_warm = lowpass_filter(drop_piano, cutoff_hz=1550.0, order=2)
+    n_drop = b64 - b40
+    # Slow 8-bar cosine breathing LFO across the 24-bar drop (3 full smooth macro arcs)
+    arc_lfo = (
+        0.5 - 0.5 * np.cos(2.0 * np.pi * 3.0 * np.linspace(0.0, 1.0, n_drop, dtype=np.float32))
+    )
+    blended = (
+        drop_warm * (1.0 - 0.65 * arc_lfo)[:, np.newaxis]
+        + drop_piano * (0.65 * arc_lfo + 0.35)[:, np.newaxis]
+    ).astype(np.float32)
+
+    # 3 x 8-bar slow formant/wah morph arcs ("oo"->"ah", "ah"->"eh", "eh"->"oo")
+    arc_len = SAMPLES_PER_BAR * 8
+    arc_vowels = (("oo", "ah"), ("ah", "eh"), ("eh", "oo"))
+    for a_i, (v_start, v_end) in enumerate(arc_vowels):
+        a0 = a_i * arc_len
+        a1 = min(n_drop, (a_i + 1) * arc_len)
+        blended[a0:a1] = formant_filter_morph(
+            blended[a0:a1],
+            start_state=v_start,
+            end_state=v_end,
+            q_factor=2.4,
+            mix=0.30,
+            dry_highpass_hz=110.0,
+        )
+
+    gran = GranularMicroDelay(
+        grain_min_ms=35.0,
+        grain_max_ms=85.0,
+        density=12.0,
+        delay_min_ms=55.0,
+        delay_max_ms=260.0,
+        pitch_ratios=(1.0, 1.0, 1.5, 2.0),
+        stereo_drift=0.65,
+        feedback=0.18,
+        mix=0.14,
+        highpass_hz=320.0,
+        lowpass_hz=3400.0,
+        seed=8240,
+    )
+    main_wet[b40:b64] = gran.process(blended)
 
     # Live-looper beat-repeat micro-stutter on C7 piano into Bar 49 & Bar 57
     rep_step = step_to_sample(2)  # 8th-note stutter slice
