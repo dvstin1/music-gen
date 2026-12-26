@@ -80,9 +80,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Intro — Early Hint",
         1,
         8,
-        "Filtered C7 Motif Hint + Distant Stopped Horn",
+        "Filtered C7 Motif Hint + Crisp 5-Hit Hats + Stopped Horn",
         "gorge_mist -> build_filter_open",
-        "Sparse filtered Yamaha C7 hints main melody phrase 1 with distant stopped horn stabs",
+        "Sparse filtered Yamaha C7 hints motif 1 with airy 5-hit closed hats & stopped horn",
     ),
     SectionSpec(
         "Build-Up",
@@ -112,17 +112,17 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Full Reveal / Main Drop",
         41,
         64,
-        "Full C7 + Open Horn Main Melody + Stopped Call/Response + Neuro Snarl",
+        "Full C7 + Open Horn + Looper Sweeps/Stutters (47-48, 55-56)",
         "full_reveal_drop -> peak_variation",
-        "Complete main melody unleashed over slamming phonk x big-beat drums & pumping neuro bass",
+        "Complete main melody over slamming drums, neuro bass & live-looper filter/stutter moments",
     ),
     SectionSpec(
         "Peak Variation",
         65,
         72,
-        "PatternMutator Drum Fills + Round-Robin Perc + Max Neuro Drive",
+        "Double-Time Break + Inverted Bass + Octave-Up Staccato C7 + Stopped Horn",
         "peak_variation -> outro_winddown",
-        "Half-bar neuro variations, mutated drum fills & octave-lifted C7/horn climax",
+        "Distinct Peak: double-time break, 2-bar snare rolls, octave C7 & stopped horn",
     ),
     SectionSpec(
         "Outro Wind-Down",
@@ -137,13 +137,13 @@ SECTIONS: tuple[SectionSpec, ...] = (
 # Declarative arrangement grid (1-based inclusive bar ranges)
 ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "drums": (
-        TrackBlock(7, 8, "intro_tom_breath", 0.35, 0.50),
+        TrackBlock(1, 8, "intro_airy_hats", 0.36, 0.48),
         TrackBlock(9, 16, "filtered_build_break", 0.65, 0.96, lp_cutoff_hz=4200.0),
         TrackBlock(17, 32, "verse_phonk_groove", 0.98, 1.00),
         TrackBlock(33, 34, "breakdown_lpf_strip", 0.85, 0.10, lp_cutoff_hz=850.0),
         TrackBlock(40, 40, "drop_pickup_fill", 0.72, 1.00),
         TrackBlock(41, 64, "main_drop_slam", 1.02, 1.04),
-        TrackBlock(65, 72, "peak_mutated_fills", 1.04, 1.06),
+        TrackBlock(65, 72, "peak_doubletime_break", 1.04, 1.06),
     ),
     "sub_bass": (
         TrackBlock(13, 16, "build_sub_enter", 0.58, 0.78),
@@ -169,14 +169,13 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
     "horn_open": (
         TrackBlock(33, 40, "breakdown_cinematic_swells", 0.84, 0.98),
         TrackBlock(41, 64, "drop_heroic_lead", 0.96, 1.00),
-        TrackBlock(65, 72, "peak_heroic_lead", 1.02, 0.98),
         TrackBlock(73, 76, "outro_fading_echo", 0.74, 0.20),
     ),
     "horn_stopped": (
         TrackBlock(1, 8, "intro_distant_stabs", 0.48, 0.56),
         TrackBlock(17, 32, "verse_punchy_stabs", 0.88, 0.92),
         TrackBlock(41, 64, "drop_call_response", 0.90, 0.94),
-        TrackBlock(65, 72, "peak_call_response", 0.94, 0.90),
+        TrackBlock(65, 72, "peak_aggressive_stabs", 0.98, 1.00),
     ),
     "vocal_chops": (
         TrackBlock(17, 32, "verse_baile_hooks", 0.86, 0.90),
@@ -293,6 +292,30 @@ def build_arrangement_map() -> dict:
         "key": "D minor / Phrygian",
         "tracks": list(TRACK_NAMES),
         "sections": sections_json,
+        "knob_automations": [
+            {
+                "start_bar": 47,
+                "end_bar": 48,
+                "start_sec": round(bar_to_seconds(46), 4),
+                "end_sec": round(bar_to_seconds(48), 4),
+                "track": "drums",
+                "param": "highpass_sweep",
+                "label": "Looper HPF + C7 Beat-Repeat",
+                "from_val": "110 Hz",
+                "to_val": "2100 Hz",
+            },
+            {
+                "start_bar": 55,
+                "end_bar": 56,
+                "start_sec": round(bar_to_seconds(54), 4),
+                "end_sec": round(bar_to_seconds(56), 4),
+                "track": "drums",
+                "param": "lowpass_sweep",
+                "label": "Looper LPF + Vocal/C7 Stutter",
+                "from_val": "12 kHz",
+                "to_val": "620 Hz",
+            },
+        ],
         "bars": bars_json,
     }
 

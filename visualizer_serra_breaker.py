@@ -142,14 +142,14 @@ def _clip_tri_near(
 
 
 def _waterfall_surface_z(u_y: float, frac_x: float) -> float:
-    """Analytical curved Z profile of the waterfall sheet from cliff lip (u=0) to basin (u=1)."""
-    z_arc = 23.85 - 1.55 * math.sin(min(1.0, max(0.0, u_y)) * math.pi * 0.62) - 0.30 * u_y
+    """Analytical curved Z profile placed cleanly forward of the recessed basalt notch."""
+    z_arc = 22.45 - 1.55 * math.sin(min(1.0, max(0.0, u_y)) * math.pi * 0.62) - 0.30 * u_y
     return z_arc - 0.22 * (1.0 - frac_x * frac_x)
 
 
 def _waterfall_half_width(u_y: float) -> float:
     """Half-width of the waterfall curtain from recessed basalt notch to plunge pool."""
-    return 2.25 + 0.55 * max(0.0, min(1.0, u_y))
+    return 2.30 + 0.55 * max(0.0, min(1.0, u_y))
 
 
 # ---------------------------------------------------------------------------
@@ -354,17 +354,17 @@ def _gorge_wall_height(x: float, z: float) -> float:
         + 0.55 * math.sin(ax * 0.70 + z * 0.16)
     ) * min(1.0, wall_t * 2.2)
 
-    # Steep basalt headwall rising behind the waterfall at z > 21.5
-    head_t = _smoothstep(20.8, 25.6, z)
-    head_h = head_t * (16.4 + 2.6 * math.cos(x * 0.20) + 0.8 * math.sin(x * 0.58))
-    # Carve a crisp recessed gorge notch around x in [-2.6, +2.6] where the waterfall spills
-    notch = head_t * 2.35 * math.exp(-((x / 2.75) ** 2))
-    # Flanking dark basalt cliff shoulders jutting slightly forward beside the falls
+    # Steep basalt headwall rising behind the waterfall at z > 22.8
+    head_t = _smoothstep(22.2, 26.8, z)
+    head_h = head_t * (16.6 + 2.5 * math.cos(x * 0.20) + 0.8 * math.sin(x * 0.58))
+    # Carve a wide recessed gorge notch around x in [-3.4, +3.4] behind the waterfall
+    notch = head_t * 2.55 * math.exp(-((x / 3.45) ** 2))
+    # Flanking dark basalt cliff shoulders pushed clearly outside the waterfall width (|x| ~ 5.6)
     flank = (
-        _smoothstep(18.5, 22.8, z)
-        * (1.0 - _smoothstep(25.2, 27.5, z))
-        * math.exp(-(((ax - 4.1) / 1.9) ** 2))
-        * 14.8
+        _smoothstep(20.0, 23.8, z)
+        * (1.0 - _smoothstep(26.2, 28.5, z))
+        * math.exp(-(((ax - 5.6) / 2.1) ** 2))
+        * 14.5
     )
 
     return max(-0.55, cliff + ridge, head_h - notch, flank)
@@ -439,37 +439,50 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(v00, v01, v11, col, k_id)
             _add_tri(v00, v11, v10, col, k_id)
 
-    # 2. Dark Basalt Ledge Buttresses tightly flanking the waterfall crest (recessed notch)
-    buttress_specs = (
-        (-3.9, 22.8, 2.1, 15.6, 2.2),
-        (3.9, 22.8, 2.1, 15.6, 2.2),
-        (-5.6, 21.2, 2.4, 13.8, 2.5),
-        (5.6, 21.2, 2.4, 13.8, 2.5),
+    # 2. Jagged Beveled Basalt Cliff Formations flanking the recessed waterfall notch
+    # Positioned clearly behind/outside the waterfall (|x| >= 4.9, z >= 22.6) with varied
+    # tapered rocky heights & angled ledges so they read as natural basalt walls, not boxes
+    rock_specs = (
+        (-5.2, 23.4, 2.1, 15.8, 2.3, 0.35),
+        (5.4, 23.6, 2.3, 14.6, 2.4, -0.32),
+        (-7.4, 22.0, 2.6, 12.4, 2.7, 0.28),
+        (7.2, 21.8, 2.5, 13.5, 2.6, -0.26),
+        (-4.8, 24.8, 1.8, 17.2, 2.0, 0.18),
+        (4.9, 24.9, 1.9, 16.4, 2.1, -0.22),
     )
-    for bx, bz, bw, bh, bd in buttress_specs:
+    for idx_r, (bx, bz, bw, bh, bd, skew_x) in enumerate(rock_specs):
         b_base = len(verts_list)
-        # Seated below basin floor (-0.6) to prevent any floating seams
-        y0, y1 = -0.6, bh
-        pts_b = (
-            (bx - bw, y0, bz - bd), (bx + bw, y0, bz - bd),
-            (bx + bw, y0, bz + bd), (bx - bw, y0, bz + bd),
-            (bx - bw * 0.78, y1, bz - bd * 0.72), (bx + bw * 0.78, y1, bz - bd * 0.72),
-            (bx + bw * 0.85, y1, bz + bd * 0.85), (bx - bw * 0.85, y1, bz + bd * 0.85),
+        y0 = -0.6
+        y_mid = bh * (0.56 + 0.06 * (idx_r % 2))
+        # 6-sided irregular terraced basalt crag (bottom -> beveled mid shoulder -> jagged peak)
+        ring_lo = (
+            (bx - bw, y0, bz - bd * 0.85),
+            (bx + bw * 0.2, y0, bz - bd),
+            (bx + bw, y0, bz - bd * 0.4),
+            (bx + bw * 0.9, y0, bz + bd * 0.9),
+            (bx - bw * 0.8, y0, bz + bd),
         )
-        for p in pts_b:
+        ring_hi = (
+            (bx - bw * 0.72 + skew_x, y_mid, bz - bd * 0.58),
+            (bx + bw * 0.15 + skew_x, bh * 0.92, bz - bd * 0.65),
+            (bx + bw * 0.68 + skew_x, y_mid * 1.08, bz - bd * 0.25),
+            (bx + bw * 0.62 + skew_x, bh * 0.86, bz + bd * 0.65),
+            (bx - bw * 0.55 + skew_x, bh * 0.96, bz + bd * 0.70),
+        )
+        apex = (bx + skew_x * 1.4, bh, bz + bd * 0.12)
+        for p in ring_lo:
             verts_list.append([p[0], p[1], p[2]])
-        c_front = (20.0, 27.0, 32.0)
-        c_side = (16.0, 22.0, 28.0)
-        c_top = (24.0, 48.0, 32.0)
-        # Front, inner/outer sides, top cap
-        _add_tri(b_base + 0, b_base + 4, b_base + 5, c_front, 0)
-        _add_tri(b_base + 0, b_base + 5, b_base + 1, c_front, 0)
-        _add_tri(b_base + 1, b_base + 5, b_base + 6, c_side, 0)
-        _add_tri(b_base + 1, b_base + 6, b_base + 2, c_side, 0)
-        _add_tri(b_base + 3, b_base + 7, b_base + 4, c_side, 0)
-        _add_tri(b_base + 3, b_base + 4, b_base + 0, c_side, 0)
-        _add_tri(b_base + 4, b_base + 7, b_base + 6, c_top, 1)
-        _add_tri(b_base + 4, b_base + 6, b_base + 5, c_top, 1)
+        for p in ring_hi:
+            verts_list.append([p[0], p[1], p[2]])
+        verts_list.append([apex[0], apex[1], apex[2]])
+        apex_i = b_base + 10
+        c_rock = (20.0 + (idx_r % 3) * 3.0, 27.0 + (idx_r % 2) * 3.0, 33.0)
+        c_moss = (22.0, 48.0 + (idx_r % 3) * 4.0, 33.0)
+        for s_i in range(5):
+            sn = (s_i + 1) % 5
+            _add_tri(b_base + s_i, b_base + 5 + s_i, b_base + 5 + sn, c_rock, 0)
+            _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock, 0)
+            _add_tri(b_base + 5 + s_i, apex_i, b_base + 5 + sn, c_moss, 1)
 
     # 3. Cloud-Forest Canopy Clusters seated slightly below rim terrain (y_ground - 0.22)
     rng = np.random.default_rng(4207)
@@ -749,14 +762,14 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         )
         self._flow_phase: float = 0.0
 
-        # Layer 3 (Splash Layer): 18 billowy foam puffs anchored at impact line
+        # Layer 3 (Splash Layer): 18 billowy foam puffs anchored cleanly IN FRONT of impact line
         rng = np.random.default_rng(13678)
         self._rng = rng
         n_puffs = 18
         self._splash_puffs = np.zeros((n_puffs, 5), dtype=np.float32)
         self._splash_puffs[:, 0] = np.linspace(-3.1, 3.1, n_puffs) + rng.uniform(-0.2, 0.2, n_puffs)
         self._splash_puffs[:, 1] = rng.uniform(0.05, 0.95, n_puffs)
-        self._splash_puffs[:, 2] = rng.uniform(21.4, 22.6, n_puffs)
+        self._splash_puffs[:, 2] = rng.uniform(19.9, 21.1, n_puffs)
         self._splash_puffs[:, 3] = rng.uniform(0.0, 2.0 * math.pi, n_puffs)
         self._splash_puffs[:, 4] = rng.uniform(0.85, 1.45, n_puffs)
 
@@ -765,7 +778,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._arc_drops = np.zeros((n_arc, 7), dtype=np.float32)
         self._arc_drops[:, 0] = rng.uniform(-3.0, 3.0, n_arc)
         self._arc_drops[:, 1] = rng.uniform(0.1, 3.2, n_arc)
-        self._arc_drops[:, 2] = rng.uniform(20.6, 22.6, n_arc)
+        self._arc_drops[:, 2] = rng.uniform(19.2, 21.2, n_arc)
         self._arc_drops[:, 3] = rng.uniform(-1.3, 1.3, n_arc)
         self._arc_drops[:, 4] = rng.uniform(1.2, 3.8, n_arc)
         self._arc_drops[:, 5] = rng.uniform(-2.2, -0.4, n_arc)
@@ -853,7 +866,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         if n_dead > 0:
             self._arc_drops[dead, 0] = self._rng.uniform(-2.9, 2.9, n_dead)
             self._arc_drops[dead, 1] = self._rng.uniform(0.05, 0.75, n_dead)
-            self._arc_drops[dead, 2] = self._rng.uniform(21.4, 22.5, n_dead)
+            self._arc_drops[dead, 2] = self._rng.uniform(19.8, 21.1, n_dead)
             self._arc_drops[dead, 3] = self._rng.uniform(-1.35, 1.35, n_dead)
             self._arc_drops[dead, 4] = self._rng.uniform(1.6, 3.8 + 1.5 * high_flux, n_dead)
             self._arc_drops[dead, 5] = self._rng.uniform(-2.4, -0.45, n_dead)
@@ -967,7 +980,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
         outro_fade: float,
     ) -> None:
         """Render soft horizontal ripple highlights & concentric splash rings on basin water."""
-        # 5 expanding concentric splash rings around impact zone (0, 0.04, 21.8)
+        # 5 expanding concentric splash rings around impact zone (0, 0.04, 20.5)
         for r_i in range(5):
             phase = (t_sec * 0.42 + r_i * 0.20) % 1.0
             rad_x = 2.6 + 4.4 * phase
@@ -979,7 +992,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             for k in range(14):
                 ang = k * (math.pi / 13.0)  # front semicircle facing camera
                 px = math.cos(ang) * rad_x
-                pz = 21.9 - math.sin(ang) * rad_z
+                pz = 20.6 - math.sin(ang) * rad_z
                 proj = self._project_point(
                     np.array([px, 0.04, pz], dtype=np.float32), cam_pos, right, up, fwd
                 )
@@ -1211,8 +1224,16 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 + np.maximum(z2[v_idx], Z_NEAR)
             ) / 3.0
 
-            # Sort far to near (Painter's algorithm)
-            order = np.argsort(-z_avg)
+            # Strictly ordered Painter's-algorithm draw passes so cliffs NEVER occlude the falls:
+            #   Pass A (0): Flanking gorge cliff walls, basalt crags & canopy (kind in {0, 1})
+            #   Pass B (1): Continuous basin water plane (kind == 2)
+            #   Pass C (2): Waterfall Base layer (kind == 3, extending cleanly into basin)
+            pass_rank = np.where(
+                self.mesh.kind[v_idx] == 3,
+                2,
+                np.where(self.mesh.kind[v_idx] == 2, 1, 0),
+            )
+            order = np.lexsort((-z_avg, pass_rank))
             v_idx = v_idx[order]
             f_vis = f_vis[order]
             z_avg = z_avg[order]
