@@ -7663,15 +7663,31 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     assert len(serra_patterns.MAIN_MELODY_HINT) >= 4
     assert len(serra_patterns.MAIN_MELODY_FULL) >= 16
 
-    # Headless 3D visualizer mesh, camera choreography & multi-rate audio data
+    # Verify zero water/rain/mist noise in fx_risers during Intro (0-8) and Outro (72-78)
+    bank = serra_patterns.build_drum_bank()
+    fx_buf = serra_patterns.render_fx_risers_timeline(bank)
+    assert float(np.max(np.abs(fx_buf[: serra_cfg.bar_to_sample(8)]))) < 1e-6
+    assert float(np.max(np.abs(fx_buf[serra_cfg.bar_to_sample(72) :]))) < 1e-6
+
+    # Headless 3D visualizer mesh, zero-shake spline camera, near-clip & 4-layer waterfall
     mesh = serra_vis.build_gorge_scene()
     assert mesh.verts.ndim == 2 and mesh.verts.shape[1] == 3
     assert mesh.faces.shape[0] > 400
     assert mesh.water_v_idx.size > 0 and mesh.fall_v_idx.size > 0
 
     for bar_probe in (2.0, 12.0, 24.0, 36.0, 52.0, 68.0, 75.0):
-        cam, tgt, lbl = serra_vis.camera_pose_for_bar(bar_probe, bar_probe * 4.0, 0.6)
-        assert cam.shape == (3,) and tgt.shape == (3,) and bool(lbl)
+        cam_a, tgt_a, lbl = serra_vis.camera_pose_for_bar(bar_probe, 0.0, 0.0)
+        cam_b, tgt_b, _ = serra_vis.camera_pose_for_bar(bar_probe, 0.5, 1.0)
+        assert cam_a.shape == (3,) and tgt_a.shape == (3,) and bool(lbl)
+        assert np.allclose(cam_a, cam_b) and np.allclose(tgt_a, tgt_b)
+
+    clipped = serra_vis._clip_tri_near(
+        np.array([0.0, 0.0, 2.0], dtype=np.float32),
+        np.array([1.0, 0.0, -0.5], dtype=np.float32),
+        np.array([-1.0, 0.0, -0.5], dtype=np.float32),
+    )
+    assert len(clipped) == 1
+    assert all(float(v[2]) >= serra_vis.Z_NEAR - 1e-5 for v in clipped[0])
 
     import os as _os  # pylint: disable=import-outside-toplevel
     _os.environ.setdefault("SDL_VIDEODRIVER", "dummy")

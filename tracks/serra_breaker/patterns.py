@@ -21,7 +21,6 @@ from groovebox import (
     sync_lfo,
 )
 from synth import (
-    bandpass_filter,
     effect_dotted_delay,
     effect_reverse_swell,
     effect_stereo_chorus,
@@ -925,39 +924,13 @@ def render_vocal_chops_timeline() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 6. FX, Cloud-Forest Rain/Mist Ambience & Reverse Swells
+# 6. Musical FX Risers & Reverse Swells (Zero Water/Rain/Mist Noise)
 # ---------------------------------------------------------------------------
 
 
-def render_fx_risers_timeline(bank: SerraDrumBank) -> np.ndarray:  # pylint: disable=too-many-locals
-    """Render atmospheric cloud-forest rain/mist ambience and effect_reverse_swell risers."""
+def render_fx_risers_timeline(bank: SerraDrumBank) -> np.ndarray:
+    """Render purely musical effect_reverse_swell risers (no water/rain/mist noise)."""
     fx = make_stereo_buffer(TOTAL_SAMPLES)
-    rng = np.random.default_rng(9001)
-
-    # Rain / mist stereo ambience in Intro (0-12), Breakdown (32-40), and Outro (72-78)
-    noise_l = rng.standard_normal(TOTAL_SAMPLES).astype(np.float32)
-    noise_r = rng.standard_normal(TOTAL_SAMPLES).astype(np.float32)
-    rain_bed = np.column_stack((noise_l, noise_r))
-    rain_bed = bandpass_filter(rain_bed, 950.0, 5600.0, order=2)
-
-    amb_env = np.zeros(TOTAL_SAMPLES, dtype=np.float32)
-    # Intro mist (Bars 0-10)
-    b10 = bar_to_sample(10)
-    amb_env[:b10] = 0.085
-    fade_intro = np.linspace(1.0, 0.0, bar_to_sample(2), dtype=np.float32)
-    amb_env[bar_to_sample(8) : b10] *= fade_intro
-    # Breakdown mist (Bars 32-40)
-    b32, b40 = bar_to_sample(32), bar_to_sample(40)
-    amb_env[b32:b40] = 0.075 * np.sin(np.linspace(0.0, np.pi, b40 - b32, dtype=np.float32))
-    # Outro mist (Bars 72-78)
-    b72 = bar_to_sample(72)
-    outro_len = TOTAL_SAMPLES - b72
-    amb_env[b72:] = (
-        0.080
-        * np.linspace(0.3, 1.0, outro_len, dtype=np.float32)
-        * np.linspace(1.0, 0.0, outro_len, dtype=np.float32)
-    )
-    fx += rain_bed * amb_env[:, np.newaxis]
 
     # Reverse swells leading into Verse A (Bar 14-16), Drop (Bar 38-40), and Peak (Bar 63-64)
     swell_source = to_stereo(bank.snare_main) * np.float32(0.7)

@@ -80,9 +80,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Intro — Early Hint",
         1,
         8,
-        "Filtered C7 Motif Hint + Stopped Horn + Mist",
+        "Filtered C7 Motif Hint + Distant Stopped Horn",
         "gorge_mist -> build_filter_open",
-        "Sparse filtered Yamaha C7 hints main melody phrase 1 with distant stopped horn & rain",
+        "Sparse filtered Yamaha C7 hints main melody phrase 1 with distant stopped horn stabs",
     ),
     SectionSpec(
         "Build-Up",
@@ -130,7 +130,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
         78,
         "Raw C7 Motif Echo + Fading Open Horn + Sub Tail",
         "outro_winddown -> cloud_fade",
-        "Strips back to raw C7 grand piano, fading open horn echo, sub tail & gorge mist",
+        "Strips back to raw C7 grand piano, fading open horn echo & warm sub tail",
     ),
 )
 
@@ -184,11 +184,9 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(65, 72, "peak_vocal_accents", 0.76, 0.70),
     ),
     "fx_risers": (
-        TrackBlock(1, 10, "gorge_rain_mist", 0.88, 0.45),
         TrackBlock(15, 16, "build_reverse_swell", 0.70, 0.98),
-        TrackBlock(33, 40, "breakdown_mist_and_swell", 0.72, 1.00),
+        TrackBlock(39, 40, "drop_reverse_swell", 0.72, 1.00),
         TrackBlock(64, 64, "peak_reverse_swell", 0.76, 0.94),
-        TrackBlock(73, 78, "outro_mist_fade", 0.78, 0.22),
     ),
 }
 
