@@ -7785,7 +7785,7 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     sm = serra_vis._smooth_envelope(spike, alpha=0.05)
     assert float(np.max(sm)) < 0.12
 
-    # Verify smooth convex central crest bend & top apex sitting flush/below side foam clusters
+    # Verify flattened waterfall crest shelf retains a slight soft dip (not a steep U-shape)
     dy_c0, dz_c0 = serra_vis._waterfall_crest_bend(0.0, 0.0)
     dy_c1, dz_c1 = serra_vis._waterfall_crest_bend(1.0, 0.0)
     dy_e0, dz_e0 = serra_vis._waterfall_crest_bend(0.0, 1.0)
@@ -7794,7 +7794,33 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     y_center_apex = serra_vis._waterfall_crest_y(0.0) + dy_c0
     y_side_left = serra_vis._waterfall_crest_y(-0.68) + serra_vis._waterfall_crest_bend(0.0, -0.68)[0]
     y_side_right = serra_vis._waterfall_crest_y(0.68) + serra_vis._waterfall_crest_bend(0.0, 0.68)[0]
-    assert y_center_apex <= min(y_side_left, y_side_right) - 0.30
+    crest_dip = min(y_side_left, y_side_right) - y_center_apex
+    assert 0.08 <= crest_dip <= 0.30
+
+    # Verify Breakdown pullback, Bar 40 hard cut to far-back low establishing shot,
+    # clean framing of top crest + splash basin, and smooth upward crane (Bars 40-64)
+    cam_bd_mid, _, _ = serra_vis.camera_pose_for_bar(36.0)
+    cam_bd_end, _, _ = serra_vis.camera_pose_for_bar(39.99)
+    cam_drop, tgt_drop, _ = serra_vis.camera_pose_for_bar(40.0)
+    assert float(cam_bd_mid[2]) <= 11.5 and float(cam_bd_end[2]) <= 11.5
+    assert float(cam_drop[2]) <= float(cam_bd_end[2]) - 14.0  # Hard cut far back
+    assert 2.8 <= float(cam_drop[1]) <= 4.5  # Low-ish establishing angle clear of water/rocks
+    cam_48, _, _ = serra_vis.camera_pose_for_bar(48.0)
+    cam_56, _, _ = serra_vis.camera_pose_for_bar(56.0)
+    cam_64, _, _ = serra_vis.camera_pose_for_bar(64.0)
+    assert float(cam_drop[1]) < float(cam_48[1]) < float(cam_56[1]) < float(cam_64[1])
+
+    # Check both top crest and bottom splash basin project cleanly inside the Bar 40 drop frame
+    r_d, u_d, f_d = serra_vis._look_at_basis(cam_drop, tgt_drop)
+    fov_s = float(serra_vis.NATIVE_W) * 0.72
+    for pt_check in (
+        np.array([0.0, 14.8, 22.4], dtype=np.float32),  # Top crest
+        np.array([0.0, 0.0, 20.2], dtype=np.float32),   # Bottom splash basin
+    ):
+        rel_p = pt_check - cam_drop
+        cz_p = float(np.dot(rel_p, f_d))
+        sy_p = serra_vis.NATIVE_H * 0.5 - (float(np.dot(rel_p, u_d)) / cz_p) * fov_s
+        assert 20.0 <= sy_p <= serra_vis.NATIVE_H - 20.0
 
     # Verify music-reactive water particle flash envelope, color morph & dynamic cube count
     zeros_30 = np.zeros(30, dtype=np.float32)

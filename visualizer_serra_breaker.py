@@ -168,27 +168,27 @@ def _waterfall_edge_jitter(u_y: float, side: float) -> float:
 
 
 def _waterfall_crest_y(frac_x: float) -> float:
-    """Uneven notched crest with recessed central spill chute framed by higher foamy shoulders."""
+    """Gently flattened natural waterfall shelf with a soft central dip and smooth shoulders."""
     ax = abs(float(frac_x))
-    if ax < 0.42:
-        return 13.45 + 0.62 * (ax / 0.42) ** 2
-    if frac_x < 0.0:
-        return 14.22 + 0.22 * math.cos((frac_x + 0.68) * 4.2)
-    return 14.12 + 0.22 * math.cos((frac_x - 0.68) * 4.2)
+    shoulder_t = _smoothstep(0.28, 0.76, ax)
+    base_y = 13.94 + 0.28 * shoulder_t
+    asym = 0.05 if frac_x < 0.0 else -0.02
+    ripple = 0.08 * math.cos((ax - 0.72) * 4.5) * shoulder_t
+    return base_y + asym * shoulder_t + ripple
 
 
 def _waterfall_crest_bend(s: float, frac_x: float) -> tuple[float, float]:
     """Smooth convex quarter-ellipse bend (dy, dz) over the rocky precipice shelf.
 
     s=0.0 sits back on the horizontal laminar shelf; s=1.0 meets the vertical curtain
-    tangentially at u=0.0. The central channel sweeps in a rounder convex arc whose top
-    apex sits flush with the lower portion of the white foamy side clusters.
+    tangentially at u=0.0. The wide central plateau sweeps in a gentle convex arc
+    transitioning smoothly into the slightly higher foamy side shoulders.
     """
     s_c = max(0.0, min(1.0, float(s)))
     ax = abs(float(frac_x))
-    central_w = max(0.0, 1.0 - (ax / 0.62) ** 2)
-    r_y = 0.40 + 0.28 * central_w
-    r_z = 0.85 + 0.95 * central_w
+    central_w = max(0.0, 1.0 - (ax / 0.76) ** 2)
+    r_y = 0.38 + 0.22 * central_w
+    r_z = 0.85 + 0.90 * central_w
     ang = s_c * (math.pi * 0.5)
     dy = r_y * math.cos(ang)
     dz = r_z * (1.0 - math.sin(ang))
@@ -588,49 +588,75 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             slope_x = abs(verts_list[v10][1] - verts_list[v00][1])
             slope_z = abs(verts_list[v01][1] - verts_list[v00][1])
             steep = max(slope_x, slope_z)
-            # Subtle deterministic geological facet variation + depth cooling
-            facet_var = ((ix * 7 + iz * 13) % 7 - 3) * 1.9
+            # Subtle deterministic geological facet variation + wet-rock / mossy contrast
+            near_cam = 1.0 - _smoothstep(10.0, 24.0, z_avg)
+            facet_var = ((ix * 7 + iz * 13) % 7 - 3) * (1.9 + 1.15 * near_cam)
             strata_band = math.sin(y_avg * 0.95 + x_avg * 0.15) * 4.5
             dist_cool = _smoothstep(18.0, 35.0, z_avg)
             dist_dark = 1.0 - 0.24 * dist_cool
+            flank_spray = (
+                _smoothstep(14.5, 19.0, z_avg)
+                * (1.0 - _smoothstep(26.5, 31.5, z_avg))
+                * (1.0 - _smoothstep(5.5, 10.8, abs(x_avg)))
+            )
+            low_shelf_wet = 1.0 - _smoothstep(1.8, 4.6, y_avg)
+            wetness = _clamp01(max(flank_spray, low_shelf_wet * 0.85))
             near_falls = (z_avg > 17.5) and (abs(x_avg) < 7.8)
-            if near_falls or steep > 1.02 or y_avg < 2.4:
-                # Wet dark basalt rock with subtle strata & weathered slate-grey ledge facets
+            if near_falls or steep > 1.02 or y_avg < 2.6:
+                # Cooler slate-grey / dark blue-grey wet basalt on waterfall flanks & low shelves
                 ledge_lift = 7.0 if (steep < 1.35 and y_avg > 3.5) else 0.0
+                wet_r = -4.5 * wetness
+                wet_g = 0.5 * wetness
+                wet_b = 7.5 * wetness
                 col = (
                     max(
-                        12.0,
-                        (24.0 + ledge_lift + facet_var + strata_band * 0.6) * dist_dark
+                        11.0,
+                        (24.0 + wet_r + ledge_lift + facet_var + strata_band * 0.55) * dist_dark
                         + 8.0 * dist_cool,
                     ),
                     max(
                         16.0,
-                        (31.0 + ledge_lift * 1.05 + facet_var + strata_band * 0.7) * dist_dark
+                        (31.0 + wet_g + ledge_lift * 1.05 + facet_var + strata_band * 0.65)
+                        * dist_dark
                         + 13.0 * dist_cool,
                     ),
                     max(
-                        20.0,
-                        (37.0 + ledge_lift * 1.15 + facet_var + strata_band * 0.8) * dist_dark
+                        22.0,
+                        (39.0 + wet_b + ledge_lift * 1.15 + facet_var + strata_band * 0.75)
+                        * dist_dark
                         + 18.0 * dist_cool,
                     ),
                 )
                 k_id = 0
             else:
-                # Mossy cloud-forest ledges shifting cooler/hazier toward the back rim
+                # Slightly warmer/deeper mossy green on drier upper ridges & outward slopes
+                dry_w = 1.0 - 0.65 * wetness
                 col = (
-                    max(14.0, (23.0 + facet_var * 0.8) * dist_dark + 12.0 * dist_cool),
                     max(
-                        28.0,
-                        (52.0 + facet_var + strata_band * 0.6) * dist_dark + 14.0 * dist_cool,
+                        14.0,
+                        (26.5 * dry_w + 20.0 * (1.0 - dry_w) + facet_var * 0.85) * dist_dark
+                        + 11.0 * dist_cool,
                     ),
-                    max(22.0, (35.0 + facet_var * 0.7) * dist_dark + 20.0 * dist_cool),
+                    max(
+                        30.0,
+                        (56.5 * dry_w + 40.0 * (1.0 - dry_w) + facet_var + strata_band * 0.6)
+                        * dist_dark
+                        + 13.0 * dist_cool,
+                    ),
+                    max(
+                        20.0,
+                        (31.0 * dry_w + 43.0 * (1.0 - dry_w) + facet_var * 0.65) * dist_dark
+                        + 19.0 * dist_cool,
+                    ),
                 )
                 k_id = 1
-            # Slight per-triangle rock-face shading variation between upper/lower diagonal halves
+            # Per-triangle rock-face tonal variation (stronger on closest gorge walls for depth)
+            tri_sign = 1.0 if ((ix + iz) % 2 == 0) else -1.0
+            tri_step = (2.8 + 2.2 * near_cam) * tri_sign
             col_b = (
-                max(10.0, col[0] - 2.8),
-                max(14.0, col[1] - 2.4),
-                max(18.0, col[2] - 1.8),
+                max(10.0, col[0] - tri_step * 0.95),
+                max(14.0, col[1] - tri_step * 0.85),
+                max(18.0, col[2] - tri_step * 0.65),
             )
             _add_tri(v00, v01, v11, col, k_id)
             _add_tri(v00, v11, v10, col_b, k_id)
@@ -690,10 +716,10 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             _add_tri(idx_mid[s_i], idx_top[s_i], idx_top[s_i + 1], c_hi_a, kind_id)
             _add_tri(idx_mid[s_i], idx_top[s_i + 1], idx_mid[s_i + 1], c_hi_b, kind_id)
 
-    # Mid-ground craggy cloud-forest ridge (cooler muted pine-slate green)
+    # Mid-ground craggy cloud-forest ridge (deep mossy pine-slate green)
     _add_mountain_ridge_tier(
         z_center=39.0, x_span=46.0, n_seg=28, base_h=20.5, amp_h=6.8, phase=0.65,
-        shoulder_dz=4.2, col_slope=(28.0, 52.0, 50.0), col_crest=(34.0, 62.0, 58.0), kind_id=4,
+        shoulder_dz=4.2, col_slope=(28.0, 55.0, 46.0), col_crest=(36.0, 66.0, 52.0), kind_id=4,
     )
     # Far serrated mountain chain (hazy blue-slate)
     _add_mountain_ridge_tier(
@@ -754,22 +780,34 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
         crown_i = b_base + 15
         for s_i in range(5):
             sn = (s_i + 1) % 5
-            sh = (s_i - 2) * 2.2
+            sh = (s_i - 2) * 2.5
+            # Cooler wet slate-grey / dark blue-grey on lower flanking buttress faces
             c_rock_lo = (
-                20.0 + (idx_r % 3) * 3.0 + sh,
-                27.0 + (idx_r % 2) * 3.0 + sh,
-                34.0 + sh,
+                18.0 + (idx_r % 3) * 2.5 + sh * 0.85,
+                28.0 + (idx_r % 2) * 3.0 + sh * 0.95,
+                40.0 + (idx_r % 2) * 3.0 + sh,
+            )
+            c_rock_lo_b = (
+                max(11.0, c_rock_lo[0] - 2.4),
+                max(16.0, c_rock_lo[1] - 2.2),
+                max(24.0, c_rock_lo[2] - 1.6),
             )
             c_rock_hi = (
-                26.0 + (idx_r % 3) * 3.0 + sh,
+                24.0 + (idx_r % 3) * 2.5 + sh * 0.9,
                 34.0 + (idx_r % 2) * 3.0 + sh,
-                40.0 + sh,
+                45.0 + sh,
             )
-            c_moss = (22.0 + sh * 0.6, 48.0 + (idx_r % 3) * 4.0 + sh, 35.0 + sh * 0.5)
+            c_rock_hi_b = (
+                max(14.0, c_rock_hi[0] - 2.4),
+                max(20.0, c_rock_hi[1] - 2.2),
+                max(28.0, c_rock_hi[2] - 1.6),
+            )
+            # Slightly warmer/deeper mossy green on drier upper rock crowns
+            c_moss = (26.0 + sh * 0.6, 54.0 + (idx_r % 3) * 4.0 + sh, 31.0 + sh * 0.5)
             _add_tri(b_base + s_i, b_base + 5 + s_i, b_base + 5 + sn, c_rock_lo, 0)
-            _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock_lo, 0)
+            _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock_lo_b, 0)
             _add_tri(b_base + 5 + s_i, b_base + 10 + s_i, b_base + 10 + sn, c_rock_hi, 0)
-            _add_tri(b_base + 5 + s_i, b_base + 10 + sn, b_base + 5 + sn, c_rock_hi, 0)
+            _add_tri(b_base + 5 + s_i, b_base + 10 + sn, b_base + 5 + sn, c_rock_hi_b, 0)
             _add_tri(b_base + 10 + s_i, crown_i, b_base + 10 + sn, c_moss, 1)
 
     # 2b. Irregular Cove Bank Promontories & Protruding Low-Poly Boulders framing the stepped pool
@@ -803,9 +841,14 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             verts_list.append(
                 [bx + bw * r_scale * math.cos(ang), y_bot, bz + bd * r_scale * math.sin(ang)]
             )
-        c_b = (24.0 + (idx_b % 3) * 4.0, 34.0 + (idx_b % 2) * 5.0, 37.0)
         for s_i in range(6):
             sn = (s_i + 1) % 6
+            f_sh = (s_i - 2.5) * 2.1
+            c_b = (
+                max(12.0, 20.0 + (idx_b % 3) * 3.0 + f_sh * 0.8),
+                max(18.0, 31.0 + (idx_b % 2) * 4.0 + f_sh * 0.9),
+                max(26.0, 42.0 + (idx_b % 2) * 3.0 + f_sh),
+            )
             _add_tri(b_v, b_v + 1 + s_i, b_v + 1 + sn, c_b, 0)
 
     # 3. Layered Cloud-Forest Canopy Crowns seated slightly below rim terrain (y_ground - 0.25)
@@ -936,7 +979,7 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
         for ix in range(fx_n - 1):
             frac_x = ((ix + 0.5) / float(fx_n - 1)) * 2.0 - 1.0
             ax = abs(frac_x)
-            central_ch = max(0.0, 1.0 - (ax / 0.52) ** 2)
+            central_ch = max(0.0, 1.0 - (ax / 0.62) ** 2)
             # Dark wet rock slivers peeking through between the 3 chutes near upper crest
             in_left_sliver = (not is_crest_band) and (-0.46 < frac_x < -0.28) and (u_mid < 0.30)
             in_right_sliver = (not is_crest_band) and (0.28 < frac_x < 0.46) and (u_mid < 0.29)
@@ -992,24 +1035,61 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
 
 
 # ---------------------------------------------------------------------------
-# Smooth Spline Camera Choreography (Zero Shake, Zero Beat Zooms)
+# Smooth Spline Camera Choreography (Zero Shake, Hard Cut on Bar 40 Drop)
 # ---------------------------------------------------------------------------
 
+FULL_REVEAL_CUT_BAR: float = 40.0
+
+# Pre-drop spline (Bars 0.0 -> 40.0): pulls back smoothly in Breakdown (32-40)
 # (bar, cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z)
-CAMERA_KEYFRAMES: tuple[tuple[float, float, float, float, float, float, float], ...] = (
+CAMERA_KEYFRAMES_PRE: tuple[tuple[float, float, float, float, float, float, float], ...] = (
     (0.0, 0.8, 3.6, -5.0, 0.0, 8.6, 23.0),     # Intro start: narrow mist gorge looking up
     (8.0, 0.2, 4.4, 2.5, 0.0, 7.6, 22.8),      # Build-Up start: gliding toward falls
     (16.0, -3.4, 2.8, 7.5, 0.0, 5.8, 22.6),    # Verse A start: low basin edge left
     (24.0, 0.0, 2.6, 9.0, 0.0, 5.6, 22.6),     # Verse A mid: smooth pan across basin
     (32.0, 3.5, 3.3, 8.4, 0.0, 6.2, 22.6),     # Verse A end -> Breakdown lift
-    (36.0, 1.4, 12.2, 14.8, 0.0, 7.6, 23.0),   # Breakdown: suspended near waterfall crest
-    (40.0, 0.4, 13.0, 15.6, 0.0, 7.2, 22.8),   # Breakdown end -> Full Reveal pullback
-    (48.0, -5.8, 11.6, 5.0, 0.0, 6.4, 22.4),   # Full Reveal Drop: wide gorge panorama left
-    (56.0, 0.2, 12.4, 1.5, 0.0, 6.4, 22.4),    # Full Reveal mid: towering high-altitude view
-    (64.0, 6.2, 12.2, 3.2, 0.0, 6.6, 22.4),    # Peak Variation: sweeping orbit right
-    (72.0, 4.8, 13.4, 1.2, 0.0, 7.4, 22.4),    # Outro start: gentle cloud ascent
+    (36.0, 1.8, 10.4, 10.0, 0.0, 8.6, 22.6),   # Breakdown: pulled back with crest & cliff context
+    (40.0, 0.6, 11.2, 10.6, 0.0, 8.2, 22.6),   # Breakdown end: poised before Bar 40 hard cut
+)
+
+# Post-drop spline (Bars 40.0 -> 78.0): hard cut to far-back low establishing angle,
+# framing both top crest & bottom splash basin, then slow upward crane across Bars 40-64.
+CAMERA_KEYFRAMES_POST: tuple[tuple[float, float, float, float, float, float, float], ...] = (
+    (40.0, -1.8, 3.5, -7.0, 0.0, 7.6, 22.0),   # Full Reveal Drop: hard cut to low establishing shot
+    (48.0, -0.8, 6.2, -5.8, 0.0, 7.4, 22.2),   # Full Reveal crane: steady smooth ascent
+    (56.0, 0.6, 9.2, -4.4, 0.0, 7.2, 22.2),    # Full Reveal crane: rising panoramic gorge view
+    (64.0, 2.4, 12.2, -2.6, 0.0, 7.0, 22.4),   # Peak Variation start: high vantage
+    (72.0, 4.6, 13.6, 0.4, 0.0, 7.4, 22.4),    # Outro start: gentle cloud ascent
     (78.0, 1.6, 20.8, -2.5, 0.0, 11.8, 22.4),  # Outro end: ascending into clouds
 )
+
+# Combined tuple preserved for inspection/introspection
+CAMERA_KEYFRAMES: tuple[tuple[float, float, float, float, float, float, float], ...] = (
+    CAMERA_KEYFRAMES_PRE + CAMERA_KEYFRAMES_POST
+)
+
+
+def _eval_camera_spline(
+    kfs: tuple[tuple[float, float, float, float, float, float, float], ...],
+    bf: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Evaluate a C1-continuous Catmull-Rom camera spline on a single continuous shot."""
+    n_kf = len(kfs)
+    seg_i = n_kf - 2
+    for idx in range(n_kf - 1):
+        if kfs[idx][0] <= bf <= kfs[idx + 1][0]:
+            seg_i = idx
+            break
+
+    u = _clamp01((bf - kfs[seg_i][0]) / max(1e-5, kfs[seg_i + 1][0] - kfs[seg_i][0]))
+    u_ease = u * u * (3.0 - 2.0 * u)
+    idxs = (max(0, seg_i - 1), seg_i, min(n_kf - 1, seg_i + 1), min(n_kf - 1, seg_i + 2))
+    cam_pts = [np.array(kfs[i][1:4], dtype=np.float32) for i in idxs]
+    tgt_pts = [np.array(kfs[i][4:7], dtype=np.float32) for i in idxs]
+    return (
+        _catmull_rom(cam_pts[0], cam_pts[1], cam_pts[2], cam_pts[3], u_ease),
+        _catmull_rom(tgt_pts[0], tgt_pts[1], tgt_pts[2], tgt_pts[3], u_ease),
+    )
 
 
 def _section_label_for_bar(bar_f: float) -> str:
@@ -1027,48 +1107,18 @@ def _section_label_for_bar(bar_f: float) -> str:
     return "Outro: Cloud Ascent"
 
 
-def camera_pose_for_bar(  # pylint: disable=too-many-locals
+def camera_pose_for_bar(
     bar_f: float,
     beat_1x: float = 0.0,
     bass_rms: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, str]:
-    """Smooth C1 spline camera choreography with strictly zero shake or beat-zoom punches."""
+    """Smooth C1 spline camera choreography with a hard cut on Bar 40 and zero shake."""
     _ = (beat_1x, bass_rms)  # Explicitly ignored: zero transient-driven camera jitter
     bf = max(0.0, min(78.0, float(bar_f)))
-    kfs = CAMERA_KEYFRAMES
-    n_kf = len(kfs)
-
-    seg_i = 0
-    for idx in range(n_kf - 1):
-        if kfs[idx][0] <= bf <= kfs[idx + 1][0]:
-            seg_i = idx
-            break
+    if bf < FULL_REVEAL_CUT_BAR:
+        cam, tgt = _eval_camera_spline(CAMERA_KEYFRAMES_PRE, bf)
     else:
-        seg_i = n_kf - 2
-
-    b_a = kfs[seg_i][0]
-    b_b = kfs[seg_i + 1][0]
-    u = _clamp01((bf - b_a) / max(1e-5, b_b - b_a))
-    # Smooth ease inside each segment for ultra-fluid motion
-    u_ease = u * u * (3.0 - 2.0 * u)
-
-    i0 = max(0, seg_i - 1)
-    i1 = seg_i
-    i2 = min(n_kf - 1, seg_i + 1)
-    i3 = min(n_kf - 1, seg_i + 2)
-
-    p0 = np.array(kfs[i0][1:4], dtype=np.float32)
-    p1 = np.array(kfs[i1][1:4], dtype=np.float32)
-    p2 = np.array(kfs[i2][1:4], dtype=np.float32)
-    p3 = np.array(kfs[i3][1:4], dtype=np.float32)
-    cam = _catmull_rom(p0, p1, p2, p3, u_ease)
-
-    t0 = np.array(kfs[i0][4:7], dtype=np.float32)
-    t1 = np.array(kfs[i1][4:7], dtype=np.float32)
-    t2 = np.array(kfs[i2][4:7], dtype=np.float32)
-    t3 = np.array(kfs[i3][4:7], dtype=np.float32)
-    tgt = _catmull_rom(t0, t1, t2, t3, u_ease)
-
+        cam, tgt = _eval_camera_spline(CAMERA_KEYFRAMES_POST, bf)
     return cam, tgt, _section_label_for_bar(bf)
 
 
@@ -1438,7 +1488,7 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             z_off = -0.07 - 0.010 * idx_s
             scroll = (self._flow_phase * spd + ph0) % 1.0
             y_top_c = _waterfall_crest_y(fx_c)
-            is_central = abs(fx_c) < 0.42
+            is_central = abs(fx_c) < 0.52
             for seg_i in range(n_seg):
                 # Central ribbons begin up along the convex rounded lip (u_ext in [-0.14, 1.0])
                 u_start = -0.14 if is_central else 0.0
@@ -1679,12 +1729,14 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             side = float(cl[0])
             lane_f = float(cl[1])
             cu = float(cl[2])
-            sz = float(cl[4]) * (1.0 - 0.30 * max(0.0, (cu - 0.65) / 0.35))
+            # Feather inner foam clusters slightly smaller for a smooth transition into the shelf
+            inner_taper = 0.72 + 0.28 * _smoothstep(0.0, 0.32, lane_f)
+            sz = float(cl[4]) * inner_taper * (1.0 - 0.30 * max(0.0, (cu - 0.65) / 0.35))
             rot = float(cl[5])
             z_jit = float(cl[7])
             seed_v = float(cl[8])
 
-            frac_x = side * _lerp(0.46, 1.06, lane_f)
+            frac_x = side * _lerp(0.44, 1.04, lane_f)
             fx_clamped = max(-1.0, min(1.0, frac_x))
             y_top = _waterfall_crest_y(fx_clamped)
 
