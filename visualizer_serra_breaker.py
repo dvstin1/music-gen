@@ -168,27 +168,27 @@ def _waterfall_edge_jitter(u_y: float, side: float) -> float:
 
 
 def _waterfall_crest_y(frac_x: float) -> float:
-    """Uneven notched crest with 3 distinct flow chutes (left, main center, right)."""
+    """Uneven notched crest with recessed central spill chute framed by higher foamy shoulders."""
     ax = abs(float(frac_x))
-    if ax < 0.28:
-        return 14.65 - 0.35 * (ax / 0.28) ** 2
+    if ax < 0.42:
+        return 13.45 + 0.62 * (ax / 0.42) ** 2
     if frac_x < 0.0:
-        return 13.95 + 0.28 * math.cos((frac_x + 0.65) * 4.2)
-    return 13.65 + 0.28 * math.cos((frac_x - 0.65) * 4.2)
+        return 14.22 + 0.22 * math.cos((frac_x + 0.68) * 4.2)
+    return 14.12 + 0.22 * math.cos((frac_x - 0.68) * 4.2)
 
 
 def _waterfall_crest_bend(s: float, frac_x: float) -> tuple[float, float]:
     """Smooth convex quarter-ellipse bend (dy, dz) over the rocky precipice shelf.
 
     s=0.0 sits back on the horizontal laminar shelf; s=1.0 meets the vertical curtain
-    tangentially at u=0.0. The central channel sweeps in a deeper, rounder convex arc
-    while outer flanks narrow to a tighter rocky cliff lip.
+    tangentially at u=0.0. The central channel sweeps in a rounder convex arc whose top
+    apex sits flush with the lower portion of the white foamy side clusters.
     """
     s_c = max(0.0, min(1.0, float(s)))
     ax = abs(float(frac_x))
     central_w = max(0.0, 1.0 - (ax / 0.62) ** 2)
-    r_y = 0.45 + 0.85 * central_w
-    r_z = 0.90 + 1.15 * central_w
+    r_y = 0.40 + 0.28 * central_w
+    r_z = 0.85 + 0.95 * central_w
     ang = s_c * (math.pi * 0.5)
     dy = r_y * math.cos(ang)
     dz = r_z * (1.0 - math.sin(ang))
@@ -498,38 +498,47 @@ class GorgeSceneMesh:  # pylint: disable=too-many-instance-attributes
     verts: np.ndarray       # (V, 3) float32
     faces: np.ndarray       # (F, 3) int32
     colors: np.ndarray      # (F, 3) float32 [0..255]
-    kind: np.ndarray        # (F,) int8: 0=basalt, 1=moss/canopy, 2=basin_water, 3=fall_base
+    # (F,) int8: 0=basalt, 1=moss/canopy, 2=basin, 3=fall, 4=mid_ridge, 5=far_ridge
+    kind: np.ndarray
     water_v_idx: np.ndarray # indices of basin water vertices for gentle 1x ripple heave
     fall_v_idx: np.ndarray  # indices of Layer-1 waterfall base sheet vertices
     fall_v_u: np.ndarray    # normalized height [0..1] along Layer-1 waterfall base
 
 
 def _gorge_wall_height(x: float, z: float) -> float:
-    """Procedural heightfield for steep basalt gorge walls, recessed notch & headwall."""
+    """Procedural heightfield for terraced basalt gorge walls, recessed notch & craggy headwall."""
     ax = abs(x)
     basin_w = 5.0 + 2.2 * math.exp(-((z - 14.0) / 8.5) ** 2)
-    wall_t = max(0.0, (ax - basin_w) / 13.5)
-    cliff = 19.2 * (wall_t ** 1.28)
+    wall_t = max(0.0, (ax - basin_w) / 14.5)
+    cliff = 19.6 * (wall_t ** 1.24)
+    # Terraced rock-ledge strata along the closer gorge walls
+    strata = 0.46 * math.sin(cliff * 1.12 + z * 0.14) * min(1.0, wall_t * 2.4)
     ridge = (
-        1.50 * math.sin(z * 0.24 + ax * 0.18)
-        + 0.90 * math.cos(z * 0.42 - ax * 0.30)
-        + 0.55 * math.sin(ax * 0.70 + z * 0.16)
+        1.55 * math.sin(z * 0.22 + ax * 0.17)
+        + 0.95 * math.cos(z * 0.41 - ax * 0.29)
+        + 0.62 * math.sin(ax * 0.66 + z * 0.19)
+        + 0.34 * math.cos(ax * 1.18 - z * 0.52)
     ) * min(1.0, wall_t * 2.2)
 
-    # Steep basalt headwall rising behind the waterfall at z > 22.8
-    head_t = _smoothstep(22.2, 26.8, z)
-    head_h = head_t * (16.6 + 2.5 * math.cos(x * 0.20) + 0.8 * math.sin(x * 0.58))
+    # Steep craggy basalt headwall rising behind the waterfall at z > 22.8
+    head_t = _smoothstep(22.2, 27.2, z)
+    head_h = head_t * (
+        16.8
+        + 2.6 * math.cos(x * 0.18)
+        + 1.15 * math.sin(x * 0.46 + 0.5)
+        + 0.55 * math.cos(x * 0.92 - z * 0.25)
+    )
     # Carve a wide recessed gorge notch around x in [-3.4, +3.4] behind the waterfall
-    notch = head_t * 2.55 * math.exp(-((x / 3.45) ** 2))
+    notch = head_t * 2.75 * math.exp(-((x / 3.45) ** 2))
     # Flanking dark basalt cliff shoulders pushed clearly outside the waterfall width (|x| ~ 5.6)
     flank = (
         _smoothstep(20.0, 23.8, z)
-        * (1.0 - _smoothstep(26.2, 28.5, z))
-        * math.exp(-(((ax - 5.6) / 2.1) ** 2))
-        * 14.5
+        * (1.0 - _smoothstep(26.2, 29.0, z))
+        * math.exp(-(((ax - 5.6) / 2.2) ** 2))
+        * 14.4
     )
 
-    return max(-0.55, cliff + ridge, head_h - notch, flank)
+    return max(-0.55, cliff + strata + ridge, head_h - notch, flank)
 
 
 def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
@@ -546,10 +555,10 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
         colors_list.append(col)
         kinds_list.append(kind)
 
-    # 1. Welded Gorge Terrain Grid (left/right cliffs, riverbed, headwall, distant ridge)
-    nx, nz = 31, 28
-    xs = np.linspace(-24.0, 24.0, nx)
-    zs = np.linspace(-14.0, 32.0, nz)
+    # 1. Welded Gorge Terrain Grid (higher subdivision for craggy ledges & rock facets)
+    nx, nz = 41, 36
+    xs = np.linspace(-28.0, 28.0, nx)
+    zs = np.linspace(-14.0, 36.0, nz)
     grid_idx = np.zeros((nz, nx), dtype=np.int32)
 
     for iz, z_val in enumerate(zs):
@@ -579,44 +588,140 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             slope_x = abs(verts_list[v10][1] - verts_list[v00][1])
             slope_z = abs(verts_list[v01][1] - verts_list[v00][1])
             steep = max(slope_x, slope_z)
-            # Depth darkening toward the distant canyon ridge
-            dist_dark = 1.0 - 0.30 * _smoothstep(18.0, 31.0, z_avg)
-            near_falls = (z_avg > 18.0) and (abs(x_avg) < 7.5)
-            if near_falls or steep > 1.20 or y_avg < 2.2:
-                # Wet dark basalt rock around the waterfall notch and steep cliff walls
+            # Subtle deterministic geological facet variation + depth cooling
+            facet_var = ((ix * 7 + iz * 13) % 7 - 3) * 1.9
+            strata_band = math.sin(y_avg * 0.95 + x_avg * 0.15) * 4.5
+            dist_cool = _smoothstep(18.0, 35.0, z_avg)
+            dist_dark = 1.0 - 0.24 * dist_cool
+            near_falls = (z_avg > 17.5) and (abs(x_avg) < 7.8)
+            if near_falls or steep > 1.02 or y_avg < 2.4:
+                # Wet dark basalt rock with subtle strata & weathered slate-grey ledge facets
+                ledge_lift = 7.0 if (steep < 1.35 and y_avg > 3.5) else 0.0
                 col = (
-                    (24.0 + (iz % 3) * 3.5) * dist_dark,
-                    (31.0 + (ix % 3) * 3.5) * dist_dark,
-                    (36.0 + (iz % 2) * 3.5) * dist_dark,
+                    max(
+                        12.0,
+                        (24.0 + ledge_lift + facet_var + strata_band * 0.6) * dist_dark
+                        + 8.0 * dist_cool,
+                    ),
+                    max(
+                        16.0,
+                        (31.0 + ledge_lift * 1.05 + facet_var + strata_band * 0.7) * dist_dark
+                        + 13.0 * dist_cool,
+                    ),
+                    max(
+                        20.0,
+                        (37.0 + ledge_lift * 1.15 + facet_var + strata_band * 0.8) * dist_dark
+                        + 18.0 * dist_cool,
+                    ),
                 )
                 k_id = 0
             else:
-                # Deep mossy cloud-forest ledges above the basalt gorge walls
+                # Mossy cloud-forest ledges shifting cooler/hazier toward the back rim
                 col = (
-                    (22.0 + (iz % 3) * 3.5) * dist_dark,
-                    (52.0 + (ix % 4) * 4.5) * dist_dark,
-                    (34.0 + (iz % 2) * 3.0) * dist_dark,
+                    max(14.0, (23.0 + facet_var * 0.8) * dist_dark + 12.0 * dist_cool),
+                    max(
+                        28.0,
+                        (52.0 + facet_var + strata_band * 0.6) * dist_dark + 14.0 * dist_cool,
+                    ),
+                    max(22.0, (35.0 + facet_var * 0.7) * dist_dark + 20.0 * dist_cool),
                 )
                 k_id = 1
+            # Slight per-triangle rock-face shading variation between upper/lower diagonal halves
+            col_b = (
+                max(10.0, col[0] - 2.8),
+                max(14.0, col[1] - 2.4),
+                max(18.0, col[2] - 1.8),
+            )
             _add_tri(v00, v01, v11, col, k_id)
-            _add_tri(v00, v11, v10, col, k_id)
+            _add_tri(v00, v11, v10, col_b, k_id)
 
-    # 2. Jagged Beveled Basalt Cliff Formations flanking the recessed waterfall notch
-    # Positioned clearly behind/outside the waterfall (|x| >= 4.9, z >= 22.6) with varied
-    # tapered rocky heights & angled ledges so they read as natural basalt walls, not boxes
+    # 1b. Multi-Tiered Background Mountain Ridges (craggy layered silhouettes, zero lone cones)
+    def _add_mountain_ridge_tier(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+        z_center: float,
+        x_span: float,
+        n_seg: int,
+        base_h: float,
+        amp_h: float,
+        phase: float,
+        shoulder_dz: float,
+        col_slope: tuple[float, float, float],
+        col_crest: tuple[float, float, float],
+        kind_id: int,
+    ) -> None:
+        r_xs = np.linspace(-x_span, x_span, n_seg + 1)
+        idx_bot: list[int] = []
+        idx_mid: list[int] = []
+        idx_top: list[int] = []
+        for s_i, rx in enumerate(r_xs):
+            fx = float(rx)
+            # Multi-harmonic craggy silhouette: broad massif + asymmetric spurs + saddles
+            h_crest = (
+                base_h
+                + amp_h * (
+                    0.46 * math.sin(fx * 0.085 + phase)
+                    + 0.30 * math.cos(fx * 0.165 - phase * 1.4)
+                    + 0.18 * math.sin(fx * 0.31 + phase * 0.7)
+                    + 0.10 * math.cos(fx * 0.58 + phase * 2.1)
+                )
+            )
+            # Gentle central canyon valley dip so the waterfall frames cleanly against layered peaks
+            valley_dip = 3.2 * math.exp(-((fx / (x_span * 0.24)) ** 2))
+            h_crest = max(base_h * 0.55, h_crest - valley_dip)
+            h_mid = h_crest * (0.56 + 0.08 * math.sin(fx * 0.24 + phase))
+            z_crest = z_center + 2.4 * math.sin(fx * 0.11 + phase * 0.8)
+            z_mid = z_crest - shoulder_dz * (0.82 + 0.28 * math.cos(fx * 0.19 - phase))
+            z_bot = z_mid - shoulder_dz * 0.75
+
+            idx_bot.append(len(verts_list))
+            verts_list.append([fx, -1.5, z_bot])
+            idx_mid.append(len(verts_list))
+            verts_list.append([fx, h_mid, z_mid])
+            idx_top.append(len(verts_list))
+            verts_list.append([fx, h_crest, z_crest])
+
+        for s_i in range(n_seg):
+            fv = ((s_i * 5 + int(phase * 10)) % 5 - 2) * 1.8
+            c_lo_a = (col_slope[0] + fv, col_slope[1] + fv, col_slope[2] + fv)
+            c_lo_b = (col_slope[0] + fv - 2.5, col_slope[1] + fv - 2.0, col_slope[2] + fv - 1.5)
+            c_hi_a = (col_crest[0] + fv, col_crest[1] + fv, col_crest[2] + fv)
+            c_hi_b = (col_crest[0] + fv - 2.2, col_crest[1] + fv - 1.8, col_crest[2] + fv - 1.2)
+            _add_tri(idx_bot[s_i], idx_mid[s_i], idx_mid[s_i + 1], c_lo_a, kind_id)
+            _add_tri(idx_bot[s_i], idx_mid[s_i + 1], idx_bot[s_i + 1], c_lo_b, kind_id)
+            _add_tri(idx_mid[s_i], idx_top[s_i], idx_top[s_i + 1], c_hi_a, kind_id)
+            _add_tri(idx_mid[s_i], idx_top[s_i + 1], idx_mid[s_i + 1], c_hi_b, kind_id)
+
+    # Mid-ground craggy cloud-forest ridge (cooler muted pine-slate green)
+    _add_mountain_ridge_tier(
+        z_center=39.0, x_span=46.0, n_seg=28, base_h=20.5, amp_h=6.8, phase=0.65,
+        shoulder_dz=4.2, col_slope=(28.0, 52.0, 50.0), col_crest=(34.0, 62.0, 58.0), kind_id=4,
+    )
+    # Far serrated mountain chain (hazy blue-slate)
+    _add_mountain_ridge_tier(
+        z_center=53.0, x_span=58.0, n_seg=30, base_h=25.5, amp_h=8.5, phase=2.15,
+        shoulder_dz=5.2, col_slope=(42.0, 62.0, 72.0), col_crest=(52.0, 74.0, 84.0), kind_id=5,
+    )
+    # Distant misty Serra skyline peaks (pale low-contrast cool blue-grey)
+    _add_mountain_ridge_tier(
+        z_center=70.0, x_span=74.0, n_seg=28, base_h=30.0, amp_h=9.2, phase=4.05,
+        shoulder_dz=6.0, col_slope=(60.0, 80.0, 92.0), col_crest=(74.0, 94.0, 106.0), kind_id=5,
+    )
+
+    # 2. Terraced Beveled Basalt Cliff Formations flanking the recessed waterfall notch
+    # Positioned clearly behind/outside the waterfall (|x| >= 4.9, z >= 22.6) with stepped
+    # ledges & angled flat/mossy crowns (never sharp lone cones)
     rock_specs = (
-        (-5.2, 23.4, 2.1, 15.8, 2.3, 0.35),
-        (5.4, 23.6, 2.3, 14.6, 2.4, -0.32),
+        (-5.2, 23.4, 2.1, 15.6, 2.3, 0.35),
+        (5.4, 23.6, 2.3, 14.5, 2.4, -0.32),
         (-7.4, 22.0, 2.6, 12.4, 2.7, 0.28),
-        (7.2, 21.8, 2.5, 13.5, 2.6, -0.26),
-        (-4.8, 24.8, 1.8, 17.2, 2.0, 0.18),
-        (4.9, 24.9, 1.9, 16.4, 2.1, -0.22),
+        (7.2, 21.8, 2.5, 13.4, 2.6, -0.26),
+        (-4.8, 24.8, 1.8, 16.8, 2.0, 0.18),
+        (4.9, 24.9, 1.9, 16.0, 2.1, -0.22),
     )
     for idx_r, (bx, bz, bw, bh, bd, skew_x) in enumerate(rock_specs):
         b_base = len(verts_list)
         y0 = -0.6
-        y_mid = bh * (0.56 + 0.06 * (idx_r % 2))
-        # 6-sided irregular terraced basalt crag (bottom -> beveled mid shoulder -> jagged peak)
+        y_mid = bh * (0.56 + 0.05 * (idx_r % 2))
+        y_cap = bh * 0.94
         ring_lo = (
             (bx - bw, y0, bz - bd * 0.85),
             (bx + bw * 0.2, y0, bz - bd),
@@ -624,27 +729,48 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             (bx + bw * 0.9, y0, bz + bd * 0.9),
             (bx - bw * 0.8, y0, bz + bd),
         )
-        ring_hi = (
-            (bx - bw * 0.72 + skew_x, y_mid, bz - bd * 0.58),
-            (bx + bw * 0.15 + skew_x, bh * 0.92, bz - bd * 0.65),
-            (bx + bw * 0.68 + skew_x, y_mid * 1.08, bz - bd * 0.25),
-            (bx + bw * 0.62 + skew_x, bh * 0.86, bz + bd * 0.65),
-            (bx - bw * 0.55 + skew_x, bh * 0.96, bz + bd * 0.70),
+        ring_mid = (
+            (bx - bw * 0.82 + skew_x * 0.5, y_mid, bz - bd * 0.68),
+            (bx + bw * 0.18 + skew_x * 0.5, y_mid * 1.12, bz - bd * 0.78),
+            (bx + bw * 0.78 + skew_x * 0.5, y_mid * 0.96, bz - bd * 0.30),
+            (bx + bw * 0.72 + skew_x * 0.5, y_mid * 1.06, bz + bd * 0.74),
+            (bx - bw * 0.66 + skew_x * 0.5, y_mid * 1.08, bz + bd * 0.78),
         )
-        apex = (bx + skew_x * 1.4, bh, bz + bd * 0.12)
+        ring_top = (
+            (bx - bw * 0.48 + skew_x, y_cap * 0.96, bz - bd * 0.42),
+            (bx + bw * 0.12 + skew_x, bh * 1.01, bz - bd * 0.48),
+            (bx + bw * 0.46 + skew_x, y_cap * 0.92, bz - bd * 0.16),
+            (bx + bw * 0.42 + skew_x, y_cap * 0.98, bz + bd * 0.44),
+            (bx - bw * 0.38 + skew_x, bh * 0.99, bz + bd * 0.48),
+        )
+        crown_cen = (bx + skew_x * 1.1, bh * 1.02, bz + bd * 0.06)
         for p in ring_lo:
             verts_list.append([p[0], p[1], p[2]])
-        for p in ring_hi:
+        for p in ring_mid:
             verts_list.append([p[0], p[1], p[2]])
-        verts_list.append([apex[0], apex[1], apex[2]])
-        apex_i = b_base + 10
-        c_rock = (20.0 + (idx_r % 3) * 3.0, 27.0 + (idx_r % 2) * 3.0, 33.0)
-        c_moss = (22.0, 48.0 + (idx_r % 3) * 4.0, 33.0)
+        for p in ring_top:
+            verts_list.append([p[0], p[1], p[2]])
+        verts_list.append([crown_cen[0], crown_cen[1], crown_cen[2]])
+        crown_i = b_base + 15
         for s_i in range(5):
             sn = (s_i + 1) % 5
-            _add_tri(b_base + s_i, b_base + 5 + s_i, b_base + 5 + sn, c_rock, 0)
-            _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock, 0)
-            _add_tri(b_base + 5 + s_i, apex_i, b_base + 5 + sn, c_moss, 1)
+            sh = (s_i - 2) * 2.2
+            c_rock_lo = (
+                20.0 + (idx_r % 3) * 3.0 + sh,
+                27.0 + (idx_r % 2) * 3.0 + sh,
+                34.0 + sh,
+            )
+            c_rock_hi = (
+                26.0 + (idx_r % 3) * 3.0 + sh,
+                34.0 + (idx_r % 2) * 3.0 + sh,
+                40.0 + sh,
+            )
+            c_moss = (22.0 + sh * 0.6, 48.0 + (idx_r % 3) * 4.0 + sh, 35.0 + sh * 0.5)
+            _add_tri(b_base + s_i, b_base + 5 + s_i, b_base + 5 + sn, c_rock_lo, 0)
+            _add_tri(b_base + s_i, b_base + 5 + sn, b_base + sn, c_rock_lo, 0)
+            _add_tri(b_base + 5 + s_i, b_base + 10 + s_i, b_base + 10 + sn, c_rock_hi, 0)
+            _add_tri(b_base + 5 + s_i, b_base + 10 + sn, b_base + 5 + sn, c_rock_hi, 0)
+            _add_tri(b_base + 10 + s_i, crown_i, b_base + 10 + sn, c_moss, 1)
 
     # 2b. Irregular Cove Bank Promontories & Protruding Low-Poly Boulders framing the stepped pool
     # Tucks every carved corner & stepped water edge cleanly behind dark low-poly rocks
@@ -682,32 +808,45 @@ def build_gorge_scene() -> GorgeSceneMesh:  # pylint: disable=too-many-locals,to
             sn = (s_i + 1) % 6
             _add_tri(b_v, b_v + 1 + s_i, b_v + 1 + sn, c_b, 0)
 
-    # 3. Cloud-Forest Canopy Clusters seated slightly below rim terrain (y_ground - 0.22)
+    # 3. Layered Cloud-Forest Canopy Crowns seated slightly below rim terrain (y_ground - 0.25)
+    # Broad 2-ring domed crowns (never sharp lone cones)
     rng = np.random.default_rng(4207)
-    for _ in range(42):
+    for _ in range(38):
         side = -1.0 if rng.random() < 0.5 else 1.0
-        tx = side * float(rng.uniform(7.5, 19.5))
-        tz = float(rng.uniform(-6.0, 27.5))
-        ty = _gorge_wall_height(tx, tz) - 0.22
-        if ty < 2.6:
+        tx = side * float(rng.uniform(7.8, 21.5))
+        tz = float(rng.uniform(-6.0, 28.5))
+        ty = _gorge_wall_height(tx, tz) - 0.25
+        if ty < 2.8:
             continue
-        rad = float(rng.uniform(1.5, 2.8))
-        ht = float(rng.uniform(2.2, 4.4))
+        rad = float(rng.uniform(1.8, 3.2))
+        ht = float(rng.uniform(1.8, 3.1))
         base_v = len(verts_list)
+        # 6-sided lower canopy ring + 6-sided upper shoulder ring + low domed crown center
+        for s_i in range(6):
+            ang = s_i * (2.0 * math.pi / 6.0) + float(rng.uniform(-0.12, 0.12))
+            r_lo = rad * (0.88 + 0.22 * (s_i % 2))
+            verts_list.append([tx + r_lo * math.cos(ang), ty + 0.25, tz + r_lo * math.sin(ang)])
+        for s_i in range(6):
+            ang = s_i * (2.0 * math.pi / 6.0) + 0.25
+            r_hi = rad * (0.56 + 0.14 * ((s_i + 1) % 2))
+            verts_list.append(
+                [tx + r_hi * math.cos(ang), ty + ht * 0.78, tz + r_hi * math.sin(ang)]
+            )
         verts_list.append([tx, ty + ht, tz])
-        for s_i in range(5):
-            ang = s_i * (2.0 * math.pi / 5.0)
-            verts_list.append([tx + rad * math.cos(ang), ty + 0.35, tz + rad * math.sin(ang)])
-        d_dark = 1.0 - 0.32 * _smoothstep(16.0, 28.0, tz)
+        top_i = base_v + 12
+        d_cool = _smoothstep(15.0, 30.0, tz)
+        d_dark = 1.0 - 0.26 * d_cool
         col_c = (
-            (18.0 + float(rng.uniform(0, 8))) * d_dark,
-            (52.0 + float(rng.uniform(0, 14))) * d_dark,
-            (34.0 + float(rng.uniform(0, 8))) * d_dark,
+            (18.0 + float(rng.uniform(0, 8))) * d_dark + 10.0 * d_cool,
+            (50.0 + float(rng.uniform(0, 13))) * d_dark + 12.0 * d_cool,
+            (35.0 + float(rng.uniform(0, 8))) * d_dark + 18.0 * d_cool,
         )
-        for s_i in range(5):
-            v_a = base_v + 1 + s_i
-            v_b = base_v + 1 + ((s_i + 1) % 5)
-            _add_tri(base_v, v_a, v_b, col_c, 1)
+        col_c_top = (col_c[0] + 5.0, col_c[1] + 7.0, col_c[2] + 4.0)
+        for s_i in range(6):
+            sn = (s_i + 1) % 6
+            _add_tri(base_v + s_i, base_v + 6 + s_i, base_v + 6 + sn, col_c, 1)
+            _add_tri(base_v + s_i, base_v + 6 + sn, base_v + sn, col_c, 1)
+            _add_tri(base_v + 6 + s_i, top_i, base_v + 6 + sn, col_c_top, 1)
 
     # 4. Continuous Reflective Basin Water Plane (tucked cleanly under gorge walls)
     wx_n, wz_n = 15, 22
@@ -1994,8 +2133,29 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
             fog_b = _lerp(60.0, 124.0, sun_power) * outro_fade
             fog_col = np.array([fog_r, fog_g, fog_b], dtype=np.float32)
 
-            fog_t = np.clip((z_avg - 6.0) / max(14.0, 46.0 - 16.0 * fog_density), 0.0, 0.84)
-            lit_scale = (0.38 + 0.74 * ndotl * (0.65 + 0.48 * sun_power)) * outro_fade
+            # Cool blue-grey atmospheric haze for mid-ground & distant mountain ridges
+            ridge_haze_col = np.array(
+                [
+                    _lerp(42.0, 108.0, sun_power) * outro_fade,
+                    _lerp(64.0, 134.0, sun_power) * outro_fade,
+                    _lerp(78.0, 146.0, sun_power) * outro_fade,
+                ],
+                dtype=np.float32,
+            )
+
+            mid_ridge_mask = f_kind == 4
+            far_ridge_mask = f_kind == 5
+            # Compress lighting contrast progressively on mid-ground and distant ridges
+            eff_ndotl = np.where(
+                far_ridge_mask,
+                0.58 + 0.22 * ndotl,
+                np.where(mid_ridge_mask, 0.42 + 0.50 * ndotl, ndotl),
+            )
+            fog_t = np.clip((z_avg - 6.0) / max(14.0, 44.0 - 15.0 * fog_density), 0.0, 0.86)
+            fog_t = np.where(mid_ridge_mask, np.maximum(fog_t, 0.34), fog_t)
+            fog_t = np.where(far_ridge_mask, np.maximum(fog_t, 0.56), fog_t)
+
+            lit_scale = (0.38 + 0.74 * eff_ndotl * (0.65 + 0.48 * sun_power)) * outro_fade
             col_lit = base_col * lit_scale[:, np.newaxis]
 
             # Zero abrupt rim-light flashes (strictly photosensitive-safe lighting)
@@ -2011,9 +2171,13 @@ class SerraBreakerRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 col_lit,
             )
 
+            use_ridge_haze = (mid_ridge_mask | far_ridge_mask)[:, np.newaxis]
+            target_fog = np.where(
+                use_ridge_haze, ridge_haze_col[np.newaxis, :], fog_col[np.newaxis, :]
+            )
             col_final = (
                 col_lit * (1.0 - fog_t[:, np.newaxis])
-                + fog_col[np.newaxis, :] * fog_t[:, np.newaxis]
+                + target_fog * fog_t[:, np.newaxis]
             )
             col_u8 = np.clip(col_final, 0, 255).astype(np.int32)
 

@@ -7727,8 +7727,36 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     assert len(amap.get("knob_automations", [])) == 2
     assert amap["bars"][0]["tracks"]["sub_bass"]["clip"] == "intro_warm_drone"
     assert amap["bars"][0]["tracks"]["horn_open"]["clip"] == "intro_warm_breath"
+    assert amap["bars"][0]["tracks"]["vocal_chops"]["active"]
     assert amap["bars"][65]["tracks"]["horn_open"]["clip"] == "peak_low_downbeats"
     assert amap["bars"][65]["tracks"]["horn_stopped"]["active"]
+
+    # Verify Intro vocal chop ducking (-4 to -6 dB dip on distant horn_stopped blasts)
+    b8 = serra_cfg.bar_to_sample(8)
+    duck_env = serra_patterns.build_intro_vocal_duck_envelope(b8, duck_db=-5.0)
+    assert float(duck_env[serra_cfg.bar_to_sample(0) + serra_cfg.step_to_sample(2)]) > 0.99
+    hit_sample = serra_cfg.bar_to_sample(1) + serra_cfg.step_to_sample(11)
+    assert 0.50 <= float(duck_env[hit_sample]) <= 0.63
+
+    # Verify Final Variation Outro (Bars 72-78) distinct interplay & 4-bar shouldered fade (74-78)
+    for stem_k in ("drums", "sub_bass", "neuro_bass", "c7_piano", "horn_open", "horn_stopped"):
+        assert amap["bars"][74]["tracks"][stem_k]["active"]
+    outro_c7_steps = {(b, s) for b, s, _, _, _ in serra_patterns.OUTRO_C7_VARIATION}
+    outro_ho_steps = {(b, s) for b, s, _, _, _ in serra_patterns.OUTRO_HORN_OPEN_PHRASES}
+    outro_hs_steps = {(b, s) for b, s, _, _, _ in serra_patterns.STOPPED_HORN_OUTRO_STABS}
+    assert outro_c7_steps.isdisjoint(outro_ho_steps)
+    assert outro_c7_steps.isdisjoint(outro_hs_steps)
+    assert outro_ho_steps.isdisjoint(outro_hs_steps)
+
+    fade_env = serra_song.build_shouldered_fade_curve()
+    assert float(fade_env[serra_cfg.bar_to_sample(73)]) == 1.0
+    g74 = float(fade_env[serra_cfg.bar_to_sample(74)])
+    g76 = float(fade_env[serra_cfg.bar_to_sample(76)])
+    g_end = float(fade_env[-1])
+    assert abs(g74 - 1.0) < 1e-4
+    assert 0.68 <= g76 <= 0.76
+    assert g_end == 0.0
+    assert (g76 - g_end) > (g74 - g76) * 2.0
 
     # Audit every Peak Variation horn_stopped stab: strictly D-minor chord tone & answers C7 rests
     c7_steps_by_bar = {b: set() for b in range(4)}
@@ -7757,12 +7785,16 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     sm = serra_vis._smooth_envelope(spike, alpha=0.05)
     assert float(np.max(sm)) < 0.12
 
-    # Verify smooth convex central crest bend (center rounder than outer rock lip)
+    # Verify smooth convex central crest bend & top apex sitting flush/below side foam clusters
     dy_c0, dz_c0 = serra_vis._waterfall_crest_bend(0.0, 0.0)
     dy_c1, dz_c1 = serra_vis._waterfall_crest_bend(1.0, 0.0)
     dy_e0, dz_e0 = serra_vis._waterfall_crest_bend(0.0, 1.0)
     assert dy_c0 > dy_e0 > 0.0 and dz_c0 > dz_e0 > 0.0
     assert abs(dy_c1) < 1e-5 and abs(dz_c1) < 1e-5
+    y_center_apex = serra_vis._waterfall_crest_y(0.0) + dy_c0
+    y_side_left = serra_vis._waterfall_crest_y(-0.68) + serra_vis._waterfall_crest_bend(0.0, -0.68)[0]
+    y_side_right = serra_vis._waterfall_crest_y(0.68) + serra_vis._waterfall_crest_bend(0.0, 0.68)[0]
+    assert y_center_apex <= min(y_side_left, y_side_right) - 0.30
 
     # Verify music-reactive water particle flash envelope, color morph & dynamic cube count
     zeros_30 = np.zeros(30, dtype=np.float32)
@@ -7794,11 +7826,12 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
     assert float(np.max(np.abs(fx_buf[: serra_cfg.bar_to_sample(8)]))) < 1e-6
     assert float(np.max(np.abs(fx_buf[serra_cfg.bar_to_sample(72) :]))) < 1e-6
 
-    # Headless 3D visualizer mesh, zero-shake spline camera, near-clip & 4-layer waterfall
+    # Headless 3D visualizer mesh, multi-tiered mountain ridges, zero-shake spline camera & near-clip
     mesh = serra_vis.build_gorge_scene()
     assert mesh.verts.ndim == 2 and mesh.verts.shape[1] == 3
-    assert mesh.faces.shape[0] > 400
+    assert mesh.faces.shape[0] > 800
     assert mesh.water_v_idx.size > 0 and mesh.fall_v_idx.size > 0
+    assert np.any(mesh.kind == 4) and np.any(mesh.kind == 5)
 
     for bar_probe in (2.0, 12.0, 24.0, 36.0, 52.0, 68.0, 75.0):
         cam_a, tgt_a, lbl = serra_vis.camera_pose_for_bar(bar_probe, 0.0, 0.0)

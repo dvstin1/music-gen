@@ -166,6 +166,58 @@ STOPPED_HORN_PEAK_STABS: tuple[tuple[int, int, str, float, float], ...] = (
 # Rising D-minor inverted Peak Variation bass roots (zero Eb clashes against E5/A5)
 BASS_ROOTS_PEAK: tuple[str, ...] = ("D1", "F1", "G1", "A1")
 
+# Outro Final Variation (Bars 72-78): relaxed chord-tone interplay distinct from Drop & Peak
+# C7 piano hits on steps 0, 4, 10; open horn answers at step 6; stopped horn punctuates 2, 14
+OUTRO_C7_VARIATION: tuple[tuple[int, int, str, float, float], ...] = (
+    # Bar 0 (Dm9)
+    (0, 0, "A4", 2.5, 0.80),
+    (0, 4, "F4", 2.5, 0.74),
+    (0, 10, "D4", 3.0, 0.78),
+    # Bar 1 (Bbmaj7)
+    (1, 0, "F4", 2.5, 0.78),
+    (1, 4, "D4", 2.5, 0.74),
+    (1, 10, "A4", 3.0, 0.80),
+    # Bar 2 (Gm7)
+    (2, 0, "G4", 2.5, 0.80),
+    (2, 4, "Bb4", 2.5, 0.76),
+    (2, 10, "F4", 3.0, 0.74),
+    # Bar 3 (Am7 / Dm)
+    (3, 0, "E4", 2.5, 0.78),
+    (3, 4, "G4", 2.5, 0.74),
+    (3, 10, "A4", 3.0, 0.80),
+)
+
+OUTRO_HORN_OPEN_PHRASES: tuple[tuple[int, int, str, float, float], ...] = (
+    (0, 6, "D4", 6.0, 0.70),
+    (1, 6, "F4", 6.0, 0.68),
+    (2, 6, "D4", 6.0, 0.70),
+    (3, 6, "E4", 5.5, 0.68),
+)
+
+STOPPED_HORN_OUTRO_STABS: tuple[tuple[int, int, str, float, float], ...] = (
+    # Strictly chord-tone nasal stabs in rests (steps 2, 14) between C7 (0, 4, 10) & open horn (6)
+    (0, 2, "F4", 1.4, 0.72),
+    (0, 14, "C5", 1.4, 0.74),
+    (1, 2, "D4", 1.4, 0.72),
+    (1, 14, "F4", 1.4, 0.74),
+    (2, 2, "Bb4", 1.4, 0.74),
+    (2, 14, "D4", 1.4, 0.72),
+    (3, 2, "C5", 1.4, 0.74),
+    (3, 14, "E4", 1.4, 0.72),
+)
+
+# Subtle Intro vocal chops (Bars 0-8) — ducked whenever distant stopped-horn blasts hit
+VOCAL_CHOP_INTRO_HOOK: tuple[tuple[int, int, str, str, float, float], ...] = (
+    (0, 2, "D4", "ah", 1.8, 0.56),
+    (0, 12, "A4", "oh", 2.0, 0.54),
+    (1, 4, "F4", "ah", 1.8, 0.54),
+    (1, 10, "D4", "eh", 2.0, 0.52),
+    (2, 2, "G4", "ah", 1.8, 0.56),
+    (2, 13, "F4", "oh", 2.0, 0.54),
+    (3, 4, "D4", "ah", 1.8, 0.54),
+    (3, 10, "A4", "oh", 2.0, 0.52),
+)
+
 # Intro closed hi-hat pattern (Bars 0-12): sparse 2-3 very light taps per bar
 # (32nd_step_index, is_accent, even_bars_only)
 INTRO_HAT_32ND_STEPS: tuple[tuple[int, bool, bool], ...] = (
@@ -350,15 +402,15 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
                     mix_into(snare_trig, bank.snare_main, pos, gain=0.80 * vel)
             continue
 
-        # Outro Wind-Down (Bars 72-77): drums stripped out
-        if bar_idx >= 72:
-            continue
-
-        # Active groove sections: Build (8-15), Verse A (16-31), Drop (40-63), Peak (64-71)
+        # Active groove: Build (8-15), Verse (16-31), Drop (40-63), Peak (64-71), Outro (72-77)
         is_build = 8 <= bar_idx < 16
         is_verse = 16 <= bar_idx < 32
         is_peak = 64 <= bar_idx < 72
-        is_fill_bar = (bar_idx % 8 == 7) or (is_peak and bar_idx % 2 == 1)
+        is_outro = bar_idx >= 72
+        is_fill_bar = (
+            ((bar_idx % 8 == 7) or (is_peak and bar_idx % 2 == 1))
+            and not is_outro
+        )
 
         # Live-looper drop mute windows: Bar 47 (1-based 48) & Bar 55 (1-based 56)
         mute_kick_full = bar_idx == 47
@@ -383,6 +435,13 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
             pocket_int = 0.92
             k_gain = 1.02
             s_gain = 0.98
+        elif is_outro:
+            # Final Variation (Bars 72-77): leaner, lighter groovebox pocket (~20% wound down)
+            k_steps = (0, 6, 10, 14)
+            s_steps = snare_steps_std
+            pocket_int = 0.88
+            k_gain = 0.78
+            s_gain = 0.70
         else:
             k_steps = kick_steps_drop
             s_steps = snare_steps_std
@@ -391,7 +450,7 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
             s_gain = 0.92
 
         # Kick hits (respecting live-looper mutes & 1-beat Bar 63 pullback cue)
-        k_voice = bank.kick_tight if (is_build or is_peak) else bank.kick_heavy
+        k_voice = bank.kick_tight if (is_build or is_peak or is_outro) else bank.kick_heavy
         if not mute_kick_full:
             for st in k_steps:
                 if mute_kick_late and st >= 12:
@@ -411,19 +470,21 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
             mix_into(snare_trig, bank.snare_main, pos, gain=s_gain * s_vel)
 
         # Ghost snares with Carioca pocket timing
+        ghost_steps = (7, 15) if is_outro else ghost_steps_std
         ghost_pocket = carioca_groove_pocket(
-            ghost_steps_std,
+            ghost_steps,
             SAMPLES_PER_BAR,
             intensity=pocket_int,
             jitter_ms=1.6,
             seed=6800 + bar_idx,
         )
+        ghost_gain = 0.28 if is_outro else 0.40
         for offset, vel_m in ghost_pocket:
             g_hit = bank.rr_snare.hit(0.65 * vel_m)
-            mix_into(drums, g_hit, bar_start + offset, gain=0.40 * vel_m, pan=0.12)
+            mix_into(drums, g_hit, bar_start + offset, gain=ghost_gain * vel_m, pan=0.12)
 
         # Afro-Brazilian tamborzao atabaque + Euclidean percussion via carioca_groove_pocket
-        perc_steps = list(euc_perc)
+        perc_steps = list(euclidean_pattern(3, 16, rotation=2)) if is_outro else list(euc_perc)
         if is_peak:
             # PatternMutator syncopated percussion fills in Peak Variation (Bars 64-71)
             base_events = [StepEvent(s, "tom", velocity=0.82) for s in perc_steps]
@@ -441,12 +502,21 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
             jitter_ms=1.8,
             seed=6900 + bar_idx,
         )
+        tom_scale = 0.70 if is_outro else 1.0
         for idx_p, (offset, vel_m) in enumerate(perc_pocket):
             if idx_p % 2 == 0:
-                mix_into(drums, bank.tom_low, bar_start + offset, gain=0.38 * vel_m, pan=-0.28)
+                mix_into(
+                    drums,
+                    bank.tom_low,
+                    bar_start + offset,
+                    gain=0.38 * tom_scale * vel_m,
+                    pan=-0.28,
+                )
             else:
                 tom_hit = bank.rr_tom.hit(0.75 * vel_m)
-                mix_into(drums, tom_hit, bar_start + offset, gain=0.34 * vel_m, pan=0.26)
+                mix_into(
+                    drums, tom_hit, bar_start + offset, gain=0.34 * tom_scale * vel_m, pan=0.26
+                )
 
         # Expressive cuica whoop accents on syncopated bars in Verse & Peak
         if (is_verse or is_peak) and bar_idx % 2 == 1:
@@ -473,6 +543,9 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
                 )
             hat_steps = list(range(0, 16, 2))
             build_hat_scale = 0.30 + 0.70 * blend
+        elif is_outro:
+            hat_steps = list(range(0, 16, 2))
+            build_hat_scale = 0.72
         else:
             hat_steps = list(range(0, 16, 2 if is_build else 1))
             build_hat_scale = 1.0
@@ -485,7 +558,7 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
             seed=7000 + bar_idx,
         )
         for st_val, (offset, vel_m) in zip(hat_steps, hat_pocket):
-            is_open = (st_val == 10) and not is_build
+            is_open = (st_val == (14 if is_outro else 10)) and not is_build
             h_audio = bank.hat_open if is_open else bank.rr_hat.hit(0.72 * vel_m)
             h_gain = (0.30 if is_open else 0.22) * vel_m * build_hat_scale
             h_pan = -0.22 if (st_val % 2 == 0) else 0.22
@@ -541,6 +614,10 @@ def render_drums_timeline(  # pylint: disable=too-many-locals,too-many-branches,
     b64 = bar_to_sample(64)
     drums[b63_end_start:b64] *= np.float32(0.12)
 
+    # Soften upper-mid/high presence on Final Variation Outro drums (Bars 72-78)
+    b72 = bar_to_sample(72)
+    drums[b72:] = lowpass_filter(drums[b72:], cutoff_hz=6800.0, order=2)
+
     # Punch & glue on full drum bus
     drums = transient_shaper(drums, attack_boost=0.28, sustain_cut=0.16)
     drums = parallel_drum_glue(drums, threshold_db=-16.0, ratio=4.2, wet=0.28)
@@ -557,8 +634,8 @@ def render_sub_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-branch
     sub = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_idx in range(TOTAL_BARS):
-        # Silent in Build early (8-11), Breakdown (32-39), Bar 47 looper mute, late Outro (76-77)
-        if (8 <= bar_idx < 12) or (32 <= bar_idx < 40) or bar_idx == 47 or bar_idx >= 76:
+        # Silent in Build early (8-11), Breakdown (32-39), Bar 47 looper mute
+        if (8 <= bar_idx < 12) or (32 <= bar_idx < 40) or bar_idx == 47:
             continue
 
         if 64 <= bar_idx < 72:
@@ -586,10 +663,17 @@ def render_sub_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-branch
             )
             mix_into(sub, note, bar_start, gain=0.62)
         elif bar_idx >= 72:
-            # Fading sub tail in Outro (Bars 72-75)
-            fade_g = 0.68 * (1.0 - (bar_idx - 72) / 4.5)
-            note = synth_sub_bass(f_root, step_duration_s(15.5), attack_s=0.025)
-            mix_into(sub, note, bar_start, gain=max(0.12, fade_g))
+            # Final Variation Outro (Bars 72-77): relaxed but still driving sub pocket (~20% down)
+            outro_hits = ((0, 6.0, 0.92), (10, 4.5, 0.82))
+            for step, dur_st, vel in outro_hits:
+                note = synth_sub_bass(
+                    f_root,
+                    step_duration_s(dur_st),
+                    attack_s=0.010,
+                    punch_start_hz=f_root * 1.65,
+                    punch_ms=16.0,
+                )
+                mix_into(sub, note, bar_start + step_to_sample(step), gain=0.78 * vel)
         elif 64 <= bar_idx < 72:
             # Tighter syncopated Peak Variation sub pattern on inverted roots
             hits = ((0, 3.2, 1.0), (6, 2.5, 0.90), (8, 3.0, 0.94), (11, 2.4, 0.88))
@@ -629,8 +713,8 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
     raw_neuro = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_idx in range(TOTAL_BARS):
-        # Active in Verse A (16-31), Full Reveal Drop (40-63), Peak Variation (64-71)
-        if not ((16 <= bar_idx < 32) or (40 <= bar_idx < 72)):
+        # Active in Verse A (16-31), Full Reveal Drop (40-63), Peak (64-71), Outro (72-77)
+        if not ((16 <= bar_idx < 32) or (40 <= bar_idx < 78)):
             continue
 
         if 64 <= bar_idx < 72:
@@ -645,6 +729,7 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
         bar_start = bar_to_sample(bar_idx)
         is_verse = 16 <= bar_idx < 32
         is_peak = 64 <= bar_idx < 72
+        is_outro = bar_idx >= 72
 
         if is_verse:
             # Rhythmic Growl/Neuro fills leaving space for secondary chords & vocals
@@ -659,6 +744,12 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
                 (4, 2.0, 2.0, 3400.0, 1050.0, 0.92),
                 (8, 2.2, -2.0, 3900.0, 880.0, 1.00),
                 (12, 2.0, -3.0, 3600.0, 760.0, 0.96),
+            )
+        elif is_outro:
+            # Final Variation Outro: warm, relaxed driving neuro pocket with softened upper mids
+            phrases = (
+                (0, 4.5, -1.0, 1850.0, 540.0, 0.62),
+                (10, 4.0, 0.0, 1650.0, 480.0, 0.56),
             )
         else:
             # Full Reveal Drop: full-throttle Neuro bass snarls
@@ -675,11 +766,11 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
                 pitch_bend_st=bend_st,
                 start_cutoff_hz=c_start,
                 end_cutoff_hz=c_end,
-                resonance_q=3.6,
-                end_drive=3.4 if not is_verse else 2.6,
+                resonance_q=3.2 if is_outro else 3.6,
+                end_drive=2.1 if is_outro else (2.6 if is_verse else 3.4),
                 end_bitcrush_bits=7,
                 end_decimate=2,
-                bitcrush_mix=0.28,
+                bitcrush_mix=0.14 if is_outro else 0.28,
                 seed=7200 + bar_idx * 7 + idx_p,
             )
             # Formant morph across each snarl phrase
@@ -756,8 +847,11 @@ def render_neuro_bass_timeline() -> np.ndarray:  # pylint: disable=too-many-loca
 
     neuro_mid = highpass_filter(neuro_mid, cutoff_hz=122.0, order=3)
     neuro_mid = lowpass_filter(neuro_mid, cutoff_hz=4200.0, order=3)
-    # Subtle upper-mid growl presence bump around 600 Hz - 1.8 kHz
+    # Soften upper-mid presence in Final Variation Outro (Bars 72-78)
+    neuro_mid[b72:] = lowpass_filter(neuro_mid[b72:], cutoff_hz=2000.0, order=2)
+    # Subtle upper-mid growl presence bump around 600 Hz - 1.8 kHz (reduced on Outro)
     growl_presence = biquad_bandpass(neuro_mid, center_hz=1150.0, q_factor=1.15)
+    growl_presence[b72:] *= np.float32(0.35)
     neuro_mid = (neuro_mid + growl_presence * np.float32(0.28)).astype(np.float32)
     return soft_clip(neuro_mid, drive=1.72).astype(np.float32)
 
@@ -916,19 +1010,28 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
                     )
                     mix_into(dry_main, p_hi, pos, gain=0.28)
 
-        # Outro Wind-Down (Bars 72-77): strip back to raw C7 grand piano motif echo
+        # Final Variation Outro (Bars 72-77): fresh chord-tone rhythmic interplay
         else:
-            fade_g = max(0.28, 1.0 - (bar_idx - 72) / 6.5)
-            for m_bar, step, note_name, dur_st, vel in MAIN_MELODY_HINT:
+            for m_bar, step, note_name, dur_st, vel in OUTRO_C7_VARIATION:
                 if m_bar == bar_in_4:
                     p_note = synth_c7_grand_piano(
                         freq_of(note_name),
-                        duration=step_duration_s(dur_st * 1.15),
-                        velocity=vel * 0.92,
-                        brightness=0.92,
+                        duration=step_duration_s(dur_st),
+                        velocity=vel,
+                        brightness=0.78,
                         seed=8200 + bar_idx * 23 + step,
                     )
-                    mix_into(dry_main, p_note, bar_start + step_to_sample(step), gain=0.78 * fade_g)
+                    mix_into(dry_main, p_note, bar_start + step_to_sample(step), gain=0.72)
+            # Warm chord foundation on downbeat supporting open & stopped horn responses
+            for n_idx, note_name in enumerate(chord_notes[:3]):
+                c_note = synth_c7_grand_piano(
+                    freq_of(note_name),
+                    duration=step_duration_s(5.0),
+                    velocity=0.64,
+                    brightness=0.72,
+                    seed=8220 + bar_idx * 17 + n_idx,
+                )
+                mix_into(dry_main, c_note, bar_start, gain=0.28)
 
     # Dry First, Effects Last:
     # Filter & echo the Intro/Breakdown buffer; add light stereo delay + room to Main buffer
@@ -1001,6 +1104,9 @@ def render_c7_piano_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
 
     # Slightly trim Peak Variation C7 level so it sits tightly with drums & bass
     main_wet[bar_to_sample(64) : bar_to_sample(72)] *= np.float32(0.88)
+    # Soften upper-mid sheen on Final Variation Outro C7 (Bars 72-78)
+    b72 = bar_to_sample(72)
+    main_wet[b72:] = lowpass_filter(main_wet[b72:], cutoff_hz=3200.0, order=2) * np.float32(0.86)
 
     combined = (intro_wet + main_wet).astype(np.float32)
     return highpass_filter(combined, cutoff_hz=95.0, order=2).astype(np.float32)
@@ -1100,30 +1206,34 @@ def render_horn_open_timeline() -> np.ndarray:  # pylint: disable=too-many-local
             )
             mix_into(dry_horn, h_low, bar_start, gain=0.58, pan=-0.12)
 
-        # Outro Wind-Down (Bars 72-76): fading open horn echo
-        elif 72 <= bar_idx < 76:
-            fade_g = 0.64 * (1.0 - (bar_idx - 72) / 4.2)
-            h_echo = synth_french_horn(
-                freq_of(swell_roots[bar_in_4]),
-                duration=step_duration_s(14.0),
-                velocity=0.68,
-                stopped=False,
-                vibrato_depth=0.0048,
-                seed=8500 + bar_idx,
-            )
-            mix_into(dry_horn, h_echo, bar_start, gain=fade_g, pan=0.08)
+        # Final Variation Outro (Bars 72-77): warm chord-tone open horn answers on step 6
+        elif bar_idx >= 72:
+            for m_bar, step, note_name, dur_st, vel in OUTRO_HORN_OPEN_PHRASES:
+                if m_bar != bar_in_4:
+                    continue
+                h_ans = synth_french_horn(
+                    freq_of(note_name),
+                    duration=step_duration_s(dur_st),
+                    velocity=vel,
+                    stopped=False,
+                    vibrato_depth=0.0038,
+                    seed=8500 + bar_idx * 13 + step,
+                )
+                mix_into(dry_horn, h_ans, bar_start + step_to_sample(step), gain=0.66, pan=-0.16)
 
     # Dry First, Effects Last: wide stereo chorus + cinematic hall reverb swell
     widened = effect_stereo_chorus(dry_horn, rate=0.42, depth_ms=3.2, mix=0.32)
     wet_curve = np.full(TOTAL_SAMPLES, 0.24, dtype=np.float32)
     wet_curve[bar_to_sample(32) : bar_to_sample(40)] = 0.44
-    wet_curve[bar_to_sample(72) :] = 0.48
+    wet_curve[bar_to_sample(72) :] = 0.34
     out = stereo_reverb_swell(widened, wet_curve=wet_curve, feedback=0.82, damp=0.40)
+    b72 = bar_to_sample(72)
+    out[b72:] = lowpass_filter(out[b72:], cutoff_hz=3100.0, order=2)
     return highpass_filter(out, cutoff_hz=110.0, order=2).astype(np.float32)
 
 
-def render_horn_stopped_timeline() -> np.ndarray:
-    """Render distant Intro stabs, punchy Verse A stabs, and Drop call-and-response."""
+def render_horn_stopped_timeline() -> np.ndarray:  # pylint: disable=too-many-branches
+    """Render distant Intro stabs, punchy Verse A stabs, Drop & Outro call-and-response."""
     dry_stopped = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_idx in range(TOTAL_BARS):
@@ -1197,13 +1307,31 @@ def render_horn_stopped_timeline() -> np.ndarray:
                 pan = -0.24 if (step % 4 < 2) else 0.24
                 mix_into(dry_stopped, h_stab, bar_start + step_to_sample(step), gain=0.92, pan=pan)
 
-    # Subtle dotted echo on Intro & tight room on Verse/Drop
+        # Final Variation Outro (72-77): relaxed chord-tone nasal punctuations in C7/open-horn rests
+        elif bar_idx >= 72:
+            for m_bar, step, note_name, dur_st, vel in STOPPED_HORN_OUTRO_STABS:
+                if m_bar != bar_in_4:
+                    continue
+                h_stab = synth_french_horn(
+                    freq_of(note_name),
+                    duration=step_duration_s(dur_st),
+                    velocity=vel,
+                    stopped=True,
+                    vibrato_depth=0.0022,
+                    seed=8880 + bar_idx * 19 + step,
+                )
+                pan = -0.26 if step < 8 else 0.26
+                mix_into(dry_stopped, h_stab, bar_start + step_to_sample(step), gain=0.62, pan=pan)
+
+    # Subtle dotted echo on Intro & tight room on Verse/Drop/Outro
     b8 = bar_to_sample(8)
+    b72 = bar_to_sample(72)
     out = dry_stopped.copy()
     out[:b8] = effect_dotted_delay(
         dry_stopped[:b8], bpm=BPM, mix=0.42, feedback=0.46, cutoff_hz=2000.0
     )
     out[b8:] = stereo_reverb_swell(dry_stopped[b8:], wet_curve=0.14, feedback=0.70, damp=0.48)
+    out[b72:] = lowpass_filter(out[b72:], cutoff_hz=3400.0, order=2)
     return out.astype(np.float32)
 
 
@@ -1212,15 +1340,70 @@ def render_horn_stopped_timeline() -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+def build_intro_vocal_duck_envelope(
+    num_samples: int,
+    duck_db: float = -5.0,
+) -> np.ndarray:
+    """Build smooth -5 dB ducking envelope over Intro Bars 0-8 where stopped-horn blasts hit."""
+    env = np.ones(num_samples, dtype=np.float32)
+    duck_gain = float(10.0 ** (duck_db / 20.0))  # ~0.562 at -5 dB
+    atk_n = max(1, int(round(0.015 * 44100)))
+    rel_n = max(1, int(round(0.120 * 44100)))
+    # Distant intro horn_stopped blasts hit on bars 1, 3, 5, 7 at step 10 (dur ~2.4 steps)
+    for bar_idx in (1, 3, 5, 7):
+        s0 = bar_to_sample(bar_idx) + step_to_sample(10)
+        s1 = min(num_samples, s0 + int(round(step_duration_s(3.0) * 44100)))
+        if s0 >= num_samples or s1 <= s0:
+            continue
+        atk_end = min(s1, s0 + atk_n)
+        if atk_end > s0:
+            u = np.linspace(0.0, 1.0, atk_end - s0, dtype=np.float32)
+            ramp = 1.0 - (1.0 - duck_gain) * (0.5 - 0.5 * np.cos(np.pi * u))
+            env[s0:atk_end] = np.minimum(env[s0:atk_end], ramp)
+        env[atk_end:s1] = np.minimum(env[atk_end:s1], np.float32(duck_gain))
+        rel_end = min(num_samples, s1 + rel_n)
+        if rel_end > s1:
+            u = np.linspace(0.0, 1.0, rel_end - s1, dtype=np.float32)
+            ramp = duck_gain + (1.0 - duck_gain) * (0.5 - 0.5 * np.cos(np.pi * u))
+            env[s1:rel_end] = np.minimum(env[s1:rel_end], ramp)
+    return env
+
+
 def render_vocal_chops_timeline() -> np.ndarray:  # pylint: disable=too-many-locals
-    """Render rhythmic synth_baile_vocal_chop hooks for Verse A & Drop/Peak accents."""
+    """Render subtle Intro chops (ducked on horn_stopped) plus Verse A & Drop/Peak hooks."""
+    dry_intro = make_stereo_buffer(TOTAL_SAMPLES)
     dry_vox = make_stereo_buffer(TOTAL_SAMPLES)
 
     for bar_idx in range(TOTAL_BARS):
-        if not ((16 <= bar_idx < 32) or (48 <= bar_idx < 72)):
-            continue
         bar_start = bar_to_sample(bar_idx)
         bar_in_4 = bar_idx % 4
+
+        # Intro (Bars 0-7): subtle vocal chop texture for continuity
+        if bar_idx < 8:
+            for m_bar, step, note_name, vowel, dur_st, vel in VOCAL_CHOP_INTRO_HOOK:
+                if m_bar != bar_in_4:
+                    continue
+                chop = synth_baile_vocal_chop(
+                    freq_of(note_name),
+                    duration=step_duration_s(dur_st),
+                    vowel=vowel,
+                    pitch_scoop_st=-2.0,
+                    scoop_ms=26.0,
+                    drive=1.35,
+                    seed=8890 + bar_idx * 17 + step,
+                )
+                pan = -0.26 if (step < 8) else 0.26
+                mix_into(
+                    dry_intro,
+                    chop,
+                    bar_start + step_to_sample(step),
+                    gain=0.36 * vel,
+                    pan=pan,
+                )
+            continue
+
+        if not ((16 <= bar_idx < 32) or (48 <= bar_idx < 72)):
+            continue
         is_verse = 16 <= bar_idx < 32
 
         for m_bar, step, note_name, vowel, dur_st, vel in VOCAL_CHOP_VERSE_HOOK:
@@ -1247,6 +1430,13 @@ def render_vocal_chops_timeline() -> np.ndarray:  # pylint: disable=too-many-loc
                 pan=pan,
             )
 
+    # Dry First, Effects Last: misty dotted delay + warm LPF on Intro chops, then -5 dB horn duck
+    b8 = bar_to_sample(8)
+    intro_wet = effect_dotted_delay(dry_intro, bpm=BPM, mix=0.36, feedback=0.40, cutoff_hz=2100.0)
+    intro_wet[:b8] = lowpass_filter(intro_wet[:b8], cutoff_hz=2200.0, order=2)
+    duck_env = build_intro_vocal_duck_envelope(b8, duck_db=-5.0)
+    intro_wet[:b8] *= duck_env[:, np.newaxis]
+
     wet = effect_dotted_delay(dry_vox, bpm=BPM, mix=0.28, feedback=0.36, cutoff_hz=2800.0)
     # Live-looper micro-stutter on vocal chops into Bar 57
     v_start = bar_to_sample(55) + step_to_sample(8)
@@ -1256,7 +1446,8 @@ def render_vocal_chops_timeline() -> np.ndarray:  # pylint: disable=too-many-loc
     )
     n_vc = min(v_end - v_start, v_stut.shape[0])
     wet[v_start : v_start + n_vc] = v_stut[:n_vc]
-    return highpass_filter(wet, cutoff_hz=240.0, order=2).astype(np.float32)
+    combined = (intro_wet + wet).astype(np.float32)
+    return highpass_filter(combined, cutoff_hz=240.0, order=2).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -1308,13 +1499,18 @@ __all__ = [
     "INTRO_HAT_32ND_STEPS",
     "MAIN_MELODY_FULL",
     "MAIN_MELODY_HINT",
+    "OUTRO_C7_VARIATION",
+    "OUTRO_HORN_OPEN_PHRASES",
     "STOPPED_HORN_DROP_CALLS",
+    "STOPPED_HORN_OUTRO_STABS",
     "STOPPED_HORN_PEAK_STABS",
     "STOPPED_HORN_VERSE_STABS",
     "SerraDrumBank",
     "VERSE_SECONDARY_CHORDS",
+    "VOCAL_CHOP_INTRO_HOOK",
     "VOCAL_CHOP_VERSE_HOOK",
     "build_drum_bank",
+    "build_intro_vocal_duck_envelope",
     "get_stem_renderers",
     "render_c7_piano_timeline",
     "render_drums_timeline",

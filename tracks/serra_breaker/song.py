@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-import math
 from pathlib import Path
 from typing import Optional
 
@@ -80,9 +79,9 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Intro — Early Hint",
         1,
         8,
-        "Filtered C7 Motif + Sparse Hats + Soft LPF Pulse + Stopped Horn",
+        "Filtered C7 Motif + Sparse Hats + Subtle Vocal Chops + Stopped Horn",
         "gorge_mist -> build_filter_open",
-        "Sparse C7 motif hint with 2-3 hat taps, soft opening LPF kick/snare pulse & stopped horn",
+        "Sparse C7 motif hint, 2-3 hat taps, LPF pulse, ducked subtle vocal chops & stopped horn",
     ),
     SectionSpec(
         "Build-Up",
@@ -125,12 +124,12 @@ SECTIONS: tuple[SectionSpec, ...] = (
         "Distinct Peak: double-time break, split-octave C7 power, stopped stabs & low horn weight",
     ),
     SectionSpec(
-        "Outro Wind-Down",
+        "Outro — Final Variation & Fade",
         73,
         78,
-        "Raw C7 Motif Echo + Fading Open Horn + Sub Tail",
-        "outro_winddown -> cloud_fade",
-        "Strips back to raw C7 grand piano, fading open horn echo & warm sub tail",
+        "Leaner Groovebox Pocket + Warm Bass + C7/Horn Interplay + 4-Bar Shouldered Fade",
+        "outro_variation -> cloud_fade",
+        "Relaxed final variation (~20% down) with 4-bar shouldered fade (74-76 mild, 76-78 steep)",
     ),
 )
 
@@ -144,6 +143,7 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(40, 40, "drop_pickup_fill", 0.72, 1.00),
         TrackBlock(41, 64, "main_drop_slam", 1.02, 1.04),
         TrackBlock(65, 72, "peak_doubletime_break", 1.04, 1.06),
+        TrackBlock(73, 78, "outro_lean_pocket", 0.80, 0.76, lp_cutoff_hz=6800.0),
     ),
     "sub_bass": (
         TrackBlock(1, 8, "intro_warm_drone", 0.36, 0.36),
@@ -151,12 +151,13 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(17, 32, "verse_sub_pocket", 0.94, 0.96),
         TrackBlock(41, 64, "drop_sub_anchor", 1.00, 1.02),
         TrackBlock(65, 72, "peak_sub_anchor", 1.02, 1.00),
-        TrackBlock(73, 76, "outro_sub_tail", 0.70, 0.14),
+        TrackBlock(73, 78, "outro_relaxed_drive", 0.80, 0.76),
     ),
     "neuro_bass": (
         TrackBlock(17, 32, "verse_neuro_fills", 0.78, 0.86),
         TrackBlock(41, 64, "drop_neuro_snarl", 0.98, 1.02),
         TrackBlock(65, 72, "peak_neuro_overdrive", 1.04, 1.00),
+        TrackBlock(73, 78, "outro_warm_growl", 0.72, 0.66, lp_cutoff_hz=2000.0),
     ),
     "c7_piano": (
         TrackBlock(1, 8, "intro_early_hint", 0.82, 0.88, lp_cutoff_hz=1800.0),
@@ -165,22 +166,24 @@ ARRANGEMENT_GRID: dict[str, tuple[TrackBlock, ...]] = {
         TrackBlock(33, 40, "breakdown_breathing_arp", 0.76, 0.88),
         TrackBlock(41, 64, "drop_main_melody_full", 1.00, 1.04),
         TrackBlock(65, 72, "peak_main_melody_lift", 1.04, 1.02),
-        TrackBlock(73, 78, "outro_raw_motif_echo", 0.86, 0.34),
+        TrackBlock(73, 78, "outro_chord_interplay", 0.82, 0.76, lp_cutoff_hz=3200.0),
     ),
     "horn_open": (
         TrackBlock(1, 8, "intro_warm_breath", 0.34, 0.38, lp_cutoff_hz=920.0),
         TrackBlock(33, 40, "breakdown_cinematic_swells", 0.84, 0.98),
         TrackBlock(41, 64, "drop_heroic_lead", 0.96, 1.00),
         TrackBlock(65, 72, "peak_low_downbeats", 0.58, 0.54),
-        TrackBlock(73, 76, "outro_fading_echo", 0.74, 0.20),
+        TrackBlock(73, 78, "outro_warm_answers", 0.74, 0.68, lp_cutoff_hz=3100.0),
     ),
     "horn_stopped": (
         TrackBlock(1, 8, "intro_distant_stabs", 0.48, 0.56),
         TrackBlock(17, 32, "verse_punchy_stabs", 0.88, 0.92),
         TrackBlock(41, 64, "drop_call_response", 0.90, 0.94),
         TrackBlock(65, 72, "peak_aggressive_stabs", 0.98, 1.00),
+        TrackBlock(73, 78, "outro_chord_stabs", 0.70, 0.64, lp_cutoff_hz=3400.0),
     ),
     "vocal_chops": (
+        TrackBlock(1, 8, "intro_subtle_chops", 0.36, 0.40, lp_cutoff_hz=2200.0),
         TrackBlock(17, 32, "verse_baile_hooks", 0.86, 0.90),
         TrackBlock(49, 64, "drop_vocal_accents", 0.68, 0.74),
         TrackBlock(65, 72, "peak_vocal_accents", 0.76, 0.70),
@@ -378,8 +381,33 @@ def render_stems() -> dict[str, np.ndarray]:
     return final_stems
 
 
+def build_shouldered_fade_curve(
+    total_samples: int = TOTAL_SAMPLES,
+    fade_start_sample: int | None = None,
+    shoulder_sample: int | None = None,
+    shoulder_gain: float = 0.72,
+) -> np.ndarray:
+    """Build 4-bar shouldered fade-out: Bars 74-76 mild (1.0 -> 0.72), Bars 76-78 steep (-> 0.0)."""
+    s_start = bar_to_sample(74) if fade_start_sample is None else int(fade_start_sample)
+    s_mid = bar_to_sample(76) if shoulder_sample is None else int(shoulder_sample)
+    s_start = max(0, min(total_samples, s_start))
+    s_mid = max(s_start, min(total_samples, s_mid))
+
+    env = np.ones(total_samples, dtype=np.float32)
+    n1 = s_mid - s_start
+    if n1 > 0:
+        u1 = np.linspace(0.0, 1.0, n1, dtype=np.float32)
+        env[s_start:s_mid] = (1.0 - (1.0 - shoulder_gain) * (u1 ** 1.15)).astype(np.float32)
+    n2 = total_samples - s_mid
+    if n2 > 0:
+        u2 = np.linspace(0.0, 1.0, n2, dtype=np.float32)
+        env[s_mid:total_samples] = (shoulder_gain * ((1.0 - u2) ** 1.35)).astype(np.float32)
+        env[-1] = np.float32(0.0)
+    return env
+
+
 def mix_master(stems: dict[str, np.ndarray]) -> np.ndarray:
-    """Glue sub_bass against mids_and_highs via bus_soft_clip and normalize to -0.8 dBFS."""
+    """Glue sub_bass against mids_and_highs via bus_soft_clip, apply shouldered fade & normalize."""
     sub_bus = stems["sub_bass"]
     mids_and_highs = np.zeros_like(sub_bus)
     for name in TRACK_NAMES:
@@ -393,11 +421,9 @@ def mix_master(stems: dict[str, np.ndarray]) -> np.ndarray:
         mid_gain=0.92,
         drive=1.36,
     )
-    # Smooth 250 ms closing fade to zero at end of Bar 78
-    fade_n = min(TOTAL_SAMPLES, int(round(0.25 * SAMPLE_RATE)))
-    if fade_n >= 2:
-        fade = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, fade_n, dtype=np.float32)))
-        glued[-fade_n:] *= fade[:, np.newaxis]
+    # 4-bar shouldered master fade-out over final 4 bars (Bars 74-76 mild, Bars 76-78 steep -> 0.0)
+    fade_env = build_shouldered_fade_curve(glued.shape[0])
+    glued = (glued * fade_env[:, np.newaxis]).astype(np.float32)
 
     return _normalize_dbfs(glued, target_dbfs=MASTER_PEAK_DBFS)
 
