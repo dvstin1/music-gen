@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # Copyright 2026 Dustin Massop
-"""Hornstrandir Drift: 120-bar (03:26) 140 BPM Arctic Future Bass renderer."""
+"""Hornstrandir Drift: 120-bar (03:25) 140 BPM Arctic Future Bass renderer."""
 
 from __future__ import annotations
 
@@ -59,6 +59,7 @@ from tracks.hornstrandir_drift.patterns import (
 )
 
 MASTER_PEAK_DBFS: float = -1.0
+SUB_STEM_TARGET_DBFS: float = -3.7
 
 
 @dataclass(frozen=True)
@@ -73,90 +74,90 @@ class SectionSpec:
     description: str
 
 
-# 8 Sections spanning exact 120 bars (205.71s / 03:26 at 140 BPM, half-time 70 BPM)
+# 8 Sections spanning exact 120 bars (205.71s / 03:25 at 140 BPM, half-time 70 BPM)
 SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec(
         "Intro — Cliffside Mist",
         1,
         16,
         "intro_cliffside",
-        "LP Pad Swell + Long Bell Reverb",
-        "Sparse filtered pad swells, airy coastal wind, soft plucked bell motif, zero drums",
+        "Vocal Choir + Fast Chime Arp + Bar-5 Melody + Sub Pulse",
+        "Airy vocal pads, sparkling chime arps, frost shimmer, sub pulses & bar-5 high melody",
     ),
     SectionSpec(
         "Verse A — Coastal Patrol",
         17,
         32,
         "verse_patrol",
-        "Half-Time Pocket + Mono Sub + Kalimba",
-        "Light half-time kick/rim pocket with open rests, warm mono sub, delicate kalimba plucks",
+        "Plate-Reverb Pocket + Gliding Sub + Wide FM Plucks",
+        "Half-time kick/rim + snow foley pocket, warm gliding sub-bass & detuned FM plucks",
     ),
     SectionSpec(
         "Pre-Drop — Snow Hover",
         33,
         40,
         "predrop_hover",
-        "Supersaw Filter Rise + Bar 39-40 Dropout + Reverse Swell",
-        "Gentle supersaw filter rise, drums dropping out on bars 39-40, reverse swell into drop",
+        "Supersaw Rise + 16th Arp Lift + Bar 39-40 Dropout",
+        "Rising supersaws and 16th chime arps, drums dropping on bars 39-40 into reverse swell",
     ),
     SectionSpec(
         "Drop A — Hornstrandir Drift",
         41,
         56,
         "drop_a_pounce",
-        "Sidechain Supersaw Swells + Half-Time Clap + Chime Lead",
-        "Spacious future bass supersaw swells with lush sidechain ducking and chime call-response",
+        "Sidechain Supersaws + Vocal Chops + Heavy Sub + Snare Splash",
+        "Lush sidechained supersaws, micro-sliced vocal chops, high counter-pad & weighty sub",
     ),
     SectionSpec(
         "Breakdown — Into the Den",
         57,
         72,
         "breakdown_den",
-        "Beat Drop-Out + Felt Upright Piano + Warm Muffled Chords",
-        "Full beat drop-out; warm muffled chords, felt upright piano and kalimba echoes",
+        "Beat Drop-Out + Upright Piano + Vocal Choir + Frost Shimmer",
+        "Intimate muffled chords, felt upright piano, glassy FM echoes & airy vocal choir",
     ),
     SectionSpec(
         "Build — Emerging",
         73,
         80,
         "build_emerging",
-        "Filter Lift + Off-Beat Hat Ticks + Reverse Swell",
-        "Gradual filter open, subtle off-beat hat ticks, harmonic lift back into Drop B",
+        "Filter Lift + 16th Arp + Off-Beat Hats + Reverse Swell",
+        "Gradual filter open, sparkling 16th arps, off-beat hat ticks & reverse swell into Drop B",
     ),
     SectionSpec(
         "Drop B — Fjord Pounce",
         81,
         104,
         "drop_b_fjord",
-        "Wide Supersaws + Octave Shimmer + Turnaround Toms",
-        "Brighter wider drop with octave-shimmer bells, 4th-bar tom turnarounds & 1-beat breaths",
+        "Wide Supersaws + Vocal Chops + Shimmer Arps + Foley Toms",
+        "Brighter wider drop with vocal chops, crystalline arps, 4th-bar tom/foley & 1-beat gaps",
     ),
     SectionSpec(
         "Outro — Sea Horizon",
         105,
         120,
         "outro_horizon",
-        "Airy Horizon Pads + Bell Motif + 4-Bar Fade",
-        "Strips back to airy pads, recurring bell motif, coastal breeze & 4-bar cosine fade-out",
+        "Vocal Choir + Cascading Chimes + 4-Bar Fade",
+        "Strips back to airy vocal pads, cascading frost chimes & 4-bar shouldered cosine fade-out",
     ),
 )
 
 TRACK_MIX_GAINS: dict[str, float] = {
-    "drums": 0.92,
-    "sub_bass": 0.88,
-    "supersaws": 0.78,
-    "plucks": 0.72,
-    "lead": 0.74,
-    "ambience": 0.55,
+    "drums": 0.96,
+    "sub_bass": 1.18,
+    "supersaws": 0.76,
+    "plucks": 0.74,
+    "lead": 0.78,
+    "ambience": 0.64,
 }
 
 # Active bar intervals (1-based inclusive) per layer for arrangement_map.json telemetry
 LAYER_ACTIVE_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "drums": ((17, 38), (41, 56), (73, 104)),
-    "sub_bass": ((17, 38), (41, 56), (81, 104)),
+    "sub_bass": ((1, 38), (41, 56), (81, 104)),
     "supersaws": ((1, 120),),
-    "plucks": ((1, 32), (57, 72), (81, 120)),
-    "lead": ((41, 56), (81, 104)),
+    "plucks": ((1, 120),),
+    "lead": ((5, 16), (41, 56), (81, 104)),
     "ambience": ((1, 120),),
 }
 
@@ -225,6 +226,14 @@ def build_arrangement_map() -> dict:
 
     knob_automations = [
         {
+            "name": "Intro Bar-5 High Melody & Arp Bloom",
+            "start_bar": 5,
+            "end_bar": 16,
+            "start_sec": round(bar_to_seconds(4), 4),
+            "end_sec": round(bar_to_seconds(16), 4),
+            "parameter": "lead_and_arp_lift",
+        },
+        {
             "name": "Pre-Drop Supersaw Rise & Reverse Swell",
             "start_bar": 33,
             "end_bar": 40,
@@ -233,12 +242,12 @@ def build_arrangement_map() -> dict:
             "parameter": "supersaws_lpf_and_reverse",
         },
         {
-            "name": "Breakdown Felt Piano Reverb Wash",
+            "name": "Breakdown Felt Piano & Vocal Choir Swell",
             "start_bar": 57,
             "end_bar": 72,
             "start_sec": round(bar_to_seconds(56), 4),
             "end_sec": round(bar_to_seconds(72), 4),
-            "parameter": "plucks_reverb_wet",
+            "parameter": "choir_and_reverb_wet",
         },
         {
             "name": "Build Harmonic Lift & Reverse Swell",
@@ -284,33 +293,30 @@ def build_arrangement_map() -> dict:
 
 def _add_reverse_swells(supersaws: np.ndarray) -> None:
     """Inject smooth reverse chord suction swells on bar 39 and bar 79 leading into Drops."""
-    chord_freqs = [freq_of(n) for n in CHORD_PROGRESSION_4BAR[0][1]]  # Abmaj9 target
+    chord_freqs = [freq_of(n) for n in CHORD_PROGRESSION_4BAR[0][1]]
     source_chord = synth_supersaw_pad(
         chord_freqs,
         duration=1.1,
         detune_cents=20.0,
         stereo_spread=0.85,
         start_cutoff_hz=1200.0,
-        peak_cutoff_hz=5800.0,
+        peak_cutoff_hz=6000.0,
         end_cutoff_hz=2400.0,
         attack_s=0.04,
         release_s=0.25,
         sub_mix=0.0,
         seed=14601,
     )
-    swell_dur = SAMPLES_PER_BAR  # Exact 1-bar suction swell
     swell = effect_reverse_swell(
         source_chord,
-        duration_samples=swell_dur,
+        duration_samples=SAMPLES_PER_BAR,
         curve=2.4,
         reverb_tail=True,
         sample_rate=SAMPLE_RATE,
     )
     swell = highpass_filter(swell, 180.0, order=2, sample_rate=SAMPLE_RATE)
-    # Bar 39 (0-based) -> lands cleanly on Bar 40 (Drop A)
-    mix_into(supersaws, swell, bar_to_sample(39), gain=0.68)
-    # Bar 79 (0-based) -> lands cleanly on Bar 80 (Drop B)
-    mix_into(supersaws, swell, bar_to_sample(79), gain=0.76)
+    mix_into(supersaws, swell, bar_to_sample(39), gain=0.72)
+    mix_into(supersaws, swell, bar_to_sample(79), gain=0.80)
 
 
 def print_summary_table(amap: dict) -> None:
@@ -344,7 +350,7 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
         f"Rendering {TRACK_TITLE} ({TOTAL_BARS} bars / "
         f"{format_timestamp(TOTAL_DURATION_SECONDS)})..."
     )
-    say("  [1/5] Synthesizing continuous dry stems (drums, sub, supersaws, plucks, lead, wind)...")
+    say("  [1/5] Synthesizing drums, gliding FM sub, supersaws, FM plucks, vocal chops & choir...")
     drums, kick_trig, snare_trig = render_drums_layer(TOTAL_SAMPLES)
     sub_bass = render_sub_bass_layer(TOTAL_SAMPLES)
     supersaws = render_supersaws_layer(TOTAL_SAMPLES)
@@ -355,28 +361,23 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     say("  [2/5] Applying reverse swells, dotted delay & lush stereo reverb tails (dry-first)...")
     _add_reverse_swells(supersaws)
 
-    # Time-based FX applied on continuous full-song buffers so tails carry across barlines
-    plucks = effect_dotted_delay(
-        plucks, bpm=float(BPM), mix=0.22, feedback=0.34, cutoff_hz=2800.0, sample_rate=SAMPLE_RATE
-    )
     plucks = stereo_reverb_swell(
-        plucks, wet_curve=0.34, feedback=0.80, damp=0.42, sample_rate=SAMPLE_RATE
+        plucks, wet_curve=0.30, feedback=0.78, damp=0.40, sample_rate=SAMPLE_RATE
     )
 
     lead = effect_dotted_delay(
-        lead, bpm=float(BPM), mix=0.24, feedback=0.36, cutoff_hz=3200.0, sample_rate=SAMPLE_RATE
+        lead, bpm=float(BPM), mix=0.26, feedback=0.36, cutoff_hz=3600.0, sample_rate=SAMPLE_RATE
     )
     lead = stereo_reverb_swell(
-        lead, wet_curve=0.28, feedback=0.76, damp=0.40, sample_rate=SAMPLE_RATE
+        lead, wet_curve=0.28, feedback=0.78, damp=0.38, sample_rate=SAMPLE_RATE
     )
 
     supersaws = stereo_reverb_swell(
-        supersaws, wet_curve=0.22, feedback=0.78, damp=0.45, sample_rate=SAMPLE_RATE
+        supersaws, wet_curve=0.22, feedback=0.78, damp=0.44, sample_rate=SAMPLE_RATE
     )
-    # Re-enforce clean > 125 Hz HPF on supersaws after reverb
     supersaws = highpass_filter(supersaws, 125.0, order=3, sample_rate=SAMPLE_RATE)
 
-    say("  [3/5] Applying SidechainPumpMatrix ducking on kick/snare transients...")
+    say("  [3/5] Applying tight SidechainPumpMatrix ducking on kick/snare transients...")
     tracks: dict[str, np.ndarray] = {
         "drums": drums,
         "sub_bass": sub_bass,
@@ -387,10 +388,10 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     }
     pump_matrix = SidechainPumpMatrix(
         targets=(
-            PumpTarget("supersaws", depth=0.58, release_ms=145.0, slope=1.15),
-            PumpTarget("sub_bass", depth=0.42, release_ms=115.0, slope=1.10),
-            PumpTarget("plucks", depth=0.28, release_ms=110.0, slope=1.00),
-            PumpTarget("ambience", depth=0.22, release_ms=160.0, slope=1.00),
+            PumpTarget("supersaws", depth=0.60, release_ms=140.0, slope=1.18),
+            PumpTarget("sub_bass", depth=0.52, release_ms=105.0, slope=1.22),
+            PumpTarget("plucks", depth=0.32, release_ms=105.0, slope=1.05),
+            PumpTarget("ambience", depth=0.34, release_ms=145.0, slope=1.05),
         ),
         kick_weight=1.0,
         snare_weight=0.25,
@@ -400,10 +401,14 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     for k in ("supersaws", "sub_bass", "plucks", "ambience"):
         tracks[k] = pumped[k]
 
-    # Ensure sub_bass stays strictly mono < 120 Hz after sidechain
+    # Calibrate sub_bass strictly mono < 100 Hz with genuine physical weight (~ -3.7 dBFS stem)
     sub_mono = lowpass_filter(
-        tracks["sub_bass"].mean(axis=1), 118.0, order=4, sample_rate=SAMPLE_RATE
+        tracks["sub_bass"].mean(axis=1), 100.0, order=4, sample_rate=SAMPLE_RATE
     )
+    sub_peak = float(np.max(np.abs(sub_mono)))
+    sub_target = 10.0 ** (SUB_STEM_TARGET_DBFS / 20.0)
+    if sub_peak > 1e-6:
+        sub_mono = (sub_mono * np.float32(sub_target / sub_peak)).astype(np.float32)
     tracks["sub_bass"] = np.column_stack((sub_mono, sub_mono)).astype(np.float32)
 
     say("  [4/5] Sculpting stereo width, bus glue, 4-bar outro fade & -1.0 dBFS mastering...")
@@ -415,16 +420,17 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
 
     mids_and_highs = stereo_width_sculpt(
         mids_and_highs,
-        sub_mono_hz=125.0,
-        mid_width=1.12,
-        high_width=1.26,
+        sub_mono_hz=120.0,
+        mid_width=1.14,
+        high_width=1.28,
         sample_rate=SAMPLE_RATE,
     )
-    sub_scaled = tracks["sub_bass"] * np.float32(TRACK_MIX_GAINS["sub_bass"])
-    glued = bus_soft_clip(sub_scaled, mids_and_highs, sub_gain=1.05, mid_gain=0.88, drive=1.18)
-    master = soft_clip(glued * np.float32(0.78), drive=1.12)
+    glued = bus_soft_clip(
+        tracks["sub_bass"], mids_and_highs, sub_gain=1.28, mid_gain=0.84, drive=1.24
+    )
+    master = soft_clip(glued * np.float32(0.80), drive=1.12)
     master = stereo_width_sculpt(
-        master, sub_mono_hz=120.0, mid_width=1.04, high_width=1.10, sample_rate=SAMPLE_RATE
+        master, sub_mono_hz=115.0, mid_width=1.04, high_width=1.10, sample_rate=SAMPLE_RATE
     )
 
     # Gentle 4-bar shouldered cosine fade-out on bars 117..120 (0-based 116..120)
@@ -450,9 +456,13 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     if export_stems:
         stem_scale = np.float32(0.78 * norm_scale)
         for t_name in TRACK_NAMES:
-            stem_buf = tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name]) * stem_scale
-            if float(np.max(np.abs(stem_buf))) > 0.98:
-                stem_buf = soft_clip(stem_buf, drive=1.10) * np.float32(0.95)
+            if t_name == "sub_bass":
+                # Preserve calibrated -3.7 dBFS sub-bass stem weight
+                stem_buf = tracks["sub_bass"]
+            else:
+                stem_buf = tracks[t_name] * np.float32(TRACK_MIX_GAINS[t_name]) * stem_scale
+                if float(np.max(np.abs(stem_buf))) > 0.98:
+                    stem_buf = soft_clip(stem_buf, drive=1.10) * np.float32(0.95)
             stem_path = out_dir / f"stem_{t_name}.ogg"
             write_ogg(stem_path, stem_buf, sample_rate=SAMPLE_RATE)
             say(f"Wrote stem OGG:   {stem_path}")

@@ -7930,17 +7930,25 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     assert len(amap["bars"]) == 120
     assert amap["tracks"] == list(horn_cfg.TRACK_NAMES)
 
-    # Verify deterministic drum one-shots and breathing room drop-outs
+    # Verify deterministic drum one-shots, snow foley & FM pluck replacement (no kalimba)
     for voice in (
         horn_patterns.synth_fb_kick(),
         horn_patterns.synth_fb_snare_clap(),
         horn_patterns.synth_fb_rim(),
         horn_patterns.synth_fb_hat(),
         horn_patterns.synth_fb_tom_foley(),
+        horn_patterns.synth_snow_foley_click("crunch"),
+        horn_patterns.synth_snow_foley_click("pebble"),
+        horn_patterns.synth_fb_fm_pluck(horn_cfg.freq_of("Eb5")),
     ):
         assert voice.dtype == np.float32
         assert np.isfinite(voice).all()
         assert float(np.max(np.abs(voice))) > 0.05
+
+    # Intro enriched right from bar 1 (sub_bass & plucks active) and bar 5 (lead active)
+    assert amap["bars"][0]["tracks"]["sub_bass"]["active"] is True
+    assert amap["bars"][0]["tracks"]["plucks"]["active"] is True
+    assert amap["bars"][4]["tracks"]["lead"]["active"] is True
 
     drums, kick_trig, _ = horn_patterns.render_drums_layer(horn_cfg.TOTAL_SAMPLES)
     assert drums.shape == (horn_cfg.TOTAL_SAMPLES, 2)
@@ -7949,9 +7957,23 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(57) : horn_cfg.bar_to_sample(71)]))) < 1e-4
     assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(105) :]))) < 1e-4
 
-    # Verify 3D visualizer: all 8 scenes covered, 1x/2x phases & headless frame render
+    # Verify 3D visualizer: all 8 scenes, rock stepping, den ducking & strict camera clearance
     seen_scenes = {horn_vis.scene_for_bar(float(b)) for b in range(120)}
     assert len(seen_scenes) == 8
+
+    # Rock stepping elevates surface_height above base terrain_height on patrol boulders
+    bx, bz = horn_vis.COASTAL_BOULDERS[0][0], horn_vis.COASTAL_BOULDERS[0][1]
+    assert horn_vis.surface_height(bx, bz) > horn_vis.terrain_height(bx, bz) + 0.15
+
+    # Den ducking triggers cleanly as fox exits den in Scene 5 (bars 66..71)
+    duck_pose, _, _, _ = horn_vis.compute_fox_and_camera(69.0, 118.0, 276.0, 552.0, 0.2)
+    assert duck_pose.duck_amt > 0.50
+
+    # Strict camera clearance (cam_y >= surface_height + MIN_CAM_CLEARANCE) across all 120 bars
+    for b in range(0, 120, 2):
+        _, cam_p, _, _ = horn_vis.compute_fox_and_camera(float(b) + 0.3, b * 1.7, b * 4.0, b * 8.0, 0.5)
+        ground_y = horn_vis.surface_height(float(cam_p[0]), float(cam_p[2]))
+        assert float(cam_p[1]) >= ground_y + horn_vis.MIN_CAM_CLEARANCE - 1e-4
 
     import os as _os  # pylint: disable=import-outside-toplevel
     _os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
