@@ -7957,22 +7957,38 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(57) : horn_cfg.bar_to_sample(71)]))) < 1e-4
     assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(105) :]))) < 1e-4
 
-    # Verify 3D visualizer: all 8 scenes, rock stepping, den ducking & strict camera clearance
+    # Verify 3D visualizer: 3 isolated zones, 8 scenes, rock stepping, den ducking & clearance
     seen_scenes = {horn_vis.scene_for_bar(float(b)) for b in range(120)}
     assert len(seen_scenes) == 8
+    seen_zones = {horn_vis.zone_for_bar(float(b)) for b in range(120)}
+    assert seen_zones == {horn_vis.ZONE_SHORELINE, horn_vis.ZONE_TUNDRA, horn_vis.ZONE_DEN}
+    # Den zone strictly restricted to Breakdown (56-72) & Build (72-80); never on coast or tundra
+    for b in range(120):
+        z = horn_vis.zone_for_bar(float(b))
+        if 56 <= b < 80:
+            assert z == horn_vis.ZONE_DEN
+        else:
+            assert z != horn_vis.ZONE_DEN
 
-    # Rock stepping elevates surface_height above base terrain_height on patrol boulders
-    bx, bz = horn_vis.COASTAL_BOULDERS[0][0], horn_vis.COASTAL_BOULDERS[0][1]
-    assert horn_vis.surface_height(bx, bz) > horn_vis.terrain_height(bx, bz) + 0.15
+    # Rock stepping elevates surface_height above base terrain_height on shoreline boulders
+    bx, bz = horn_vis.ZONE_BOULDERS[horn_vis.ZONE_SHORELINE][0][:2]
+    assert (
+        horn_vis.surface_height(horn_vis.ZONE_SHORELINE, bx, bz)
+        > horn_vis.terrain_height(horn_vis.ZONE_SHORELINE, bx, bz) + 0.12
+    )
 
-    # Den ducking triggers cleanly as fox exits den in Scene 5 (bars 66..71)
-    duck_pose, _, _, _ = horn_vis.compute_fox_and_camera(69.0, 118.0, 276.0, 552.0, 0.2)
-    assert duck_pose.duck_amt > 0.50
+    # Den ducking triggers cleanly in Zone C when entering/exiting the overhang
+    duck_enter, _, _, _ = horn_vis.compute_fox_and_camera(60.5, 103.0, 242.0, 484.0, 0.2)
+    duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(74.5, 127.0, 298.0, 596.0, 0.2)
+    assert duck_enter.zone == horn_vis.ZONE_DEN and duck_enter.duck_amt > 0.50
+    assert duck_exit.zone == horn_vis.ZONE_DEN and duck_exit.duck_amt > 0.50
 
-    # Strict camera clearance (cam_y >= surface_height + MIN_CAM_CLEARANCE) across all 120 bars
+    # Strict camera clearance (cam_y >= surface_height(zone, x, z) + MIN_CAM_CLEARANCE) across 120 bars
     for b in range(0, 120, 2):
-        _, cam_p, _, _ = horn_vis.compute_fox_and_camera(float(b) + 0.3, b * 1.7, b * 4.0, b * 8.0, 0.5)
-        ground_y = horn_vis.surface_height(float(cam_p[0]), float(cam_p[2]))
+        pose_b, cam_p, _, _ = horn_vis.compute_fox_and_camera(
+            float(b) + 0.3, b * 1.7, b * 4.0, b * 8.0, 0.5
+        )
+        ground_y = horn_vis.surface_height(pose_b.zone, float(cam_p[0]), float(cam_p[2]))
         assert float(cam_p[1]) >= ground_y + horn_vis.MIN_CAM_CLEARANCE - 1e-4
 
     import os as _os  # pylint: disable=import-outside-toplevel
