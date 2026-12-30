@@ -7977,6 +7977,14 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
         > horn_vis.terrain_height(horn_vis.ZONE_SHORELINE, bx, bz) + 0.12
     )
 
+    # Tundra snow-dive zones are guaranteed rock-free (>= 3.0-unit clearance)
+    for tx, tz, *_ in horn_vis.ZONE_BOULDERS[horn_vis.ZONE_TUNDRA]:
+        assert horn_vis.is_clear_of_snow_dives(tx, tz)
+
+    # Upgraded anatomical Arctic fox mesh has high-detail polygon count (>= 400 tris)
+    probe_pose, _, _, _ = horn_vis.compute_fox_and_camera(4.0, 6.8, 16.0, 32.0, 0.1)
+    assert horn_vis.build_arctic_fox_mesh(probe_pose).finalize()[1].shape[0] >= 400
+
     # Den ducking triggers cleanly in Zone C during natural 3.5-bar entry (bar ~58.8) & exit (~73.8)
     duck_enter, _, _, _ = horn_vis.compute_fox_and_camera(58.8, 100.8, 235.2, 470.4, 0.2)
     duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(73.8, 126.5, 295.2, 590.4, 0.2)
