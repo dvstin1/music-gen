@@ -7977,11 +7977,14 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
         > horn_vis.terrain_height(horn_vis.ZONE_SHORELINE, bx, bz) + 0.12
     )
 
-    # Den ducking triggers cleanly in Zone C when entering/exiting the overhang
-    duck_enter, _, _, _ = horn_vis.compute_fox_and_camera(60.5, 103.0, 242.0, 484.0, 0.2)
-    duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(74.5, 127.0, 298.0, 596.0, 0.2)
+    # Den ducking triggers cleanly in Zone C during natural 3.5-bar entry (bar ~58.8) & exit (~73.8)
+    duck_enter, _, _, _ = horn_vis.compute_fox_and_camera(58.8, 100.8, 235.2, 470.4, 0.2)
+    duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(73.8, 126.5, 295.2, 590.4, 0.2)
     assert duck_enter.zone == horn_vis.ZONE_DEN and duck_enter.duck_amt > 0.50
     assert duck_exit.zone == horn_vis.ZONE_DEN and duck_exit.duck_amt > 0.50
+    # Rests curled up for remainder of Breakdown (e.g. bar 64)
+    rest_pose, _, _, _ = horn_vis.compute_fox_and_camera(64.0, 109.7, 256.0, 512.0, 0.1)
+    assert rest_pose.curl_amt == 1.0 and rest_pose.speed_mps == 0.0
 
     # Natural speeds (0.6-0.9 m/s patrol walk, 1.8-2.2 m/s light trot) & foot-locked stance pinning
     walk_pose, _, _, _ = horn_vis.compute_fox_and_camera(18.0, 31.0, 72.0, 144.0, 0.2)
