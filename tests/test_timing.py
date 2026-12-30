@@ -7983,6 +7983,27 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     assert duck_enter.zone == horn_vis.ZONE_DEN and duck_enter.duck_amt > 0.50
     assert duck_exit.zone == horn_vis.ZONE_DEN and duck_exit.duck_amt > 0.50
 
+    # Natural speeds (0.6-0.9 m/s patrol walk, 1.8-2.2 m/s light trot) & foot-locked stance pinning
+    walk_pose, _, _, _ = horn_vis.compute_fox_and_camera(18.0, 31.0, 72.0, 144.0, 0.2)
+    trot_pose, _, _, _ = horn_vis.compute_fox_and_camera(82.0, 140.0, 328.0, 656.0, 0.2)
+    assert walk_pose.gait_mode == "walk" and 0.6 <= walk_pose.speed_mps <= 0.9
+    assert trot_pose.gait_mode == "trot" and 1.8 <= trot_pose.speed_mps <= 2.2
+    p0 = np.array([0.5, 0.0, 0.0], dtype=np.float32)
+    p1 = np.array([0.5, 0.0, 0.20], dtype=np.float32)
+    f0, st0 = horn_vis.compute_foot_target(
+        horn_vis.ZONE_SHORELINE, p0, 0.0, (0.1, 0.24), 0.10, speed_mps=0.80, stride_hz=1.6
+    )
+    # Body moves +0.20 in +Z over 0.25s => leg_phase advances by 0.25 * 1.6 = 0.40 (still in stance)
+    f1, st1 = horn_vis.compute_foot_target(
+        horn_vis.ZONE_SHORELINE, p1, 0.0, (0.1, 0.24), 0.50, speed_mps=0.80, stride_hz=1.6
+    )
+    assert st0 is True and st1 is True
+    assert abs(float(f1[2]) - float(f0[2])) < 1e-4  # Paw stays locked in world space during stance
+    f_sw, st_sw = horn_vis.compute_foot_target(
+        horn_vis.ZONE_SHORELINE, p1, 0.0, (0.1, 0.24), 0.80, speed_mps=0.80, stride_hz=1.6
+    )
+    assert st_sw is False and float(f_sw[1]) > float(f1[1]) + 0.10  # Lifted during swing phase
+
     # Strict camera clearance (cam_y >= surface_height(zone, x, z) + MIN_CAM_CLEARANCE) across 120 bars
     for b in range(0, 120, 2):
         pose_b, cam_p, _, _ = horn_vis.compute_fox_and_camera(

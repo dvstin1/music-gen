@@ -5,16 +5,16 @@
 
 Pure Pygame + NumPy flat-shaded 3D software renderer (zero external assets) for
 Hornstrandir Drift (140 BPM / 120 bars Arctic Future Bass). Features:
+  - Clean Arctic twilight sky gradient (#1f2e42 zenith -> #7a9ab8/#a6bdd1 horizon, zero
+    clouds) with subtle foreground drifting snow specks.
   - 3 completely isolated environment zones so the den NEVER appears on the beach or
     tundra: Zone A (Coastal Shoreline), Zone B (Inland Tundra Plateau), Zone C (Hillside Den).
-  - Vertex-perturbed multi-octave terrain & wind-carved sastrugi snowdrifts with smooth
-    slope/height face coloring + deterministic micro-jitter (zero checkerboard shading).
-  - Multi-faceted deformed basalt boulders with top-only snow caps, shoreline sea stacks,
-    distant stepped fjord headlands, jagged drift-ice slabs with translucent-blue skirts,
-    natural basalt-overhang den with dry Arctic sedge tufts, and directional Arctic lighting.
-  - Intentional documentary fox choreography (4-beat diagonal trot, rock stepping, listening
-    freeze, parabolic snow-dive mousing pounce, Zone-C-only den ducking) and clean bar-aligned
-    camera cuts with cubic-eased pans and strict terrain clearance (MIN_CAM_CLEARANCE = 2.5).
+  - Foot-locked stance/swing Arctic fox gait (60% planted stance holding world-space paw
+    coordinates on surface_height, 40% lifted swing arc) coupled to body height & slope
+    pitch at realistic speeds (0.7 m/s patrol walk, 1.9 m/s light trot).
+  - Deeply grounded distant mountain ridges (base_y = -24.0, horizon-blended #5e768f-#7b95af),
+    recessed multi-rock Zone C den cavity with clear entrance framing, and deeply embedded
+    shoreline boulders (-0.35 * radius) with water-seated drift-ice slabs.
 """
 # pylint: disable=too-many-lines,no-member
 
@@ -56,6 +56,10 @@ TRACK_ID: str = "hornstrandir_drift"
 # Strict camera clearance above zone terrain/rocks
 MIN_CAM_CLEARANCE: float = 2.5
 
+# Fox anatomical hip height & gait stance ratio
+HIP_HEIGHT: float = 0.40
+STANCE_RATIO: float = 0.60
+
 # Isolated environment zone identifiers
 ZONE_SHORELINE: str = "zone_a_shoreline"
 ZONE_TUNDRA: str = "zone_b_tundra"
@@ -70,12 +74,14 @@ GRID_Z_MAX: float = 24.0
 GRID_NX: int = 29
 GRID_NZ: int = 37
 
-# Natural sculpted Westfjords palette (no checkerboard)
+# Natural sculpted Westfjords palette (no checkerboard, horizon-blended distant ridges)
 COL_BASALT_DEEP = np.array([38.0, 48.0, 61.0], dtype=np.float32)      # #26303d
 COL_BASALT_MID = np.array([56.0, 68.0, 82.0], dtype=np.float32)       # #384452
 COL_PEBBLE_WET = np.array([36.0, 42.0, 50.0], dtype=np.float32)
 COL_SNOW_CREST = np.array([216.0, 230.0, 242.0], dtype=np.float32)    # #d8e6f2
 COL_SNOW_SHADOW = np.array([157.0, 180.0, 204.0], dtype=np.float32)   # #9db4cc
+COL_RIDGE_NEAR = np.array([94.0, 118.0, 143.0], dtype=np.float32)     # #5e768f
+COL_RIDGE_FAR = np.array([123.0, 149.0, 175.0], dtype=np.float32)     # #7b95af
 COL_LICHEN = np.array([112.0, 126.0, 108.0], dtype=np.float32)
 COL_SEDGE_DRY = (138, 126, 94)
 COL_TIDAL_ICE = (158, 192, 214)
@@ -84,7 +90,8 @@ COL_FJORD_DEEP = (24, 46, 68)
 COL_FJORD_MID = (34, 62, 90)
 COL_ICE_TOP = (224, 238, 248)
 COL_ICE_SKIRT = (82, 148, 186)
-COL_DEN_CAVITY = (16, 20, 26)
+COL_DEN_CHARCOAL = (28, 34, 42)
+COL_DEN_INTERIOR = (36, 44, 54)
 
 # Articulated Arctic Fox palette
 COL_FOX_WHITE = (240, 244, 249)
@@ -250,14 +257,13 @@ def add_rock_boulder(  # pylint: disable=too-many-arguments,too-many-positional-
     bias: float = 0.0,
 ) -> None:
     """Add a deformed multi-faceted basalt boulder with snow caps on top faces only."""
-    jitter = rng.uniform(0.76, 1.24, size=(_ICO_V.shape[0], 1)).astype(np.float32)
-    rot = rot_y(float(rng.uniform(0.0, math.tau))) @ rot_x(float(rng.uniform(-0.2, 0.2)))
+    jitter = rng.uniform(0.78, 1.22, size=(_ICO_V.shape[0], 1)).astype(np.float32)
+    rot = rot_y(float(rng.uniform(0.0, math.tau))) @ rot_x(float(rng.uniform(-0.18, 0.18)))
     verts = (_ICO_V * jitter * np.array(radii, dtype=np.float32)) @ rot.T
     verts += np.asarray(center, dtype=np.float32)
 
     tri = verts[_ICO_F]
-    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    normals = _unit_rows(normals)
+    normals = _unit_rows(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]))
 
     cols = np.zeros((_ICO_F.shape[0], 3), dtype=np.float32)
     for i in range(_ICO_F.shape[0]):
@@ -408,7 +414,7 @@ def add_ellipsoid(  # pylint: disable=too-many-arguments,too-many-positional-arg
 
 
 # ---------------------------------------------------------------------------
-# Three Isolated Environment Heightfields & Rock Tables
+# Three Isolated Environment Heightfields & Embedded Rock Tables
 # ---------------------------------------------------------------------------
 
 
@@ -421,7 +427,6 @@ def _build_zone_height_grid(zone: str) -> np.ndarray:  # pylint: disable=too-man
     seed_map = {ZONE_SHORELINE: 15101, ZONE_TUNDRA: 15201, ZONE_DEN: 15301}
     rng = np.random.default_rng(seed_map[zone])
     noise = rng.normal(0.0, 1.0, size=(GRID_NX, GRID_NZ)).astype(np.float32)
-    # Simple 3x3 smoothing pass for organic multi-octave snow/rock ripples
     smooth = np.pad(noise, 1, mode="edge")
     oct_low = (
         smooth[:-2, :-2] + smooth[:-2, 1:-1] + smooth[:-2, 2:]
@@ -437,33 +442,30 @@ def _build_zone_height_grid(zone: str) -> np.ndarray:  # pylint: disable=too-man
             n_lo = float(oct_low[ix, iz])
             n_hi = float(noise[ix, iz])
             if zone == ZONE_SHORELINE:
-                # Steep dark basalt cliff behind x < -2.2, black-pebble beach, fjord x > 2.4
                 if x < -2.2:
                     u = (-2.2 - x) / 6.5
-                    base = 0.72 + (u**1.35) * 8.4 + 0.55 * math.sin(z * 0.30) + 0.32 * n_lo
+                    base = 0.72 + (u**1.35) * 8.4 + 0.55 * math.sin(z * 0.30) + 0.30 * n_lo
                 elif x < 2.2:
                     u = (x + 2.2) / 4.4
-                    base = _lerp(0.72, 0.08, _smoothstep(0.0, 1.0, u)) + 0.14 * n_lo + 0.04 * n_hi
+                    base = _lerp(0.72, 0.08, _smoothstep(0.0, 1.0, u)) + 0.11 * n_lo + 0.03 * n_hi
                 else:
                     u = _clamp((x - 2.2) / 3.2, 0.0, 1.0)
                     base = _lerp(0.08, -1.10, u) + 0.05 * n_lo
             elif zone == ZONE_TUNDRA:
-                # Inland rolling plateau with wind-carved sastrugi snowdrift ridges
                 sastrugi = (
-                    0.28 * math.sin(x * 0.55 + z * 0.25)
-                    + 0.16 * math.cos(x * 1.15 - z * 0.42)
-                    + 0.12 * math.sin(z * 0.18)
+                    0.26 * math.sin(x * 0.55 + z * 0.25)
+                    + 0.14 * math.cos(x * 1.15 - z * 0.42)
+                    + 0.10 * math.sin(z * 0.18)
                 )
                 ridge_west = max(0.0, (-4.0 - x) / 7.0) ** 1.3 * 3.8
                 valley_drop = max(0.0, (x - 4.5) / 6.0) ** 1.2 * -2.2
-                base = 1.65 + sastrugi + ridge_west + valley_drop + 0.18 * n_lo + 0.04 * n_hi
+                base = 1.65 + sastrugi + ridge_west + valley_drop + 0.16 * n_lo + 0.03 * n_hi
             else:
-                # Zone C: Elevated well-drained rocky den mound overlooking valley
                 dx, dz = x - (-2.0), z - 1.5
                 mound = 1.45 * math.exp(-(dx * dx * 0.06 + dz * dz * 0.045))
                 hill_back = max(0.0, (-4.5 - x) / 7.0) ** 1.25 * 4.2
                 valley = max(0.0, (x - 3.0) / 7.0) * -1.8
-                base = 1.20 + mound + hill_back + valley + 0.14 * n_lo + 0.03 * n_hi
+                base = 1.20 + mound + hill_back + valley + 0.12 * n_lo + 0.03 * n_hi
             grid[ix, iz] = base
     return grid
 
@@ -472,30 +474,32 @@ ZONE_HEIGHT_GRIDS: dict[str, np.ndarray] = {
     z: _build_zone_height_grid(z) for z in ALL_ZONES
 }
 
-# Per-zone boulders (bx, bz, rx, ry, rz) for rock-stepping collision
+# Per-zone boulders (bx, bz, rx, ry, rz) positioned cleanly flanking patrol routes
+# (no sharp isolated boulders sitting directly under patrol paths)
 ZONE_BOULDERS: dict[str, tuple[tuple[float, float, float, float, float], ...]] = {
     ZONE_SHORELINE: (
-        (0.95, -6.4, 0.55, 0.34, 0.50),
-        (0.88, -2.6, 0.62, 0.38, 0.56),
-        (1.08, 1.4, 0.52, 0.32, 0.48),
-        (0.92, 5.2, 0.58, 0.36, 0.52),
-        (1.72, -9.0, 0.65, 0.42, 0.58),
-        (1.65, -4.4, 0.48, 0.30, 0.44),
-        (1.78, 3.2, 0.56, 0.36, 0.50),
-        (1.62, 8.8, 0.60, 0.38, 0.54),
+        # Flanking boulders on the seaward & cliffward sides of the x ~ 0.45..0.65 patrol path
+        (1.68, -9.2, 0.65, 0.40, 0.58),
+        (-0.85, -6.0, 0.62, 0.38, 0.56),
+        (1.62, -3.6, 0.58, 0.36, 0.54),
+        (-0.95, 0.8, 0.64, 0.40, 0.58),
+        (1.74, 3.8, 0.60, 0.36, 0.54),
+        (-0.80, 6.8, 0.58, 0.34, 0.52),
+        (1.66, 9.6, 0.62, 0.38, 0.56),
+        (-1.10, -10.8, 0.70, 0.42, 0.64),
     ),
     ZONE_TUNDRA: (
-        (-4.4, -2.0, 0.95, 0.58, 0.85),
-        (-3.6, 4.8, 0.88, 0.52, 0.78),
-        (2.4, -5.5, 0.72, 0.42, 0.68),
-        (2.8, 6.2, 0.82, 0.48, 0.76),
-        (-1.8, -8.2, 0.78, 0.45, 0.72),
+        (-5.6, -2.2, 0.95, 0.56, 0.85),
+        (-5.2, 5.4, 0.88, 0.50, 0.78),
+        (2.6, -5.8, 0.72, 0.42, 0.68),
+        (3.0, 6.6, 0.82, 0.48, 0.76),
+        (-1.8, -8.8, 0.78, 0.44, 0.72),
     ),
     ZONE_DEN: (
-        (1.8, -2.2, 0.64, 0.38, 0.58),
-        (1.5, 5.2, 0.70, 0.42, 0.62),
-        (-4.2, -3.4, 0.85, 0.55, 0.78),
-        (-4.0, 6.0, 0.82, 0.52, 0.74),
+        (2.1, -2.6, 0.64, 0.38, 0.58),
+        (1.9, 5.4, 0.70, 0.42, 0.62),
+        (-4.4, -3.6, 0.85, 0.55, 0.78),
+        (-4.2, 6.2, 0.82, 0.52, 0.74),
     ),
 }
 
@@ -520,15 +524,21 @@ def terrain_height(zone: str, x: float, z: float) -> float:  # pylint: disable=t
     return y0 + (y1 - y0) * tz
 
 
+def _boulder_center_y(zone: str, bx: float, bz: float, ry: float) -> float:
+    """Embed boulders firmly into terrain (-0.35 * radius on shoreline, -0.25 * radius inland)."""
+    embed = 0.35 * ry if zone == ZONE_SHORELINE else 0.25 * ry
+    return terrain_height(zone, bx, bz) + (ry - embed) * 0.55
+
+
 def surface_height(zone: str, x: float, z: float) -> float:
-    """Return max(bilinear terrain_height, boulder top height) in the given zone."""
+    """Return max(bilinear terrain_height, embedded boulder top) in the given zone."""
     best_y = terrain_height(zone, x, z)
     for bx, bz, rx, ry, rz in ZONE_BOULDERS.get(zone, ()):
-        dx = (x - bx) / max(0.05, rx * 1.04)
-        dz = (z - bz) / max(0.05, rz * 1.04)
+        dx = (x - bx) / max(0.05, rx * 1.02)
+        dz = (z - bz) / max(0.05, rz * 1.02)
         r2 = dx * dx + dz * dz
         if r2 < 1.0:
-            rock_cy = terrain_height(zone, bx, bz) - 0.16 + ry * 0.52
+            rock_cy = _boulder_center_y(zone, bx, bz, ry)
             rock_top = rock_cy + ry * math.sqrt(max(0.0, 1.0 - r2))
             best_y = max(best_y, rock_top)
     return best_y
@@ -549,7 +559,7 @@ def enforce_camera_clearance(zone: str, cam_pos: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Isolated Zone Environment Builders (No Checkerboard, Natural Props)
+# Isolated Zone Environment Builders (Grounded Ridges, Refined Den, Embedded Rocks)
 # ---------------------------------------------------------------------------
 
 
@@ -573,7 +583,6 @@ def _add_terrain_mesh(mesh: Mesh3D, zone: str, seed: int) -> None:  # pylint: di
             v10 = (ix + 1) * GRID_NZ + iz
             v01 = ix * GRID_NZ + (iz + 1)
             v11 = (ix + 1) * GRID_NZ + (iz + 1)
-            # Outward +Y normal winding
             faces.append([v00, v01, v11])
             faces.append([v00, v11, v10])
 
@@ -590,16 +599,13 @@ def _add_terrain_mesh(mesh: Mesh3D, zone: str, seed: int) -> None:  # pylint: di
         cx, cy = float(centers[i, 0]), float(centers[i, 1])
         h_u = _clamp((cy - y_min) / y_span, 0.0, 1.0)
         jitter = float(rng.uniform(0.95, 1.05))
-        if zone == ZONE_SHORELINE and cx > 1.15 and cy < 0.32:
-            # Wet black-pebble shoreline blending into snow-dusted upper beach
-            dust = _smoothstep(1.9, 1.15, cx) * 0.45
+        if zone == ZONE_SHORELINE and cx > 1.10 and cy < 0.34:
+            dust = _smoothstep(1.9, 1.10, cx) * 0.45
             base = COL_PEBBLE_WET * (1.0 - dust) + COL_SNOW_SHADOW * dust
         elif ny < 0.65:
-            # Steep exposed dark wet basalt cliff facets
             rock_t = _clamp((ny - 0.25) / 0.40, 0.0, 1.0)
             base = COL_BASALT_DEEP * (1.0 - rock_t) + COL_BASALT_MID * rock_t
         else:
-            # Smooth slope & elevation-blended snow crests vs ambient shadow troughs
             crest = _clamp(0.35 + 0.55 * h_u + 0.20 * (ny - 0.65) / 0.35, 0.0, 1.0)
             base = COL_SNOW_SHADOW * (1.0 - crest) + COL_SNOW_CREST * crest
         cols[i] = np.clip(base * jitter, 0.0, 248.0)
@@ -610,21 +616,20 @@ def _add_terrain_mesh(mesh: Mesh3D, zone: str, seed: int) -> None:  # pylint: di
 def _add_distant_headlands(  # pylint: disable=too-many-locals
     mesh: Mesh3D, rng: np.random.Generator, x_dist: float
 ) -> None:
-    """Add grounded stepped Westfjords mountain/headland ridge anchored below the horizon."""
-    n_pts = 16
-    zs = np.linspace(-28.0, 34.0, n_pts)
-    base_y = -6.0
+    """Add deeply grounded 2-layer coastal mountain ridges (base_y = -24.0, no horizon gap)."""
+    n_pts = 18
+    zs = np.linspace(-32.0, 38.0, n_pts)
+    base_y = -24.0  # Extended well below horizon plane so zero dark gap ever shows underneath
     front_x = x_dist
-    back_x = x_dist + 7.0
+    back_x = x_dist + 8.0
 
-    # Grounded continuous 2-layer coastal mountain ridge (front ridge + taller rear peaks)
-    for layer_idx, (x_off, h_lo, h_hi, shade_k) in enumerate(
-        ((0.0, 2.2, 5.2, 1.0), (5.5, 4.2, 8.2, 0.88))
+    for layer_idx, (x_off, h_lo, h_hi, base_col) in enumerate(
+        ((0.0, 2.4, 5.2, COL_RIDGE_NEAR), (6.0, 4.4, 8.2, COL_RIDGE_FAR))
     ):
         ridge_v: list[list[float]] = []
         for iz, zv in enumerate(zs):
-            peak_h = float(rng.uniform(h_lo, h_hi)) + 0.9 * math.sin(iz * 0.85 + layer_idx * 1.4)
-            x_j = front_x + x_off + float(rng.uniform(-1.2, 1.2))
+            peak_h = float(rng.uniform(h_lo, h_hi)) + 0.85 * math.sin(iz * 0.85 + layer_idx * 1.4)
+            x_j = front_x + x_off + float(rng.uniform(-1.0, 1.0))
             ridge_v.append([x_j, base_y, float(zv)])
             ridge_v.append([x_j + 1.4, peak_h, float(zv)])
             ridge_v.append([back_x + x_off, base_y, float(zv)])
@@ -634,51 +639,48 @@ def _add_distant_headlands(  # pylint: disable=too-many-locals
         for iz in range(n_pts - 1):
             b0 = iz * 3
             b1 = (iz + 1) * 3
-            # Front steep basalt cliff face + snow-dusted upper slope
             faces.append([b0, b0 + 1, b1 + 1])
             faces.append([b0, b1 + 1, b1])
-            lum = float(rng.uniform(0.94, 1.06)) * shade_k
-            c_top = (COL_BASALT_MID * 0.55 + COL_SNOW_SHADOW * 0.45) * lum
-            c_bot = COL_BASALT_DEEP * lum
-            cols.append(c_top)
-            cols.append(c_bot)
+            lum = float(rng.uniform(0.95, 1.05))
+            cols.append(base_col * lum)
+            cols.append((base_col * 0.90) * lum)
         mesh.add_triangles(
-            verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.08
+            verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.05
         )
 
 
 def build_zone_shoreline_mesh() -> Mesh3D:  # pylint: disable=too-many-locals
-    """Build Zone A — Coastal Shoreline (cliff walls, boulders, tide pools, sea stacks; NO den)."""
+    """Build Zone A — Coastal Shoreline (embedded boulders, tide pools, sea stacks; NO den)."""
     mesh = Mesh3D()
     rng = np.random.default_rng(15401)
     _add_terrain_mesh(mesh, ZONE_SHORELINE, seed=15402)
 
-    # Multi-faceted snow-capped coastal boulders
+    # Firmly embedded shoreline boulders (y_offset = -0.35 * radius)
     for bx, bz, rx, ry, rz in ZONE_BOULDERS[ZONE_SHORELINE]:
-        by = terrain_height(ZONE_SHORELINE, bx, bz) - 0.16 + ry * 0.52
-        add_rock_boulder(mesh, (bx, by, bz), (rx, ry, rz), rng, snow_cap=True, rim=0.22)
+        by = _boulder_center_y(ZONE_SHORELINE, bx, bz, ry)
+        add_rock_boulder(mesh, (bx, by, bz), (rx, ry, rz), rng, snow_cap=True, rim=0.20)
 
-    # Frozen tidal pools along black-pebble beach (offset +0.03 above terrain)
-    for tx, tz, tr in ((1.48, -7.4, 0.72), (1.52, -1.4, 0.88), (1.44, 4.0, 0.74)):
+    # Frozen tidal pools along black-pebble beach
+    for tx, tz, tr in ((1.32, -7.2, 0.72), (1.36, -1.2, 0.88), (1.30, 4.4, 0.74)):
         ty = terrain_height(ZONE_SHORELINE, tx, tz) + 0.03
-        add_box(mesh, (tx, ty, tz), (tr * 0.72, 0.02, tr), COL_TIDAL_ICE, rim=0.30, bias=0.05)
+        add_box(mesh, (tx, ty, tz), (tr * 0.72, 0.02, tr), COL_TIDAL_ICE, rim=0.28, bias=0.05)
 
     # Wet shoreline foam strips along water's edge
     for fz in np.linspace(-12.0, 16.0, 12):
-        fx = 2.15 + 0.18 * math.sin(float(fz) * 0.4)
+        fx = 2.15 + 0.16 * math.sin(float(fz) * 0.4)
         add_box(
-            mesh, (fx, 0.03, float(fz)), (0.22, 0.015, 1.05), COL_FOAM_STRIP,
-            rot=rot_y(0.08 * math.cos(float(fz) * 0.3)), rim=0.20, bias=0.06,
+            mesh, (fx, 0.02, float(fz)), (0.22, 0.015, 1.05), COL_FOAM_STRIP,
+            rot=rot_y(0.08 * math.cos(float(fz) * 0.3)), rim=0.18, bias=0.06,
         )
 
-    # Dramatic offshore basalt sea stacks + distant stepped fjord headlands
+    # Offshore basalt sea stacks embedded cleanly below water
     for sx, sz, sh, sr in (
         (10.5, -8.5, 4.8, 1.4),
         (13.2, 5.5, 6.2, 1.7),
         (11.8, 14.5, 4.2, 1.3),
     ):
         add_rock_boulder(
-            mesh, (sx, sh * 0.36 - 0.6, sz), (sr, sh * 0.58, sr * 0.9), rng, snow_cap=True
+            mesh, (sx, sh * 0.25 - 1.2, sz), (sr, sh * 0.62, sr * 0.9), rng, snow_cap=True
         )
     _add_distant_headlands(mesh, rng, x_dist=25.0)
     return mesh
@@ -690,16 +692,14 @@ def build_zone_tundra_mesh() -> Mesh3D:
     rng = np.random.default_rng(15501)
     _add_terrain_mesh(mesh, ZONE_TUNDRA, seed=15502)
 
-    # Lichen-spotted protruding basalt outcrops with snow caps on upper faces
     for bx, bz, rx, ry, rz in ZONE_BOULDERS[ZONE_TUNDRA]:
-        by = terrain_height(ZONE_TUNDRA, bx, bz) - 0.18 + ry * 0.52
+        by = _boulder_center_y(ZONE_TUNDRA, bx, bz, ry)
         add_rock_boulder(
             mesh, (bx, by, bz), (rx, ry, rz), rng, snow_cap=True, lichen=True, rim=0.22
         )
-        # Companion smaller rock beside outcrop for natural cluster silhouette
         add_rock_boulder(
             mesh,
-            (bx + rx * 0.72, by - ry * 0.15, bz + rz * 0.45),
+            (bx + rx * 0.72, by - ry * 0.18, bz + rz * 0.45),
             (rx * 0.55, ry * 0.52, rz * 0.55),
             rng,
             snow_cap=True,
@@ -707,47 +707,67 @@ def build_zone_tundra_mesh() -> Mesh3D:
             rim=0.20,
         )
 
-    # Distant layered mountain silhouettes across the valley
     _add_distant_headlands(mesh, rng, x_dist=23.5)
     return mesh
 
 
 def build_zone_den_mesh() -> Mesh3D:  # pylint: disable=too-many-locals
-    """Build Zone C — Elevated Hillside Den (natural basalt boulder overhang, snow berm, sedge)."""
+    """Build Zone C — Elevated Hillside Den (recessed charcoal rock cavity, rim rocks, sedge)."""
     mesh = Mesh3D()
     rng = np.random.default_rng(15601)
     _add_terrain_mesh(mesh, ZONE_DEN, seed=15602)
 
     for bx, bz, rx, ry, rz in ZONE_BOULDERS[ZONE_DEN]:
-        by = terrain_height(ZONE_DEN, bx, bz) - 0.18 + ry * 0.52
+        by = _boulder_center_y(ZONE_DEN, bx, bz, ry)
         add_rock_boulder(mesh, (bx, by, bz), (rx, ry, rz), rng, snow_cap=True, lichen=True)
 
-    # Natural rocky den cluster at (-2.0, 1.5), opening facing +X
+    # Natural rocky den cluster at (-2.0, 1.5), opening facing +X with generous mouth clearance
     dx, dz = -2.0, 1.5
-    dy = terrain_height(ZONE_DEN, dx, dz) - 0.14
-    # Flanking & rear organic basalt boulders forming a natural arched overhang
-    add_rock_boulder(mesh, (dx - 1.15, dy + 0.72, dz), (0.85, 0.92, 1.25), rng, snow_cap=True)
-    add_rock_boulder(
-        mesh, (dx - 0.35, dy + 0.55, dz - 1.15), (0.95, 0.72, 0.65), rng, snow_cap=True
-    )
-    add_rock_boulder(
-        mesh, (dx - 0.35, dy + 0.55, dz + 1.15), (0.95, 0.72, 0.65), rng, snow_cap=True
-    )
-    add_rock_boulder(
-        mesh, (dx - 0.35, dy + 1.24, dz - 0.25), (1.10, 0.44, 0.95), rng, snow_cap=True
-    )
-    add_rock_boulder(
-        mesh, (dx - 0.25, dy + 1.22, dz + 0.35), (1.05, 0.42, 0.90), rng, snow_cap=True
-    )
-    # Recessed dark burrow interior cavity (non-reflective shadow mouth)
+    dy = terrain_height(ZONE_DEN, dx, dz) - 0.12
+
+    # Deep recessed dark-grey/charcoal rock cavity (angled rock tunnel, NOT a flat black rectangle)
     add_box(
-        mesh, (dx - 0.52, dy + 0.44, dz), (0.46, 0.46, 0.68), COL_DEN_CAVITY,
-        emissive=True, rim=0.0, bias=0.03,
+        mesh, (dx - 1.12, dy + 0.50, dz), (0.35, 0.56, 0.92), COL_DEN_CHARCOAL,
+        emissive=False, rim=0.02, bias=0.01,
+    )
+    add_box(
+        mesh, (dx - 0.62, dy + 0.48, dz - 0.88), (0.62, 0.54, 0.18), COL_DEN_INTERIOR,
+        rot=rot_y(0.18), rim=0.04, bias=0.02,
+    )
+    add_box(
+        mesh, (dx - 0.62, dy + 0.48, dz + 0.88), (0.62, 0.54, 0.18), COL_DEN_INTERIOR,
+        rot=rot_y(-0.18), rim=0.04, bias=0.02,
+    )
+    add_box(
+        mesh, (dx - 0.55, dy + 0.98, dz), (0.68, 0.16, 0.96), COL_DEN_INTERIOR,
+        rot=rot_z(-0.08), rim=0.04, bias=0.02,
     )
 
-    # Sparse tufts of wind-blown dry Arctic grass / sedge poking through the snow near the den
+    # Overlapping irregular basalt rim rocks framing the recessed burrow mouth cleanly
+    add_rock_boulder(mesh, (dx - 1.38, dy + 0.78, dz), (0.90, 0.98, 1.42), rng, snow_cap=True)
+    add_rock_boulder(
+        mesh, (dx - 0.30, dy + 0.52, dz - 1.34), (0.92, 0.74, 0.62), rng, snow_cap=True
+    )
+    add_rock_boulder(
+        mesh, (dx - 0.30, dy + 0.52, dz + 1.34), (0.92, 0.74, 0.62), rng, snow_cap=True
+    )
+    add_rock_boulder(
+        mesh, (dx - 0.18, dy + 1.30, dz - 0.42), (1.05, 0.42, 0.90), rng, snow_cap=True
+    )
+    add_rock_boulder(
+        mesh, (dx - 0.15, dy + 1.28, dz + 0.45), (1.02, 0.40, 0.88), rng, snow_cap=True
+    )
+    # Smaller rim accent stones softening the arch shoulders
+    add_rock_boulder(
+        mesh, (dx + 0.25, dy + 0.30, dz - 1.18), (0.48, 0.36, 0.42), rng, snow_cap=True
+    )
+    add_rock_boulder(
+        mesh, (dx + 0.25, dy + 0.30, dz + 1.18), (0.48, 0.36, 0.42), rng, snow_cap=True
+    )
+
+    # Sparse tufts of wind-blown dry Arctic grass / sedge near the den mound
     for _ in range(18):
-        gx = dx + float(rng.uniform(0.6, 3.8))
+        gx = dx + float(rng.uniform(0.8, 4.0))
         gz = dz + float(rng.uniform(-3.6, 3.6))
         gy = terrain_height(ZONE_DEN, gx, gz) - 0.04
         for blade in range(3):
@@ -769,24 +789,30 @@ def build_zone_den_mesh() -> Mesh3D:  # pylint: disable=too-many-locals
     return mesh
 
 
+def _water_height_at(x: float, z: float, t: float, beat_1x: float, bass_rms: float) -> float:
+    swell = 0.05 + 0.10 * bass_rms
+    tide_y = -0.04 + swell * math.sin(beat_1x * math.pi * 0.5)
+    return tide_y + swell * math.sin(z * 0.45 + t * 1.15) * math.cos(x * 0.30 - t * 0.7)
+
+
 def build_fjord_water_and_floes(  # pylint: disable=too-many-locals
     t: float,
     beat_1x: float,
     bass_rms: float,
 ) -> Mesh3D:
-    """Build Zone A fjord water + jagged drift-ice slabs with translucent-blue skirts."""
+    """Build Zone A fjord water + drift-ice slabs resting cleanly on water_y."""
     mesh = Mesh3D()
-    swell = 0.06 + 0.12 * bass_rms
-    tide_y = -0.04 + swell * math.sin(beat_1x * math.pi * 0.5)
-
     nx, nz = 10, 16
     xs = np.linspace(2.0, 24.0, nx)
     zs = np.linspace(-18.0, 24.0, nz)
     verts = np.zeros((nx, nz, 3), dtype=np.float32)
     for ix, xv in enumerate(xs):
         for iz, zv in enumerate(zs):
-            wave = swell * math.sin(zv * 0.45 + t * 1.15) * math.cos(xv * 0.30 - t * 0.7)
-            verts[ix, iz] = (xv, tide_y + wave, zv)
+            verts[ix, iz] = (
+                float(xv),
+                _water_height_at(float(xv), float(zv), t, beat_1x, bass_rms),
+                float(zv),
+            )
     v_flat = verts.reshape(-1, 3)
     faces: list[list[int]] = []
     cols: list[tuple[int, int, int]] = []
@@ -805,7 +831,6 @@ def build_fjord_water_and_floes(  # pylint: disable=too-many-locals
         v_flat, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.20
     )
 
-    # Jagged low-poly drift-ice slabs with submerged translucent-blue edge skirts
     floe_specs = (
         (5.4, -7.8, 1.25, 0.90, 0.3),
         (7.6, -1.6, 1.55, 1.12, 1.1),
@@ -815,19 +840,19 @@ def build_fjord_water_and_floes(  # pylint: disable=too-many-locals
         (12.2, 1.8, 1.85, 1.35, 4.5),
     )
     for fx, fz, rw, rl, ph in floe_specs:
-        bob = tide_y + 0.09 + swell * 0.95 * math.sin(beat_1x * math.pi * 0.5 + ph)
-        tilt = 0.04 * math.sin(t * 0.9 + ph)
-        drift_z = fz + 0.38 * math.sin(t * 0.14 + ph)
+        drift_z = fz + 0.36 * math.sin(t * 0.14 + ph)
+        wy = _water_height_at(fx, drift_z, t, beat_1x, bass_rms)
+        tilt = 0.03 * math.sin(t * 0.9 + ph)
         rot = rot_y(ph * 0.7) @ rot_x(tilt)
-        # Submerged translucent-blue ice skirt (wider, seated slightly lower)
+        # Submerged translucent-blue skirt seated right at water_y - 0.03
         add_box(
-            mesh, (fx, bob - 0.05, drift_z), (rw * 1.14, 0.04, rl * 1.14),
-            COL_ICE_SKIRT, rot=rot, rim=0.25, bias=0.04,
+            mesh, (fx, wy - 0.02, drift_z), (rw * 1.12, 0.03, rl * 1.12),
+            COL_ICE_SKIRT, rot=rot, rim=0.22, bias=0.04,
         )
-        # Crisp jagged ice top slab
+        # Ice slab resting directly on the water plane
         add_box(
-            mesh, (fx, bob + 0.03, drift_z), (rw, 0.07, rl),
-            COL_ICE_TOP, rot=rot, rim=0.36, bias=0.08,
+            mesh, (fx, wy + 0.04, drift_z), (rw, 0.06, rl),
+            COL_ICE_TOP, rot=rot, rim=0.34, bias=0.08,
         )
 
     return mesh
@@ -960,13 +985,13 @@ def extract_hornstrandir_audio_data(  # pylint: disable=too-many-arguments,too-m
 
 
 # ---------------------------------------------------------------------------
-# Articulated Low-Poly Arctic Fox (4-Beat Diagonal Gait + Zone-C Den Ducking)
+# Foot-Locked Stance/Swing Gait & Articulated Arctic Fox Rig
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class FoxPose:  # pylint: disable=too-many-instance-attributes
-    """Procedural articulation state for the Arctic Fox."""
+    """Procedural articulation state for the Arctic Fox with foot-locked gait parameters."""
 
     zone: str
     pos: np.ndarray
@@ -976,8 +1001,10 @@ class FoxPose:  # pylint: disable=too-many-instance-attributes
     head_pitch: float
     head_roll: float
     ear_twitch: float
-    trot_phase: float
-    trot_amp: float
+    gait_cycle: float          # Monotonic stride phase (cycles)
+    gait_mode: str             # "stand" | "walk" | "trot"
+    speed_mps: float           # Forward travel speed (m/s)
+    stride_hz: float           # Strides per second
     sit_amt: float
     curl_amt: float
     duck_amt: float
@@ -987,33 +1014,132 @@ class FoxPose:  # pylint: disable=too-many-instance-attributes
     scene_id: str
 
 
+def compute_foot_target(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    zone: str,
+    root_pos: np.ndarray,
+    yaw: float,
+    local_rest_xz: tuple[float, float],
+    leg_phase: float,
+    *,
+    speed_mps: float,
+    stride_hz: float,
+) -> tuple[np.ndarray, bool]:
+    """Compute world-space paw target (x, y, z) and is_stance flag.
+
+    - Stance phase (0.0 <= u < 0.60): paw stays planted in world space on surface_height
+      while the fox's body translates forward past it.
+    - Swing phase (0.60 <= u < 1.00): paw smoothly arcs forward to the next touchdown
+      position with a 0.14-unit mid-swing lift.
+    """
+    root_rot = rot_y(yaw)
+    rest_world = root_pos + root_rot @ np.array(
+        [local_rest_xz[0], 0.0, local_rest_xz[1]], dtype=np.float32
+    )
+    if speed_mps < 0.05 or stride_hz < 0.05:
+        gy = surface_height(zone, float(rest_world[0]), float(rest_world[2]))
+        return np.array([rest_world[0], gy + 0.012, rest_world[2]], dtype=np.float32), True
+
+    u = leg_phase % 1.0
+    fwd = np.array([math.sin(yaw), 0.0, math.cos(yaw)], dtype=np.float32)
+    # Exact horizontal distance the body travels during the 60% stance window
+    stance_travel = min(0.56, speed_mps * (STANCE_RATIO / stride_hz))
+
+    if u < STANCE_RATIO:
+        # Stance: paw moves backward relative to body at exact -speed_mps => locked in world space!
+        su = u / STANCE_RATIO  # 0 at touchdown -> 1 at lift-off
+        rel_fwd = (0.5 - su) * stance_travel
+        p_xz = rest_world + fwd * rel_fwd
+        gy = surface_height(zone, float(p_xz[0]), float(p_xz[2]))
+        return np.array([p_xz[0], gy + 0.012, p_xz[2]], dtype=np.float32), True
+
+    # Swing: smooth arc from lift-off (-0.5 * stance_travel) to next touchdown (+0.5 * travel)
+    sw = (u - STANCE_RATIO) / (1.0 - STANCE_RATIO)
+    rel_fwd = _lerp(-0.5 * stance_travel, 0.5 * stance_travel, ease_in_out_cubic(sw))
+    p_xz = rest_world + fwd * rel_fwd
+    gy = surface_height(zone, float(p_xz[0]), float(p_xz[2]))
+    lift = 0.15 * math.sin(sw * math.pi)
+    return np.array([p_xz[0], gy + 0.012 + lift, p_xz[2]], dtype=np.float32), False
+
+
 def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     pose: FoxPose,
 ) -> Mesh3D:
-    """Build articulated white Arctic Fox with diagonal gait bob, paw planting & Zone-C duck."""
+    """Build articulated white Arctic Fox with stance-locked feet & coupled body height."""
     mesh = Mesh3D()
     curl = _clamp(pose.curl_amt, 0.0, 1.0)
-    # Den ducking strictly limited to Zone C
     duck = _clamp(pose.duck_amt, 0.0, 1.0) * (1.0 - curl) if pose.zone == ZONE_DEN else 0.0
     sit = _clamp(pose.sit_amt, 0.0, 1.0) * (1.0 - curl) * (1.0 - duck)
+    is_moving = pose.gait_mode in ("walk", "trot") and pose.speed_mps >= 0.05
 
     root_pos = pose.pos.astype(np.float32)
     root_rot = rot_y(pose.yaw)
 
-    # Clear diagonal trot bob & slight forward lean when trotting
-    gait_bob = 0.036 * abs(math.sin(pose.trot_phase)) * pose.trot_amp
-    forward_lean = 0.07 * pose.trot_amp
-    torso_y = (
-        _lerp(0.42, 0.22, curl) + gait_bob - 0.13 * duck + 0.06 * sit - 0.14 * pose.nose_plunge
+    # 1) Compute all 4 world-space foot targets FIRST so body height & pitch couple cleanly
+    if pose.gait_mode == "walk":
+        # 4-beat lateral walk sequence: FL, HR, FR, HL
+        leg_offsets = {"FL": 0.00, "HR": 0.25, "FR": 0.50, "HL": 0.75}
+    else:
+        # 2-beat buoyant diagonal trot: (FL + HR), (FR + HL)
+        leg_offsets = {"FL": 0.00, "HR": 0.02, "FR": 0.50, "HL": 0.52}
+
+    foot_rest = {
+        "FL": (0.105, 0.24),
+        "FR": (-0.105, 0.24),
+        "HL": (0.115, -0.26),
+        "HR": (-0.115, -0.26),
+    }
+    feet: dict[str, np.ndarray] = {}
+    for leg_id, rest_xz in foot_rest.items():
+        ft, _ = compute_foot_target(
+            pose.zone,
+            root_pos,
+            pose.yaw,
+            rest_xz,
+            pose.gait_cycle + leg_offsets[leg_id],
+            speed_mps=pose.speed_mps if is_moving else 0.0,
+            stride_hz=pose.stride_hz,
+        )
+        feet[leg_id] = ft
+
+    # Couple body_y from average of 4 foot heights blended with center surface_height + HIP_HEIGHT
+    avg_foot_y = 0.25 * (
+        float(feet["FL"][1]) + float(feet["FR"][1]) + float(feet["HL"][1]) + float(feet["HR"][1])
     )
-    torso_pitch = pose.body_pitch + forward_lean - 0.38 * sit + 0.15 * curl + 0.16 * duck
+    center_gy = surface_height(pose.zone, float(root_pos[0]), float(root_pos[2]))
+    is_airborne = pose.pounce_stretch > 0.15 or (float(root_pos[1]) > center_gy + 0.18)
+    gait_bob = 0.028 * abs(math.sin(pose.gait_cycle * math.tau)) if is_moving else 0.0
+    if is_airborne:
+        coupled_torso_y = float(root_pos[1]) + HIP_HEIGHT
+    else:
+        base_ground_y = 0.65 * avg_foot_y + 0.35 * center_gy
+        coupled_torso_y = (
+            base_ground_y
+            + _lerp(HIP_HEIGHT, 0.22, curl)
+            + gait_bob
+            - 0.12 * duck
+            + 0.06 * sit
+            - 0.14 * pose.nose_plunge
+        )
+
+    # Derive natural slope pitch from front vs hind foot elevations when grounded
+    front_y = 0.5 * (float(feet["FL"][1]) + float(feet["FR"][1]))
+    hind_y = 0.5 * (float(feet["HL"][1]) + float(feet["HR"][1]))
+    foot_pitch = (
+        _clamp(-math.atan2(front_y - hind_y, 0.50) * 0.70, -0.32, 0.32) if not is_airborne else 0.0
+    )
+    forward_lean = (
+        0.06 if pose.gait_mode == "trot" else (0.03 if pose.gait_mode == "walk" else 0.0)
+    )
+    torso_pitch = (
+        pose.body_pitch + foot_pitch + forward_lean - 0.38 * sit + 0.14 * curl + 0.15 * duck
+    )
     torso_rot = root_rot @ rot_x(torso_pitch)
-    torso_c = root_pos + np.array([0.0, torso_y, 0.0], dtype=np.float32)
+    torso_c = np.array([root_pos[0], coupled_torso_y, root_pos[2]], dtype=np.float32)
 
     def _w(local_p: tuple[float, float, float], rm: np.ndarray = torso_rot) -> np.ndarray:
         return torso_c + (rm @ np.array(local_p, dtype=np.float32))
 
-    # 1) Winter-coat torso, chest ruff & hindquarters
+    # 2) Winter-coat torso, chest ruff & hindquarters
     body_len = 0.44 * (1.0 - 0.18 * curl) * (1.0 + 0.12 * pose.pounce_stretch)
     add_ellipsoid(
         mesh, _w((0.0, 0.0, 0.0)), (0.17, 0.16, body_len), COL_FOX_WHITE,
@@ -1028,15 +1154,15 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         rot=torso_rot, rings=2, sides=6, rim=0.28, bias=0.02,
     )
 
-    # 2) Neck, head, tapered snout, ears & eyes
-    head_duck_offset = 0.15 * duck
+    # 3) Neck, head, tapered snout, pointed ears & eyes
+    head_duck_offset = 0.14 * duck
     head_rot = (
         torso_rot
         @ rot_y(pose.head_yaw + 0.95 * curl)
-        @ rot_x(pose.head_pitch + 0.28 * curl + 0.18 * duck)
+        @ rot_x(pose.head_pitch + 0.28 * curl + 0.20 * duck)
         @ rot_z(pose.head_roll)
     )
-    neck_base = _w((0.0, 0.08 - 0.06 * duck, body_len * 0.72))
+    neck_base = _w((0.0, 0.08 - 0.05 * duck, body_len * 0.72))
     head_c = _w(
         (
             0.08 * curl,
@@ -1067,9 +1193,9 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
 
     for side in (-1.0, 1.0):
         ear_base = head_c + head_rot @ np.array([side * 0.072, 0.082, -0.015], dtype=np.float32)
-        tw = 0.22 * pose.ear_twitch * side * (1.0 - 0.8 * curl)
-        ear_y = 0.215 - 0.065 * duck
-        ear_z = 0.015 - 0.06 * duck
+        tw = 0.20 * pose.ear_twitch * side * (1.0 - 0.8 * curl)
+        ear_y = 0.215 - 0.06 * duck
+        ear_z = 0.015 - 0.05 * duck
         ear_tip = head_c + head_rot @ (
             rot_z(tw) @ np.array([side * 0.105, ear_y, ear_z], dtype=np.float32)
         )
@@ -1080,8 +1206,8 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         )
         add_tapered_limb(mesh, in_base, in_tip, 0.028, 0.005, COL_FOX_EAR_IN, sides=3, bias=0.06)
 
-    # 3) Four articulated legs planted onto surface_height(pose.zone, px, pz)
-    for side in (-1.0, 1.0):
+    # 4) Four 2-segment legs connecting shoulders/hips directly to foot-locked world paws
+    for side, f_key, h_key in ((1.0, "FL", "HL"), (-1.0, "FR", "HR")):
         sh = _w((side * 0.105, -0.08, body_len * 0.52))
         if curl > 0.4:
             paw = root_pos + root_rot @ np.array([side * 0.11, 0.06, 0.26], dtype=np.float32)
@@ -1090,17 +1216,9 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
             paw = _w((side * 0.085, -0.18, body_len * 1.12))
             knee = _w((side * 0.095, -0.14, body_len * 0.82))
         else:
-            # Diagonal gait: front-left & hind-right paired
-            ph = pose.trot_phase + (0.0 if side > 0 else math.pi)
-            sz = 0.17 * pose.trot_amp * math.sin(ph)
-            ly = max(0.0, math.cos(ph)) * 0.11 * pose.trot_amp
-            paw_xz = root_pos + root_rot @ np.array(
-                [side * 0.105, 0.0, 0.24 + sz], dtype=np.float32
-            )
-            gy = surface_height(pose.zone, float(paw_xz[0]), float(paw_xz[2]))
-            paw = np.array([paw_xz[0], gy + 0.015 + ly, paw_xz[2]], dtype=np.float32)
+            paw = feet[f_key]
             knee = 0.5 * (sh + paw) + root_rot @ np.array(
-                [0.0, 0.02 - 0.03 * duck, -0.04 - 0.04 * duck], dtype=np.float32
+                [0.0, 0.02 - 0.03 * duck, -0.05 - 0.03 * duck], dtype=np.float32
             )
         add_tapered_limb(mesh, sh, knee, 0.044, 0.032, COL_FOX_CREAM, sides=5, bias=0.02)
         add_tapered_limb(mesh, knee, paw, 0.030, 0.022, COL_FOX_PAW, sides=5, bias=0.03)
@@ -1113,21 +1231,14 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
             hock = _w((side * 0.11, -0.14, -body_len * 0.95))
             paw_h = _w((side * 0.10, -0.18, -body_len * 1.28))
         else:
-            ph = pose.trot_phase + (math.pi if side > 0 else 0.0)
-            sz = 0.18 * pose.trot_amp * math.sin(ph)
-            ly = max(0.0, math.cos(ph)) * 0.11 * pose.trot_amp
-            paw_xz = root_pos + root_rot @ np.array(
-                [side * 0.115, 0.0, -0.26 + sz], dtype=np.float32
-            )
-            gy = surface_height(pose.zone, float(paw_xz[0]), float(paw_xz[2]))
-            paw_h = np.array([paw_xz[0], gy + 0.015 + ly, paw_xz[2]], dtype=np.float32)
+            paw_h = feet[h_key]
             hock = 0.5 * (hip + paw_h) + root_rot @ np.array(
-                [0.0, 0.03 - 0.03 * duck, -0.06 - 0.04 * duck], dtype=np.float32
+                [0.0, 0.03 - 0.03 * duck, -0.07 - 0.03 * duck], dtype=np.float32
             )
         add_tapered_limb(mesh, hip, hock, 0.052, 0.034, COL_FOX_CREAM, sides=5, bias=0.02)
         add_tapered_limb(mesh, hock, paw_h, 0.032, 0.024, COL_FOX_PAW, sides=5, bias=0.03)
 
-    # 4) Bushy Arctic fox tail
+    # 5) Bushy Arctic fox tail
     tail_base = _w((0.0, 0.02 - 0.04 * duck, -body_len * 0.92))
     tail_pts = [tail_base]
     n_seg = 5
@@ -1135,13 +1246,13 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         u = i / float(n_seg)
         if curl > 0.35:
             ang = -math.pi * 0.6 + u * (math.pi * 1.55)
-            rad = 0.34
+            rad = 0.32
             pt = root_pos + root_rot @ np.array(
                 [math.sin(ang) * rad, 0.12 + 0.04 * math.sin(u * math.pi), math.cos(ang) * rad],
                 dtype=np.float32,
             )
         else:
-            sway = 0.16 * math.sin(u * 2.5 + pose.tail_sway)
+            sway = 0.15 * math.sin(u * 2.5 + pose.tail_sway)
             lift = (
                 0.12 * math.sin(u * math.pi * 0.85) * (1.0 - 0.85 * duck)
                 - 0.10 * duck * u
@@ -1168,7 +1279,7 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
 
 
 # ---------------------------------------------------------------------------
-# Documentary Shot Director (Hard Bar Cuts, Cubic Easing, 3 Isolated Zones)
+# Documentary Shot Director (Natural Speeds, Clean Cuts, 3 Isolated Zones)
 # ---------------------------------------------------------------------------
 
 
@@ -1202,16 +1313,8 @@ def zone_for_bar(bar_f: float) -> str:
     if bar_f < 80.0:
         return ZONE_DEN
     if bar_f < 104.0:
-        # Drop B alternates Zone B (80-88) -> Zone A (88-96) -> Zone B (96-104)
         return ZONE_SHORELINE if 88.0 <= bar_f < 96.0 else ZONE_TUNDRA
     return ZONE_TUNDRA
-
-
-def _slope_pitch(zone: str, x: float, z: float, yaw: float) -> float:
-    dx, dz = math.sin(yaw) * 0.45, math.cos(yaw) * 0.45
-    y_f = surface_height(zone, x + dx, z + dz)
-    y_b = surface_height(zone, x - dx, z - dz)
-    return _clamp(-math.atan2(y_f - y_b, 0.90) * 0.60, -0.32, 0.32)
 
 
 def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements,too-many-return-statements
@@ -1222,73 +1325,84 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
     high_flux: float,
     drums_rms: float = 0.0,
 ) -> tuple[FoxPose, np.ndarray, np.ndarray, float]:
-    """Return (FoxPose, safe_cam_pos, cam_target, powder_burst) with clean documentary cuts."""
+    """Return (FoxPose, safe_cam_pos, cam_target, powder_burst) with natural pacing."""
     scene = scene_for_bar(bar_f)
     zone = zone_for_bar(bar_f)
     ear_tw = math.sin(beat_2x * math.pi) * (0.18 + 0.82 * high_flux)
-    tail_sw = beat_1x * 0.55
+    tail_sw = beat_1x * 0.50
     powder_burst = 0.0
 
-    # 1) Intro (0-16, Zone B — Tundra): High establishing slow cubic pan; fox stands alert on ridge
+    # 1) Intro (0-16, Zone B — Tundra): High establishing pan; fox stands on snowy crest (no rock)
     if scene == "intro_cliffside":
         u = ease_in_out_cubic(bar_f / 16.0)
-        fx, fz = -4.2, -1.2
+        fx, fz = -3.0, -0.8
         fy = surface_height(zone, fx, fz)
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=math.pi * 0.46,
             body_pitch=0.0, head_yaw=0.22 * math.sin(t * 0.4), head_pitch=-0.05, head_roll=0.0,
-            ear_twitch=ear_tw, trot_phase=0.0, trot_amp=0.0, sit_amt=0.0, curl_amt=0.0,
-            duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
+            ear_twitch=ear_tw, gait_cycle=0.0, gait_mode="stand", speed_mps=0.0, stride_hz=0.0,
+            sit_amt=0.0, curl_amt=0.0, duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw,
+            nose_plunge=0.0, scene_id=scene,
         )
         cam_pos = np.array(
-            [_lerp(5.2, 0.8, u), _lerp(7.6, 5.4, u), _lerp(-10.5, -5.0, u)], dtype=np.float32
+            [_lerp(5.2, 1.0, u), _lerp(7.2, 5.0, u), _lerp(-10.0, -4.6, u)], dtype=np.float32
         )
-        cam_tgt = np.array([-2.6, fy + 0.5, -0.8], dtype=np.float32)
+        cam_tgt = np.array([-2.2, fy + 0.45, -0.6], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 2) Verse A (16-32, Zone A — Shoreline): Side-tracking dolly along black-pebble coast (no den)
+    # 2) Verse A (16-32, Zone A — Shoreline): Calm patrol walk (~0.72 m/s, ~1.35 strides/s)
     if scene == "verse_patrol":
-        u = _clamp((bar_f - 16.0) / 16.0, 0.0, 1.0)
-        # Brief sniffing pause near frozen tide pool (bars 22..24)
+        # Route cleanly along open pebble/snow beach (x ~ 0.45..0.60) between flanking boulders
+        walk_spd = 0.72
+        stride_hz = 1.35
+        bar_sec = (4.0 * 60.0) / 140.0
         if 22.0 <= bar_f < 24.0:
             pause_u = (bar_f - 22.0) / 2.0
-            fz = _lerp(-7.5, 5.5, (22.0 - 16.0) / 16.0)
-            trot_a = 0.0
+            walk_time = 6.0 * bar_sec
+            spd_now = 0.0
+            gait_m = "stand"
             sniff = math.sin(pause_u * math.pi)
-        else:
-            walk_u = (bar_f - 16.0) / 16.0 if bar_f < 22.0 else (bar_f - 18.0) / 14.0
-            fz = _lerp(-7.5, 5.5, _clamp(walk_u, 0.0, 1.0))
-            trot_a = 0.90
+        elif bar_f < 22.0:
+            walk_time = (bar_f - 16.0) * bar_sec
+            spd_now = walk_spd
+            gait_m = "walk"
             sniff = 0.0
-        fx = 0.96 + 0.16 * math.sin(u * math.pi * 2.5)
+        else:
+            walk_time = (bar_f - 18.0) * bar_sec
+            spd_now = walk_spd
+            gait_m = "walk"
+            sniff = 0.0
+
+        fz = -8.6 + walk_time * walk_spd
+        fx = 0.50 + 0.14 * math.sin(fz * 0.22)
         fy = surface_height(zone, fx, fz)
-        yaw = 0.10 * math.cos(u * math.pi * 2.5)
+        yaw = math.atan2(0.14 * 0.22 * math.cos(fz * 0.22), 1.0)
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
-            body_pitch=_slope_pitch(zone, fx, fz, yaw) + 0.12 * sniff,
-            head_yaw=0.26 * math.sin(t * 1.1), head_pitch=0.45 * sniff, head_roll=0.0,
-            ear_twitch=ear_tw, trot_phase=t * 7.6, trot_amp=trot_a, sit_amt=0.0, curl_amt=0.0,
-            duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
+            body_pitch=0.10 * sniff, head_yaw=0.22 * math.sin(t * 0.9), head_pitch=0.42 * sniff,
+            head_roll=0.0, ear_twitch=ear_tw, gait_cycle=walk_time * stride_hz, gait_mode=gait_m,
+            speed_mps=spd_now, stride_hz=stride_hz, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0,
+            pounce_stretch=0.0, tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
         )
-        cam_pos = np.array([fx + 4.6, fy + 2.8, fz - 1.6], dtype=np.float32)
-        cam_tgt = np.array([fx - 0.2, fy + 0.45, fz + 0.6], dtype=np.float32)
+        cam_pos = np.array([fx + 4.4, fy + 2.6, fz - 1.5], dtype=np.float32)
+        cam_tgt = np.array([fx - 0.1, fy + 0.42, fz + 0.5], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 3) Pre-Drop (32-40, Zone B — Tundra): Locked medium-close tripod shot; listening & head-tilt
+    # 3) Pre-Drop (32-40, Zone B — Tundra): Stalk/listen freeze; near-zero speed, slow weight shift
     if scene == "predrop_hover":
         u = _clamp((bar_f - 32.0) / 8.0, 0.0, 1.0)
         fx, fz = -0.6, 2.2
         fy = surface_height(zone, fx, fz)
-        tilt = 0.44 * math.sin(u * math.pi * 2.0)
+        tilt = 0.42 * math.sin(u * math.pi * 1.8)
         crouch = _smoothstep(0.62, 1.0, u)
         pose = FoxPose(
-            zone=zone, pos=np.array([fx, fy - 0.05 * crouch, fz], dtype=np.float32), yaw=-0.35,
-            body_pitch=0.14 * crouch, head_yaw=0.08 * math.sin(t * 1.8),
-            head_pitch=0.34 + 0.16 * crouch, head_roll=tilt, ear_twitch=ear_tw * 1.3,
-            trot_phase=0.0, trot_amp=0.0, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0,
-            pounce_stretch=0.0, tail_sway=tail_sw * 0.35, nose_plunge=0.0, scene_id=scene,
+            zone=zone, pos=np.array([fx, fy - 0.04 * crouch, fz], dtype=np.float32), yaw=-0.35,
+            body_pitch=0.12 * crouch, head_yaw=0.08 * math.sin(t * 1.5),
+            head_pitch=0.34 + 0.14 * crouch, head_roll=tilt, ear_twitch=ear_tw * 1.3,
+            gait_cycle=0.0, gait_mode="stand", speed_mps=0.0, stride_hz=0.0, sit_amt=0.0,
+            curl_amt=0.0, duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw * 0.35,
+            nose_plunge=0.0, scene_id=scene,
         )
-        # Locked tripod-style slow push-in
         eu = ease_in_out_cubic(u)
         cam_pos = np.array(
             [fx + _lerp(3.2, 2.6, eu), fy + 2.6, fz + _lerp(2.0, 1.6, eu)], dtype=np.float32
@@ -1320,126 +1434,145 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             fx, fz = fx0 - 0.90, fz0 + 0.65
             fy = surface_height(zone, fx, fz)
             pitch = _lerp(0.85, 0.0, _smoothstep(0.0, 0.45, ru))
-            stretch = 0.0
-            plunge = _lerp(0.80, 0.0, _smoothstep(0.0, 0.45, ru))
+            stretch, plunge = 0.0, _lerp(0.80, 0.0, _smoothstep(0.0, 0.45, ru))
 
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=-0.68,
             body_pitch=pitch, head_yaw=0.0, head_pitch=0.16 if plunge > 0.2 else 0.0,
-            head_roll=0.0, ear_twitch=ear_tw, trot_phase=0.0, trot_amp=0.0, sit_amt=0.0,
-            curl_amt=0.0, duck_amt=0.0, pounce_stretch=stretch, tail_sway=tail_sw * 1.4,
-            nose_plunge=plunge, scene_id=scene,
+            head_roll=0.0, ear_twitch=ear_tw, gait_cycle=0.0, gait_mode="stand", speed_mps=0.0,
+            stride_hz=0.0, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0, pounce_stretch=stretch,
+            tail_sway=tail_sw * 1.4, nose_plunge=plunge, scene_id=scene,
         )
         gy = surface_height(zone, fx, fz)
         if cut_wide:
-            cam_pos = np.array([fx + 5.8, gy + 3.6, fz - 4.2], dtype=np.float32)
+            cam_pos = np.array([fx + 5.6, gy + 3.5, fz - 4.0], dtype=np.float32)
         else:
             cam_pos = np.array([fx + 3.4, gy + 2.7, fz + 2.6], dtype=np.float32)
         cam_tgt = np.array([fx, gy + 0.65, fz], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 5) Breakdown (56-72, Zone C — Hillside Den): Fox approaches, ducks under lip, curls & rests
+    # 5) Breakdown (56-72, Zone C — Hillside Den): Centered approach, smooth duck, curl inside mouth
     if scene == "breakdown_den":
         u = _clamp((bar_f - 56.0) / 16.0, 0.0, 1.0)
         den_x, den_z = -2.0, 1.5
-        if u < 0.25:
-            au = u / 0.25
-            fx = _lerp(den_x + 2.0, den_x + 0.45, ease_in_out_cubic(au))
+        bar_sec = (4.0 * 60.0) / 140.0
+        local_t = (bar_f - 56.0) * bar_sec
+        if u < 0.28:
+            au = u / 0.28
+            fx = _lerp(den_x + 2.15, den_x + 0.45, ease_in_out_cubic(au))
             fz = den_z
             fy = surface_height(zone, fx, fz)
-            yaw, duck, curl, trot_a = -math.pi * 0.50, _smoothstep(0.55, 1.0, au) * 0.85, 0.0, 0.72
-        elif u < 0.45:
-            du = (u - 0.25) / 0.20
-            fx = _lerp(den_x + 0.45, den_x - 0.15, ease_in_out_cubic(du))
-            fz = den_z
-            fy = terrain_height(zone, fx, fz) + 0.04
             yaw = -math.pi * 0.50
-            duck, curl, trot_a = 0.95 * (1.0 - 0.6 * du), du * 0.5, 0.55 * (1.0 - du)
+            duck = _smoothstep(0.55, 1.0, au) * 0.85
+            curl, gait_m, spd_now = 0.0, "walk", 0.65
+        elif u < 0.46:
+            du = (u - 0.28) / 0.18
+            fx = _lerp(den_x + 0.45, den_x + 0.05, ease_in_out_cubic(du))
+            fz = den_z
+            fy = terrain_height(zone, fx, fz) + 0.02
+            yaw = -math.pi * 0.50
+            duck = 0.92 * (1.0 - 0.65 * du)
+            curl, gait_m, spd_now = du * 0.5, "walk", 0.45 * (1.0 - du)
         else:
-            ru = (u - 0.45) / 0.55
-            fx, fz = den_x - 0.15, den_z
-            fy = terrain_height(zone, fx, fz) + 0.04
+            ru = (u - 0.46) / 0.54
+            # Centered forward in the recessed mouth so back/tail/legs never clip side boulders
+            fx, fz = den_x + 0.05, den_z
+            fy = terrain_height(zone, fx, fz) + 0.02
             yaw = _lerp(-math.pi * 0.50, math.pi * 0.45, _smoothstep(0.0, 0.3, ru))
-            duck, curl, trot_a = 0.0, _lerp(0.5, 1.0, _smoothstep(0.0, 0.3, ru)), 0.0
+            duck, curl = 0.0, _lerp(0.5, 1.0, _smoothstep(0.0, 0.3, ru))
+            gait_m, spd_now = "stand", 0.0
 
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
             body_pitch=0.0, head_yaw=0.0, head_pitch=0.0, head_roll=0.0,
-            ear_twitch=ear_tw * 0.2, trot_phase=t * 5.2, trot_amp=trot_a, sit_amt=0.0,
-            curl_amt=curl, duck_amt=duck, pounce_stretch=0.0, tail_sway=0.0,
-            nose_plunge=0.0, scene_id=scene,
+            ear_twitch=ear_tw * 0.2, gait_cycle=local_t * 1.25, gait_mode=gait_m,
+            speed_mps=spd_now, stride_hz=1.25, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
+            pounce_stretch=0.0, tail_sway=0.0, nose_plunge=0.0, scene_id=scene,
         )
         eu = ease_in_out_cubic(u)
         cam_pos = np.array(
-            [den_x + _lerp(5.2, 4.2, eu), terrain_height(zone, den_x + 4.5, den_z + 2.0) + 2.7,
-             den_z + _lerp(2.6, 1.8, eu)],
+            [
+                den_x + _lerp(4.8, 3.8, eu),
+                terrain_height(zone, den_x + 4.2, den_z + 1.8) + 2.6,
+                den_z + _lerp(2.2, 1.4, eu),
+            ],
             dtype=np.float32,
         )
         cam_tgt = np.array(
-            [den_x + 0.1, terrain_height(zone, den_x, den_z) + 0.45, den_z], dtype=np.float32
+            [den_x + 0.15, terrain_height(zone, den_x, den_z) + 0.45, den_z], dtype=np.float32
         )
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 6) Build (72-80, Zone C — Hillside Den): Low exterior angle as fox ducks out & lifts head
+    # 6) Build (72-80, Zone C — Hillside Den): Centered duck-walk exit & head lift toward horizon
     if scene == "build_emerging":
         u = _clamp((bar_f - 72.0) / 8.0, 0.0, 1.0)
         den_x, den_z = -2.0, 1.5
+        bar_sec = (4.0 * 60.0) / 140.0
+        local_t = (bar_f - 72.0) * bar_sec
         eu = ease_in_out_cubic(u)
-        fx = _lerp(den_x - 0.15, den_x + 1.85, _smoothstep(0.10, 0.88, eu))
-        fz = den_z + 0.15 * eu
-        fy = surface_height(zone, fx, fz) + (0.04 if fx < den_x + 0.4 else 0.0)
-        duck = _smoothstep(0.08, 0.28, u) * (1.0 - _smoothstep(0.55, 0.82, u))
+        fx = _lerp(den_x + 0.05, den_x + 1.95, _smoothstep(0.10, 0.86, eu))
+        fz = den_z
+        fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.4 else 0.0)
+        duck = _smoothstep(0.08, 0.28, u) * (1.0 - _smoothstep(0.54, 0.80, u))
         head_lift = -0.18 * _smoothstep(0.70, 1.0, u)
-        trot_a = 0.65 * _smoothstep(0.10, 0.25, u) * (1.0 - _smoothstep(0.82, 0.96, u))
+        walking = 0.10 <= u <= 0.86
         pose = FoxPose(
-            zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=math.pi * 0.48,
+            zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=math.pi * 0.50,
             body_pitch=0.0, head_yaw=0.14 * math.sin(u * math.pi), head_pitch=head_lift,
-            head_roll=0.0, ear_twitch=ear_tw, trot_phase=t * 5.8, trot_amp=trot_a,
-            sit_amt=0.0, curl_amt=1.0 - _smoothstep(0.0, 0.18, u), duck_amt=duck,
+            head_roll=0.0, ear_twitch=ear_tw, gait_cycle=local_t * 1.35,
+            gait_mode="walk" if walking else "stand", speed_mps=0.68 if walking else 0.0,
+            stride_hz=1.35, sit_amt=0.0, curl_amt=1.0 - _smoothstep(0.0, 0.18, u), duck_amt=duck,
             pounce_stretch=0.0, tail_sway=tail_sw * 0.5, nose_plunge=0.0, scene_id=scene,
         )
         cam_pos = np.array(
-            [den_x + 4.4, terrain_height(zone, den_x + 4.4, den_z - 1.8) + 2.6, den_z - 1.8],
+            [den_x + 4.4, terrain_height(zone, den_x + 4.4, den_z - 1.6) + 2.6, den_z - 1.6],
             dtype=np.float32,
         )
-        cam_tgt = np.array([fx, fy + 0.55, fz], dtype=np.float32)
+        cam_tgt = np.array([fx, fy + 0.52, fz], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 7) Drop B (80-104, Zones B -> A -> B): Ridge trot, coastal ice-floe pan, second snow-dive
+    # 7) Drop B (80-104, Zones B -> A -> B): Light trot (~1.95 m/s, 2.2 strides/s) & snow-dive
     if scene == "drop_b_fjord":
+        bar_sec = (4.0 * 60.0) / 140.0
+        trot_spd = 1.95
+        trot_hz = 2.20
         if bar_f < 88.0:
-            # 80-88 (Zone B): High ridge silhouette trot
-            u = ease_in_out_cubic((bar_f - 80.0) / 8.0)
-            fx = -4.2 + 0.25 * math.sin(u * math.pi * 2.0)
-            fz = _lerp(-5.0, 5.5, u)
+            # 80-88 (Zone B): High ridge silhouette light trot (~1.95 m/s)
+            lt = (bar_f - 80.0) * bar_sec
+            fz = -11.5 + lt * trot_spd
+            fx = -3.4 + 0.20 * math.sin(fz * 0.25)
             fy = surface_height(zone, fx, fz)
-            yaw = 0.08
+            yaw = math.atan2(0.20 * 0.25 * math.cos(fz * 0.25), 1.0)
             pose = FoxPose(
                 zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
-                body_pitch=_slope_pitch(zone, fx, fz, yaw), head_yaw=0.16, head_pitch=-0.04,
-                head_roll=0.0, ear_twitch=ear_tw, trot_phase=t * 8.4, trot_amp=1.0,
-                sit_amt=0.0, curl_amt=0.0, duck_amt=0.0, pounce_stretch=0.0,
-                tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
+                body_pitch=0.0, head_yaw=0.14, head_pitch=-0.04, head_roll=0.0,
+                ear_twitch=ear_tw, gait_cycle=lt * trot_hz, gait_mode="trot",
+                speed_mps=trot_spd, stride_hz=trot_hz, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0,
+                pounce_stretch=0.0, tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
             )
             cam_pos = np.array([fx + 5.2, fy + 2.9, fz - 2.4], dtype=np.float32)
             cam_tgt = np.array([fx, fy + 0.50, fz + 0.8], dtype=np.float32)
             return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
         if bar_f < 96.0:
-            # 88-96 (Zone A): Crisp coastal wave-reactive ice-floe pan
+            # 88-96 (Zone A): Crisp coastal ice-floe pan with fox trotting along open beach
+            lt = (bar_f - 88.0) * bar_sec
             u = ease_in_out_cubic((bar_f - 88.0) / 8.0)
-            fx = 1.02
-            fz = _lerp(-4.5, 5.5, u)
+            fz = -11.0 + lt * trot_spd
+            fx = 0.52 + 0.10 * math.sin(fz * 0.20)
             fy = surface_height(zone, fx, fz)
+            yaw = math.atan2(0.10 * 0.20 * math.cos(fz * 0.20), 1.0)
             pose = FoxPose(
-                zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=0.06,
-                body_pitch=_slope_pitch(zone, fx, fz, 0.06), head_yaw=0.22, head_pitch=-0.06,
-                head_roll=0.0, ear_twitch=ear_tw, trot_phase=t * 8.0, trot_amp=0.95,
-                sit_amt=0.0, curl_amt=0.0, duck_amt=0.0, pounce_stretch=0.0,
-                tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
+                zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
+                body_pitch=0.0, head_yaw=0.20, head_pitch=-0.06, head_roll=0.0,
+                ear_twitch=ear_tw, gait_cycle=lt * trot_hz, gait_mode="trot",
+                speed_mps=trot_spd, stride_hz=trot_hz, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0,
+                pounce_stretch=0.0, tail_sway=tail_sw, nose_plunge=0.0, scene_id=scene,
             )
-            cam_pos = np.array([_lerp(-0.5, 0.8, u), 3.6, _lerp(-7.5, -1.5, u)], dtype=np.float32)
-            cam_tgt = np.array([5.8, 0.6, fz + 2.0], dtype=np.float32)
+            cam_pos = np.array(
+                [_lerp(-0.4, 0.8, u), 3.6, _lerp(-8.0, 2.5, u)], dtype=np.float32
+            )
+            cam_tgt = np.array([5.4, 0.6, fz + 1.2], dtype=np.float32)
             return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
         # 96-104 (Zone B): Second snow-dive shot with snow burst particles
@@ -1467,8 +1600,9 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=-0.62,
             body_pitch=pitch, head_yaw=0.0, head_pitch=0.12, head_roll=0.0, ear_twitch=ear_tw,
-            trot_phase=0.0, trot_amp=0.0, sit_amt=0.0, curl_amt=0.0, duck_amt=0.0,
-            pounce_stretch=stretch, tail_sway=tail_sw * 1.4, nose_plunge=plunge, scene_id=scene,
+            gait_cycle=0.0, gait_mode="stand", speed_mps=0.0, stride_hz=0.0, sit_amt=0.0,
+            curl_amt=0.0, duck_amt=0.0, pounce_stretch=stretch, tail_sway=tail_sw * 1.4,
+            nose_plunge=plunge, scene_id=scene,
         )
         gy = surface_height(zone, fx, fz)
         cam_pos = np.array([fx + 3.8, gy + 2.8, fz - 2.6], dtype=np.float32)
@@ -1482,8 +1616,9 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
     pose = FoxPose(
         zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=math.pi * 0.50,
         body_pitch=0.0, head_yaw=0.06 * math.sin(t * 0.35), head_pitch=-0.05, head_roll=0.0,
-        ear_twitch=ear_tw * 0.3, trot_phase=0.0, trot_amp=0.0, sit_amt=1.0, curl_amt=0.0,
-        duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw * 0.3, nose_plunge=0.0, scene_id=scene,
+        ear_twitch=ear_tw * 0.3, gait_cycle=0.0, gait_mode="stand", speed_mps=0.0, stride_hz=0.0,
+        sit_amt=1.0, curl_amt=0.0, duck_amt=0.0, pounce_stretch=0.0, tail_sway=tail_sw * 0.3,
+        nose_plunge=0.0, scene_id=scene,
     )
     cam_pos = np.array(
         [_lerp(-4.6, -8.2, u), _lerp(fy + 2.8, fy + 7.2, u), _lerp(0.8, -3.2, u)], dtype=np.float32
@@ -1493,7 +1628,7 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
 
 
 # ---------------------------------------------------------------------------
-# Software 3D Renderer (Directional Arctic Light, Aerial Fog, Snow Flurry)
+# Software 3D Renderer (Clean Cloud-Free Arctic Sky, Directional Light, Snow)
 # ---------------------------------------------------------------------------
 
 
@@ -1522,22 +1657,12 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.last_zone: str = ZONE_TUNDRA
         self.last_tri_count: int = 0
 
+        # Foreground drifting snow specks only (zero clouds)
         rng = np.random.default_rng(14901)
-        self.clouds: list[tuple[float, float, float, float, float]] = [
-            (
-                float(rng.uniform(0.0, self.width)),
-                float(rng.uniform(self.height * 0.06, self.height * 0.32)),
-                float(rng.uniform(72.0, 148.0)),
-                float(rng.uniform(14.0, 26.0)),
-                float(rng.uniform(4.0, 10.0)),
-            )
-            for _ in range(9)
-        ]
-
-        self.n_snow = 110
+        self.n_snow = 95
         self.snow_x = rng.uniform(0.0, float(self.width), self.n_snow).astype(np.float32)
         self.snow_y = rng.uniform(0.0, float(self.height), self.n_snow).astype(np.float32)
-        self.snow_spd = rng.uniform(18.0, 54.0, self.n_snow).astype(np.float32)
+        self.snow_spd = rng.uniform(16.0, 48.0, self.n_snow).astype(np.float32)
         self.snow_sz = rng.choice([1, 1, 2], size=self.n_snow)
 
         self.n_burst = 30
@@ -1547,22 +1672,21 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
             (np.cos(ang) * rad, rng.uniform(0.50, 1.65, self.n_burst), np.sin(ang) * rad)
         ).astype(np.float32)
 
-    def _draw_arctic_sky_and_clouds(  # pylint: disable=too-many-locals
-        self, t: float, saws_rms: float, scene: str
+    def _draw_clean_arctic_sky(  # pylint: disable=too-many-locals
+        self, saws_rms: float, scene: str
     ) -> None:
-        """Render pale Icelandic dawn / cold coastal twilight sky + drifting snow clouds."""
+        """Render clean cloud-free Arctic twilight sky (#1f2e42 -> #7a9ab8/#a6bdd1)."""
         w, h = self.width, self.height
-        glow = 0.28 * saws_rms
+        glow = 0.24 * saws_rms
+        top_c = np.array([31.0, 46.0, 66.0])  # #1f2e42 deep slate-blue zenith
         if scene in ("breakdown_den", "outro_horizon"):
-            top_c = np.array([28.0, 42.0, 66.0])
-            mid_c = np.array([76.0 + 10.0 * glow, 96.0 + 10.0 * glow, 124.0 + 10.0 * glow])
-            hor_c = np.array([168.0 + 14.0 * glow, 174.0 + 12.0 * glow, 188.0 + 10.0 * glow])
+            mid_c = np.array([76.0 + 8.0 * glow, 102.0 + 8.0 * glow, 130.0 + 8.0 * glow])
+            hor_c = np.array([122.0 + 10.0 * glow, 154.0 + 10.0 * glow, 184.0 + 8.0 * glow])
         else:
-            top_c = np.array([38.0 + 6.0 * glow, 60.0 + 8.0 * glow, 92.0 + 10.0 * glow])
-            mid_c = np.array([98.0 + 12.0 * glow, 124.0 + 12.0 * glow, 154.0 + 10.0 * glow])
-            hor_c = np.array([208.0 + 14.0 * glow, 212.0 + 12.0 * glow, 222.0 + 10.0 * glow])
+            mid_c = np.array([86.0 + 10.0 * glow, 118.0 + 10.0 * glow, 148.0 + 10.0 * glow])
+            hor_c = np.array([166.0 + 12.0 * glow, 189.0 + 10.0 * glow, 209.0 + 8.0 * glow])
 
-        bands = 28
+        bands = 40
         band_h = max(1, (h // 2 + bands) // bands)
         for i in range(bands):
             u = i / float(max(1, bands - 1))
@@ -1578,32 +1702,21 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
             )
             self.pg.draw.rect(self.canvas, c_t, (0, i * band_h, w, band_h + 1))
 
-        for cx0, cy, cw, ch, spd in self.clouds:
-            cx = int((cx0 + t * spd) % (w + cw) - cw * 0.5)
-            c_top = (
-                int(_clamp(196 + 14 * glow, 0, 238)),
-                int(_clamp(204 + 12 * glow, 0, 240)),
-                int(_clamp(216 + 10 * glow, 0, 244)),
-            )
-            c_bot = (
-                int(_clamp(142 + 12 * glow, 0, 216)),
-                int(_clamp(156 + 12 * glow, 0, 222)),
-                int(_clamp(176 + 10 * glow, 0, 230)),
-            )
-            self.pg.draw.ellipse(self.canvas, c_bot, (cx, int(cy + ch * 0.22), int(cw), int(ch)))
-            self.pg.draw.ellipse(
-                self.canvas, c_top, (int(cx + cw * 0.10), int(cy), int(cw * 0.82), int(ch * 0.84))
-            )
-
-        self.pg.draw.rect(self.canvas, COL_FJORD_DEEP, (0, h // 2, w, h - h // 2))
+        # Lower horizon fill matches icy horizon haze so no dark seam ever appears
+        low_c = (
+            int(_clamp(hor_c[0] * 0.72, 0, 220)),
+            int(_clamp(hor_c[1] * 0.76, 0, 225)),
+            int(_clamp(hor_c[2] * 0.80, 0, 230)),
+        )
+        self.pg.draw.rect(self.canvas, low_c, (0, h // 2, w, h - h // 2))
 
     def _draw_snow_flurry(  # pylint: disable=too-many-locals
         self, t: float, beat_2x: float, bass_rms: float, high_flux: float
     ) -> None:
-        """Render wind-blown snow gusts (bass RMS) & ice-crystal sparkle (2x high flux)."""
+        """Render subtle foreground drifting snow specks (bass gusts & 2x sparkle)."""
         w, h = self.width, self.height
-        active_n = int(_clamp(40 + 68 * (0.45 * bass_rms + 0.55 * high_flux), 36, self.n_snow))
-        wind_x = 34.0 + 46.0 * bass_rms + 24.0 * high_flux
+        active_n = int(_clamp(34 + 60 * (0.45 * bass_rms + 0.55 * high_flux), 30, self.n_snow))
+        wind_x = 30.0 + 42.0 * bass_rms + 22.0 * high_flux
         shimmer = 0.5 + 0.5 * math.sin(beat_2x * math.pi)
         for i in range(active_n):
             px = int((self.snow_x[i] + t * wind_x * (0.6 + 0.01 * self.snow_spd[i])) % w)
@@ -1642,7 +1755,7 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self.last_scene = pose.scene_id
         self.last_zone = pose.zone
 
-        self._draw_arctic_sky_and_clouds(t, saws, pose.scene_id)
+        self._draw_clean_arctic_sky(saws, pose.scene_id)
 
         mesh_list = [self.zone_meshes[pose.zone]]
         if pose.zone == ZONE_SHORELINE:
@@ -1705,7 +1818,7 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
         sx, sy = sx[valid].astype(np.int32), sy[valid].astype(np.int32)
         self.last_tri_count = int(tri_v.shape[0])
 
-        # Clear low-angle directional Arctic sun key (#e8eef5) + cool blue sky fill (#6d8fb3)
+        # Directional Arctic sun key (#e8eef5) + cool blue sky fill (#6d8fb3)
         light_dir = _unit(np.array([0.74, 0.44, -0.50], dtype=np.float32))
         key_rgb = np.array(
             [0.74 + 0.08 * saws, 0.77 + 0.07 * saws, 0.80 + 0.06 * saws], dtype=np.float32
@@ -1715,7 +1828,6 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
             key_rgb *= 0.84
             fill_rgb *= 0.88
 
-        # Orient normal toward camera so flipped tris never go black, then apply directional key
         centers = w_tri.mean(axis=1)
         view = _unit_rows(cam_pos - centers)
         facing = np.where(np.sum(normals * view, axis=1, keepdims=True) < 0.0, -normals, normals)
@@ -1732,13 +1844,12 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
 
         shaded = np.where(emissive[:, None], colors, colors * light)
         depths = tri_v[:, :, 2].mean(axis=1)
-        # Subtle aerial perspective fog blending distant headlands into pale horizon sky
         fog_col = np.array(
-            [178.0 + 12.0 * saws, 188.0 + 10.0 * saws, 202.0 + 8.0 * saws], dtype=np.float32
+            [146.0 + 10.0 * saws, 170.0 + 10.0 * saws, 194.0 + 8.0 * saws], dtype=np.float32
         )
         if pose.scene_id in ("breakdown_den", "outro_horizon"):
-            fog_col *= 0.85
-        fog_f = np.clip((depths - 7.5) / 30.0, 0.0, 0.72)
+            fog_col *= 0.86
+        fog_f = np.clip((depths - 7.5) / 28.0, 0.0, 0.74)
         final_rgb = shaded * (1.0 - fog_f[:, None]) + fog_col[None, :] * fog_f[:, None]
         final_u8 = np.clip(final_rgb, 0, 248).astype(np.uint8)
 
