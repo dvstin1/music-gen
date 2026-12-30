@@ -66,6 +66,9 @@ from tracks.hearthvale_ashes import song as hv_ashes_song  # noqa: E402
 from tracks.hearthvale_village import config as hv_village_cfg  # noqa: E402
 from tracks.hearthvale_village import patterns as hv_village_patterns  # noqa: E402
 from tracks.hearthvale_village import song as hv_village_song  # noqa: E402
+from tracks.hornstrandir_drift import config as horn_cfg  # noqa: E402
+from tracks.hornstrandir_drift import patterns as horn_patterns  # noqa: E402
+from tracks.hornstrandir_drift import song as horn_song  # noqa: E402
 from tracks.keygen_horizon import config as keygen_cfg  # noqa: E402
 from tracks.keygen_horizon import patterns as keygen_patterns  # noqa: E402
 from tracks.keygen_horizon import song as keygen_song  # noqa: E402
@@ -147,6 +150,7 @@ import visualizer_cold_dominion as cold_vis  # noqa: E402
 import visualizer_default as default_vis  # noqa: E402
 import visualizer_evening_bike_ride as bike_vis  # noqa: E402
 import visualizer_forest_sprint as forest_vis  # noqa: E402
+import visualizer_hornstrandir_drift as horn_vis  # noqa: E402
 import visualizer_keygen_horizon as keygen_vis  # noqa: E402
 import visualizer_meridian_odyssey as meridian_vis  # noqa: E402
 import visualizer_obsidian_dune as dune_vis  # noqa: E402
@@ -199,6 +203,7 @@ def test_registry_and_cli_defaults():
         "voronoi_prism",
         "smelting_atrium",
         "serra_breaker",
+        "hornstrandir_drift",
     }
     assert DEFAULT_TRACK == "bird_bath"
     assert get_track("sunset").name == "sunset"
@@ -7890,5 +7895,81 @@ def test_serra_breaker_timing_arrangement_and_visualizer():
         s_drop = rend.render_frame(int(serra_cfg.bar_to_seconds(45) * 30))
         assert s0.get_size() == (240, 180)
         assert s_drop.get_size() == (240, 180)
+    finally:
+        pygame.quit()
+
+
+def test_hornstrandir_drift_timing_patterns_and_visualizer():
+    # Exact 140 BPM integer timing & 120-bar (205.71s / 03:26) duration
+    assert horn_cfg.TRACK_NAME == "hornstrandir_drift"
+    assert horn_cfg.BPM == 140
+    assert horn_cfg.TOTAL_BARS == 120
+    assert horn_cfg.SAMPLES_PER_BEAT == 18900
+    assert horn_cfg.SAMPLES_PER_BAR == 75600
+    assert horn_cfg.TOTAL_SAMPLES == 9_072_000
+    assert math.isclose(horn_cfg.TOTAL_DURATION_SECONDS, 205.7142857, abs_tol=1e-4)
+    assert horn_cfg.bar_to_sample(0) == 0
+    assert horn_cfg.bar_to_sample(16) == 16 * 75600
+    assert horn_cfg.bar_to_sample(120) == 9_072_000
+    assert horn_cfg.step_to_sample(8, 16) == 37800
+
+    # Registry, CLI & distinct layer colors in player.TRACK_COLORS
+    assert get_track("hornstrandir_drift").name == "hornstrandir_drift"
+    assert cli_main.VISUALIZER_MODULES["hornstrandir_drift"] == "visualizer_hornstrandir_drift"
+    colors = [player.TRACK_COLORS[name] for name in horn_cfg.TRACK_NAMES]
+    assert len(set(colors)) == 6
+
+    # Arrangement map: 8 sections, 120 bars, audio_file == master.ogg
+    amap = horn_song.build_arrangement_map()
+    assert amap["track_name"] == "hornstrandir_drift"
+    assert amap["audio_file"] == "master.ogg"
+    assert amap["total_bars"] == 120
+    assert amap["total_samples"] == 9_072_000
+    assert amap["duration_formatted"] == "03:25"
+    assert len(amap["sections"]) == 8
+    assert len(amap["bars"]) == 120
+    assert amap["tracks"] == list(horn_cfg.TRACK_NAMES)
+
+    # Verify deterministic drum one-shots and breathing room drop-outs
+    for voice in (
+        horn_patterns.synth_fb_kick(),
+        horn_patterns.synth_fb_snare_clap(),
+        horn_patterns.synth_fb_rim(),
+        horn_patterns.synth_fb_hat(),
+        horn_patterns.synth_fb_tom_foley(),
+    ):
+        assert voice.dtype == np.float32
+        assert np.isfinite(voice).all()
+        assert float(np.max(np.abs(voice))) > 0.05
+
+    drums, kick_trig, _ = horn_patterns.render_drums_layer(horn_cfg.TOTAL_SAMPLES)
+    assert drums.shape == (horn_cfg.TOTAL_SAMPLES, 2)
+    assert float(np.max(np.abs(drums[: horn_cfg.bar_to_sample(16)]))) == 0.0
+    assert float(np.max(np.abs(kick_trig[horn_cfg.bar_to_sample(38) : horn_cfg.bar_to_sample(40)]))) == 0.0
+    assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(57) : horn_cfg.bar_to_sample(71)]))) < 1e-4
+    assert float(np.max(np.abs(drums[horn_cfg.bar_to_sample(105) :]))) < 1e-4
+
+    # Verify 3D visualizer: all 8 scenes covered, 1x/2x phases & headless frame render
+    seen_scenes = {horn_vis.scene_for_bar(float(b)) for b in range(120)}
+    assert len(seen_scenes) == 8
+
+    import os as _os  # pylint: disable=import-outside-toplevel
+    _os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    _os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    import pygame  # pylint: disable=import-outside-toplevel
+
+    sr_fast = 1000
+    dummy = np.zeros(int(round(horn_cfg.TOTAL_DURATION_SECONDS * sr_fast)), dtype=np.float32)
+    adata = horn_vis.extract_hornstrandir_audio_data(dummy, sr_fast, amap, fps=30)
+    assert np.allclose(adata.beat_2x, adata.beat_1x * 2.0)
+
+    pygame.init()
+    try:
+        rend = horn_vis.HornstrandirRenderer(pygame, adata, width=240, height=180)
+        for bar_probe in (4, 24, 36, 40.6, 64, 76, 88, 118):
+            f_idx = min(adata.total_frames - 1, int(horn_cfg.bar_to_seconds(int(bar_probe)) * 30))
+            surf = rend.render_frame(f_idx)
+            assert surf.get_size() == (240, 180)
+            assert rend.last_tri_count > 100
     finally:
         pygame.quit()

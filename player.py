@@ -225,6 +225,10 @@ TRACK_COLORS: dict[str, tuple[int, int, int]] = {
     "horn_open": (255, 164, 72),
     "horn_stopped": (236, 94, 152),
     "fx_risers": (106, 202, 246),
+    # Hornstrandir Drift (140 BPM Arctic Future Bass; shares drums, sub_bass, lead above)
+    "supersaws": (122, 198, 255),
+    "plucks": (250, 228, 124),
+    "ambience": (166, 186, 214),
 }
 FALLBACK_PALETTE = (
     (255, 90, 90),

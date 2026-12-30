@@ -421,6 +421,16 @@ TRACKS: dict[str, TrackSpec] = {
             _TRACKS_DIR / "serra_breaker" / "song.py",
         ),
     ),
+    "hornstrandir_drift": TrackSpec(
+        name="hornstrandir_drift",
+        title="Hornstrandir Drift (140 BPM Arctic Future Bass)",
+        module_path="tracks.hornstrandir_drift.song",
+        source_files=(
+            _TRACKS_DIR / "hornstrandir_drift" / "config.py",
+            _TRACKS_DIR / "hornstrandir_drift" / "patterns.py",
+            _TRACKS_DIR / "hornstrandir_drift" / "song.py",
+        ),
+    ),
 }
 
 
