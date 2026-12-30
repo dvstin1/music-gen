@@ -89,17 +89,17 @@ COL_BASALT_MID = np.array([56.0, 68.0, 82.0], dtype=np.float32)       # #384452
 COL_PEBBLE_WET = np.array([36.0, 42.0, 50.0], dtype=np.float32)
 COL_SNOW_CREST = np.array([216.0, 230.0, 242.0], dtype=np.float32)    # #d8e6f2
 COL_SNOW_SHADOW = np.array([157.0, 180.0, 204.0], dtype=np.float32)   # #9db4cc
-COL_RIDGE_NEAR = np.array([70.0, 92.0, 115.0], dtype=np.float32)      # #465c73 near midground
-COL_RIDGE_MID = np.array([100.0, 127.0, 154.0], dtype=np.float32)     # #647f9a misty mid ridge
-COL_RIDGE_FAR = np.array([134.0, 162.0, 190.0], dtype=np.float32)     # #86a2be pale far peaks
+COL_RIDGE_NEAR = np.array([65.0, 87.0, 110.0], dtype=np.float32)      # #41576e rich slate-blue
+COL_RIDGE_MID = np.array([77.0, 101.0, 125.0], dtype=np.float32)      # #4d657d faceted shoulder
+COL_RIDGE_FAR = np.array([108.0, 134.0, 158.0], dtype=np.float32)     # #6c869e misty far peaks
 COL_LICHEN = np.array([112.0, 126.0, 108.0], dtype=np.float32)
 COL_SEDGE_DRY = (138, 126, 94)
 COL_TIDAL_ICE = (158, 192, 214)
-COL_FOAM_STRIP = (214, 228, 240)
+COL_FOAM_STRIP = (196, 214, 230)
 COL_FJORD_DEEP = (24, 46, 68)
 COL_FJORD_MID = (34, 62, 90)
-COL_ICE_TOP = (224, 238, 248)
-COL_ICE_SKIRT = (82, 148, 186)
+COL_ICE_TOP = (218, 234, 246)                                         # #daeaf6 beveled ice top
+COL_ICE_SKIRT = (79, 118, 153)                                        # #4f7699 icy-blue skirt
 COL_DEN_CHARCOAL = (28, 34, 42)
 COL_DEN_INTERIOR = (36, 44, 54)
 
@@ -711,43 +711,141 @@ def _add_terrain_mesh(mesh: Mesh3D, zone: str, seed: int) -> None:  # pylint: di
     mesh.add_triangles(verts, f_arr, cols, rim=0.14)
 
 
+def add_polygonal_floe(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    mesh: Mesh3D,
+    center: tuple[float, float, float] | np.ndarray,
+    radius_x: float,
+    radius_z: float,
+    top_h: float,
+    skirt_h: float,
+    n_verts: int,
+    rng: np.random.Generator,
+    rot: np.ndarray | None = None,
+    top_col: tuple[int, int, int] = COL_ICE_TOP,
+    skirt_col: tuple[int, int, int] = COL_ICE_SKIRT,
+    rim: float = 0.30,
+    bias: float = 0.04,
+) -> None:
+    """Add an irregular 6-9 sided polygonal ice floe with beveled top and icy-blue side skirt."""
+    c = np.asarray(center, dtype=np.float32)
+    r_mat = rot if rot is not None else np.eye(3, dtype=np.float32)
+
+    # Perturbed irregular polygon outline
+    base_angles = np.linspace(0.0, math.tau, n_verts, endpoint=False)
+    angles = base_angles + rng.uniform(-0.18, 0.18, size=n_verts)
+    radii = rng.uniform(0.70, 1.22, size=n_verts)
+
+    # 3 rings: inner beveled plateau, outer rim lip, submerged bottom skirt + top center vertex
+    pts: list[np.ndarray] = []
+    for i in range(n_verts):
+        ux = math.cos(float(angles[i])) * radius_x * float(radii[i])
+        uz = math.sin(float(angles[i])) * radius_z * float(radii[i])
+        pts.append(c + (r_mat @ np.array([ux * 0.80, top_h, uz * 0.80], dtype=np.float32)))
+    for i in range(n_verts):
+        ux = math.cos(float(angles[i])) * radius_x * float(radii[i])
+        uz = math.sin(float(angles[i])) * radius_z * float(radii[i])
+        pts.append(c + (r_mat @ np.array([ux, top_h * 0.55, uz], dtype=np.float32)))
+    for i in range(n_verts):
+        ux = math.cos(float(angles[i])) * radius_x * float(radii[i]) * 1.06
+        uz = math.sin(float(angles[i])) * radius_z * float(radii[i]) * 1.06
+        pts.append(c + (r_mat @ np.array([ux, -skirt_h, uz], dtype=np.float32)))
+    pts.append(c + (r_mat @ np.array([0.0, top_h + 0.015, 0.0], dtype=np.float32)))
+    verts = np.array(pts, dtype=np.float32)
+
+    c_idx = 3 * n_verts
+    top_base = np.array(top_col, dtype=np.float32)
+    bevel_base = top_base * 0.90 + np.array(skirt_col, dtype=np.float32) * 0.10
+    skirt_base = np.array(skirt_col, dtype=np.float32)
+
+    faces: list[list[int]] = []
+    cols: list[np.ndarray] = []
+    for i in range(n_verts):
+        j = (i + 1) % n_verts
+        in0, in1 = i, j
+        out0, out1 = n_verts + i, n_verts + j
+        bot0, bot1 = 2 * n_verts + i, 2 * n_verts + j
+        lum = float(rng.uniform(0.95, 1.04))
+        # Inner top fan
+        faces.append([c_idx, in0, in1])
+        cols.append(np.clip(top_base * lum, 0, 248))
+        # Beveled rim slope
+        faces.append([in0, out0, out1])
+        faces.append([in0, out1, in1])
+        cols.append(np.clip(bevel_base * lum, 0, 248))
+        cols.append(np.clip(bevel_base * (lum * 0.96), 0, 248))
+        # Submerged icy-blue side skirt
+        faces.append([out0, bot0, bot1])
+        faces.append([out0, bot1, out1])
+        cols.append(np.clip(skirt_base * lum, 0, 248))
+        cols.append(np.clip(skirt_base * (lum * 0.92), 0, 248))
+
+    mesh.add_triangles(
+        verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32),
+        rim=rim, bias=bias,
+    )
+
+
 def _add_distant_headlands(  # pylint: disable=too-many-locals
     mesh: Mesh3D, rng: np.random.Generator, x_dist: float
 ) -> None:
-    """Add 3 low, pushed-back mountain ridges leaving upper 45-55% open to Arctic twilight sky."""
-    n_pts = 24
+    """Add 2 staggered, undulating midground fjord ridges with clear dips, peaks & cliff facets."""
+    n_pts = 32
     zs = np.linspace(-78.0, 72.0, n_pts)
     base_y = -24.0
-    front_x = x_dist
-    back_x = x_dist + 8.0
 
-    # Lower peak heights pushed farther back so peaks sit ~35-48% up from bottom horizon
-    layers = (
-        (6.0, 1.0, 2.2, COL_RIDGE_NEAR),
-        (14.0, 1.8, 3.2, COL_RIDGE_MID),
-        (23.0, 2.5, 4.2, COL_RIDGE_FAR),
+    # Layer 0 (closer midground): lower undulating cool slate-blue ridge with saddles & cliff facets
+    # Layer 1 (farther background): staggered higher peaks peeking cleanly through Layer 0's dips
+    ridge_specs = (
+        (4.0, 0.2, 2.3, 0.0, COL_RIDGE_NEAR, COL_RIDGE_MID, 0.92),
+        (17.5, 1.5, 4.1, 2.15, COL_RIDGE_FAR, COL_RIDGE_FAR * 1.10, 0.78),
     )
-    for layer_idx, (x_off, h_lo, h_hi, base_col) in enumerate(layers):
+    for layer_idx, (x_off, h_lo, h_hi, phase_off, col_cliff, col_shoulder, sh_ratio) in enumerate(
+        ridge_specs
+    ):
         ridge_v: list[list[float]] = []
         for iz, zv in enumerate(zs):
-            peak_h = float(rng.uniform(h_lo, h_hi)) + 0.55 * math.sin(iz * 0.78 + layer_idx * 1.7)
-            x_j = front_x + x_off + float(rng.uniform(-1.0, 1.0))
-            ridge_v.append([x_j, base_y, float(zv)])
-            ridge_v.append([x_j + 1.5, peak_h, float(zv)])
-            ridge_v.append([back_x + x_off, base_y, float(zv)])
+            # Multi-frequency fjord peaks & deep valley saddles
+            u_z = float(zv) * 0.11 + phase_off
+            wave = (
+                0.50
+                + 0.34 * math.sin(u_z)
+                + 0.22 * math.cos(u_z * 2.15 + layer_idx * 1.4)
+                + 0.10 * math.sin(u_z * 3.7 + iz * 0.3)
+            )
+            wave = _clamp(wave, 0.0, 1.15)
+            peak_h = h_lo + (h_hi - h_lo) * wave + float(rng.uniform(-0.28, 0.32))
+            if layer_idx == 0:
+                # Carve deeper fjord saddles in the closer ridge so the far peaks peek through
+                peak_h -= 1.05 * max(0.0, math.sin(u_z + 1.55)) ** 1.6
+            shoulder_h = peak_h - float(rng.uniform(0.65, 1.35))
+            x_front = x_dist + x_off + float(rng.uniform(-1.3, 1.3))
+            x_shoulder = x_front + 2.4 * sh_ratio
+            x_peak = x_front + 5.2
+            ridge_v.append([x_front, base_y, float(zv)])
+            ridge_v.append([x_shoulder, shoulder_h, float(zv)])
+            ridge_v.append([x_peak, peak_h, float(zv)])
+
         verts = np.array(ridge_v, dtype=np.float32)
         faces: list[list[int]] = []
         cols: list[np.ndarray] = []
         for iz in range(n_pts - 1):
             b0 = iz * 3
             b1 = (iz + 1) * 3
+            lum_c = float(rng.uniform(0.90, 1.08))
+            lum_s = float(rng.uniform(0.93, 1.07))
+            # Lower steeper cliff face (base -> shoulder)
             faces.append([b0, b0 + 1, b1 + 1])
             faces.append([b0, b1 + 1, b1])
-            lum = float(rng.uniform(0.95, 1.05))
-            cols.append(base_col * lum)
-            cols.append((base_col * 0.88) * lum)
+            cols.append(col_cliff * lum_c)
+            cols.append((col_cliff * 0.90) * lum_c)
+            # Upper sloping shoulder & crest facet (shoulder -> peak)
+            faces.append([b0 + 1, b0 + 2, b1 + 2])
+            faces.append([b0 + 1, b1 + 2, b1 + 1])
+            cols.append(col_shoulder * lum_s)
+            cols.append((col_shoulder * 0.93) * lum_s)
+
         mesh.add_triangles(
-            verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.05
+            verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.06
         )
 
 
@@ -795,23 +893,54 @@ def build_zone_shoreline_layers() -> tuple[Mesh3D, Mesh3D]:  # pylint: disable=t
         )
     _add_distant_headlands(bg, rng, x_dist=24.0)
 
-    # Layer 5 (Foreground): Beach/cliff terrain, embedded boulders, tide pools & wet-sand foam
+    # Layer 5 (Foreground): Beach/cliff terrain, embedded boulders & irregular tide pools
     _add_terrain_mesh(fg, ZONE_SHORELINE, seed=15402)
     for bx, bz, rx, ry, rz in ZONE_BOULDERS[ZONE_SHORELINE]:
         by = _boulder_center_y(ZONE_SHORELINE, bx, bz, ry)
         add_rock_boulder(fg, (bx, by, bz), (rx, ry, rz), rng, snow_cap=True, rim=0.20)
 
-    for tx, tz, tr in ((1.32, -7.2, 0.72), (1.36, -1.2, 0.88), (1.30, 4.4, 0.74)):
-        ty = terrain_height(ZONE_SHORELINE, tx, tz) + 0.03
-        add_box(fg, (tx, ty, tz), (tr * 0.72, 0.02, tr), COL_TIDAL_ICE, rim=0.28, bias=0.08)
-
-    for fz in np.linspace(-12.0, 16.0, 12):
-        fx = 2.22 + 0.14 * math.sin(float(fz) * 0.4)
-        fy_foam = terrain_height(ZONE_SHORELINE, fx, float(fz)) + 0.04
-        add_box(
-            fg, (fx, fy_foam, float(fz)), (0.20, 0.015, 1.05), COL_FOAM_STRIP,
-            rot=rot_y(0.08 * math.cos(float(fz) * 0.3)), rim=0.18, bias=0.12,
+    # Irregular polygonal frozen tide pools (zero rectangular boxes)
+    for tx, tz, tr, nv in (
+        (1.32, -7.2, 0.70, 7),
+        (1.36, -1.2, 0.84, 8),
+        (1.30, 4.4, 0.72, 6),
+    ):
+        ty = terrain_height(ZONE_SHORELINE, tx, tz) + 0.025
+        add_polygonal_floe(
+            fg, (tx, ty, tz), tr * 0.78, tr * 0.95, top_h=0.02, skirt_h=0.03,
+            n_verts=nv, rng=rng, rot=rot_y(float(rng.uniform(0.0, math.tau))),
+            top_col=COL_TIDAL_ICE, skirt_col=(62, 82, 102), rim=0.24, bias=0.08,
         )
+
+    # Subtle continuous jagged wet-rock / thin sea-foam contour hugging the curved waterline
+    n_shore = 30
+    sz_vals = np.linspace(-13.5, 17.5, n_shore)
+    shore_v: list[list[float]] = []
+    for sz_f in sz_vals:
+        sz = float(sz_f)
+        sx_in = 2.02 + 0.16 * math.sin(sz * 0.42) + float(rng.uniform(-0.08, 0.08))
+        sx_out = sx_in + float(rng.uniform(0.24, 0.44))
+        sy_in = terrain_height(ZONE_SHORELINE, sx_in, sz) + 0.025
+        sy_out = terrain_height(ZONE_SHORELINE, sx_out, sz) + 0.015
+        shore_v.append([sx_in, sy_in, sz])
+        shore_v.append([sx_out, sy_out, sz])
+    s_verts = np.array(shore_v, dtype=np.float32)
+    s_faces: list[list[int]] = []
+    s_cols: list[np.ndarray] = []
+    wet_col = np.array([44.0, 54.0, 66.0], dtype=np.float32)
+    foam_col = np.array(COL_FOAM_STRIP, dtype=np.float32) * 0.55 + wet_col * 0.45
+    for i in range(n_shore - 1):
+        b0 = i * 2
+        b1 = (i + 1) * 2
+        s_faces.append([b0, b0 + 1, b1 + 1])
+        s_faces.append([b0, b1 + 1, b1])
+        lum = float(rng.uniform(0.92, 1.08))
+        s_cols.append(wet_col * lum)
+        s_cols.append(foam_col * lum)
+    fg.add_triangles(
+        s_verts, np.array(s_faces, dtype=np.int32), np.array(s_cols, dtype=np.float32),
+        rim=0.14, bias=0.06,
+    )
 
     return bg, fg
 
@@ -864,31 +993,31 @@ def build_zone_den_layers() -> tuple[Mesh3D, Mesh3D]:  # pylint: disable=too-man
     dx, dz = -2.0, 1.5
     dy = terrain_height(ZONE_DEN, dx, dz) - 0.12
 
-    # Recessed dark-grey/charcoal rock cavity
+    # Deepened recessed dark-grey/charcoal rock cavity so sleeping fox tucks safely inside
     add_box(
-        fg, (dx - 1.12, dy + 0.50, dz), (0.35, 0.56, 0.92), COL_DEN_CHARCOAL,
-        emissive=False, rim=0.02, bias=0.01,
+        fg, (dx - 1.58, dy + 0.50, dz), (0.36, 0.58, 0.96), COL_DEN_CHARCOAL,
+        emissive=False, rim=0.01, bias=0.01,
     )
     add_box(
-        fg, (dx - 0.62, dy + 0.48, dz - 0.88), (0.62, 0.54, 0.18), COL_DEN_INTERIOR,
-        rot=rot_y(0.18), rim=0.04, bias=0.02,
+        fg, (dx - 0.86, dy + 0.48, dz - 0.90), (0.86, 0.56, 0.18), COL_DEN_INTERIOR,
+        rot=rot_y(0.14), rim=0.03, bias=0.02,
     )
     add_box(
-        fg, (dx - 0.62, dy + 0.48, dz + 0.88), (0.62, 0.54, 0.18), COL_DEN_INTERIOR,
-        rot=rot_y(-0.18), rim=0.04, bias=0.02,
+        fg, (dx - 0.86, dy + 0.48, dz + 0.90), (0.86, 0.56, 0.18), COL_DEN_INTERIOR,
+        rot=rot_y(-0.14), rim=0.03, bias=0.02,
     )
     add_box(
-        fg, (dx - 0.55, dy + 0.98, dz), (0.68, 0.16, 0.96), COL_DEN_INTERIOR,
-        rot=rot_z(-0.08), rim=0.04, bias=0.02,
+        fg, (dx - 0.78, dy + 0.98, dz), (0.92, 0.16, 1.00), COL_DEN_INTERIOR,
+        rot=rot_z(-0.08), rim=0.03, bias=0.02,
     )
 
     # Overlapping irregular basalt rim boulders framing the burrow mouth
     rim_rocks = (
-        (dx - 1.38, dy + 0.78, dz, 0.90, 0.98, 1.42),
-        (dx - 0.30, dy + 0.52, dz - 1.34, 0.92, 0.74, 0.62),
-        (dx - 0.30, dy + 0.52, dz + 1.34, 0.92, 0.74, 0.62),
-        (dx - 0.18, dy + 1.30, dz - 0.42, 1.05, 0.42, 0.90),
-        (dx - 0.15, dy + 1.28, dz + 0.45, 1.02, 0.40, 0.88),
+        (dx - 1.78, dy + 0.78, dz, 0.96, 1.00, 1.48),
+        (dx - 0.36, dy + 0.52, dz - 1.34, 0.96, 0.74, 0.62),
+        (dx - 0.36, dy + 0.52, dz + 1.34, 0.96, 0.74, 0.62),
+        (dx - 0.24, dy + 1.30, dz - 0.42, 1.12, 0.42, 0.92),
+        (dx - 0.20, dy + 1.28, dz + 0.45, 1.08, 0.40, 0.90),
         (dx + 0.25, dy + 0.30, dz - 1.18, 0.48, 0.36, 0.42),
         (dx + 0.25, dy + 0.30, dz + 1.18, 0.48, 0.36, 0.42),
     )
@@ -987,29 +1116,37 @@ def build_fjord_water_mesh(  # pylint: disable=too-many-locals
     return mesh
 
 
-def build_drift_ice_mesh(t: float, beat_1x: float, bass_rms: float) -> Mesh3D:
-    """Layer 4: Drift-ice slabs drawn strictly AFTER water so water never cuts ice tops."""
+def build_drift_ice_mesh(  # pylint: disable=too-many-locals
+    t: float, beat_1x: float, bass_rms: float
+) -> Mesh3D:
+    """Layer 4: Irregular polygonal drift-ice floes drawn strictly AFTER water."""
     mesh = Mesh3D()
+    # (x, z, radius_x, radius_z, phase_rad, n_verts, seed)
     floe_specs = (
-        (5.4, -7.8, 1.25, 0.90, 0.3),
-        (7.6, -1.6, 1.55, 1.12, 1.1),
-        (4.8, 4.4, 1.05, 0.78, 2.0),
-        (8.8, 8.8, 1.70, 1.24, 2.9),
-        (6.4, 13.8, 1.18, 0.92, 3.8),
-        (12.2, 1.8, 1.85, 1.35, 4.5),
+        (5.2, -8.1, 1.28, 0.96, 0.35, 7, 15701),
+        (7.9, -1.4, 1.62, 1.18, 1.25, 8, 15702),
+        (4.6, 4.7, 1.08, 0.82, 2.15, 6, 15703),
+        (9.1, 8.5, 1.76, 1.28, 3.05, 9, 15704),
+        (6.2, 14.1, 1.22, 0.94, 3.95, 7, 15705),
+        (12.4, 1.6, 1.92, 1.38, 4.75, 8, 15706),
+        (5.8, -4.4, 0.84, 0.68, 5.40, 6, 15707),
     )
-    for fx, fz, rw, rl, ph in floe_specs:
+    for fx, fz, rx, rz, ph, n_verts, seed in floe_specs:
+        rng = np.random.default_rng(seed)
         drift_z = fz + 0.34 * math.sin(t * 0.14 + ph)
         wy = _water_height_at(fx, drift_z, t, beat_1x, bass_rms)
         tilt = 0.025 * math.sin(t * 0.85 + ph)
-        rot = rot_y(ph * 0.7) @ rot_x(tilt)
-        add_box(
-            mesh, (fx, wy + 0.02, drift_z), (rw * 1.10, 0.12, rl * 1.10),
-            COL_ICE_SKIRT, rot=rot, rim=0.22, bias=0.0,
+        rot = rot_y(ph * 1.15) @ rot_x(tilt)
+        # Beveled pale-ice top (#cde0f0-#e2eef7) + darker icy-blue skirt (#4f7699) tucked in water
+        top_c = (
+            int(rng.integers(205, 227)),
+            int(rng.integers(224, 239)),
+            int(rng.integers(240, 248)),
         )
-        add_box(
-            mesh, (fx, wy + 0.14, drift_z), (rw, 0.055, rl),
-            COL_ICE_TOP, rot=rot, rim=0.34, bias=0.10,
+        add_polygonal_floe(
+            mesh, (fx, wy + 0.05, drift_z), rx, rz, top_h=0.12, skirt_h=0.22,
+            n_verts=n_verts, rng=rng, rot=rot, top_col=top_c, skirt_col=COL_ICE_SKIRT,
+            rim=0.32, bias=0.08,
         )
     return mesh
 
@@ -1623,32 +1760,33 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         cam_tgt = np.array([fx, gy + 0.65, fz], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 5) Breakdown (56-72, Zone C — Den): Natural 3.5-bar walk in, duck, curled rest w/ breath
+    # 5) Breakdown (56-72, Zone C — Den): Natural 3.5-bar walk in, duck, deep curled rest w/ breath
     if scene == "breakdown_den":
         den_x, den_z = -2.0, 1.5
+        sleep_x = den_x - 0.70  # Tucked 0.75 units deeper inside shaded basalt overhang
         bar_sec = (4.0 * 60.0) / 140.0
         rel_bar = bar_f - 56.0
         local_t = rel_bar * bar_sec
         walk_bars = 3.5
         if rel_bar < walk_bars:
             t_walk = rel_bar / walk_bars
-            fx = _lerp(den_x + 4.10, den_x + 0.05, t_walk)
+            fx = _lerp(den_x + 4.10, sleep_x, t_walk)
             fz = den_z
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
             yaw = -math.pi * 0.50
-            duck = _smoothstep(0.58, 0.92, t_walk) * 0.92
-            curl, gait_m, spd_now = 0.0, "walk", 0.68
+            duck = _smoothstep(0.46, 0.82, t_walk) * 0.92
+            curl, gait_m, spd_now = 0.0, "walk", 0.72
         elif rel_bar < walk_bars + 1.5:
             cu = (rel_bar - walk_bars) / 1.5
-            fx, fz = den_x + 0.05, den_z
+            fx, fz = sleep_x, den_z + 0.05
             fy = terrain_height(zone, fx, fz) + 0.02
-            yaw = _lerp(-math.pi * 0.50, math.pi * 0.45, ease_in_out_cubic(cu))
+            yaw = _lerp(-math.pi * 0.50, math.pi * 0.42, ease_in_out_cubic(cu))
             duck = 0.92 * (1.0 - _smoothstep(0.0, 0.45, cu))
             curl, gait_m, spd_now = _smoothstep(0.10, 1.0, cu), "stand", 0.0
         else:
-            fx, fz = den_x + 0.05, den_z
+            fx, fz = sleep_x, den_z + 0.05
             fy = terrain_height(zone, fx, fz) + 0.02
-            yaw, duck, curl, gait_m, spd_now = math.pi * 0.45, 0.0, 1.0, "stand", 0.0
+            yaw, duck, curl, gait_m, spd_now = math.pi * 0.42, 0.0, 1.0, "stand", 0.0
 
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
@@ -1671,27 +1809,28 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         )
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 6) Build (72-80, Zone C — Den): Uncurl, 3.5-bar walk out under lip, pause facing horizon
+    # 6) Build (72-80, Zone C — Den): Uncurl from deep shelter, 3.5-bar duck-walk out, pause
     if scene == "build_emerging":
         den_x, den_z = -2.0, 1.5
+        sleep_x = den_x - 0.70
         bar_sec = (4.0 * 60.0) / 140.0
         rel_bar = bar_f - 72.0
         local_t = rel_bar * bar_sec
         if rel_bar < 1.0:
             uu = rel_bar / 1.0
-            fx, fz = den_x + 0.05, den_z
+            fx, fz = sleep_x, den_z + 0.05
             fy = terrain_height(zone, fx, fz) + 0.02
             curl = 1.0 - _smoothstep(0.0, 1.0, uu)
             duck = _smoothstep(0.35, 1.0, uu) * 0.85
             gait_m, spd_now, head_lift = "stand", 0.0, 0.0
         elif rel_bar < 4.5:
             ew = (rel_bar - 1.0) / 3.5
-            fx = _lerp(den_x + 0.05, den_x + 4.10, ew)
+            fx = _lerp(sleep_x, den_x + 4.10, ew)
             fz = den_z
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
             curl = 0.0
-            duck = 0.90 * (1.0 - _smoothstep(0.30, 0.60, ew))
-            gait_m, spd_now, head_lift = "walk", 0.68, 0.0
+            duck = 0.90 * (1.0 - _smoothstep(0.34, 0.64, ew))
+            gait_m, spd_now, head_lift = "walk", 0.72, 0.0
         else:
             pu = _clamp((rel_bar - 4.5) / 3.5, 0.0, 1.0)
             fx, fz = den_x + 4.10, den_z
@@ -2019,7 +2158,7 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
 
         shaded = np.where(emissive[:, None], colors, colors * light)
         depths = tri_v[:, :, 2].mean(axis=1)
-        fog_f = np.clip((depths - 8.5) / 34.0, 0.0, 0.72)
+        fog_f = np.clip((depths - 10.0) / 56.0, 0.0, 0.56)
         final_rgb = shaded * (1.0 - fog_f[:, None]) + fog_col[None, :] * fog_f[:, None]
         final_u8 = np.clip(final_rgb, 0, 248).astype(np.uint8)
 
@@ -2036,7 +2175,7 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
             draw_poly(surf, c_t, pts)
         return int(tri_v.shape[0])
 
-    def render_frame(self, frame_idx: int):  # pylint: disable=too-many-locals
+    def render_frame(self, frame_idx: int):  # pylint: disable=too-many-locals,too-many-statements
         """Render one frame across the 6 strict layer buckets."""
         fi = max(0, min(self.audio.total_frames - 1, int(frame_idx)))
         t = fi / float(self.audio.fps)
@@ -2091,6 +2230,13 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
             [self.zone_fg[pose.zone]], cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws
         )
         # Bucket 6: Higher-poly Arctic Fox & snow-dive powder burst particles
+        # Darken fox lighting naturally (0.58x key) when tucked inside the shaded den cavity
+        fox_key = key_rgb
+        fox_fill = fill_rgb
+        if pose.zone == ZONE_DEN:
+            recess = _clamp((-1.65 - float(pose.pos[0])) / 1.05, 0.0, 1.0)
+            fox_key = key_rgb * _lerp(1.0, 0.58, recess)
+            fox_fill = fill_rgb * _lerp(1.0, 0.66, recess)
         fox_bucket = [build_arctic_fox_mesh(pose).finalize()]
         if powder_burst > 0.02:
             burst_mesh = Mesh3D()
@@ -2112,7 +2258,7 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
                 add_box(burst_mesh, p, (sz, sz, sz), COL_ICE_TOP, emissive=True, bias=0.12)
             fox_bucket.append(burst_mesh.finalize())
         tri_total += self._render_bucket(
-            fox_bucket, cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws
+            fox_bucket, cam_pos, rot, light_dir, fox_key, fox_fill, fog_col, saws
         )
         self.last_tri_count = tri_total
 
