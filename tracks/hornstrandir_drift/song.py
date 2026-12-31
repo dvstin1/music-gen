@@ -113,8 +113,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
         57,
         72,
         "breakdown_den",
-        "Beat Drop-Out + Upright Piano + Vocal Choir + Frost Shimmer",
-        "Intimate muffled chords, felt upright piano, glassy FM echoes & airy vocal choir",
+        "Beat & Pluck Drop-Out + Muffled Chords + Vocal Choir",
+        "Intimate muffled chords & slow-attack vocal choir with full drum and pluck rest",
     ),
     SectionSpec(
         "Build — Emerging",
@@ -137,8 +137,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
         105,
         120,
         "outro_horizon",
-        "Vocal Choir + Cascading Chimes + 4-Bar Fade",
-        "Strips back to airy vocal pads, cascading frost chimes & 4-bar shouldered cosine fade-out",
+        "Sustained Vocal Choir + Sparse Early Plucks + 4-Bar Fade",
+        "Strips back to airy vocal pads, early fading plucks (105-110) & sustained 4-bar fade-out",
     ),
 )
 
@@ -156,7 +156,7 @@ LAYER_ACTIVE_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "drums": ((17, 38), (41, 56), (73, 104)),
     "sub_bass": ((1, 38), (41, 56), (81, 104)),
     "supersaws": ((1, 120),),
-    "plucks": ((1, 120),),
+    "plucks": ((1, 56), (73, 110)),
     "lead": ((5, 16), (41, 56), (81, 104)),
     "ambience": ((1, 120),),
 }
@@ -333,7 +333,7 @@ def print_summary_table(amap: dict) -> None:
     print("-" * 78)
 
 
-def render_track(  # pylint: disable=too-many-locals,too-many-statements
+def render_track(  # pylint: disable=too-many-locals,too-many-statements,too-many-branches
     output_dir: Path | None = None,
     export_stems: bool = False,
     quiet: bool = False,
@@ -362,8 +362,18 @@ def render_track(  # pylint: disable=too-many-locals,too-many-statements
     _add_reverse_swells(supersaws)
 
     plucks = stereo_reverb_swell(
-        plucks, wet_curve=0.30, feedback=0.78, damp=0.40, sample_rate=SAMPLE_RATE
+        plucks, wet_curve=0.28, feedback=0.74, damp=0.45, sample_rate=SAMPLE_RATE
     )
+    # Keep Breakdown (56..72) & late Outro (110..120) cleanly rested of reverb pluck tails
+    reverb_fade = int(0.85 * SAMPLE_RATE)
+    for rest_start, rest_end in ((56, 72), (110, 120)):
+        s0 = bar_to_sample(rest_start)
+        s1 = bar_to_sample(rest_end)
+        f_end = min(s1, s0 + reverb_fade)
+        if f_end > s0:
+            plucks[s0:f_end] *= np.linspace(1.0, 0.0, f_end - s0, dtype=np.float32)[:, None]
+        if s1 > f_end:
+            plucks[f_end:s1] = 0.0
 
     lead = effect_dotted_delay(
         lead, bpm=float(BPM), mix=0.26, feedback=0.36, cutoff_hz=3600.0, sample_rate=SAMPLE_RATE

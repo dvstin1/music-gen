@@ -31,7 +31,6 @@ from synth import (
     synth_fm_bass,
     synth_opl_fm_bell,
     synth_supersaw_pad,
-    synth_upright_piano,
     synth_vocal_pad_choir,
     to_stereo,
     transient_shaper,
@@ -206,10 +205,10 @@ def synth_fb_fm_pluck(
         freq,
         duration=duration,
         mod_ratio=2.0,
-        mod_index=3.1,
-        mod_decay_s=0.055,
-        brightness_hz=9600.0,
-        attack_s=0.002,
+        mod_index=2.5,
+        mod_decay_s=0.050,
+        brightness_hz=6800.0,
+        attack_s=0.004,
         decay_s=0.16,
         sustain=0.22,
         release_s=0.09,
@@ -222,10 +221,10 @@ def synth_fb_fm_pluck(
         freq * (2.0 ** (7.0 / 1200.0)),
         duration=duration,
         mod_ratio=1.0,
-        mod_index=2.2,
+        mod_index=1.9,
         mod_decay_s=0.045,
-        brightness_hz=7800.0,
-        attack_s=0.003,
+        brightness_hz=5800.0,
+        attack_s=0.005,
         decay_s=0.14,
         sustain=0.18,
         release_s=0.08,
@@ -237,10 +236,10 @@ def synth_fb_fm_pluck(
         freq * (2.0 ** (-7.0 / 1200.0)),
         duration=duration,
         mod_ratio=1.0,
-        mod_index=2.2,
+        mod_index=1.9,
         mod_decay_s=0.045,
-        brightness_hz=7800.0,
-        attack_s=0.003,
+        brightness_hz=5800.0,
+        attack_s=0.005,
         decay_s=0.14,
         sustain=0.18,
         release_s=0.08,
@@ -683,10 +682,10 @@ def render_supersaws_layer(total_samples: int, seed: int = 14301) -> np.ndarray:
 def render_plucks_layer(  # pylint: disable=too-many-locals,too-many-branches
     total_samples: int, seed: int = 14401
 ) -> np.ndarray:
-    """Render fast crystalline FM arps, wide Future Bass FM plucks (no kalimba) & piano."""
+    """Render spacious, warm-tamed FM plucks with true rest windows in Breakdown & late Outro."""
     buf = make_stereo_buffer(total_samples)
 
-    # Fast, delicate crystalline 8th/16th chime arpeggio locked to Abmaj9 -> Bb6 -> Cm9 -> Ebmaj7
+    # Delicate chime arpeggio locked to Abmaj9 -> Bb6 -> Cm9 -> Ebmaj7
     arp_notes_4bar: tuple[tuple[str, ...], ...] = (
         ("Eb5", "G5", "Bb5", "C6", "Eb6", "Bb5", "G5", "C6"),
         ("F5", "Bb5", "D6", "F6", "D6", "Bb5", "G5", "D6"),
@@ -694,137 +693,128 @@ def render_plucks_layer(  # pylint: disable=too-many-locals,too-many-branches
         ("Eb5", "G5", "Bb5", "D6", "Eb6", "Bb5", "G5", "Eb5"),
     )
 
-    # 1) Enriched Intro (bars 0..15): fast-moving delicate chime arpeggio right from bar 1
+    # 1) Intro (bars 0..15): light, spaced chime phrases with 4th-bar breathing rests
     for b in range(0, 16):
+        if b % 4 == 3:
+            continue  # Open negative space every 4th bar
         b0 = bar_to_sample(b)
         seq = arp_notes_4bar[b % 4]
-        ramp = 0.58 + 0.38 * (b / 15.0)
-        for idx, note_name in enumerate(seq):
-            st = idx * 2  # crisp 8th-note sparkling flow
-            pan = -0.34 if idx % 2 == 0 else 0.34
+        ramp = 0.55 + 0.35 * (b / 15.0)
+        for idx in (0, 2, 4, 6):
+            st = idx * 2
+            pan = -0.30 if idx % 4 == 0 else 0.30
             bell = synth_opl_fm_bell(
-                freq_of(note_name),
-                duration=0.42,
+                freq_of(seq[idx]),
+                duration=0.44,
                 mod_ratio=2.0,
-                mod_index=2.6,
-                mod_decay_s=0.045,
-                brightness_hz=8800.0,
-                velocity=0.68 * ramp,
+                mod_index=2.0,
+                mod_decay_s=0.042,
+                brightness_hz=6200.0,
+                attack_s=0.004,
+                velocity=0.60 * ramp,
                 seed=seed + b * 16 + idx,
             )
-            mix_into(buf, bell, b0 + step_to_sample(st), gain=0.40, pan=pan)
+            mix_into(buf, bell, b0 + step_to_sample(st), gain=0.36, pan=pan)
 
-    # 2) Verse A (bars 16..31): wide detuned Future Bass FM plucks (replaces kalimba)
+    # 2) Verse A (bars 16..31): spaced wide detuned Future Bass FM plucks with phrase rests
     verse_plucks: tuple[tuple[tuple[int, str, float], ...], ...] = (
-        ((0, "Eb4", -0.24), (3, "G4", 0.22), (6, "Bb4", -0.18), (10, "C5", 0.28), (14, "Eb5", 0.0)),
-        ((0, "F4", -0.22), (3, "Bb4", 0.24), (6, "D5", -0.18), (12, "F5", 0.26)),
-        (
-            (0, "G4", -0.26),
-            (3, "Bb4", 0.20),
-            (6, "Eb5", 0.28),
-            (10, "D5", -0.22),
-            (14, "Bb4", 0.14),
-        ),
-        ((0, "Bb4", -0.20), (4, "G4", 0.24), (8, "Eb5", -0.16), (12, "D5", 0.22)),
+        ((0, "Eb4", -0.22), (4, "G4", 0.20), (10, "Bb4", -0.16)),
+        ((0, "F4", -0.20), (6, "Bb4", 0.22), (12, "D5", -0.18)),
+        ((0, "G4", -0.24), (4, "Bb4", 0.18), (10, "Eb5", 0.24)),
+        ((0, "Bb4", -0.18), (8, "G4", 0.20)),
     )
     for b in range(16, 32):
         b0 = bar_to_sample(b)
         for idx, (st, note_name, pan) in enumerate(verse_plucks[b % 4]):
             plk = synth_fb_fm_pluck(
-                freq_of(note_name), duration=0.48, velocity=0.82, seed=seed + 200 + b * 8 + idx
+                freq_of(note_name), duration=0.48, velocity=0.76, seed=seed + 200 + b * 8 + idx
             )
-            mix_into(buf, plk, b0 + step_to_sample(st), gain=0.56, pan=pan)
+            mix_into(buf, plk, b0 + step_to_sample(st), gain=0.52, pan=pan)
 
-    # 3) Pre-Drop (bars 32..38) & Build (bars 72..78): sparkling 16th-note crystalline arp lift
+    # 3) Pre-Drop (bars 32..38) & Build (bars 72..78): breathing 8th-note lift (zero 16th wall)
     for span_start in (32, 72):
         for off in range(7):
             b = span_start + off
             b0 = bar_to_sample(b)
             seq = arp_notes_4bar[b % 4]
-            vel = 0.50 + 0.45 * (off / 6.0)
-            for idx in range(16):
+            vel = 0.48 + 0.40 * (off / 6.0)
+            steps = (0, 2, 4, 6, 8, 10, 12, 14) if off % 2 == 0 else (8, 10, 12, 14)
+            for idx, st in enumerate(steps):
                 note_name = seq[idx % len(seq)]
                 bell = synth_opl_fm_bell(
                     freq_of(note_name),
-                    duration=0.22,
+                    duration=0.28,
                     mod_ratio=2.0,
-                    mod_index=2.8,
-                    mod_decay_s=0.032,
-                    brightness_hz=9800.0,
+                    mod_index=2.1,
+                    mod_decay_s=0.036,
+                    brightness_hz=6600.0,
+                    attack_s=0.004,
                     velocity=vel,
                     seed=seed + 400 + b * 16 + idx,
                 )
-                mix_into(buf, bell, b0 + step_to_sample(idx), gain=0.32, pan=-0.32 + 0.04 * idx)
+                mix_into(buf, bell, b0 + step_to_sample(st), gain=0.30, pan=-0.28 + 0.08 * idx)
 
-    # 4) Breakdown (bars 56..71): warm intimate upright piano + glassy FM pluck echoes
-    breakdown_piano: tuple[tuple[tuple[int, str, float], ...], ...] = (
-        ((0, "Ab3", 0.72), (0, "Eb4", 0.68), (4, "G4", 0.64), (10, "Bb4", 0.62)),
-        ((0, "Bb3", 0.72), (0, "F4", 0.66), (6, "D4", 0.60)),
-        ((0, "C4", 0.72), (0, "G4", 0.66), (4, "Bb4", 0.64), (10, "Eb5", 0.60)),
-        ((0, "Eb4", 0.72), (0, "Bb4", 0.64), (8, "G4", 0.56)),
-    )
-    for b in range(56, 72):
-        b0 = bar_to_sample(b)
-        for idx, (st, note_name, vel) in enumerate(breakdown_piano[b % 4]):
-            pn = synth_upright_piano(
-                freq_of(note_name),
-                duration=1.35,
-                velocity=vel,
-                felt_softness=0.72,
-                warmth=0.78,
-                seed=seed + 600 + b * 8 + idx,
-            )
-            mix_into(buf, pn, b0 + step_to_sample(st), gain=0.58, pan=-0.12 + 0.08 * (idx % 3))
-        if b >= 62 and b % 2 == 0:
-            echo_note = "C5" if b % 4 == 0 else "Eb5"
-            plk = synth_fb_fm_pluck(freq_of(echo_note), duration=0.65, velocity=0.62, seed=seed + b)
-            mix_into(buf, plk, b0 + step_to_sample(12), gain=0.40, pan=0.30)
+    # 4) Breakdown (bars 56..71): COMPLETE PLUCK REST — zero transient plucks for ear relief
 
-    # 5) Drop A & Drop B: sparkling high-register FM arp counterpoint in open gaps
-    for drop_start, drop_end, gain_s in ((40, 56, 0.34), (80, 104, 0.42)):
+    # 5) Drop A & Drop B: spacious call-and-response plucks on even bars only (wide rests)
+    for drop_start, drop_end, gain_s in ((40, 56, 0.30), (80, 104, 0.36)):
         for b in range(drop_start, drop_end):
-            if b in (87, 95):
-                continue
+            if b % 2 == 1 or b in (87, 95):
+                continue  # Leave odd bars & 1-beat gaps completely open
             b0 = bar_to_sample(b)
             seq = arp_notes_4bar[b % 4]
-            # Fast sparkling 16th run in beats 3-4 leaving beats 1-2 open for chord hit
-            for k, st in enumerate((8, 9, 10, 11, 12, 14)):
+            for k, st in enumerate((8, 10, 12, 14)):
                 bell = synth_opl_fm_bell(
                     freq_of(seq[k % len(seq)]),
-                    duration=0.26,
+                    duration=0.30,
                     mod_ratio=2.0,
-                    mod_index=3.0,
-                    mod_decay_s=0.038,
-                    brightness_hz=10400.0,
-                    velocity=0.78,
+                    mod_index=2.2,
+                    mod_decay_s=0.040,
+                    brightness_hz=6800.0,
+                    attack_s=0.004,
+                    velocity=0.72,
                     seed=seed + 800 + b * 8 + k,
                 )
-                mix_into(buf, bell, b0 + step_to_sample(st), gain=gain_s, pan=-0.36 + 0.14 * k)
+                mix_into(buf, bell, b0 + step_to_sample(st), gain=gain_s, pan=-0.30 + 0.20 * k)
 
-    # 6) Outro (bars 104..119): delicate cascading chime motif fading into horizon
-    for b in range(104, 118):
+    # 6) Outro (bars 104..109): gentle fading plucks for first 6 bars, full rest (110..119)
+    for b in range(104, 110):
         b0 = bar_to_sample(b)
         seq = arp_notes_4bar[b % 4]
-        fade = 1.0 - 0.60 * ((b - 104) / 14.0)
-        for idx in (0, 2, 4, 6):
+        fade = 1.0 - 0.72 * ((b - 104) / 6.0)
+        for idx in (0, 4):
             bell = synth_opl_fm_bell(
                 freq_of(seq[idx]),
-                duration=0.58,
+                duration=0.56,
                 mod_ratio=2.0,
-                mod_index=2.4,
+                mod_index=1.9,
                 mod_decay_s=0.045,
-                velocity=0.65 * fade,
+                brightness_hz=6000.0,
+                attack_s=0.005,
+                velocity=0.58 * fade,
                 seed=seed + 1000 + b * 8 + idx,
             )
-            mix_into(buf, bell, b0 + step_to_sample(idx * 2), gain=0.40, pan=-0.28 + 0.12 * idx)
+            mix_into(buf, bell, b0 + step_to_sample(idx * 2), gain=0.34, pan=-0.24 + 0.12 * idx)
 
-    # Wide stereo ping-pong delay + lush chorus modulation
+    # Wide stereo ping-pong delay + chorus + warm high-frequency taming (6.8 kHz LPF)
     pp_samp = int(round(0.75 * SAMPLES_PER_BEAT))
     buf = ping_pong_delay(
-        buf, delay_samples=pp_samp, feedback=0.38, mix=0.30, damp_hz=3600.0, num_taps=6
+        buf, delay_samples=pp_samp, feedback=0.32, mix=0.26, damp_hz=3200.0, num_taps=5
     )
-    buf = effect_stereo_chorus(buf, rate=0.45, depth_ms=3.0, mix=0.28, sample_rate=SAMPLE_RATE)
+    buf = effect_stereo_chorus(buf, rate=0.42, depth_ms=2.8, mix=0.24, sample_rate=SAMPLE_RATE)
+    buf = lowpass_filter(buf, 6800.0, order=2, sample_rate=SAMPLE_RATE)
     buf = highpass_filter(buf, 180.0, order=2, sample_rate=SAMPLE_RATE)
+
+    # Cleanly gate delay tails entering Breakdown (56..72) and late Outro (110..120)
+    tail_fade = int(0.55 * SAMPLE_RATE)
+    for rest_start, rest_end in ((56, 72), (110, 120)):
+        s0 = bar_to_sample(rest_start)
+        s1 = bar_to_sample(rest_end)
+        f_end = min(s1, s0 + tail_fade)
+        if f_end > s0:
+            buf[s0:f_end] *= np.linspace(1.0, 0.0, f_end - s0, dtype=np.float32)[:, None]
+        if s1 > f_end:
+            buf[f_end:s1] = 0.0
     return buf.astype(np.float32)
 
 
@@ -968,92 +958,90 @@ def render_lead_layer(  # pylint: disable=too-many-locals
 def render_ambience_layer(  # pylint: disable=too-many-locals
     total_samples: int, seed: int = 14501
 ) -> np.ndarray:
-    """Render organic vocal-pad choir, frost glass wind chimes & icy granular shimmer.
+    """Render purely sustained, non-percussive vocal-pad choir & soft icy pad shimmer.
 
-    Zero generic white noise: uses synth_vocal_pad_choir with evolving chorus, crystalline
-    frost chimes processed through GranularMicroDelay, and subtle tonal coastal breeze.
+    Zero white noise and zero sharp high-pitched chimes: uses slow-attack synth_vocal_pad_choir
+    and a low-passed (3.8 kHz) sustained harmonic granular swell gated cleanly out during
+    Breakdown (56-72), Outro (104-120), and drop rest windows.
     """
-    rng = np.random.default_rng(seed)
     buf = make_stereo_buffer(total_samples)
-    chime_bus = make_stereo_buffer(total_samples)
+    shimmer_src = make_stereo_buffer(total_samples)
     bar_sec = SAMPLES_PER_BAR / float(SAMPLE_RATE)
 
-    # 1) Airy vocal-pad choir (synth_vocal_pad_choir) active across Intro, Breakdown, Build, Outro
-    # and gently tucked underneath Verse & Drops for lush cohesion
+    # 1) Slow-attack airy vocal-pad choir (calm, non-percussive bed across all 8 sections)
     choir_sections = (
         (0, 16, 0.62, "oo", "ah"),
         (16, 32, 0.34, "oo", "oo"),
         (32, 40, 0.48, "oo", "ah"),
-        (40, 56, 0.32, "ah", "oo"),
-        (56, 72, 0.58, "oo", "ah"),
-        (72, 80, 0.52, "oo", "ah"),
-        (80, 104, 0.36, "ah", "oo"),
-        (104, 120, 0.56, "oo", "oo"),
+        (40, 56, 0.30, "ah", "oo"),
+        (56, 72, 0.64, "oo", "ah"),
+        (72, 80, 0.50, "oo", "ah"),
+        (80, 104, 0.34, "ah", "oo"),
+        (104, 120, 0.58, "oo", "oo"),
     )
     for b0, b1, gain_c, v_start, v_end in choir_sections:
         for b in range(b0, b1, 2):
             _, notes = CHORD_PROGRESSION_4BAR[b % 4]
-            # Upper airy triad + 9th for luminous choir register
             freqs = [freq_of(n) for n in notes[-4:]]
             choir = synth_vocal_pad_choir(
                 freqs,
                 duration=bar_sec * 1.98,
                 vowel=v_start,
                 end_vowel=v_end,
-                breathiness=0.28,
-                vibrato_hz=4.7,
-                vibrato_depth=0.0045,
+                breathiness=0.22,
+                vibrato_hz=4.4,
+                vibrato_depth=0.0040,
                 detune_cents=12.0,
                 chorus_mix=0.58,
-                attack_s=0.42,
-                release_s=0.55,
-                velocity=0.84,
+                attack_s=0.65,
+                release_s=0.75,
+                velocity=0.82,
                 seed=seed + b * 7,
                 sample_rate=SAMPLE_RATE,
             )
             mix_into(buf, choir, bar_to_sample(b), gain=gain_c)
 
-    # 2) Delicate frost-glass wind chimes -> GranularMicroDelay icy shimmer
-    frost_notes = ("Eb6", "F6", "G6", "Bb6", "C6")
-    for b in range(0, 118, 2):
-        # Play in Intro, Verse, Breakdown, Build, Outro (light shimmer in Drops)
+    # 2) Subtle slow-attack sustained icy pad swell (zero sharp pluck/chime attacks,
+    # gated completely out during Breakdown 56-72, Outro 104-120 & drop gaps 87/95)
+    swell_notes = ("Eb5", "F5", "G5", "Bb5")
+    for b in range(0, 104, 2):
+        if 56 <= b < 72 or b in (86, 94):
+            continue
         in_drop = (40 <= b < 56) or (80 <= b < 104)
-        gain_ch = 0.16 if in_drop else 0.32
-        b0 = bar_to_sample(b)
-        for k in range(3):
-            note_name = frost_notes[(b + k * 2) % len(frost_notes)]
-            off = int(rng.integers(0, SAMPLES_PER_BAR))
-            chime = synth_opl_fm_bell(
-                freq_of(note_name),
-                duration=0.72,
-                mod_ratio=3.0,
-                mod_index=1.8,
-                mod_decay_s=0.08,
-                brightness_hz=11800.0,
-                velocity=0.62,
-                seed=seed + 400 + b * 8 + k,
-            )
-            mix_into(chime_bus, chime, b0 + off, gain=gain_ch, pan=float(rng.uniform(-0.7, 0.7)))
+        gain_sw = 0.14 if in_drop else 0.22
+        dur_s = bar_sec * 1.90
+        n_s = max(1, int(round(dur_s * SAMPLE_RATE)))
+        t_arr = np.arange(n_s, dtype=np.float32) / float(SAMPLE_RATE)
+        f0 = freq_of(swell_notes[b % len(swell_notes)])
+        tone = 0.78 * np.sin(2.0 * np.pi * f0 * t_arr) + 0.22 * np.sin(4.0 * np.pi * f0 * t_arr)
+        env = adsr_envelope(
+            n_s, attack_s=0.85, decay_s=0.35, sustain=0.72, release_s=0.90, sample_rate=SAMPLE_RATE
+        )
+        mix_into(shimmer_src, tone * env, bar_to_sample(b), gain=gain_sw, pan=0.0)
 
     granular = GranularMicroDelay(
-        grain_min_ms=35.0,
-        grain_max_ms=85.0,
-        density=14.0,
-        delay_min_ms=45.0,
+        grain_min_ms=55.0,
+        grain_max_ms=115.0,
+        density=10.0,
+        delay_min_ms=65.0,
         delay_max_ms=260.0,
-        pitch_ratios=(1.0, 1.5, 2.0),
-        stereo_drift=0.78,
-        feedback=0.22,
-        mix=0.58,
-        highpass_hz=600.0,
-        lowpass_hz=11200.0,
+        pitch_ratios=(1.0, 1.5),
+        stereo_drift=0.72,
+        feedback=0.18,
+        mix=0.45,
+        highpass_hz=320.0,
+        lowpass_hz=3600.0,
         seed=seed + 900,
         sample_rate=SAMPLE_RATE,
     )
-    shimmer = granular.process(chime_bus)
+    shimmer = granular.process(shimmer_src)
+    # Keep Breakdown (56..72) & Outro (104..120) pure sustained choir (no shimmer tails)
+    shimmer[bar_to_sample(56) : bar_to_sample(72)] = 0.0
+    shimmer[bar_to_sample(104) :] = 0.0
     buf += shimmer
 
-    # 3) Slow evolving chorus + clean high-pass (> 160 Hz) so sub_bass stays uncluttered
-    buf = effect_stereo_chorus(buf, rate=0.32, depth_ms=4.2, mix=0.35, sample_rate=SAMPLE_RATE)
+    # 3) Slow evolving chorus + gentle 3.8 kHz LPF + clean > 160 Hz HPF for calm sustained bed
+    buf = effect_stereo_chorus(buf, rate=0.30, depth_ms=4.0, mix=0.34, sample_rate=SAMPLE_RATE)
+    buf = lowpass_filter(buf, 3800.0, order=2, sample_rate=SAMPLE_RATE)
     buf = highpass_filter(buf, 160.0, order=2, sample_rate=SAMPLE_RATE)
     return buf.astype(np.float32)

@@ -7945,10 +7945,17 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
         assert np.isfinite(voice).all()
         assert float(np.max(np.abs(voice))) > 0.05
 
-    # Intro enriched right from bar 1 (sub_bass & plucks active) and bar 5 (lead active)
+    # Intro enriched right from bar 1 (sub_bass & plucks active) and bar 5 (lead active);
+    # plucks rest cleanly in Breakdown (bars 57-72) & late Outro (bars 111-120)
     assert amap["bars"][0]["tracks"]["sub_bass"]["active"] is True
     assert amap["bars"][0]["tracks"]["plucks"]["active"] is True
     assert amap["bars"][4]["tracks"]["lead"]["active"] is True
+    assert amap["bars"][60]["tracks"]["plucks"]["active"] is False
+    assert amap["bars"][114]["tracks"]["plucks"]["active"] is False
+
+    plucks_buf = horn_patterns.render_plucks_layer(horn_cfg.TOTAL_SAMPLES)
+    assert float(np.max(np.abs(plucks_buf[horn_cfg.bar_to_sample(57) : horn_cfg.bar_to_sample(72)]))) == 0.0
+    assert float(np.max(np.abs(plucks_buf[horn_cfg.bar_to_sample(111) :]))) == 0.0
 
     drums, kick_trig, _ = horn_patterns.render_drums_layer(horn_cfg.TOTAL_SAMPLES)
     assert drums.shape == (horn_cfg.TOTAL_SAMPLES, 2)
