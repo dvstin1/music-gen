@@ -7990,10 +7990,19 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(73.8, 126.5, 295.2, 590.4, 0.2)
     assert duck_enter.zone == horn_vis.ZONE_DEN and duck_enter.duck_amt > 0.50
     assert duck_exit.zone == horn_vis.ZONE_DEN and duck_exit.duck_amt > 0.50
-    # Active stepping & spine bend during turning circle (no static in-place spin)
-    turn_pose, _, _, _ = horn_vis.compute_fox_and_camera(59.6, 102.2, 238.4, 476.8, 0.2)
-    assert turn_pose.gait_mode == "walk" and turn_pose.speed_mps > 0.20
-    assert turn_pose.spine_curve > 0.10
+    # Active tangential pivot stepping & yaw_rate-driven C-curve during turn (no rigid spin)
+    turn_pose, _, _, _ = horn_vis.compute_fox_and_camera(59.7, 102.3, 238.8, 477.6, 0.2)
+    assert turn_pose.gait_mode == "walk" and turn_pose.yaw_rate > 0.80
+    assert turn_pose.spine_curve >= 0.45
+    piv_st, _ = horn_vis.compute_foot_target(
+        horn_vis.ZONE_DEN, turn_pose.pos, 0.0, (0.105, 0.24), 0.10,
+        speed_mps=0.0, stride_hz=1.65, yaw_rate=1.30,
+    )
+    piv_sw, is_st_piv = horn_vis.compute_foot_target(
+        horn_vis.ZONE_DEN, turn_pose.pos, 0.0, (0.105, 0.24), 0.80,
+        speed_mps=0.0, stride_hz=1.65, yaw_rate=1.30,
+    )
+    assert is_st_piv is False and 0.03 <= float(piv_sw[1] - piv_st[1]) <= 0.075
     # Smooth wake head lift while curled (bar 72.5) and continuous uncurl (bar 73.6)
     wake_pose, _, _, _ = horn_vis.compute_fox_and_camera(72.5, 124.3, 290.0, 580.0, 0.1)
     uncurl_pose, _, _, _ = horn_vis.compute_fox_and_camera(73.6, 126.2, 294.4, 588.8, 0.1)

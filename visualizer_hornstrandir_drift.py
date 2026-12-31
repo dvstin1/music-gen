@@ -426,8 +426,10 @@ def add_ellipsoid(  # pylint: disable=too-many-arguments,too-many-positional-arg
 def _spine_offset_and_yaw(
     z_local: float, bl: float, spine_bend: float
 ) -> tuple[float, float, float]:
-    """Return (x_off, z_curved, yaw_rad) along a smooth circular C-curve spine."""
-    theta_max = 1.48 * _clamp(spine_bend, 0.0, 1.0)
+    """Return (x_off, z_curved, yaw_rad) along a smooth signed circular C-curve spine."""
+    clamped = _clamp(spine_bend, -1.0, 1.0)
+    sign = 1.0 if clamped >= 0.0 else -1.0
+    theta_max = 1.48 * abs(clamped)
     if theta_max < 1e-4 or bl < 1e-4:
         return 0.0, z_local, 0.0
     s = z_local / bl
@@ -435,9 +437,9 @@ def _spine_offset_and_yaw(
     rad = (2.0 * bl) / theta_max
     # Keep torso center of mass anchored near local origin as the spine curves into a C-shape
     c_shift = 0.42 * rad * (1.0 - math.cos(theta_max * 0.5))
-    x_c = rad * (1.0 - math.cos(ang)) - c_shift
+    x_c = sign * (rad * (1.0 - math.cos(ang)) - c_shift)
     z_c = rad * math.sin(ang)
-    return x_c, z_c, ang
+    return x_c, z_c, sign * ang
 
 
 def add_lofted_tube(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -1327,6 +1329,7 @@ class FoxPose:  # pylint: disable=too-many-instance-attributes
     scene_id: str
     spine_curve: float = 0.0
     wake_head_lift: float = 0.0
+    yaw_rate: float = 0.0
 
 
 def compute_foot_target(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -1338,32 +1341,51 @@ def compute_foot_target(  # pylint: disable=too-many-arguments,too-many-position
     *,
     speed_mps: float,
     stride_hz: float,
+    yaw_rate: float = 0.0,
 ) -> tuple[np.ndarray, bool]:
-    """Compute world-space paw target (x, y, z) and is_stance flag with smooth cosine lift."""
+    """Compute world-space paw target (x, y, z) and is_stance flag.
+
+    Supports both forward walking/trotting and tangential in-place pivot/side-stepping
+    driven by angular velocity (`yaw_rate`).
+    """
     root_rot = rot_y(yaw)
-    rest_world = root_pos + root_rot @ np.array(
-        [local_rest_xz[0], 0.0, local_rest_xz[1]], dtype=np.float32
-    )
-    if speed_mps < 0.05 or stride_hz < 0.05:
+    rx, rz = local_rest_xz
+    rest_world = root_pos + root_rot @ np.array([rx, 0.0, rz], dtype=np.float32)
+
+    fwd = np.array([math.sin(yaw), 0.0, math.cos(yaw)], dtype=np.float32)
+    # Tangential ground velocity of paw (rx, rz) under rotation around +Y: d/dt(rot_y @ [rx,0,rz])
+    v_lin = fwd * speed_mps
+    v_rot = yaw_rate * (root_rot @ np.array([rz, 0.0, -rx], dtype=np.float32))
+    v_paw = v_lin + v_rot
+    paw_spd = float(math.hypot(float(v_paw[0]), float(v_paw[2])))
+
+    if paw_spd < 0.04 or stride_hz < 0.05:
         gy = surface_height(zone, float(rest_world[0]), float(rest_world[2]))
         return np.array([rest_world[0], gy + 0.012, rest_world[2]], dtype=np.float32), True
 
+    step_dir = np.array(
+        [float(v_paw[0]) / paw_spd, 0.0, float(v_paw[2]) / paw_spd], dtype=np.float32
+    )
+    rot_spd = float(math.hypot(float(v_rot[0]), float(v_rot[2])))
+    pivot_ratio = _clamp(rot_spd / (paw_spd + 1e-4), 0.0, 1.0)
+
     u = leg_phase % 1.0
-    fwd = np.array([math.sin(yaw), 0.0, math.cos(yaw)], dtype=np.float32)
-    stance_travel = min(0.38, speed_mps * (STANCE_RATIO / stride_hz))
+    max_travel = _lerp(0.38, 0.16, pivot_ratio)
+    stance_travel = min(max_travel, paw_spd * (STANCE_RATIO / stride_hz))
 
     if u < STANCE_RATIO:
         su = u / STANCE_RATIO
-        rel_fwd = (0.5 - su) * stance_travel
-        p_xz = rest_world + fwd * rel_fwd
+        rel_step = (0.5 - su) * stance_travel
+        p_xz = rest_world + step_dir * rel_step
         gy = surface_height(zone, float(p_xz[0]), float(p_xz[2]))
         return np.array([p_xz[0], gy + 0.012, p_xz[2]], dtype=np.float32), True
 
     sw = (u - STANCE_RATIO) / (1.0 - STANCE_RATIO)
-    rel_fwd = _lerp(-0.5 * stance_travel, 0.5 * stance_travel, ease_in_out_cubic(sw))
-    p_xz = rest_world + fwd * rel_fwd
+    rel_step = _lerp(-0.5 * stance_travel, 0.5 * stance_travel, ease_in_out_cubic(sw))
+    p_xz = rest_world + step_dir * rel_step
     gy = surface_height(zone, float(p_xz[0]), float(p_xz[2]))
-    lift = 0.11 * 0.5 * (1.0 - math.cos(sw * math.tau))
+    lift_amp = _lerp(0.11, 0.050, pivot_ratio)
+    lift = lift_amp * 0.5 * (1.0 - math.cos(sw * math.tau))
     return np.array([p_xz[0], gy + 0.012 + lift, p_xz[2]], dtype=np.float32), False
 
 
@@ -1374,12 +1396,20 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
     mesh = Mesh3D()
     curl = _clamp(pose.curl_amt, 0.0, 1.0)
     curl_e = ease_in_out_cubic(curl)
-    spine_bend = max(curl_e, _clamp(pose.spine_curve, 0.0, 1.0))
+    # Couple lateral turn bend directly to signed yaw_rate (peak ~45-55 deg C-curve at turn)
+    turn_bend = _clamp(pose.yaw_rate * 0.48, -0.68, 0.68) * (1.0 - curl_e)
+    base_curve = max(curl_e, _clamp(pose.spine_curve, 0.0, 1.0))
+    spine_bend = max(base_curve, turn_bend) if turn_bend >= 0.0 else (
+        turn_bend if base_curve < 0.05 else base_curve
+    )
     wake_lift = _clamp(pose.wake_head_lift, 0.0, 1.0)
     head_tuck = curl_e * (1.0 - wake_lift)
     duck = _clamp(pose.duck_amt, 0.0, 1.0) * (1.0 - curl_e) if pose.zone == ZONE_DEN else 0.0
     sit = _clamp(pose.sit_amt, 0.0, 1.0) * (1.0 - curl_e) * (1.0 - duck)
-    is_moving = pose.gait_mode in ("walk", "trot") and pose.speed_mps >= 0.05
+    is_moving = (
+        pose.gait_mode in ("walk", "trot")
+        and (pose.speed_mps >= 0.05 or abs(pose.yaw_rate) >= 0.12)
+    )
 
     root_pos = pose.pos.astype(np.float32)
     root_rot = rot_y(pose.yaw)
@@ -1399,7 +1429,9 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
     for leg_id, rest_xz in foot_rest.items():
         ft, _ = compute_foot_target(
             pose.zone, root_pos, pose.yaw, rest_xz, pose.gait_cycle + leg_offsets[leg_id],
-            speed_mps=pose.speed_mps if is_moving else 0.0, stride_hz=pose.stride_hz,
+            speed_mps=pose.speed_mps if is_moving else 0.0,
+            stride_hz=pose.stride_hz,
+            yaw_rate=pose.yaw_rate if is_moving else 0.0,
         )
         feet[leg_id] = ft
 
@@ -1464,12 +1496,16 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         sides=10, rim=0.32, spine_bend=spine_bend, spine_bl=bl,
     )
 
-    # 2) Sculpted head anchored to curved front spine with continuous head_tuck / wake_head_lift
+    # 2) Sculpted head anchored to curved front spine with turn lead (~18-24 deg) & head_tuck
     _, _, front_yaw = _spine_offset_and_yaw(bl * 0.96, bl, spine_bend)
+    head_turn_lead = 0.42 * turn_bend
     head_duck_offset = 0.14 * duck
     head_rot = (
         torso_rot
-        @ rot_y(front_yaw + pose.head_yaw + 0.82 * head_tuck - 0.30 * curl_e * wake_lift)
+        @ rot_y(
+            front_yaw + head_turn_lead + pose.head_yaw
+            + 0.82 * head_tuck - 0.30 * curl_e * wake_lift
+        )
         @ rot_x(pose.head_pitch + 0.34 * head_tuck + 0.20 * duck - 0.12 * curl_e * wake_lift)
         @ rot_z(pose.head_roll)
     )
@@ -1627,8 +1663,9 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
     for i in range(1, n_seg + 1):
         u = i / float(n_seg)
         sway_ang = 0.30 * math.sin(u * 2.6 + pose.tail_sway) * (1.0 - curl_e)
-        # Sweep smoothly around +X flank and tuck across the nose as curl_e goes 0 -> 1
-        wrap_ang = (0.35 * spine_bend + 2.85 * curl_e) * (u ** 0.92)
+        # Sweep smoothly around the turn arc (lagging behind hips) and into the sleep wrap
+        turn_tail_sweep = 1.15 * turn_bend * (u ** 0.85)
+        wrap_ang = (0.40 * spine_bend + 2.85 * curl_e) * (u ** 0.92) + turn_tail_sweep
         seg_yaw = back_yaw - wrap_ang + sway_ang
         dy_seg = (
             (
@@ -1841,17 +1878,23 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         rel_bar = bar_f - 56.0
         local_t = rel_bar * bar_sec
         if rel_bar < 2.8:
-            # Stage 1: Approach & duck walk straight into sheltered cavity
+            # Stage 1: Approach & duck walk straight into sheltered cavity (anticipation at end)
             t_w = rel_bar / 2.8
             fx = _lerp(den_x + 3.80, arc_cx, t_w)
             fz = arc_cz - arc_r
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
             yaw = -math.pi * 0.50
             duck = _smoothstep(0.42, 0.86, t_w) * 0.88
-            curl, spine_c, gait_m, spd_now = 0.0, 0.0, "walk", 0.72
+            # Smooth lead-in anticipation right before the turn starts
+            lead_in = _smoothstep(0.84, 1.0, t_w)
+            curl, spine_c, gait_m = 0.0, 0.22 * lead_in, "walk"
+            spd_now = _lerp(0.72, 0.20, lead_in)
+            y_rate = 0.35 * lead_in
+            s_hz = 1.40
         elif rel_bar < 4.6:
-            # Stage 2: Tight turning walk (small circle) with active stepping & spine bend
+            # Stage 2: Tight pivot turn w/ strong lateral C-bend & tangential side-stepping paws
             ut = (rel_bar - 2.8) / 1.8
+            turn_dur_s = 1.8 * bar_sec
             phi = ease_in_out_cubic(ut) * arc_end_phi
             fx = arc_cx - arc_r * math.sin(phi)
             fz = arc_cz - arc_r * math.cos(phi)
@@ -1859,9 +1902,14 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             yaw = math.atan2(-math.cos(phi), math.sin(phi))
             duck = 0.88
             curl = 0.0
-            spine_c = 0.45 * _smoothstep(0.0, 1.0, ut)
+            # Analytical angular velocity of cubic ease-in-out turn (peaks ~1.40 rad/s at mid-turn)
+            raw_yr = (arc_end_phi / turn_dur_s) * (6.0 * ut * (1.0 - ut))
+            y_rate = max(raw_yr, 0.35 * (1.0 - _smoothstep(0.0, 0.25, ut)))
+            # Smoothly hold C-curve from peak turn (~0.62) into Stage 3 handoff (0.48)
+            spine_c = max(0.62 * _clamp(y_rate / 1.20, 0.0, 1.0), 0.48 * _smoothstep(0.30, 1.0, ut))
             gait_m = "walk"
-            spd_now = _lerp(0.44, 0.22, ut)
+            spd_now = 0.08 * (1.0 - _smoothstep(0.75, 1.0, ut))
+            s_hz = 1.65
         elif rel_bar < 6.4:
             # Stage 3: Settle & curl down continuously (0.0 -> 1.0 over 1.8 bars)
             cu = (rel_bar - 4.6) / 1.8
@@ -1869,23 +1917,24 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             fy = terrain_height(zone, fx, fz) + 0.02
             yaw = math.atan2(-math.cos(arc_end_phi), math.sin(arc_end_phi))
             curl = ease_in_out_cubic(cu)
-            spine_c = _lerp(0.45, 1.0, curl)
+            spine_c = _lerp(0.48, 1.0, curl)
             duck = 0.88 * (1.0 - curl)
-            gait_m, spd_now = "stand", 0.0
+            gait_m, spd_now, y_rate, s_hz = "stand", 0.0, 0.0, 1.40
         else:
             # Stage 4: Deep curled resting sleep w/ slow breathing heave
             fx, fz = sleep_x, sleep_z
             fy = terrain_height(zone, fx, fz) + 0.02
             yaw = math.atan2(-math.cos(arc_end_phi), math.sin(arc_end_phi))
-            duck, curl, spine_c, gait_m, spd_now = 0.0, 1.0, 1.0, "stand", 0.0
+            duck, curl, spine_c, gait_m = 0.0, 1.0, 1.0, "stand"
+            spd_now, y_rate, s_hz = 0.0, 0.0, 1.40
 
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
             body_pitch=0.0, head_yaw=0.0, head_pitch=0.0, head_roll=0.0,
-            ear_twitch=ear_tw * 0.15, gait_cycle=local_t * 1.40, gait_mode=gait_m,
-            speed_mps=spd_now, stride_hz=1.40, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
+            ear_twitch=ear_tw * 0.15, gait_cycle=local_t * s_hz, gait_mode=gait_m,
+            speed_mps=spd_now, stride_hz=s_hz, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
             pounce_stretch=0.0, tail_sway=t * 0.85, nose_plunge=0.0, scene_id=scene,
-            spine_curve=spine_c, wake_head_lift=0.0,
+            spine_curve=spine_c, wake_head_lift=0.0, yaw_rate=y_rate,
         )
         eu = ease_in_out_cubic(_clamp(rel_bar / 16.0, 0.0, 1.0))
         cam_pos = np.array(
@@ -1912,6 +1961,7 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         bar_sec = (4.0 * 60.0) / 140.0
         rel_bar = bar_f - 72.0
         local_t = rel_bar * bar_sec
+        y_rate_ex = 0.0
         if rel_bar < 0.9:
             # Stage 1: Wake & smooth head lift while still curled
             wu = rel_bar / 0.9
@@ -1943,6 +1993,10 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             fz = _lerp(sleep_z, den_z, _smoothstep(0.0, 0.35, ew))
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
             yaw = _lerp(sleep_yaw, math.pi * 0.50, _smoothstep(0.0, 0.28, ew))
+            piv_u = _clamp(ew / 0.28, 0.0, 1.0)
+            y_rate_ex = ((math.pi * 0.50 - sleep_yaw) / (0.28 * 3.5 * bar_sec)) * (
+                6.0 * piv_u * (1.0 - piv_u)
+            )
             curl, spine_c, wake_hl = 0.0, 0.0, 0.0
             duck = 0.88 * (1.0 - _smoothstep(0.32, 0.62, ew))
             gait_m, spd_now = "walk", 0.72
@@ -1954,7 +2008,7 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             fx, fz = den_x + 4.10, den_z
             fy = surface_height(zone, fx, fz)
             yaw = math.pi * 0.50
-            curl, spine_c, duck, wake_hl = 0.0, 0.0, 0.0, 0.0
+            curl, spine_c, duck, wake_hl, y_rate_ex = 0.0, 0.0, 0.0, 0.0, 0.0
             gait_m, spd_now = "stand", 0.0
             head_yaw = 0.14 * math.sin(rel_bar * 0.4)
             head_lift = -0.18 * _smoothstep(0.0, 0.5, pu)
@@ -1966,6 +2020,7 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             speed_mps=spd_now, stride_hz=1.40, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
             pounce_stretch=0.0, tail_sway=tail_sw * 0.5, nose_plunge=0.0, scene_id=scene,
             spine_curve=spine_c, wake_head_lift=wake_hl,
+            yaw_rate=y_rate_ex if 2.3 <= rel_bar < 5.8 else 0.0,
         )
         cam_pos = np.array(
             [den_x + 5.0, terrain_height(zone, den_x + 5.0, den_z - 2.2) + 2.6, den_z - 2.2],
