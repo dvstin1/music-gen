@@ -898,22 +898,99 @@ def _add_sedge_cluster(  # pylint: disable=too-many-arguments,too-many-positiona
         )
 
 
+def _add_shoreline_bay_headlands(  # pylint: disable=too-many-locals
+    mesh: Mesh3D, rng: np.random.Generator
+) -> None:
+    """Build a continuous crescent/U-shaped Westfjords bay headland ring enclosing the ocean.
+
+    Wraps from the south shore around the outer fjord to the north/right shore so no water
+    mesh corner is ever exposed, with bases sunk well below water_y (-6.0) and varied low
+    peaks preserving the open Arctic twilight sky above.
+    """
+    cx, cz = 3.5, 3.0
+    # Seat cliff toe right at the waterline (-0.24) so cliffs meet the sea cleanly
+    # without painting underwater rock polygons over the water plane in front of them
+    base_y = -0.24
+    # (rx, rz, h_lo, h_hi, phase_off, col_cliff, col_shoulder, n_pts)
+    bay_rings = (
+        (26.5, 24.5, 1.0, 3.6, 0.4, COL_RIDGE_NEAR, COL_RIDGE_MID, 44),
+        (36.5, 34.5, 2.0, 5.0, 2.2, COL_RIDGE_FAR, COL_RIDGE_FAR * 1.08, 36),
+    )
+    for ring_idx, (rx, rz, h_lo, h_hi, ph, col_cliff, col_shoulder, n_pts) in enumerate(bay_rings):
+        thetas = np.linspace(-0.58 * math.pi, 0.66 * math.pi, n_pts)
+        ring_v: list[list[float]] = []
+        for idx, th_f in enumerate(thetas):
+            th = float(th_f)
+            c_th, s_th = math.cos(th), math.sin(th)
+            # Undulating Westfjords headland heights with natural dips & peaks
+            wave = (
+                0.50
+                + 0.32 * math.sin(th * 4.2 + ph)
+                + 0.22 * math.cos(th * 7.5 + ring_idx * 1.6)
+                + 0.10 * math.sin(idx * 0.85)
+            )
+            wave = _clamp(wave, 0.08, 1.12)
+            peak_h = h_lo + (h_hi - h_lo) * wave + float(rng.uniform(-0.25, 0.28))
+            shoulder_h = max(0.25, peak_h - float(rng.uniform(0.65, 1.35)))
+            r_jit = float(rng.uniform(-1.1, 1.1))
+            # Inner waterline cliff toe -> mid shoulder -> outer crest
+            x_toe = cx + (rx + r_jit) * c_th
+            z_toe = cz + (rz + r_jit) * s_th
+            x_sh = cx + (rx + r_jit + 2.2) * c_th
+            z_sh = cz + (rz + r_jit + 2.2) * s_th
+            x_pk = cx + (rx + r_jit + 4.8) * c_th
+            z_pk = cz + (rz + r_jit + 4.8) * s_th
+            ring_v.append([x_toe, base_y, z_toe])
+            ring_v.append([x_sh, shoulder_h, z_sh])
+            ring_v.append([x_pk, peak_h, z_pk])
+
+        verts = np.array(ring_v, dtype=np.float32)
+        faces: list[list[int]] = []
+        cols: list[np.ndarray] = []
+        for i in range(n_pts - 1):
+            b0 = i * 3
+            b1 = (i + 1) * 3
+            lum_c = float(rng.uniform(0.90, 1.08))
+            lum_s = float(rng.uniform(0.93, 1.07))
+            # Lower cliff face plunging cleanly below water_y
+            faces.append([b0, b0 + 1, b1 + 1])
+            faces.append([b0, b1 + 1, b1])
+            cols.append(col_cliff * lum_c)
+            cols.append((col_cliff * 0.90) * lum_c)
+            # Upper sloping headland shoulder
+            faces.append([b0 + 1, b0 + 2, b1 + 2])
+            faces.append([b0 + 1, b1 + 2, b1 + 1])
+            cols.append(col_shoulder * lum_s)
+            cols.append((col_shoulder * 0.93) * lum_s)
+
+        mesh.add_triangles(
+            verts, np.array(faces, dtype=np.int32), np.array(cols, dtype=np.float32), rim=0.06
+        )
+
+
 def build_zone_shoreline_layers() -> tuple[Mesh3D, Mesh3D]:  # pylint: disable=too-many-locals
-    """Return (bg_headlands_and_stacks, fg_beach_cliffs_and_boulders) for strict layer sorting."""
+    """Return (bay_headlands_and_stacks, fg_beach_cliffs_and_boulders) for strict layer sorting."""
     bg = Mesh3D()
     fg = Mesh3D()
     rng = np.random.default_rng(15401)
 
-    # Layer 2 (Background): Offshore sea stacks + distant fjord headlands
+    # Wrapping crescent bay headlands + offshore sea stacks (drawn after water to hide far edge)
+    _add_shoreline_bay_headlands(bg, rng)
     for sx, sz, sh, sr in (
         (11.5, -8.5, 4.4, 1.35),
         (14.0, 5.5, 5.4, 1.60),
         (12.6, 14.5, 3.8, 1.25),
     ):
+        stack_m = Mesh3D()
         add_rock_boulder(
-            bg, (sx, sh * 0.22 - 1.2, sz), (sr, sh * 0.58, sr * 0.9), rng, snow_cap=True
+            stack_m, (sx, sh * 0.28 - 0.15, sz), (sr, sh * 0.56, sr * 0.9), rng, snow_cap=True
         )
-    _add_distant_headlands(bg, rng, x_dist=24.0)
+        # Clamp sea-stack base at waterline (-0.22) so no submerged rock paints over water
+        v_s, f_s, c_s, _, _, _ = stack_m.finalize()
+        if v_s.shape[0] > 0:
+            v_s = v_s.copy()
+            v_s[:, 1] = np.maximum(v_s[:, 1], -0.22)
+            bg.add_triangles(v_s, f_s, c_s, rim=0.18)
 
     # Layer 5 (Foreground): Beach/cliff terrain, embedded boulders & irregular tide pools
     _add_terrain_mesh(fg, ZONE_SHORELINE, seed=15402)
@@ -1105,11 +1182,11 @@ def _water_height_at(x: float, z: float, t: float, beat_1x: float, bass_rms: flo
 def build_fjord_water_mesh(  # pylint: disable=too-many-locals
     t: float, beat_1x: float, bass_rms: float
 ) -> Mesh3D:
-    """Layer 3: Water plane strictly outside dry beach (x >= 2.65), sorted within itself."""
+    """Layer 3: Extended water plane hidden behind bay headlands with horizon-fog blend."""
     mesh = Mesh3D()
-    nx, nz = 10, 16
-    xs = np.linspace(2.65, 25.0, nx)
-    zs = np.linspace(-18.0, 24.0, nz)
+    nx, nz = 14, 20
+    xs = np.linspace(2.65, 48.0, nx)
+    zs = np.linspace(-42.0, 48.0, nz)
     verts = np.zeros((nx, nz, 3), dtype=np.float32)
     for ix, xv in enumerate(xs):
         for iz, zv in enumerate(zs):
@@ -1120,14 +1197,22 @@ def build_fjord_water_mesh(  # pylint: disable=too-many-locals
             )
     v_flat = verts.reshape(-1, 3)
     faces: list[list[int]] = []
-    cols: list[tuple[int, int, int]] = []
+    cols: list[np.ndarray] = []
+    c_mid = np.array(COL_FJORD_MID, dtype=np.float32)
+    c_deep = np.array(COL_FJORD_DEEP, dtype=np.float32)
+    c_mist = np.array([112.0, 138.0, 162.0], dtype=np.float32)  # #708aa2 horizon mist
     for ix in range(nx - 1):
         for iz in range(nz - 1):
             v00 = ix * nz + iz
             v10 = (ix + 1) * nz + iz
             v01 = ix * nz + (iz + 1)
             v11 = (ix + 1) * nz + (iz + 1)
-            col = COL_FJORD_MID if (ix + iz) % 2 == 0 else COL_FJORD_DEEP
+            mx = 0.5 * (float(xs[ix]) + float(xs[ix + 1]))
+            mz = 0.5 * (float(zs[iz]) + float(zs[iz + 1]))
+            dist_r = math.hypot(max(0.0, mx - 4.0), mz * 0.42)
+            mist_f = _clamp((dist_r - 13.0) / 24.0, 0.0, 0.88)
+            base_c = c_mid if (ix + iz) % 2 == 0 else c_deep
+            col = base_c * (1.0 - mist_f) + c_mist * mist_f
             faces.append([v00, v01, v11])
             faces.append([v00, v11, v10])
             cols.append(col)
@@ -2388,19 +2473,23 @@ class HornstrandirRenderer:  # pylint: disable=too-many-instance-attributes,too-
         self._draw_clean_arctic_sky(saws, pose.scene_id, bar_f)
 
         tri_total = 0
-        # Bucket 2: Distant fjord headlands & offshore sea stacks
-        tri_total += self._render_bucket(
-            [self.zone_bg[pose.zone]], cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws
-        )
-        # Bucket 3 & 4 (Zone A only): Water plane -> Drift-ice slabs strictly above water
         if pose.zone == ZONE_SHORELINE:
+            # Zone A strict layer order: Extended water -> Wrapping bay headlands -> Drift ice
             tri_total += self._render_bucket(
                 [build_fjord_water_mesh(t, b1, bass).finalize()],
                 cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws,
             )
             tri_total += self._render_bucket(
+                [self.zone_bg[pose.zone]], cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws
+            )
+            tri_total += self._render_bucket(
                 [build_drift_ice_mesh(t, b1, bass).finalize()],
                 cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws,
+            )
+        else:
+            # Bucket 2 (Tundra / Den): Distant undulating mountain ridges
+            tri_total += self._render_bucket(
+                [self.zone_bg[pose.zone]], cam_pos, rot, light_dir, key_rgb, fill_rgb, fog_col, saws
             )
         # Bucket 5: Beach/cliff/tundra/den terrain, boulders & props cleanly above water
         tri_total += self._render_bucket(
