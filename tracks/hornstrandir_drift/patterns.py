@@ -12,7 +12,6 @@ from __future__ import annotations
 import numpy as np
 
 from synth import (
-    FormantGrainMutator,
     GranularMicroDelay,
     adsr_envelope,
     bandpass_filter,
@@ -27,7 +26,6 @@ from synth import (
     ping_pong_delay,
     soft_clip,
     stereo_reverb_swell,
-    synth_baile_vocal_chop,
     synth_fm_bass,
     synth_opl_fm_bell,
     synth_supersaw_pad,
@@ -836,14 +834,80 @@ def _synth_dreamy_high_counter(
     return lowpass_filter(sig * env * np.float32(velocity), 5400.0, order=2).astype(np.float32)
 
 
+def synth_warm_fb_lead(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    freq: float,
+    duration: float,
+    velocity: float = 0.85,
+    *,
+    cutoff_hz: float = 4900.0,
+    detune_cents: float = 9.0,
+    upper_breath_mix: float = 0.22,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Warm, full layered Future Bass synth lead (dual detuned saw + triangle + flute breath).
+
+    Carries the melody in a warm mid-high fundamental register (0.5 * freq) with a soft
+    upper-octave flute/breath layer, 18 ms attack, gentle vibrato, and smooth LPF roll-off.
+    """
+    n = max(1, int(round(duration * sample_rate)))
+    t = np.arange(n, dtype=np.float32) / float(sample_rate)
+    vib = 1.0 + 0.0035 * np.sin(2.0 * np.pi * 4.8 * t) * np.minimum(1.0, t / 0.18)
+
+    # Warm mid-high fundamental (one octave below raw squeaky register)
+    f_fund = float(freq) * 0.5
+    det_up = 2.0 ** (detune_cents / 1200.0)
+    det_dn = 2.0 ** (-detune_cents / 1200.0)
+
+    def _band_limited_saw(f_hz: float) -> np.ndarray:
+        ph = 2.0 * np.pi * np.cumsum(f_hz * vib) / float(sample_rate)
+        out = np.zeros(n, dtype=np.float32)
+        for h in range(1, 9):
+            if f_hz * h < sample_rate * 0.42:
+                out += (np.sin(h * ph) / float(h)).astype(np.float32)
+        return out * np.float32(0.62)
+
+    saw_l = _band_limited_saw(f_fund * det_up)
+    saw_r = _band_limited_saw(f_fund * det_dn)
+
+    # Warm triangle + sine fundamental anchor for solid body over supersaw chords
+    ph_c = 2.0 * np.pi * np.cumsum(f_fund * vib) / float(sample_rate)
+    tri_core = (
+        0.74 * np.sin(ph_c)
+        - 0.14 * np.sin(3.0 * ph_c) / 9.0
+        + 0.22 * np.sin(2.0 * ph_c)
+    ).astype(np.float32)
+
+    # Subtle soft upper-octave flute-breath shimmer in the original register
+    ph_hi = 2.0 * np.pi * np.cumsum(float(freq) * vib) / float(sample_rate)
+    flute_hi = (0.78 * np.sin(ph_hi) + 0.22 * np.sin(2.0 * ph_hi)).astype(np.float32)
+
+    left = 0.48 * tri_core + 0.44 * saw_l + 0.14 * saw_r + upper_breath_mix * flute_hi
+    right = 0.48 * tri_core + 0.44 * saw_r + 0.14 * saw_l + upper_breath_mix * flute_hi
+
+    env = adsr_envelope(
+        n,
+        attack_s=0.018,
+        decay_s=0.14,
+        sustain=0.78,
+        release_s=0.11,
+        sample_rate=sample_rate,
+    )
+    stereo = np.column_stack((left, right)).astype(np.float32) * env[:, None] * np.float32(velocity)
+    stereo = lowpass_filter(stereo, cutoff_hz, order=2, sample_rate=sample_rate)
+    stereo = soft_clip(stereo, drive=1.14)
+    return stereo.astype(np.float32)
+
+
 def render_lead_layer(  # pylint: disable=too-many-locals
     total_samples: int, seed: int = 14451
 ) -> np.ndarray:
-    """Render intro high melody (bar 5+), micro-sliced vocal chops & sustained high counter-pad."""
+    """Render untouched Intro flute lead (bar 5+) & warm layered synth leads in Drops A & B."""
+    del seed  # Deterministic pure-oscillator synthesis (seed kept for API compatibility)
     buf = make_stereo_buffer(total_samples)
-    chop_bus = make_stereo_buffer(total_samples)
+    drop_a_bus = make_stereo_buffer(total_samples)
+    drop_b_bus = make_stereo_buffer(total_samples)
 
-    # 1) Intro high melody entering at Bar 5 (0-based bars 4..15) building toward Verse A
+    # 1) Intro plain flute melody entering at Bar 5 (0-based bars 4..15) — UNTOUCHED
     intro_lead: tuple[tuple[int, int, str, float, float], ...] = (
         (0, 0, "G5", 1.5, 0.70),
         (0, 8, "Bb5", 1.5, 0.74),
@@ -860,98 +924,107 @@ def render_lead_layer(  # pylint: disable=too-many-locals
             v = _synth_dreamy_high_counter(freq_of(note_name), dur_s, velocity=vel)
             mix_into(buf, v, pos, gain=0.58, pan=-0.12 if boff % 2 == 0 else 0.14)
 
-    # 2) Playful, high, syncopated vocal chop melodies in Drop A (40..55) & Drop B (80..103)
-    # Format: (bar_off_in_4, step, note_name, dur_beats, vowel, vel, pan)
-    drop_a_chops: tuple[tuple[int, int, str, float, str, float, float], ...] = (
-        (0, 0, "G5", 0.75, "ah", 0.88, -0.18),
-        (0, 3, "Bb5", 0.50, "eh", 0.82, 0.22),
-        (0, 6, "C6", 0.75, "ee", 0.86, -0.14),
-        (0, 10, "Bb5", 0.75, "oh", 0.78, 0.18),
-        (1, 2, "F5", 0.75, "ah", 0.80, -0.20),
-        (1, 6, "D5", 1.00, "oh", 0.76, 0.16),
-        (2, 0, "Eb5", 0.75, "eh", 0.84, -0.16),
-        (2, 4, "G5", 0.50, "ah", 0.86, 0.20),
-        (2, 7, "Bb5", 0.75, "ee", 0.90, -0.12),
-        (2, 12, "Eb6", 0.75, "ah", 0.84, 0.24),
-        (3, 2, "D6", 0.75, "oh", 0.78, -0.15),
-        (3, 6, "Bb5", 1.00, "ah", 0.74, 0.14),
+    # 2) Drop A (40..55) & Drop B (80..103): EXACT same note sequence & phrasing, warm lead voice
+    # Format: (bar_off_in_4, step, note_name, dur_beats, vel, pan)
+    drop_a_melody: tuple[tuple[int, int, str, float, float, float], ...] = (
+        (0, 0, "G5", 0.75, 0.88, -0.14),
+        (0, 3, "Bb5", 0.50, 0.82, 0.16),
+        (0, 6, "C6", 0.75, 0.86, -0.12),
+        (0, 10, "Bb5", 0.75, 0.78, 0.14),
+        (1, 2, "F5", 0.75, 0.80, -0.16),
+        (1, 6, "D5", 1.00, 0.76, 0.12),
+        (2, 0, "Eb5", 0.75, 0.84, -0.14),
+        (2, 4, "G5", 0.50, 0.86, 0.16),
+        (2, 7, "Bb5", 0.75, 0.90, -0.10),
+        (2, 12, "Eb6", 0.75, 0.84, 0.18),
+        (3, 2, "D6", 0.75, 0.78, -0.12),
+        (3, 6, "Bb5", 1.00, 0.74, 0.12),
     )
 
-    drop_b_chops: tuple[tuple[int, int, str, float, str, float, float], ...] = (
-        (0, 0, "G5", 0.75, "ah", 0.92, -0.20),
-        (0, 3, "Bb5", 0.50, "ee", 0.86, 0.24),
-        (0, 6, "Eb6", 0.75, "ah", 0.90, -0.16),
-        (0, 10, "C6", 0.50, "eh", 0.84, 0.20),
-        (0, 13, "Bb5", 0.50, "oh", 0.80, -0.12),
-        (1, 2, "F5", 0.75, "ah", 0.84, 0.18),
-        (1, 6, "G5", 0.50, "eh", 0.82, -0.22),
-        (1, 10, "D5", 0.75, "oh", 0.78, 0.16),
-        (2, 0, "Eb5", 0.50, "ah", 0.86, -0.18),
-        (2, 3, "G5", 0.50, "eh", 0.88, 0.22),
-        (2, 6, "Bb5", 0.75, "ee", 0.92, -0.14),
-        (2, 10, "D6", 0.50, "ah", 0.88, 0.24),
-        (2, 13, "Eb6", 0.75, "ee", 0.90, -0.20),
-        (3, 2, "Bb5", 0.75, "oh", 0.82, 0.18),
-        (3, 6, "G5", 1.00, "ah", 0.78, -0.14),
+    drop_b_melody: tuple[tuple[int, int, str, float, float, float], ...] = (
+        (0, 0, "G5", 0.75, 0.92, -0.18),
+        (0, 3, "Bb5", 0.50, 0.86, 0.20),
+        (0, 6, "Eb6", 0.75, 0.90, -0.14),
+        (0, 10, "C6", 0.50, 0.84, 0.18),
+        (0, 13, "Bb5", 0.50, 0.80, -0.12),
+        (1, 2, "F5", 0.75, 0.84, 0.16),
+        (1, 6, "G5", 0.50, 0.82, -0.18),
+        (1, 10, "D5", 0.75, 0.78, 0.14),
+        (2, 0, "Eb5", 0.50, 0.86, -0.16),
+        (2, 3, "G5", 0.50, 0.88, 0.18),
+        (2, 6, "Bb5", 0.75, 0.92, -0.12),
+        (2, 10, "D6", 0.50, 0.88, 0.20),
+        (2, 13, "Eb6", 0.75, 0.90, -0.18),
+        (3, 2, "Bb5", 0.75, 0.82, 0.16),
+        (3, 6, "G5", 1.00, 0.78, -0.12),
     )
 
-    def _place_chops(
+    def _place_drop_lead(  # pylint: disable=too-many-arguments
+        target_bus: np.ndarray,
         start_b: int,
         end_b: int,
-        phrase: tuple[tuple[int, int, str, float, str, float, float], ...],
-        base_seed: int,
+        phrase: tuple[tuple[int, int, str, float, float, float], ...],
+        *,
+        cutoff_hz: float,
+        detune_cents: float,
+        upper_breath_mix: float,
+        bus_gain: float,
     ) -> None:
         for cyc in range(start_b, end_b, 4):
-            for idx, (boff, st, note_name, dur_b, vowel, vel, pan) in enumerate(phrase):
+            for boff, st, note_name, dur_b, vel, pan in phrase:
                 b = cyc + boff
                 if b in (87, 95) and st >= 10:
                     continue
                 pos = bar_to_sample(b) + step_to_sample(st)
-                dur_s = max(0.14, (dur_b * SAMPLES_PER_BEAT) / float(SAMPLE_RATE))
-                vc = synth_baile_vocal_chop(
+                # Slightly legated duration (+55 ms) for smooth Future Bass singing phrasing
+                dur_s = max(0.18, (dur_b * SAMPLES_PER_BEAT) / float(SAMPLE_RATE) + 0.055)
+                voice = synth_warm_fb_lead(
                     freq_of(note_name),
                     duration=dur_s,
-                    vowel=vowel,
-                    pitch_scoop_st=-2.0,
-                    scoop_ms=22.0,
-                    breathiness=0.22,
-                    drive=1.22,
-                    seed=base_seed + b * 16 + idx,
+                    velocity=vel,
+                    cutoff_hz=cutoff_hz,
+                    detune_cents=detune_cents,
+                    upper_breath_mix=upper_breath_mix,
                 )
-                mix_into(chop_bus, vc, pos, gain=vel * 0.68, pan=pan)
+                mix_into(target_bus, voice, pos, gain=bus_gain, pan=pan)
 
-    _place_chops(40, 56, drop_a_chops, seed)
-    _place_chops(80, 104, drop_b_chops, seed + 500)
-
-    # Apply FormantGrainMutator for sparkling micro-sliced Future Bass vocal-chop texture
-    mutator = FormantGrainMutator(
-        samples_per_bar=SAMPLES_PER_BAR,
-        cell_subdiv=8,
-        mutation_prob=0.28,
-        glide_semitones=(-2.0, 2.0, 5.0, 7.0, 12.0),
-        formant_states=("ah", "eh", "ee", "oo", "glass"),
-        reverse_prob=0.18,
-        glide_prob=0.32,
-        pan_spread=0.52,
-        mix=0.42,
-        seed=seed + 900,
-        sample_rate=SAMPLE_RATE,
+    # Drop A: warm, smooth layered lead (4.8 kHz LPF, 9c detune)
+    _place_drop_lead(
+        drop_a_bus, 40, 56, drop_a_melody,
+        cutoff_hz=4800.0, detune_cents=9.0, upper_breath_mix=0.22, bus_gain=0.66,
     )
-    chop_bus = mutator.process(chop_bus)
-    buf += chop_bus
+    # Drop B: touch more presence & stereo width (5.6 kHz LPF, 12c detune) without piercing
+    _place_drop_lead(
+        drop_b_bus, 80, 104, drop_b_melody,
+        cutoff_hz=5600.0, detune_cents=12.0, upper_breath_mix=0.28, bus_gain=0.72,
+    )
 
-    # 3) Sustained dreamy high-register pad counter-melody weaving through chord gaps in Drops
-    counter_notes = ("Bb5", "D6", "Eb6", "G5")
+    # Subtle stereo chorus + warm ping-pong delay on Drop leads (leaving Intro flute pure)
+    drop_a_bus = effect_stereo_chorus(
+        drop_a_bus, rate=0.38, depth_ms=3.0, mix=0.26, sample_rate=SAMPLE_RATE
+    )
+    drop_b_bus = effect_stereo_chorus(
+        drop_b_bus, rate=0.44, depth_ms=3.6, mix=0.32, sample_rate=SAMPLE_RATE
+    )
+    drop_leads = drop_a_bus + drop_b_bus
+    pp_samp = int(round(0.75 * SAMPLES_PER_BEAT))
+    drop_leads = ping_pong_delay(
+        drop_leads, delay_samples=pp_samp, feedback=0.26, mix=0.18, damp_hz=3600.0, num_taps=4
+    )
+    buf += drop_leads
+
+    # 3) Warm mid-register sustained counter-pad weaving through chord gaps in Drops
+    counter_notes = ("Bb4", "D5", "Eb5", "G4")
     for drop_start, drop_end in ((40, 56), (80, 104)):
         for b in range(drop_start, drop_end):
             if b in (87, 95):
                 continue
             note_name = counter_notes[b % 4]
             dur_s = (2.2 * SAMPLES_PER_BEAT) / float(SAMPLE_RATE)
-            voice = _synth_dreamy_high_counter(freq_of(note_name), dur_s, velocity=0.58)
-            mix_into(buf, voice, bar_to_sample(b) + step_to_sample(4), gain=0.46, pan=0.0)
+            voice = _synth_dreamy_high_counter(freq_of(note_name), dur_s, velocity=0.52)
+            mix_into(buf, voice, bar_to_sample(b) + step_to_sample(4), gain=0.34, pan=0.0)
 
-    buf = highpass_filter(buf, 240.0, order=2, sample_rate=SAMPLE_RATE)
+    buf = highpass_filter(buf, 200.0, order=2, sample_rate=SAMPLE_RATE)
     return buf.astype(np.float32)
 
 

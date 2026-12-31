@@ -105,8 +105,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
         41,
         56,
         "drop_a_pounce",
-        "Sidechain Supersaws + Vocal Chops + Heavy Sub + Snare Splash",
-        "Lush sidechained supersaws, micro-sliced vocal chops, high counter-pad & weighty sub",
+        "Sidechain Supersaws + Warm Layered Lead + Heavy Sub + Snare Splash",
+        "Lush sidechained supersaws, warm dual-saw/flute layered lead, mid counter-pad & heavy sub",
     ),
     SectionSpec(
         "Breakdown — Into the Den",
@@ -129,8 +129,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
         81,
         104,
         "drop_b_fjord",
-        "Wide Supersaws + Vocal Chops + Shimmer Arps + Foley Toms",
-        "Brighter wider drop with vocal chops, crystalline arps, 4th-bar tom/foley & 1-beat gaps",
+        "Wide Supersaws + Brighter Layered Lead + Spaced Plucks + Foley Toms",
+        "Brighter wider drop with warm layered synth lead, spaced plucks, foley toms & 1-beat gaps",
     ),
     SectionSpec(
         "Outro — Sea Horizon",

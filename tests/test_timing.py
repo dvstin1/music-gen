@@ -7940,6 +7940,7 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
         horn_patterns.synth_snow_foley_click("crunch"),
         horn_patterns.synth_snow_foley_click("pebble"),
         horn_patterns.synth_fb_fm_pluck(horn_cfg.freq_of("Eb5")),
+        horn_patterns.synth_warm_fb_lead(horn_cfg.freq_of("G5"), duration=0.45),
     ):
         assert voice.dtype == np.float32
         assert np.isfinite(voice).all()
