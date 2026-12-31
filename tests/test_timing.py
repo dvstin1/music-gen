@@ -7985,11 +7985,26 @@ def test_hornstrandir_drift_timing_patterns_and_visualizer():
     probe_pose, _, _, _ = horn_vis.compute_fox_and_camera(4.0, 6.8, 16.0, 32.0, 0.1)
     assert horn_vis.build_arctic_fox_mesh(probe_pose).finalize()[1].shape[0] >= 400
 
-    # Den ducking triggers cleanly in Zone C during natural 3.5-bar entry (bar ~58.8) & exit (~73.8)
+    # Den ducking triggers cleanly in Zone C during entry (bar ~58.8) & uncurl/exit (~73.8)
     duck_enter, _, _, _ = horn_vis.compute_fox_and_camera(58.8, 100.8, 235.2, 470.4, 0.2)
     duck_exit, _, _, _ = horn_vis.compute_fox_and_camera(73.8, 126.5, 295.2, 590.4, 0.2)
     assert duck_enter.zone == horn_vis.ZONE_DEN and duck_enter.duck_amt > 0.50
     assert duck_exit.zone == horn_vis.ZONE_DEN and duck_exit.duck_amt > 0.50
+    # Active stepping & spine bend during turning circle (no static in-place spin)
+    turn_pose, _, _, _ = horn_vis.compute_fox_and_camera(59.6, 102.2, 238.4, 476.8, 0.2)
+    assert turn_pose.gait_mode == "walk" and turn_pose.speed_mps > 0.20
+    assert turn_pose.spine_curve > 0.10
+    # Smooth wake head lift while curled (bar 72.5) and continuous uncurl (bar 73.6)
+    wake_pose, _, _, _ = horn_vis.compute_fox_and_camera(72.5, 124.3, 290.0, 580.0, 0.1)
+    uncurl_pose, _, _, _ = horn_vis.compute_fox_and_camera(73.6, 126.2, 294.4, 588.8, 0.1)
+    assert wake_pose.curl_amt == 1.0 and wake_pose.wake_head_lift > 0.30
+    assert 0.10 < uncurl_pose.curl_amt < 0.90 and uncurl_pose.wake_head_lift == 1.0
+    # Continuous fox mesh across curl_amt (zero hard snap/teleport around 0.35-0.40)
+    p_a = horn_vis.compute_fox_and_camera(61.2, 104.9, 244.8, 489.6, 0.1)[0]
+    p_b = horn_vis.compute_fox_and_camera(61.25, 105.0, 245.0, 490.0, 0.1)[0]
+    va = horn_vis.build_arctic_fox_mesh(p_a).finalize()[0]
+    vb = horn_vis.build_arctic_fox_mesh(p_b).finalize()[0]
+    assert va.shape == vb.shape and float(np.max(np.abs(va - vb))) < 0.08
     # Rests curled up for remainder of Breakdown (e.g. bar 64)
     rest_pose, _, _, _ = horn_vis.compute_fox_and_camera(64.0, 109.7, 256.0, 512.0, 0.1)
     assert rest_pose.curl_amt == 1.0 and rest_pose.speed_mps == 0.0

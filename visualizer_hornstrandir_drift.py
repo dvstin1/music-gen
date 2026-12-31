@@ -423,6 +423,23 @@ def add_ellipsoid(  # pylint: disable=too-many-arguments,too-many-positional-arg
     )
 
 
+def _spine_offset_and_yaw(
+    z_local: float, bl: float, spine_bend: float
+) -> tuple[float, float, float]:
+    """Return (x_off, z_curved, yaw_rad) along a smooth circular C-curve spine."""
+    theta_max = 1.48 * _clamp(spine_bend, 0.0, 1.0)
+    if theta_max < 1e-4 or bl < 1e-4:
+        return 0.0, z_local, 0.0
+    s = z_local / bl
+    ang = s * (theta_max * 0.5)
+    rad = (2.0 * bl) / theta_max
+    # Keep torso center of mass anchored near local origin as the spine curves into a C-shape
+    c_shift = 0.42 * rad * (1.0 - math.cos(theta_max * 0.5))
+    x_c = rad * (1.0 - math.cos(ang)) - c_shift
+    z_c = rad * math.sin(ang)
+    return x_c, z_c, ang
+
+
 def add_lofted_tube(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     mesh: Mesh3D,
     ring_specs: list[tuple[float, float, float, float]],
@@ -433,8 +450,10 @@ def add_lofted_tube(  # pylint: disable=too-many-arguments,too-many-positional-a
     sides: int = 10,
     rim: float = 0.30,
     bias: float = 0.02,
+    spine_bend: float = 0.0,
+    spine_bl: float = 0.46,
 ) -> None:
-    """Build a closed welded multi-ring anatomical loft along local +Z.
+    """Build a closed welded multi-ring anatomical loft along a straight or C-curved spine.
 
     Each entry in ring_specs is (z_local, y_center_local, rx, ry).
     """
@@ -442,16 +461,17 @@ def add_lofted_tube(  # pylint: disable=too-many-arguments,too-many-positional-a
     angles = np.linspace(0.0, math.tau, sides, endpoint=False)
     pts: list[np.ndarray] = []
     for z_l, y_l, rx, ry in ring_specs:
+        sx, sz, s_yaw = _spine_offset_and_yaw(z_l, spine_bl, spine_bend)
+        r_ring = rot @ rot_y(s_yaw)
+        ring_c = origin + (rot @ np.array([sx, y_l, sz], dtype=np.float32))
         for th in angles:
-            p_l = np.array([rx * math.cos(th), y_l + ry * math.sin(th), z_l], dtype=np.float32)
-            pts.append(origin + (rot @ p_l))
+            p_l = np.array([rx * math.cos(th), ry * math.sin(th), 0.0], dtype=np.float32)
+            pts.append(ring_c + (r_ring @ p_l))
     # Cap centers at back (ring 0) and front (ring -1)
-    back_c = origin + (
-        rot @ np.array([0.0, ring_specs[0][1], ring_specs[0][0] - 0.03], dtype=np.float32)
-    )
-    front_c = origin + (
-        rot @ np.array([0.0, ring_specs[-1][1], ring_specs[-1][0] + 0.03], dtype=np.float32)
-    )
+    bx, bz, _ = _spine_offset_and_yaw(ring_specs[0][0] - 0.03, spine_bl, spine_bend)
+    fx, fz, _ = _spine_offset_and_yaw(ring_specs[-1][0] + 0.03, spine_bl, spine_bend)
+    back_c = origin + (rot @ np.array([bx, ring_specs[0][1], bz], dtype=np.float32))
+    front_c = origin + (rot @ np.array([fx, ring_specs[-1][1], fz], dtype=np.float32))
     pts.append(back_c)
     pts.append(front_c)
     verts = np.array(pts, dtype=np.float32)
@@ -1305,6 +1325,8 @@ class FoxPose:  # pylint: disable=too-many-instance-attributes
     tail_sway: float
     nose_plunge: float
     scene_id: str
+    spine_curve: float = 0.0
+    wake_head_lift: float = 0.0
 
 
 def compute_foot_target(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -1351,8 +1373,12 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
     """Build higher-poly anatomical Arctic Fox (8-ring torso, 3-seg limbs, 7-seg bushy tail)."""
     mesh = Mesh3D()
     curl = _clamp(pose.curl_amt, 0.0, 1.0)
-    duck = _clamp(pose.duck_amt, 0.0, 1.0) * (1.0 - curl) if pose.zone == ZONE_DEN else 0.0
-    sit = _clamp(pose.sit_amt, 0.0, 1.0) * (1.0 - curl) * (1.0 - duck)
+    curl_e = ease_in_out_cubic(curl)
+    spine_bend = max(curl_e, _clamp(pose.spine_curve, 0.0, 1.0))
+    wake_lift = _clamp(pose.wake_head_lift, 0.0, 1.0)
+    head_tuck = curl_e * (1.0 - wake_lift)
+    duck = _clamp(pose.duck_amt, 0.0, 1.0) * (1.0 - curl_e) if pose.zone == ZONE_DEN else 0.0
+    sit = _clamp(pose.sit_amt, 0.0, 1.0) * (1.0 - curl_e) * (1.0 - duck)
     is_moving = pose.gait_mode in ("walk", "trot") and pose.speed_mps >= 0.05
 
     root_pos = pose.pos.astype(np.float32)
@@ -1383,9 +1409,11 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
     if is_airborne:
         coupled_torso_y = float(root_pos[1]) + HIP_HEIGHT
     else:
+        # Smooth crouch_drop from standing/ducked height down to den floor belly clearance
+        stand_h = HIP_HEIGHT - 0.12 * _clamp(pose.duck_amt, 0.0, 1.0)
         coupled_torso_y = (
-            center_gy + _lerp(HIP_HEIGHT, 0.22, curl) + gait_bob
-            - 0.12 * duck + 0.06 * sit - 0.14 * pose.nose_plunge
+            center_gy + _lerp(stand_h, 0.175, curl_e) + gait_bob * (1.0 - curl_e)
+            + 0.06 * sit - 0.14 * pose.nose_plunge
         )
 
     fwd_dx, fwd_dz = math.sin(pose.yaw) * 0.70, math.cos(pose.yaw) * 0.70
@@ -1400,17 +1428,23 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         0.045 if pose.gait_mode == "trot" else (0.025 if pose.gait_mode == "walk" else 0.0)
     )
     torso_pitch = (
-        pose.body_pitch + slope_pitch + forward_lean - 0.38 * sit + 0.14 * curl + 0.15 * duck
+        pose.body_pitch + slope_pitch * (1.0 - curl_e) + forward_lean * (1.0 - curl_e)
+        - 0.38 * sit + 0.10 * curl_e + 0.15 * duck
     )
     torso_rot = root_rot @ rot_x(torso_pitch)
     torso_c = np.array([root_pos[0], coupled_torso_y, root_pos[2]], dtype=np.float32)
 
-    def _w(local_p: tuple[float, float, float], rm: np.ndarray = torso_rot) -> np.ndarray:
-        return torso_c + (rm @ np.array(local_p, dtype=np.float32))
+    # 1) Sculpted 8-ring anatomical lofted torso bending continuously along spine_bend
+    breath = 1.0 + 0.042 * curl_e * math.sin(pose.tail_sway * 1.6)
+    bl = 0.46 * (1.0 - 0.10 * curl_e) * (1.0 + 0.12 * pose.pounce_stretch)
 
-    # 1) Sculpted 8-ring anatomical lofted torso (haunches -> waist -> ribcage -> ruff)
-    breath = 1.0 + 0.040 * curl * math.sin(pose.tail_sway * 1.6)
-    bl = 0.46 * (1.0 - 0.18 * curl) * (1.0 + 0.12 * pose.pounce_stretch)
+    def _w_spine(local_p: tuple[float, float, float]) -> np.ndarray:
+        """Transform a torso-local point (x, y, z) through the continuous C-curved spine."""
+        sx, sz, s_yaw = _spine_offset_and_yaw(local_p[2], bl, spine_bend)
+        r_seg = torso_rot @ rot_y(s_yaw)
+        seg_c = torso_c + (torso_rot @ np.array([sx, local_p[1], sz], dtype=np.float32))
+        return seg_c + (r_seg @ np.array([local_p[0], 0.0, 0.0], dtype=np.float32))
+
     torso_rings = [
         (-bl * 0.96, -0.02, 0.085, 0.080),              # Tail root / rump
         (-bl * 0.68, -0.01, 0.155, 0.145),              # Rounded haunches / pelvis
@@ -1425,19 +1459,27 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         COL_FOX_WHITE, COL_FOX_WHITE, COL_FOX_WHITE, COL_FOX_WHITE,
         COL_FOX_CREAM, COL_FOX_CREAM, COL_FOX_WHITE,
     ]
-    add_lofted_tube(mesh, torso_rings, torso_c, torso_rot, torso_cols, sides=10, rim=0.32)
+    add_lofted_tube(
+        mesh, torso_rings, torso_c, torso_rot, torso_cols,
+        sides=10, rim=0.32, spine_bend=spine_bend, spine_bl=bl,
+    )
 
-    # 2) Sculpted head: cranium, fuller cheek/jaw puffs, brow ridge, 3-ring muzzle, nose & ears
+    # 2) Sculpted head anchored to curved front spine with continuous head_tuck / wake_head_lift
+    _, _, front_yaw = _spine_offset_and_yaw(bl * 0.96, bl, spine_bend)
     head_duck_offset = 0.14 * duck
     head_rot = (
         torso_rot
-        @ rot_y(pose.head_yaw + 0.95 * curl)
-        @ rot_x(pose.head_pitch + 0.28 * curl + 0.20 * duck)
+        @ rot_y(front_yaw + pose.head_yaw + 0.82 * head_tuck - 0.30 * curl_e * wake_lift)
+        @ rot_x(pose.head_pitch + 0.34 * head_tuck + 0.20 * duck - 0.12 * curl_e * wake_lift)
         @ rot_z(pose.head_roll)
     )
-    neck_base = _w((0.0, 0.08 - 0.05 * duck, bl * 0.78))
-    head_c = _w(
-        (0.08 * curl, 0.20 - 0.08 * curl - head_duck_offset, bl * 1.00 + 0.05 * duck - 0.06 * curl)
+    neck_base = _w_spine((0.0, 0.08 - 0.05 * duck - 0.03 * head_tuck, bl * 0.78))
+    head_c = _w_spine(
+        (
+            0.04 * head_tuck,
+            0.20 - 0.12 * head_tuck - 0.04 * curl_e * wake_lift - head_duck_offset,
+            bl * 1.02 + 0.05 * duck - 0.05 * head_tuck,
+        )
     )
     add_tapered_limb(mesh, neck_base, head_c, 0.112, 0.096, COL_FOX_CREAM, sides=8, bias=0.03)
     # Cranium
@@ -1469,18 +1511,18 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         rot=head_rot, rings=2, sides=6, rim=0.08, bias=0.06,
     )
 
-    # Dark eyes
+    # Dark eyes (close gently when head is tucked in sleep, open cleanly on wake)
     for side in (-1.0, 1.0):
         eye_p = head_c + head_rot @ np.array([side * 0.070, 0.028, 0.086], dtype=np.float32)
         add_ellipsoid(
-            mesh, eye_p, (0.017, 0.017 * (1.0 - 0.65 * curl) + 0.005, 0.017), COL_FOX_EYE,
+            mesh, eye_p, (0.017, 0.017 * (1.0 - 0.65 * head_tuck) + 0.005, 0.017), COL_FOX_EYE,
             rot=head_rot, rings=2, sides=6, rim=0.05, bias=0.06,
         )
 
     # 3-faceted pointed ears with recessed inner-ear planes
     for side in (-1.0, 1.0):
         ear_base = head_c + head_rot @ np.array([side * 0.072, 0.082, -0.015], dtype=np.float32)
-        tw = 0.20 * pose.ear_twitch * side * (1.0 - 0.8 * curl)
+        tw = 0.20 * pose.ear_twitch * side * (1.0 - 0.8 * head_tuck)
         ear_y = 0.218 - 0.06 * duck
         ear_z = 0.014 - 0.05 * duck
         ear_mid = head_c + head_rot @ (
@@ -1497,26 +1539,39 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         )
         add_tapered_limb(mesh, in_base, in_tip, 0.028, 0.005, COL_FOX_EAR_IN, sides=3, bias=0.06)
 
-    # 3) Articulated 3-segment legs (upper -> lower -> ankle/paw) with spherical joint overlaps
+    # 3) Articulated 3-segment legs with continuous sequential folding (zero teleporting)
+    leg_fold_windows = {
+        "FL": (0.05, 0.78),
+        "FR": (0.14, 0.86),
+        "HL": (0.10, 0.82),
+        "HR": (0.20, 0.92),
+    }
     for side, f_key, h_key in ((1.0, "FL", "HL"), (-1.0, "FR", "HR")):
         # Front leg: shoulder -> elbow -> wrist -> paw
-        sh = _w((side * 0.108, -0.06, bl * 0.54))
-        if curl > 0.4:
-            paw = root_pos + root_rot @ np.array([side * 0.11, 0.05, 0.25], dtype=np.float32)
-            elbow = 0.5 * (sh + paw) + np.array([0.0, 0.02, 0.04], dtype=np.float32)
-            wrist = 0.35 * elbow + 0.65 * paw
-        elif pose.pounce_stretch > 0.15:
-            elbow = _w((side * 0.095, -0.14, bl * 0.80))
-            wrist = _w((side * 0.088, -0.17, bl * 1.04))
-            paw = _w((side * 0.085, -0.19, bl * 1.16))
+        sh = _w_spine((side * 0.108, -0.06, bl * 0.54))
+        if pose.pounce_stretch > 0.15:
+            elbow = _w_spine((side * 0.095, -0.14, bl * 0.80))
+            wrist = _w_spine((side * 0.088, -0.17, bl * 1.04))
+            paw = _w_spine((side * 0.085, -0.19, bl * 1.16))
         else:
-            paw = feet[f_key]
-            elbow = 0.52 * sh + 0.48 * paw + root_rot @ np.array(
+            f_lo, f_hi = leg_fold_windows[f_key]
+            f_fold = _smoothstep(f_lo, f_hi, curl)
+            paw_st = feet[f_key]
+            elbow_st = 0.52 * sh + 0.48 * paw_st + root_rot @ np.array(
                 [0.0, 0.03 - 0.03 * duck, -0.05 - 0.03 * duck], dtype=np.float32
             )
-            wrist = 0.22 * elbow + 0.78 * paw + root_rot @ np.array(
+            wrist_st = 0.22 * elbow_st + 0.78 * paw_st + root_rot @ np.array(
                 [0.0, 0.02, -0.01], dtype=np.float32
             )
+            paw_fd = _w_spine((side * 0.10, -0.13, bl * 0.62))
+            paw_fd = np.array(
+                [paw_fd[0], max(center_gy + 0.02, float(paw_fd[1])), paw_fd[2]], dtype=np.float32
+            )
+            elbow_fd = 0.50 * sh + 0.50 * paw_fd + np.array([0.0, 0.02, 0.0], dtype=np.float32)
+            wrist_fd = 0.35 * elbow_fd + 0.65 * paw_fd
+            paw = (1.0 - f_fold) * paw_st + f_fold * paw_fd
+            elbow = (1.0 - f_fold) * elbow_st + f_fold * elbow_fd
+            wrist = (1.0 - f_fold) * wrist_st + f_fold * wrist_fd
         add_tapered_limb(mesh, sh, elbow, 0.048, 0.035, COL_FOX_CREAM, sides=6, bias=0.02)
         add_ellipsoid(
             mesh, elbow, (0.034, 0.034, 0.034), COL_FOX_CREAM, rings=2, sides=6, bias=0.02
@@ -1529,23 +1584,30 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
         )
 
         # Hind leg: hip/thigh -> knee/hock -> ankle -> paw
-        hip = _w((side * 0.118, -0.05, -bl * 0.56))
-        if curl > 0.4 or sit > 0.4:
-            paw_h = root_pos + root_rot @ np.array([side * 0.14, 0.04, -0.12], dtype=np.float32)
-            hock = root_pos + root_rot @ np.array([side * 0.15, 0.12, -0.34], dtype=np.float32)
-            ankle = 0.35 * hock + 0.65 * paw_h
-        elif pose.pounce_stretch > 0.15:
-            hock = _w((side * 0.11, -0.14, -bl * 0.94))
-            ankle = _w((side * 0.10, -0.17, -bl * 1.18))
-            paw_h = _w((side * 0.10, -0.19, -bl * 1.30))
+        hip = _w_spine((side * 0.118, -0.05, -bl * 0.56))
+        if pose.pounce_stretch > 0.15:
+            hock = _w_spine((side * 0.11, -0.14, -bl * 0.94))
+            ankle = _w_spine((side * 0.10, -0.17, -bl * 1.18))
+            paw_h = _w_spine((side * 0.10, -0.19, -bl * 1.30))
         else:
-            paw_h = feet[h_key]
-            hock = 0.50 * hip + 0.50 * paw_h + root_rot @ np.array(
+            h_lo, h_hi = leg_fold_windows[h_key]
+            h_fold = max(_smoothstep(h_lo, h_hi, curl), sit)
+            paw_hs = feet[h_key]
+            hock_hs = 0.50 * hip + 0.50 * paw_hs + root_rot @ np.array(
                 [0.0, 0.03 - 0.03 * duck, -0.07 - 0.03 * duck], dtype=np.float32
             )
-            ankle = 0.24 * hock + 0.76 * paw_h + root_rot @ np.array(
+            ankle_hs = 0.24 * hock_hs + 0.76 * paw_hs + root_rot @ np.array(
                 [0.0, 0.02, -0.02], dtype=np.float32
             )
+            paw_hf = _w_spine((side * 0.13, -0.13, -bl * 0.28))
+            paw_hf = np.array(
+                [paw_hf[0], max(center_gy + 0.02, float(paw_hf[1])), paw_hf[2]], dtype=np.float32
+            )
+            hock_hf = _w_spine((side * 0.14, -0.06, -bl * 0.74))
+            ankle_hf = 0.35 * hock_hf + 0.65 * paw_hf
+            paw_h = (1.0 - h_fold) * paw_hs + h_fold * paw_hf
+            hock = (1.0 - h_fold) * hock_hs + h_fold * hock_hf
+            ankle = (1.0 - h_fold) * ankle_hs + h_fold * ankle_hf
         add_tapered_limb(mesh, hip, hock, 0.056, 0.038, COL_FOX_CREAM, sides=6, bias=0.02)
         add_ellipsoid(mesh, hock, (0.036, 0.036, 0.036), COL_FOX_CREAM, rings=2, sides=6, bias=0.02)
         add_tapered_limb(mesh, hock, ankle, 0.036, 0.025, COL_FOX_WHITE, sides=6, bias=0.03)
@@ -1555,28 +1617,36 @@ def build_arctic_fox_mesh(  # pylint: disable=too-many-locals,too-many-branches,
             rot=root_rot, rings=2, sides=6, bias=0.03,
         )
 
-    # 4) Fuller, smoother 7-segment bushy Arctic fox tail with subtle white/shaded tip taper
-    tail_base = _w((0.0, 0.02 - 0.04 * duck, -bl * 0.92))
+    # 4) Continuous 7-segment bushy tail sweeping smoothly from trailing to curled wrap
+    tail_base = _w_spine((0.0, 0.02 - 0.04 * duck, -bl * 0.92))
+    _, _, back_yaw = _spine_offset_and_yaw(-bl * 0.92, bl, spine_bend)
     tail_pts = [tail_base]
     n_seg = 7
+    seg_len = 0.68 / float(n_seg)
+    cur_pt = tail_base.copy()
     for i in range(1, n_seg + 1):
         u = i / float(n_seg)
-        if curl > 0.35:
-            ang = -math.pi * 0.6 + u * (math.pi * 1.55)
-            rad = 0.32
-            pt = root_pos + root_rot @ np.array(
-                [math.sin(ang) * rad, 0.12 + 0.04 * math.sin(u * math.pi), math.cos(ang) * rad],
-                dtype=np.float32,
+        sway_ang = 0.30 * math.sin(u * 2.6 + pose.tail_sway) * (1.0 - curl_e)
+        # Sweep smoothly around +X flank and tuck across the nose as curl_e goes 0 -> 1
+        wrap_ang = (0.35 * spine_bend + 2.85 * curl_e) * (u ** 0.92)
+        seg_yaw = back_yaw - wrap_ang + sway_ang
+        dy_seg = (
+            (
+                0.032 * math.cos(u * math.pi) * (1.0 - 0.85 * duck)
+                - 0.014 * duck
+                + 0.055 * pose.nose_plunge
             )
-        else:
-            sway = 0.15 * math.sin(u * 2.6 + pose.tail_sway)
-            lift = (
-                0.13 * math.sin(u * math.pi * 0.90) * (1.0 - 0.85 * duck)
-                - 0.10 * duck * u
-                + 0.38 * pose.nose_plunge * u
+            * (1.0 - curl_e)
+            + (-0.012 * (1.0 - u) + 0.008 * math.sin(u * math.pi)) * curl_e
+        )
+        step_local = rot_y(seg_yaw) @ np.array([0.0, dy_seg, -seg_len], dtype=np.float32)
+        cur_pt = cur_pt + (torso_rot @ step_local)
+        if curl_e > 0.01:
+            floor_y = center_gy + 0.065
+            cur_pt = np.array(
+                [cur_pt[0], max(floor_y, float(cur_pt[1])), cur_pt[2]], dtype=np.float32
             )
-            pt = tail_base + torso_rot @ np.array([sway, lift, -0.64 * u], dtype=np.float32)
-        tail_pts.append(pt)
+        tail_pts.append(cur_pt)
 
     radii_t = (0.068, 0.098, 0.120, 0.124, 0.110, 0.084, 0.052, 0.018)
     for i in range(n_seg):
@@ -1760,33 +1830,54 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         cam_tgt = np.array([fx, gy + 0.65, fz], dtype=np.float32)
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 5) Breakdown (56-72, Zone C — Den): Natural 3.5-bar walk in, duck, deep curled rest w/ breath
+    # 5) Breakdown (56-72, Zone C — Den): 4-stage continuous approach -> circle turn -> curl -> rest
     if scene == "breakdown_den":
         den_x, den_z = -2.0, 1.5
-        sleep_x = den_x - 0.70  # Tucked 0.75 units deeper inside shaded basalt overhang
+        arc_cx, arc_cz, arc_r = den_x - 0.64, den_z - 0.14, 0.24
+        arc_end_phi = 0.92 * math.pi
+        sleep_x = arc_cx - arc_r * math.sin(arc_end_phi)
+        sleep_z = arc_cz - arc_r * math.cos(arc_end_phi)
         bar_sec = (4.0 * 60.0) / 140.0
         rel_bar = bar_f - 56.0
         local_t = rel_bar * bar_sec
-        walk_bars = 3.5
-        if rel_bar < walk_bars:
-            t_walk = rel_bar / walk_bars
-            fx = _lerp(den_x + 4.10, sleep_x, t_walk)
-            fz = den_z
+        if rel_bar < 2.8:
+            # Stage 1: Approach & duck walk straight into sheltered cavity
+            t_w = rel_bar / 2.8
+            fx = _lerp(den_x + 3.80, arc_cx, t_w)
+            fz = arc_cz - arc_r
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
             yaw = -math.pi * 0.50
-            duck = _smoothstep(0.46, 0.82, t_walk) * 0.92
-            curl, gait_m, spd_now = 0.0, "walk", 0.72
-        elif rel_bar < walk_bars + 1.5:
-            cu = (rel_bar - walk_bars) / 1.5
-            fx, fz = sleep_x, den_z + 0.05
+            duck = _smoothstep(0.42, 0.86, t_w) * 0.88
+            curl, spine_c, gait_m, spd_now = 0.0, 0.0, "walk", 0.72
+        elif rel_bar < 4.6:
+            # Stage 2: Tight turning walk (small circle) with active stepping & spine bend
+            ut = (rel_bar - 2.8) / 1.8
+            phi = ease_in_out_cubic(ut) * arc_end_phi
+            fx = arc_cx - arc_r * math.sin(phi)
+            fz = arc_cz - arc_r * math.cos(phi)
             fy = terrain_height(zone, fx, fz) + 0.02
-            yaw = _lerp(-math.pi * 0.50, math.pi * 0.42, ease_in_out_cubic(cu))
-            duck = 0.92 * (1.0 - _smoothstep(0.0, 0.45, cu))
-            curl, gait_m, spd_now = _smoothstep(0.10, 1.0, cu), "stand", 0.0
+            yaw = math.atan2(-math.cos(phi), math.sin(phi))
+            duck = 0.88
+            curl = 0.0
+            spine_c = 0.45 * _smoothstep(0.0, 1.0, ut)
+            gait_m = "walk"
+            spd_now = _lerp(0.44, 0.22, ut)
+        elif rel_bar < 6.4:
+            # Stage 3: Settle & curl down continuously (0.0 -> 1.0 over 1.8 bars)
+            cu = (rel_bar - 4.6) / 1.8
+            fx, fz = sleep_x, sleep_z
+            fy = terrain_height(zone, fx, fz) + 0.02
+            yaw = math.atan2(-math.cos(arc_end_phi), math.sin(arc_end_phi))
+            curl = ease_in_out_cubic(cu)
+            spine_c = _lerp(0.45, 1.0, curl)
+            duck = 0.88 * (1.0 - curl)
+            gait_m, spd_now = "stand", 0.0
         else:
-            fx, fz = sleep_x, den_z + 0.05
+            # Stage 4: Deep curled resting sleep w/ slow breathing heave
+            fx, fz = sleep_x, sleep_z
             fy = terrain_height(zone, fx, fz) + 0.02
-            yaw, duck, curl, gait_m, spd_now = math.pi * 0.42, 0.0, 1.0, "stand", 0.0
+            yaw = math.atan2(-math.cos(arc_end_phi), math.sin(arc_end_phi))
+            duck, curl, spine_c, gait_m, spd_now = 0.0, 1.0, 1.0, "stand", 0.0
 
         pose = FoxPose(
             zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
@@ -1794,6 +1885,7 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
             ear_twitch=ear_tw * 0.15, gait_cycle=local_t * 1.40, gait_mode=gait_m,
             speed_mps=spd_now, stride_hz=1.40, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
             pounce_stretch=0.0, tail_sway=t * 0.85, nose_plunge=0.0, scene_id=scene,
+            spine_curve=spine_c, wake_head_lift=0.0,
         )
         eu = ease_in_out_cubic(_clamp(rel_bar / 16.0, 0.0, 1.0))
         cam_pos = np.array(
@@ -1809,41 +1901,71 @@ def compute_fox_and_camera(  # pylint: disable=too-many-arguments,too-many-posit
         )
         return pose, enforce_camera_clearance(zone, cam_pos), cam_tgt, powder_burst
 
-    # 6) Build (72-80, Zone C — Den): Uncurl from deep shelter, 3.5-bar duck-walk out, pause
+    # 6) Build (72-80, Zone C — Den): Wake head-lift -> smooth uncurl -> stepping pivot -> exit
     if scene == "build_emerging":
         den_x, den_z = -2.0, 1.5
-        sleep_x = den_x - 0.70
+        arc_cx, arc_cz, arc_r = den_x - 0.64, den_z - 0.14, 0.24
+        arc_end_phi = 0.92 * math.pi
+        sleep_x = arc_cx - arc_r * math.sin(arc_end_phi)
+        sleep_z = arc_cz - arc_r * math.cos(arc_end_phi)
+        sleep_yaw = math.atan2(-math.cos(arc_end_phi), math.sin(arc_end_phi))
         bar_sec = (4.0 * 60.0) / 140.0
         rel_bar = bar_f - 72.0
         local_t = rel_bar * bar_sec
-        if rel_bar < 1.0:
-            uu = rel_bar / 1.0
-            fx, fz = sleep_x, den_z + 0.05
+        if rel_bar < 0.9:
+            # Stage 1: Wake & smooth head lift while still curled
+            wu = rel_bar / 0.9
+            fx, fz = sleep_x, sleep_z
             fy = terrain_height(zone, fx, fz) + 0.02
-            curl = 1.0 - _smoothstep(0.0, 1.0, uu)
-            duck = _smoothstep(0.35, 1.0, uu) * 0.85
-            gait_m, spd_now, head_lift = "stand", 0.0, 0.0
-        elif rel_bar < 4.5:
-            ew = (rel_bar - 1.0) / 3.5
+            yaw = sleep_yaw
+            curl, spine_c, duck = 1.0, 1.0, 0.0
+            wake_hl = ease_in_out_cubic(wu)
+            gait_m, spd_now = "stand", 0.0
+            head_yaw = 0.16 * wake_hl
+            head_lift = -0.10 * wake_hl
+        elif rel_bar < 2.3:
+            # Stage 2: Smooth uncurl & rise to ducked height (1.4 bars, head stays lifted)
+            uu = (rel_bar - 0.9) / 1.4
+            fx, fz = sleep_x, sleep_z
+            fy = terrain_height(zone, fx, fz) + 0.02
+            yaw = sleep_yaw
+            curl = 1.0 - ease_in_out_cubic(uu)
+            spine_c = curl
+            duck = 0.88 * _smoothstep(0.10, 0.90, uu)
+            wake_hl = 1.0
+            gait_m, spd_now = "stand", 0.0
+            head_yaw = _lerp(0.16, 0.08, uu)
+            head_lift = _lerp(-0.10, 0.0, uu)
+        elif rel_bar < 5.8:
+            # Stage 3: Stepping pivot into mouth alignment + ducked exit walk under overhang
+            ew = (rel_bar - 2.3) / 3.5
             fx = _lerp(sleep_x, den_x + 4.10, ew)
-            fz = den_z
+            fz = _lerp(sleep_z, den_z, _smoothstep(0.0, 0.35, ew))
             fy = surface_height(zone, fx, fz) + (0.02 if fx < den_x + 0.5 else 0.0)
-            curl = 0.0
-            duck = 0.90 * (1.0 - _smoothstep(0.34, 0.64, ew))
-            gait_m, spd_now, head_lift = "walk", 0.72, 0.0
+            yaw = _lerp(sleep_yaw, math.pi * 0.50, _smoothstep(0.0, 0.28, ew))
+            curl, spine_c, wake_hl = 0.0, 0.0, 0.0
+            duck = 0.88 * (1.0 - _smoothstep(0.32, 0.62, ew))
+            gait_m, spd_now = "walk", 0.72
+            head_yaw = 0.10 * math.sin(rel_bar * 0.4)
+            head_lift = 0.0
         else:
-            pu = _clamp((rel_bar - 4.5) / 3.5, 0.0, 1.0)
+            # Stage 4: Pause outside den looking toward twilight horizon
+            pu = _clamp((rel_bar - 5.8) / 2.2, 0.0, 1.0)
             fx, fz = den_x + 4.10, den_z
             fy = surface_height(zone, fx, fz)
-            curl, duck, gait_m, spd_now = 0.0, 0.0, "stand", 0.0
+            yaw = math.pi * 0.50
+            curl, spine_c, duck, wake_hl = 0.0, 0.0, 0.0, 0.0
+            gait_m, spd_now = "stand", 0.0
+            head_yaw = 0.14 * math.sin(rel_bar * 0.4)
             head_lift = -0.18 * _smoothstep(0.0, 0.5, pu)
 
         pose = FoxPose(
-            zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=math.pi * 0.50,
-            body_pitch=0.0, head_yaw=0.14 * math.sin(rel_bar * 0.4), head_pitch=head_lift,
+            zone=zone, pos=np.array([fx, fy, fz], dtype=np.float32), yaw=yaw,
+            body_pitch=0.0, head_yaw=head_yaw, head_pitch=head_lift,
             head_roll=0.0, ear_twitch=ear_tw, gait_cycle=local_t * 1.40, gait_mode=gait_m,
             speed_mps=spd_now, stride_hz=1.40, sit_amt=0.0, curl_amt=curl, duck_amt=duck,
             pounce_stretch=0.0, tail_sway=tail_sw * 0.5, nose_plunge=0.0, scene_id=scene,
+            spine_curve=spine_c, wake_head_lift=wake_hl,
         )
         cam_pos = np.array(
             [den_x + 5.0, terrain_height(zone, den_x + 5.0, den_z - 2.2) + 2.6, den_z - 2.2],
